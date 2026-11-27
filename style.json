@@ -1,83 +1,53 @@
 {
-  "version": "0.2",
-  "note": "Draft style lock (full visual system is plan step 3). The first 8 categorical colors are ordered to stay distinguishable in grayscale (luminance gap >= 0.038).",
+  "version": "1.0",
+  "name": "BioFlow Mineral",
+  "note": "Restrained, low-saturation journal style. Change values here only; every figure and check reads this file. Bump version and add a changelog line when the style evolves.",
+  "changelog": [
+    "1.0 (2026-11-27): journal sizes, typography scale, marker sizes, panel letters, layout spacing, full palette system.",
+    "0.2 (2026-11-27): grayscale-safe ordering of the first 8 categorical colors."
+  ],
   "fonts": {
-    "family": [
-      "Arial",
-      "Liberation Sans",
-      "Helvetica"
-    ],
-    "forbidden": [
-      "DejaVu Sans"
-    ],
-    "size_pt": {
-      "base": 7,
-      "title": 8,
-      "label": 7,
-      "tick": 6,
-      "legend": 6,
-      "panel_letter": 9
-    }
+    "family": ["Arial", "Liberation Sans", "Helvetica"],
+    "forbidden": ["DejaVu Sans"],
+    "size_pt": {"base": 7, "title": 7, "label": 7, "tick": 6, "legend": 6, "annotation": 6, "panel_letter": 9},
+    "min_pt": 5,
+    "title_weight": "normal",
+    "italic_genes": true
   },
   "lines": {
     "axis_width_pt": 0.6,
     "tick_length_pt": 2.5,
-    "tick_width_pt": 0.6
+    "tick_width_pt": 0.6,
+    "data_line_pt": 0.9,
+    "reference_line_pt": 0.5,
+    "reference_line_color": "#9E9E9E",
+    "min_width_pt": 0.25
   },
-  "export": {
-    "formats": [
-      "pdf",
-      "png"
-    ],
-    "dpi": 300,
-    "rasterize_points_over": 15000,
-    "transparent": false
+  "markers": {
+    "scatter_size_by_n": [[1000, 6], [5000, 3], [20000, 1.2], [100000, 0.4], [1e12, 0.15]],
+    "strip_size": 9,
+    "edge": false
   },
-  "figure_width_mm": {
-    "single": 89,
-    "one_and_half": 120,
-    "double": 183
+  "layout": {
+    "panel_letters": "lower",
+    "panel_letter_weight": "bold",
+    "panel_letter_offset_mm": [-4, 2],
+    "wspace_mm": 9,
+    "hspace_mm": 10,
+    "margin_mm": 2
   },
+  "export": {"formats": ["pdf", "png"], "dpi": 300, "rasterize_points_over": 15000, "transparent": false},
+  "figure_width_mm": {"single": 89, "one_and_half": 120, "double": 183},
+  "max_height_mm": 247,
   "palettes": {
-    "categorical": [
-      "#2B3F5C",
-      "#C08552",
-      "#6B8F4E",
-      "#B4A7CF",
-      "#A0522D",
-      "#8DA9C4",
-      "#4F7CAC",
-      "#D8B76A",
-      "#7A2E3F",
-      "#5E8B7E",
-      "#D19C97",
-      "#3E5C76"
-    ],
-    "condition": {
-      "Sham": "#7F8C8D",
-      "Control": "#7F8C8D",
-      "IR": "#8C3B4A",
-      "Treatment": "#3E5C76"
-    },
-    "diverging": [
-      "#2F4B7C",
-      "#8DA9C4",
-      "#F4F1EC",
-      "#D9A38A",
-      "#8C3B4A"
-    ],
-    "sequential": [
-      "#F4F1EC",
-      "#C9D6DF",
-      "#8DA9C4",
-      "#4F7CAC",
-      "#24364F"
-    ],
-    "na": "#D9D9D9",
-    "regulation": {
-      "Up": "#8C3B4A",
-      "Down": "#8DA9C4",
-      "NS": "#CFCFCF"
-    }
+    "categorical": ["#2B3F5C", "#C08552", "#6B8F4E", "#B4A7CF", "#A0522D", "#8DA9C4", "#4F7CAC", "#D8B76A",
+                    "#7A2E3F", "#5E8B7E", "#D19C97", "#3E5C76", "#9C8A6E", "#6F7FA6", "#B7C4A1", "#8A5A7A"],
+    "condition": {"Sham": "#8C9496", "Control": "#8C9496", "WT": "#8C9496", "IR": "#8C3B4A",
+                  "Treatment": "#3E5C76", "KO": "#C08552"},
+    "regulation": {"Up": "#8C3B4A", "Down": "#4F7CAC", "NS": "#D0D0D0"},
+    "diverging": ["#2B4C7E", "#7FA3C8", "#F3F0EA", "#D9967A", "#8C3B4A"],
+    "sequential": ["#F3F0EA", "#D5DDE3", "#9FB6C9", "#5C82A8", "#2B3F5C"],
+    "sequential_warm": ["#F3F0EA", "#EAD2B8", "#D49B73", "#A65D45", "#6B2E30"],
+    "na": "#D9D9D9"
   }
 }

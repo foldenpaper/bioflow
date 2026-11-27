@@ -17,7 +17,7 @@ from bioflow.project import table_path
 
 DEFAULTS = dict(sample_key="sample", group_key="cell_type", condition_key="condition",
                 treated="IR", reference="Sham", min_cells=10, min_counts=1000, min_reps=2,
-                min_count=10, min_total_count=15, alpha=0.05)
+                min_count=10, min_total_count=15, alpha=0.05, top_genes=12)
 
 
 def run(adata, project=None, **params):
@@ -53,6 +53,13 @@ def run(adata, project=None, **params):
             safe = str(ct).replace(" ", "_").replace("/", "_")
             res.to_csv(table_path(project, f"de_{safe}"), index=False)
             save_plot_data(res[["gene", "log2FoldChange", "padj"]].dropna(), project, f"volcano_{safe}")
+            top = res.dropna(subset=["padj"]).nsmallest(p["top_genes"], "padj")["gene"]
+            lib = counts.sum(axis=1)
+            logcpm = np.log2(counts[top].div(lib, axis=0) * 1e6 + 1)
+            long = logcpm.assign(sample=sub.obs[p["sample_key"]].values,
+                                 condition=sub.obs[p["condition_key"]].astype(str).values)
+            long = long.melt(id_vars=["sample", "condition"], var_name="gene", value_name="log_cpm")
+            save_plot_data(long, project, f"pseudobulk_{safe}")
     if project is not None and skipped:
         pd.DataFrame(skipped).to_csv(table_path(project, "de_skipped"), index=False)
     adata.uns["pseudobulk_de"] = {k: v for k, v in results.items()}

@@ -79,3 +79,22 @@ def test_spatial_stats_find_domains(tmp_path):
     top = set(s.uns["moranI"].head(8).index)
     zon = {g for gs in toydata.ZONATION.values() for g in gs}
     assert len(top & zon) >= 6
+
+
+def test_composite_figure_passes_checks(sc_result):
+    import json
+    from bioflow import plots
+    from bioflow.figures import layout, save_figure
+    proj, _ = sc_result
+    fig, ax = layout("AAABBBCC;DDDEEE..", width="double", height_mm=130)
+    plots.embedding(proj, ax=ax["A"], legend="on_data")
+    plots.dotplot(proj, ax=ax["B"])
+    plots.composition(proj, ax=ax["C"])
+    plots.volcano(proj, "volcano_Kupffer", ax=ax["D"])
+    plots.sample_expression(proj, "pseudobulk_Kupffer", genes=["Cxcl2", "Hmox1"], ax=ax["E"])
+    save_figure(fig, proj / "results/figures/Figure1")
+    chk = json.loads((proj / "results/figures/Figure1.check.json").read_text())
+    assert chk["ok"], chk["issues"]
+    letters = sorted(t.get_text() for t in fig.texts if t.get_gid() == "panel_letter")
+    assert letters == list("abcde")
+    assert abs(fig.get_figwidth() * 25.4 - 183) < 0.5

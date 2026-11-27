@@ -7,7 +7,7 @@
 1. **课题拆解**：查文献、找 GEO 公共数据，生成 `plan.md`，你确认后再分析。
 2. **选方法**：从 `methods/` 的方法卡片里选（每张卡写明何时用、何时不能用、出处，代码在 `run.py`）。
 3. **分析**：`bioflow.methods.run()` 运行前自动检查输入是否满足卡片要求；计算结果写入结果表，作图数据单独存成 `plot_data.csv`。
-4. **出图**：只从 plot_data 作图；每个课题有 `palette_lock.json` 锁定亚群配色；保存时自动检查字号、文字重叠、配色、灰度可分辨性，超过 1.5 万个点自动栅格化。
+4. **出图**：只从 plot_data 作图；`layout()` 按期刊尺寸自动排组图、加面板字母；每个课题有 `palette_lock.json` 锁定亚群配色；保存时自动检查字号、文字重叠、配色、灰度可分辨性，超过 1.5 万个点自动栅格化。
 5. **报告**：自动核对三件事：数字都能在结果表里找到、上调下调和 log2FC 符号一致、统计检验没有把细胞数当样本数。
 6. **进化**：新方法拆成卡片入库；项目结束后你确认的经验写进 `LESSONS.md`，下次开工先读。
 
@@ -31,10 +31,10 @@ python -m bioflow report projects/<课题> --check  # 核对报告数字
 | --- | --- |
 | `AGENTS.md` | 所有 agent 的唯一规则；`CLAUDE.md`、`GEMINI.md` 只指向它 |
 | `LESSONS.md` | 你确认过的经验，agent 开工先读 |
-| `skills/` | 三份操作规程：`intake.md`、`report.md`、`learn.md` |
+| `skills/` | 四份操作规程：`intake.md`、`figures.md`、`report.md`、`learn.md` |
 | `methods/<方法>/` | `card.yaml` 元信息 + `run.py` 代码 |
-| `style.json` | 唯一定义字体、配色、导出格式的地方 |
-| `bioflow/` | `search` · `project` · `methods` · `figures` · `plots` · `report` · `toydata` · `cli` |
+| `style.json` | 唯一定义字体、字号、线宽、配色、版式、导出格式的地方（当前 1.0 版，改动记在 changelog） |
+| `bioflow/` | `search` · `project` · `methods` · `figures` · `plots`（7 种标准图）· `report` · `toydata` · `cli` |
 | `notebooks/` | `00` 安装和课题拆解，`01` 在 Colab 上验证单细胞和空转流程 |
 | `tests/` | `python -m pytest -q` |
 

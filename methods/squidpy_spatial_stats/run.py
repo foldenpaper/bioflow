@@ -41,6 +41,7 @@ def run(adata, project=None, **params):
         cats = adata.obs[p["cluster_key"]].cat.categories
         z = pd.DataFrame(adata.uns[f"{p['cluster_key']}_nhood_enrichment"]["zscore"], index=cats, columns=cats)
         z.to_csv(table_path(project, "nhood_enrichment_z"))
+        save_plot_data(z, project, "nhood_enrichment_z")
         xy = pd.DataFrame(adata.obsm["spatial"], columns=["x", "y"], index=adata.obs_names)
         xy[p["cluster_key"]] = adata.obs[p["cluster_key"]].values
         save_plot_data(xy, project, "spatial_clusters")

@@ -10,6 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 
 import matplotlib as mpl
+import matplotlib.pyplot  # noqa: F401  (mpl.pyplot used by layout)
 from matplotlib import font_manager
 
 LOCK = Path(__file__).resolve().parent.parent / "style.json"
@@ -43,23 +44,30 @@ def apply_style() -> str:
                                       vector_friendly=True, fontsize=s["base"])
     except ImportError:
         pass
-    for name in ("sequential", "diverging"):
-        cm = mpl.colors.LinearSegmentedColormap.from_list(f"bioflow_{name[:3]}", L["palettes"][name])
-        if f"bioflow_{name[:3]}" not in mpl.colormaps:
-            mpl.colormaps.register(cm)
+    for name in ("sequential", "sequential_warm", "diverging"):
+        cname = f"bioflow_{name}"
+        cm = mpl.colors.LinearSegmentedColormap.from_list(cname, L["palettes"][name])
+        if cname in mpl.colormaps:
+            mpl.colormaps.unregister(cname)
+        mpl.colormaps.register(cm)
     mpl.rcParams.update({
         "font.family": "sans-serif", "font.sans-serif": [font],
-        "font.size": s["base"], "axes.titlesize": s["title"], "axes.labelsize": s["label"],
-        "xtick.labelsize": s["tick"], "ytick.labelsize": s["tick"], "legend.fontsize": s["legend"],
+        "font.size": s["base"], "axes.titlesize": s["title"], "axes.titleweight": L["fonts"]["title_weight"],
+        "axes.labelsize": s["label"], "xtick.labelsize": s["tick"], "ytick.labelsize": s["tick"],
+        "legend.fontsize": s["legend"], "legend.title_fontsize": s["legend"],
         "axes.linewidth": ln["axis_width_pt"], "xtick.major.width": ln["tick_width_pt"],
         "ytick.major.width": ln["tick_width_pt"], "xtick.major.size": ln["tick_length_pt"],
-        "ytick.major.size": ln["tick_length_pt"],
+        "ytick.major.size": ln["tick_length_pt"], "xtick.minor.visible": False, "ytick.minor.visible": False,
+        "lines.linewidth": ln["data_line_pt"], "patch.linewidth": ln["axis_width_pt"],
         "axes.spines.top": False, "axes.spines.right": False, "axes.grid": False,
-        "axes.edgecolor": "black", "xtick.color": "black", "ytick.color": "black",
-        "legend.frameon": False, "pdf.fonttype": 42, "svg.fonttype": "none",
-        "savefig.dpi": L["export"]["dpi"], "figure.dpi": 120,
+        "axes.edgecolor": "black", "axes.labelcolor": "black", "xtick.color": "black", "ytick.color": "black",
+        "axes.titlepad": 3, "axes.labelpad": 2, "xtick.major.pad": 1.5, "ytick.major.pad": 1.5,
+        "legend.frameon": False, "legend.borderaxespad": 0.2, "legend.handletextpad": 0.3,
+        "legend.handlelength": 1.0, "legend.labelspacing": 0.25, "legend.columnspacing": 0.8,
+        "pdf.fonttype": 42, "ps.fonttype": 42, "svg.fonttype": "none",
+        "savefig.dpi": L["export"]["dpi"], "figure.dpi": 120, "figure.facecolor": "white",
         "axes.prop_cycle": mpl.cycler(color=L["palettes"]["categorical"]),
-        "image.cmap": "bioflow_seq",
+        "image.cmap": "bioflow_sequential",
     })
     return font
 
@@ -67,20 +75,105 @@ def apply_style() -> str:
 def palette(kind: str = "categorical", categories=None) -> dict | list:
     """Colors for a palette. With categories, returns a stable {category: color} mapping."""
     P = lock()["palettes"]
-    if kind == "condition" and categories is not None:
-        cats = list(categories)
+    if isinstance(P.get(kind), dict) and categories is not None:
         fallback = iter(P["categorical"])
-        return {c: P["condition"].get(c) or next(fallback) for c in cats}
+        return {c: P[kind].get(c) or next(fallback) for c in categories}
     pal = P[kind]
     if categories is None:
         return pal
-    cats = list(categories)
-    return {c: pal[i % len(pal)] for i, c in enumerate(cats)}
+    return {c: pal[i % len(pal)] for i, c in enumerate(categories)}
+
+
+def cmap(kind: str = "sequential") -> str:
+    """Name of a registered colormap from the lock: sequential, sequential_warm, diverging."""
+    apply_style() if f"bioflow_{kind}" not in mpl.colormaps else None
+    return f"bioflow_{kind}"
 
 
 def fig_size(width: str = "single", height_mm: float = 60) -> tuple[float, float]:
     return lock()["figure_width_mm"][width] * MM, height_mm * MM
 
+
+def point_size(n: int) -> float:
+    """Scatter marker size (pt^2) for n points, from markers.scatter_size_by_n."""
+    for limit, size in lock()["markers"]["scatter_size_by_n"]:
+        if n <= limit:
+            return size
+    return lock()["markers"]["scatter_size_by_n"][-1][1]
+
+
+def gene_label(gene: str) -> str:
+    """Italic gene symbol (mathtext) when fonts.italic_genes is true."""
+    if not lock()["fonts"]["italic_genes"]:
+        return gene
+    parts = [r"$\mathit{" + p.replace("_", r"\_") + "}$" for p in gene.split("-")]
+    return "-".join(parts)
+
+
+# ---------------- multi-panel layout ----------------
+
+def layout(mosaic: str, width: str = "double", height_mm: float = 120,
+           width_ratios=None, height_ratios=None, letters: bool = True):
+    """Create a journal-sized multi-panel figure.
+
+    mosaic uses one character per panel and ';' between rows, e.g. "AAB;CDE".
+    Panels are lettered a, b, c ... in reading order ('.' = empty space).
+    Spacing is solved by matplotlib's constrained layout (legends and colorbars included);
+    letters are placed at save time, left of each panel's outermost label.
+    Returns (fig, axes_dict).
+    """
+    apply_style()
+    L = lock()
+    lay = L["layout"]
+    w_in, h_in = fig_size(width, height_mm)
+    rows = mosaic.split(";")
+    fig, axd = mpl.pyplot.subplot_mosaic(
+        [list(r) for r in rows], figsize=(w_in, h_in), empty_sentinel=".",
+        width_ratios=width_ratios, height_ratios=height_ratios, layout="constrained")
+    fig.get_layout_engine().set(w_pad=lay["margin_mm"] * MM, h_pad=lay["margin_mm"] * MM,
+                                wspace=lay["wspace_mm"] / L["figure_width_mm"][width],
+                                hspace=lay["hspace_mm"] / height_mm)
+    order = []
+    for ch in "".join(rows):
+        if ch not in order and ch != ".":
+            order.append(ch)
+    fig._bioflow_width = width
+    fig._bioflow_panels = order
+    fig._bioflow_letter_axes = [axd[k] for k in order] if letters else []
+    return fig, axd
+
+
+def _place_panel_letters(fig) -> None:
+    """Freeze the constrained layout, then put a, b, c ... at the top-left of each panel's
+    full extent (including tick labels), so letters never collide with labels."""
+    axes = getattr(fig, "_bioflow_letter_axes", [])
+    if not axes or any(t.get_gid() == "panel_letter" for t in fig.texts):
+        return
+    L = lock()
+    lay = L["layout"]
+    fig.canvas.draw()
+    fig.set_layout_engine("none")
+    r = fig.canvas.get_renderer()
+    inv = fig.transFigure.inverted()
+    dx, dy = lay["panel_letter_offset_mm"]
+    tops, spots = {}, []
+    for ax in axes:
+        bb = inv.transform_bbox(ax.get_tightbbox(r))
+        row = ax.get_subplotspec().rowspan.start
+        top = max(ax.get_position().y1, bb.y1)
+        tops[row] = max(tops.get(row, 0), top)
+        spots.append((ax, bb.x0, row))
+    for i, (ax, x0, row) in enumerate(spots):  # same baseline for every panel in a row
+        letter = chr(ord("a") + i)
+        if lay["panel_letters"] == "upper":
+            letter = letter.upper()
+        x = max(x0 + (dx + 2) * MM / fig.get_figwidth(), 0.004)
+        y = min(tops[row] + dy * MM / fig.get_figheight(), 0.998)
+        fig.text(x, y, letter, fontsize=L["fonts"]["size_pt"]["panel_letter"],
+                 fontweight=lay["panel_letter_weight"], ha="left", va="top", gid="panel_letter")
+
+
+# ---------------- checks ----------------
 
 def _luminance(hex_or_rgb) -> float:
     r, g, b = mpl.colors.to_rgb(hex_or_rgb)
@@ -93,43 +186,46 @@ def _is_neutral(rgb) -> bool:
     return max(r, g, b) - min(r, g, b) < 0.06  # black, white, greys
 
 
-def _used_colors(fig) -> set[str]:
+def _discrete_colors(ax) -> set[str]:
+    """Colors of discrete marks in one Axes (colormapped artists are skipped)."""
     used = set()
-    for ax in fig.axes:
-        artists = list(ax.patches) + list(ax.lines) + list(ax.collections)
-        for a in artists:
-            cols = []
-            for getter in ("get_facecolor", "get_color", "get_edgecolor"):
-                if hasattr(a, getter):
-                    try:
-                        c = getattr(a, getter)()
-                    except Exception:
-                        continue
-                    arr = mpl.colors.to_rgba_array(c) if len(c) else []
-                    cols.extend(arr[:50])
-                    break
-            for c in cols:
-                if c[3] > 0 and not _is_neutral(c):
-                    used.add(mpl.colors.to_hex(c))
+    for a in list(ax.patches) + list(ax.lines) + list(ax.collections):
+        if getattr(a, "get_array", None) and a.get_array() is not None:
+            continue  # colormapped (heatmap, continuous color): judged by its colormap
+        if a.get_gid() == "neutral":
+            continue
+        for getter in ("get_facecolor", "get_color"):
+            if hasattr(a, getter):
+                try:
+                    c = getattr(a, getter)()
+                except Exception:
+                    continue
+                arr = mpl.colors.to_rgba_array(c) if len(c) else []
+                for col in arr[:200]:
+                    if col[3] > 0 and not _is_neutral(col):
+                        used.add(mpl.colors.to_hex(col))
+                break
     return used
 
 
 def check_figure(fig) -> list[str]:
-    """Return a list of problems: small or wrong fonts, overlapping text,
-    colors outside the style lock, and categories that collapse in grayscale."""
+    """Return a list of problems:
+    fonts (family, minimum size), overlapping text, line widths below the minimum,
+    colors outside style.json, discrete colors that collapse in grayscale (per panel),
+    and, for multi-panel layouts, journal width and panel letters."""
     L = lock()
     issues: list[str] = []
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
     allowed = set(L["fonts"]["family"])
-    min_pt = min(L["fonts"]["size_pt"].values())
+    min_pt = L["fonts"]["min_pt"]
     texts = [t for t in fig.findobj(mpl.text.Text) if t.get_visible() and t.get_text().strip()]
     boxes = []
     for t in texts:
         if t.get_fontsize() < min_pt - 0.01:
             issues.append(f"font too small ({t.get_fontsize():.1f} pt < {min_pt} pt): {t.get_text()[:30]!r}")
         fam = t.get_fontname()
-        if fam not in allowed:
+        if fam not in allowed and not t.get_text().startswith("$"):
             issues.append(f"font {fam!r} not allowed: {t.get_text()[:30]!r}")
         try:
             boxes.append((t, t.get_window_extent(renderer)))
@@ -141,6 +237,11 @@ def check_figure(fig) -> list[str]:
             inter_h = min(b1.y1, b2.y1) - max(b1.y0, b2.y0)
             if inter_w > 1 and inter_h > 1:
                 issues.append(f"text overlap: {t1.get_text()[:25]!r} / {t2.get_text()[:25]!r}")
+    min_lw = L["lines"]["min_width_pt"]
+    for line in fig.findobj(mpl.lines.Line2D):
+        if line.get_visible() and line.get_linestyle() not in ("None", "") and 0 < line.get_linewidth() < min_lw:
+            issues.append(f"line thinner than {min_lw} pt")
+            break
     P = L["palettes"]
     allowed_cols = {P["na"].lower()}
     for v in P.values():
@@ -148,37 +249,52 @@ def check_figure(fig) -> list[str]:
             allowed_cols |= {c.lower() for c in v}
         elif isinstance(v, dict):
             allowed_cols |= {c.lower() for c in v.values()}
-    used = _used_colors(fig)
-    off = sorted(c for c in used if c.lower() not in allowed_cols)
-    # continuous colormaps produce many interpolated colors; only flag small discrete sets
-    if off and len(used) <= 24:
+    all_used = set()
+    for i, ax in enumerate(fig.axes):
+        used = _discrete_colors(ax)
+        all_used |= used
+        if 1 < len(used) <= 8:
+            lum = sorted((_luminance(c), c) for c in used)
+            for (l1, c1), (l2, c2) in zip(lum, lum[1:]):
+                if l2 - l1 < 0.03:
+                    issues.append(f"panel {i + 1}: {c1} and {c2} look the same in grayscale; "
+                                  "add marker/hatch or change color")
+        elif len(used) > 8:
+            issues.append(f"panel {i + 1}: {len(used)} colors; grayscale separation not guaranteed, "
+                          "label groups directly or facet")
+    off = sorted(c for c in all_used if c.lower() not in allowed_cols)
+    if off:
         issues.append(f"colors not in style.json: {', '.join(off[:8])}")
-    if len(used) > 8:
-        issues_note = "more than 8 colors: grayscale separation not guaranteed; use labels or facets"
-        if len(used) <= 24:
-            issues.append(issues_note)
-    elif len(used) > 1:
-        lum = sorted((_luminance(c), c) for c in used)
-        for (l1, c1), (l2, c2) in zip(lum, lum[1:]):
-            if l2 - l1 < 0.03:
-                issues.append(f"{c1} and {c2} look the same in grayscale; add marker/hatch or change color")
+    width = getattr(fig, "_bioflow_width", None)
+    if width:
+        target = L["figure_width_mm"][width]
+        actual = fig.get_figwidth() / MM
+        if abs(actual - target) > 1:
+            issues.append(f"figure width {actual:.0f} mm, expected {target} mm ({width})")
+        if fig.get_figheight() / MM > L["max_height_mm"] + 1:
+            issues.append(f"figure taller than {L['max_height_mm']} mm")
+        letters = [t for t in fig.texts if t.get_gid() == "panel_letter"]
+        if len(letters) != len(getattr(fig, "_bioflow_panels", [])):
+            issues.append("panel letters missing or duplicated")
     return issues
 
 
 def save_figure(fig, path_stem: str | Path, check: bool = True) -> list[Path]:
     """Save in every format from the lock; rasterize dense scatter layers in vector files.
 
-    With check=True the figure is checked first and problems are written to
-    <stem>.check.json and printed, so the agent fixes them before using the figure.
+    Multi-panel figures from layout() keep their exact journal size; single plots are
+    cropped to content. With check=True problems go to <stem>.check.json and are printed,
+    so the agent fixes them before using the figure.
     """
     L = lock()["export"]
     stem = Path(path_stem)
     stem.parent.mkdir(parents=True, exist_ok=True)
+    _place_panel_letters(fig)
     if check:
         issues = check_figure(fig)
         stem.with_suffix(".check.json").write_text(
-            json.dumps({"figure": stem.name, "ok": not issues, "issues": issues}, indent=2),
-            encoding="utf-8")
+            json.dumps({"figure": stem.name, "style_version": lock()["version"],
+                        "ok": not issues, "issues": issues}, indent=2), encoding="utf-8")
         for i in issues:
             print(f"[figure check] {stem.name}: {i}")
     for ax in fig.axes:
@@ -188,10 +304,12 @@ def save_figure(fig, path_stem: str | Path, check: bool = True) -> list[Path]:
                     coll.set_rasterized(True)
             except (AttributeError, TypeError):
                 pass
+    exact = getattr(fig, "_bioflow_width", None) is not None
     out = []
     for fmt in L["formats"]:
         p = stem.with_suffix(f".{fmt}")
-        fig.savefig(p, dpi=L["dpi"], bbox_inches="tight", transparent=L["transparent"])
+        fig.savefig(p, dpi=L["dpi"], bbox_inches=None if exact else "tight",
+                    transparent=L["transparent"])
         out.append(p)
     return out
 

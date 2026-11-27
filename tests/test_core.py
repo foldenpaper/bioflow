@@ -128,3 +128,17 @@ def test_unit_check(tmp_path):
 def test_manifest(tmp_path):
     root = init_project("x", tmp_path)
     assert json.loads(write_manifest(root, seed=0).read_text())["seed"] == 0
+
+
+def test_layout_checks_width_and_letters(styled):
+    from bioflow.figures import layout, check_figure
+    fig, ax = layout("AB", width="single", height_mm=50, letters=False)
+    fig._bioflow_panels = ["A", "B"]
+    issues = " | ".join(check_figure(fig))
+    assert "panel letters" in issues
+    fig.set_figwidth(150 / 25.4)
+    assert "expected 89 mm" in " | ".join(check_figure(fig))
+
+
+def test_gene_label_italic():
+    assert figures.gene_label("Cxcl2") == r"$\mathit{Cxcl2}$"

@@ -19,7 +19,7 @@ Read `LESSONS.md`. Lessons there override defaults in method cards.
 | 1 Intake | Literature + public datasets -> `plan.md`. **Stop for user approval.** | `skills/intake.md` | `python -m bioflow intake` |
 | 2 Methods | Pick cards whose `when_to_use` fits and `when_not_to_use` does not. Default cards are starred. Prefer `verified` over `contract`. | `methods/<id>/card.yaml` | `python -m bioflow methods --modality <m>` |
 | 3 Analysis | Run cards with `bioflow.methods.run(id, adata, project, **params)`; it checks `requires` first. Compute writes `results/tables/` and the exact figure data to `results/figures/plot_data/`. | `methods/<id>/run.py` | |
-| 4 Figures | Draw only from plot_data (`bioflow.plots`, or your own script in `results/figures/scripts/` using `apply_style`, `palette_lock`, `save_figure`). Fix every issue in `<fig>.check.json`. | `style.json` | |
+| 4 Figures | Plan the story, draw only from plot_data (`bioflow.plots`), compose with `layout()`, fix every issue in `<fig>.check.json`, then look at the PNG. | `skills/figures.md`, `style.json` | |
 | 5 Report | Fill the template; numbers, up/down directions and statistical units must all pass. | `skills/report.md` | `python -m bioflow report <project> --check` |
 | 6 Learn | New paper or method -> new or updated card. After a project, propose lessons; append only those the user confirms. | `skills/learn.md` | `python -m bioflow methods --check` |
 
@@ -52,8 +52,8 @@ Read `LESSONS.md`. Lessons there override defaults in method cards.
 | Path | Purpose |
 | --- | --- |
 | `LESSONS.md` | User-confirmed lessons, read first |
-| `skills/` | Step procedures: `intake.md`, `report.md`, `learn.md` |
+| `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `learn.md` |
 | `methods/<id>/` | `card.yaml` (metadata, status, requires) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
 | `style.json` | Fonts, sizes, palettes, export settings |
-| `bioflow/` | `search` (PubMed, GEO) · `project` (intake, layout, manifest) · `methods` (cards, requires, runner) · `figures` (style, check, plot_data, palette lock) · `plots` (standard figures from plot_data) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
+| `bioflow/` | `search` (PubMed, GEO) · `project` (intake, layout, manifest) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
 | `notebooks/` | Colab entry notebooks |

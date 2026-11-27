@@ -23,6 +23,23 @@ DEFAULTS = dict(resolution=0.5, n_neighbors=15, use_rep="X_pca", markers=None, m
                 seed=0, key="cell_type")
 
 
+def _dotplot_data(adata, markers, upper, key, per_type=3):
+    """Mean log expression and fraction expressing for the top markers of each labelled type."""
+    import numpy as np
+    rows = []
+    types = [t for t in markers if t in set(adata.obs[key].astype(str))]
+    genes = [upper[g.upper()] for t in types for g in markers[t][:per_type] if g.upper() in upper]
+    X = adata[:, genes].X
+    X = X.toarray() if hasattr(X, "toarray") else np.asarray(X)
+    labels = adata.obs[key].astype(str).values
+    for t in types:
+        m = labels == t
+        for j, g in enumerate(genes):
+            rows.append({"cell_type": t, "gene": g, "mean_expr": float(X[m, j].mean()),
+                         "frac_expr": float((X[m, j] > 0).mean())})
+    return pd.DataFrame(rows)
+
+
 def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
     markers = p["markers"] or LIVER_MARKERS
@@ -53,4 +70,5 @@ def run(adata, project=None, **params):
             if c in adata.obs:
                 emb[c] = adata.obs[c].values
         save_plot_data(emb, project, "umap")
+        save_plot_data(_dotplot_data(adata, markers, upper, p["key"]), project, "marker_dotplot")
     return adata

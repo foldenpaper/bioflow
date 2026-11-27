@@ -1,0 +1,56 @@
+---
+name: figures
+description: Plan, draw, compose and check publication figures; evolve the house style. Use whenever a figure is made or the user comments on how figures look.
+---
+
+# Figures
+
+## 1. Plan the story before drawing
+For each main figure write one sentence: the claim the figure proves. Then list panels in
+the order a reader needs them: context (what cells/regions exist) -> comparison (what
+changes) -> evidence at the right unit (per-sample values) -> location or mechanism.
+A panel that does not support the claim goes to the supplement.
+
+## 2. Pick the right plot
+| Question | Plot (`bioflow.plots`) | Plot data written by |
+|---|---|---|
+| What cell types are there? | `embedding(legend="on_data")` | leiden_marker_annotation (`umap`) |
+| Are the labels justified? | `dotplot` | leiden_marker_annotation (`marker_dotplot`) |
+| Does composition change? | `composition` | `umap` |
+| Which genes change in a cell type? | `volcano` | pseudobulk_deseq2 (`volcano_<ct>`) |
+| Is the change consistent across animals? | `sample_expression` (one dot per sample) | pseudobulk_deseq2 (`pseudobulk_<ct>`) |
+| Where is it in tissue? | `spatial` | squidpy_spatial_stats (`spatial_clusters`) |
+| Which clusters neighbour each other? | `heatmap(center=0)` | squidpy_spatial_stats (`nhood_enrichment_z`) |
+
+Condition effects are always shown at the replicate level (`sample_expression`), never as
+cell-level violins with P values.
+
+## 3. Compose
+```python
+from bioflow import plots
+from bioflow.figures import layout, save_figure
+fig, ax = layout("AAABBBCC;DDDEEEFF", width="double", height_mm=135)   # single | one_and_half | double
+plots.embedding(proj, ax=ax["A"], legend="on_data")
+...
+save_figure(fig, proj / "results/figures/Figure1")   # letters a, b, c placed and aligned here
+```
+One character per panel, `;` between rows, `.` for empty space. Repeat a character to make
+a panel wider. Keep height <= 247 mm.
+
+## 4. Check, look, fix
+`save_figure` writes `<name>.check.json`. Fix every issue (text overlap, small fonts,
+off-palette colors, grayscale collisions, width, panel letters) and re-save.
+Then open the PNG and look at it: the check cannot judge balance or empty space.
+Typical fixes: change the mosaic or height, shorten labels, move legends with `legend="on_data"`.
+
+## 5. Evolve the style
+All look-and-feel lives in `style.json`. When the user likes or dislikes something
+("make it look like this Nature figure", "colors too dark"):
+1. Change only `style.json` (palette, sizes, spacing). Never hard-code in plotting code.
+2. Bump `version` and add a `changelog` line saying what changed and why.
+3. Re-run the plots on the toy project (notebook 01) and show before/after.
+4. If the user confirms, record the preference in `LESSONS.md`.
+Projects that already have `palette_lock.json` keep their colors; call
+`palette_lock(..., refresh=True)` only if the user wants the old project restyled.
+When adapting a palette from a paper figure, keep the first 8 categorical colors at a
+luminance gap >= 0.03 (the check enforces it per panel).
