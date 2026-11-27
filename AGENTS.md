@@ -27,6 +27,12 @@ Read `LESSONS.md`. Lessons there override defaults in method cards.
 
 - Never change scientific values, thresholds or ordering to make a figure look nicer.
 - Never invent a citation, DOI, accession or package API. Verify; mark the rest `UNVERIFIED`.
+- Literature and data tools: if the environment has literature or database plugins
+  (PubMed, bioRxiv, Consensus, OpenAlex, ClinicalTrials, ChEMBL, Open Targets MCP servers or
+  Antigravity extensions), use them first for searching, reading abstracts and full text,
+  and verifying references. Use `bioflow.search` only as the fallback when no plugin is
+  available, and always for `intake`, which needs reproducible files on disk. Record which
+  tool found each source in `literature/papers.json` (`found_by`).
 - Condition comparisons use the biological replicate (animal, donor, sample) as the unit;
   pseudobulk for condition-level DE. Never claim a condition effect from cell-level p-values.
 - Cell-cell communication (slot 05) and spatial domains (slot 06) stay separate analyses.

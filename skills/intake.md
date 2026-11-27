@@ -21,8 +21,10 @@ rather than a single file. This is always step 1.
    ```
    This creates `projects/<slug>/` with `literature/papers.json`,
    `data/datasets.csv` and a drafted `plan.md`.
-3. **Read the literature.** For the top reviews and recent studies, read abstracts
-   (PubMed tools if available, otherwise E-utilities efetch). Fill section 1 of the plan.
+3. **Read the literature.** For the top reviews and recent studies, read abstracts and,
+   where possible, full text. Use literature plugins first (PubMed, bioRxiv, Consensus MCP
+   or Antigravity extensions); add any important paper they find that intake missed to
+   `papers.json` with `found_by`. Fall back to `python -m bioflow pubmed` without plugins. Fill section 1 of the plan.
    Every mechanism bullet carries a PMID that is in `papers.json`.
 4. **Screen datasets.** Open each candidate GEO page or its summary and keep only those with:
    the right model or tissue, at least 2 biological replicates per group where a
