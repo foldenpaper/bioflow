@@ -16,7 +16,7 @@
 打开 `notebooks/00_setup_and_intake.ipynb`，从上到下运行。命令行：
 
 ```bash
-pip install -e ".[sc,spatial]"
+pip install -e ".[sc,spatial]"   # Colab：加 -c 约束保留自带的 pandas/numpy，见 notebook
 python -m bioflow intake "Hepatic ischemia-reperfusion injury" \
   --query '("ischemia reperfusion" OR "ischemia-reperfusion") AND (liver OR hepatic)' \
   --require liver hepat
