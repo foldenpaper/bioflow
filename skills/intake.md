@@ -20,7 +20,7 @@ rather than a single file. This is always step 1.
    python -m bioflow intake "<topic>" --query '<query>' --require <organ terms, e.g. liver hepat>
    ```
    This creates `projects/<slug>/` with `literature/papers.json`,
-   `data/datasets.csv` and a drafted `analysis_plan.md`.
+   `data/datasets.csv` and a drafted `plan.md`.
 3. **Read the literature.** For the top reviews and recent studies, read abstracts
    (PubMed tools if available, otherwise E-utilities efetch). Fill section 1 of the plan.
    Every mechanism bullet carries a PMID that is in `papers.json`.
@@ -30,7 +30,7 @@ rather than a single file. This is always step 1.
    accepts realignment). Fill "Selected datasets" and "Exclusion notes".
 5. **Draft the route.** For each step pick a card with
    `python -m bioflow methods --modality <m> --slot <slot>`. If no card fits,
-   say so and propose one (see `skills/method-card-ingest`). Fill sections 4 and 5.
+   say so and propose one (see `skills/learn.md`). Fill sections 4 and 5.
 6. **Stop.** Send the user the plan with a 5 line summary and ask for approval.
    Do not download data or run analysis before approval.
 

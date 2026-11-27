@@ -1,4 +1,4 @@
-"""Method card catalog: one YAML file per method under methods/cards/<slot>/."""
+"""Method cards: one YAML file per method in methods/. The index is built on the fly."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,8 +6,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-CARDS = ROOT / "methods" / "cards"
-CATALOG = ROOT / "methods" / "catalog.yaml"
+CARDS = ROOT / "methods"
 
 SLOTS = {
     "01_qc_preprocessing": "QC, ambient RNA, doublets, normalization",
@@ -19,7 +18,6 @@ SLOTS = {
     "07_spatial_deconvolution": "Mapping cell types onto spots",
     "08_trajectory": "Trajectory, pseudotime, RNA velocity",
 }
-
 REQUIRED = ["id", "title", "slot", "modalities", "tier", "when_to_use", "when_not_to_use",
             "requires", "inputs", "outputs", "recipe", "source"]
 TIERS = {"T0": "concept only", "T1": "verified code and docs, not run here",
@@ -28,9 +26,11 @@ TIERS = {"T0": "concept only", "T1": "verified code and docs, not run here",
 
 def load_cards() -> list[dict]:
     cards = []
-    for p in sorted(CARDS.glob("*/*.yaml")):
+    for p in sorted(CARDS.glob("*.yaml")):
+        if p.name.startswith("_"):
+            continue
         c = yaml.safe_load(p.read_text(encoding="utf-8"))
-        c["_path"] = str(p.relative_to(ROOT))
+        c["_file"] = p.name
         cards.append(c)
     return cards
 
@@ -41,28 +41,21 @@ def validate(card: dict) -> list[str]:
         errs.append(f"unknown slot: {card.get('slot')}")
     if card.get("tier") not in TIERS:
         errs.append(f"unknown tier: {card.get('tier')}")
-    src = card.get("source", {})
+    src = card.get("source") or {}
     if not (src.get("doi") or src.get("pmid") or src.get("repo")):
         errs.append("source needs a doi, pmid or repo")
-    if card.get("_path") and card.get("slot") and card["slot"] not in card["_path"]:
-        errs.append("card file is not in its slot folder")
+    if card.get("_file") and card.get("id") and card["_file"] != f"{card['id']}.yaml":
+        errs.append("file name must be <id>.yaml")
     return errs
 
 
-def build_catalog() -> dict:
+def check_all() -> dict[str, list[str]]:
     cards = load_cards()
-    problems = {c.get("id", c["_path"]): validate(c) for c in cards}
-    problems = {k: v for k, v in problems.items() if v}
-    if problems:
-        raise ValueError(f"invalid cards: {problems}")
-    index = {
-        "slots": SLOTS,
-        "card_count": len(cards),
-        "cards": [{k: c[k] for k in ("id", "title", "slot", "modalities", "tier", "when_to_use",
-                                     "when_not_to_use")} | {"path": c["_path"]} for c in cards],
-    }
-    CATALOG.write_text(yaml.safe_dump(index, allow_unicode=True, sort_keys=False), encoding="utf-8")
-    return index
+    problems = {c.get("id", c["_file"]): validate(c) for c in cards}
+    ids = [c.get("id") for c in cards]
+    for dup in {i for i in ids if ids.count(i) > 1}:
+        problems.setdefault(dup, []).append("duplicate id")
+    return {k: v for k, v in problems.items() if v}
 
 
 def search(modality: str | None = None, slot: str | None = None, keyword: str | None = None) -> list[dict]:
@@ -75,4 +68,4 @@ def search(modality: str | None = None, slot: str | None = None, keyword: str | 
         if keyword and keyword.lower() not in yaml.safe_dump(c).lower():
             continue
         out.append(c)
-    return out
+    return sorted(out, key=lambda c: (c["slot"], not c.get("default", False), c["id"]))

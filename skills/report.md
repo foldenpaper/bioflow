@@ -5,7 +5,7 @@ description: Write the final standardized report for a topic from results tables
 
 # Report writer
 
-1. Copy `templates/report.md` to `projects/<slug>/report/report.md`.
+1. Create the report: `python -m bioflow report <project> --title "..."`.
 2. Fill every section from files, not memory: numbers from `results/tables/`,
    figures from `results/figures/`, versions from `results/run_manifest.json`,
    references from `literature/papers.json` plus any you verified during the work.
@@ -16,4 +16,6 @@ description: Write the final standardized report for a topic from results tables
    Mark a target "docking ready" only if a structure exists (PDB or AlphaFold) and
    the binding site is known.
 5. Limitations are mandatory and specific.
-6. Before sending, re-check that every number in the text matches the tables.
+6. Run `python -m bioflow report <project> --check`. Every listed number must be fixed
+   (wrong value) or backed by a new table in `results/tables/` (missing source).
+7. Every figure referenced must have a `.check.json` with `"ok": true`.
