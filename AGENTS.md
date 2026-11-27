@@ -17,10 +17,10 @@ Read `LESSONS.md`. Lessons there override defaults in method cards.
 | Step | Do | Read | Command |
 | --- | --- | --- | --- |
 | 1 Intake | Literature + public datasets -> `plan.md`. **Stop for user approval.** | `skills/intake.md` | `python -m bioflow intake` |
-| 2 Methods | Pick cards whose `when_to_use` fits and `when_not_to_use` does not. Default cards are starred. | `methods/*.yaml` | `python -m bioflow methods --modality <m>` |
-| 3 Analysis | Compute writes `results/tables/`; plotting reads tables, writes `results/figures/`. | the card's `recipe` | |
-| 4 Figures | `apply_style()`, `palette()`, `save_figure()`. Fix every issue in `<fig>.check.json`. | `style.json` | |
-| 5 Report | Fill the template; every number must pass the check. | `skills/report.md` | `python -m bioflow report <project> --check` |
+| 2 Methods | Pick cards whose `when_to_use` fits and `when_not_to_use` does not. Default cards are starred. Prefer `verified` over `contract`. | `methods/<id>/card.yaml` | `python -m bioflow methods --modality <m>` |
+| 3 Analysis | Run cards with `bioflow.methods.run(id, adata, project, **params)`; it checks `requires` first. Compute writes `results/tables/` and the exact figure data to `results/figures/plot_data/`. | `methods/<id>/run.py` | |
+| 4 Figures | Draw only from plot_data (`bioflow.plots`, or your own script in `results/figures/scripts/` using `apply_style`, `palette_lock`, `save_figure`). Fix every issue in `<fig>.check.json`. | `style.json` | |
+| 5 Report | Fill the template; numbers, up/down directions and statistical units must all pass. | `skills/report.md` | `python -m bioflow report <project> --check` |
 | 6 Learn | New paper or method -> new or updated card. After a project, propose lessons; append only those the user confirms. | `skills/learn.md` | `python -m bioflow methods --check` |
 
 ## Hard rules
@@ -38,7 +38,12 @@ Read `LESSONS.md`. Lessons there override defaults in method cards.
 - Cell-cell communication (slot 05) and spatial domains (slot 06) stay separate analyses.
 - Never hard-code colors or fonts; everything visual comes from `style.json`.
 - Record versions and seed with `bioflow.project.write_manifest`.
-- Raw data and results never go into git.
+- Projects live outside this repository (`$BIOFLOW_PROJECTS`, `MyDrive/bioflow_projects`
+  on Colab, else `~/bioflow_projects`). Raw data and results never go into git.
+- Colors for a category (cell type, condition, cluster) come from the project's
+  `palette_lock.json`, so the same cell type has the same color in every figure.
+- A `contract` card that you run successfully on real data is not `verified`: only a
+  toy-data test in `tests/` with known answers promotes a card.
 - Ask the user only at: plan approval, adding a method card, confirming lessons,
   and pushing to a shared remote. Do not ask during routine coding or plotting.
 
@@ -48,7 +53,7 @@ Read `LESSONS.md`. Lessons there override defaults in method cards.
 | --- | --- |
 | `LESSONS.md` | User-confirmed lessons, read first |
 | `skills/` | Step procedures: `intake.md`, `report.md`, `learn.md` |
-| `methods/` | One YAML card per method; `_template.yaml` for new ones |
+| `methods/<id>/` | `card.yaml` (metadata, status, requires) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
 | `style.json` | Fonts, sizes, palettes, export settings |
-| `bioflow/` | `search` (PubMed, GEO) · `project` (intake, layout, manifest) · `methods` · `figures` (style + check) · `report` (template + number check) · `cli` |
+| `bioflow/` | `search` (PubMed, GEO) · `project` (intake, layout, manifest) · `methods` (cards, requires, runner) · `figures` (style, check, plot_data, palette lock) · `plots` (standard figures from plot_data) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
 | `notebooks/` | Colab entry notebooks |

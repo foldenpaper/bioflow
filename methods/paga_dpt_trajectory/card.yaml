@@ -4,30 +4,22 @@ slot: 08_trajectory
 modalities:
 - scRNA-seq
 - snRNA-seq
-tier: T1
+status: contract
 default: true
+language: python
 when_to_use: Continuous processes within one lineage (e.g. hepatocyte zonation, macrophage activation
   after injury) with a biologically defensible root.
 when_not_to_use: Discrete unrelated cell types; time-course claims without real time points; snRNA velocity
   (unspliced fraction differs).
-requires: {}
+requires:
+  obs:
+  - leiden
+  packages:
+  - scanpy
 inputs:
 - AnnData subset to one lineage with neighbors graph
 outputs:
 - uns['paga'], obs['dpt_pseudotime']
-recipe: 'import scanpy as sc, numpy as np
-
-  sc.tl.paga(adata, groups=''leiden'')
-
-  sc.pl.paga(adata, plot=False)
-
-  sc.tl.umap(adata, init_pos=''paga'')
-
-  sc.tl.diffmap(adata)
-
-  adata.uns[''iroot''] = int(np.flatnonzero(adata.obs[''leiden''] == ROOT_CLUSTER)[0])
-
-  sc.tl.dpt(adata)'
 pitfalls:
 - State how the root was chosen; check robustness to a different root cell.
 source:
@@ -36,5 +28,6 @@ source:
   pmid: ''
   repo: https://github.com/scverse/scanpy
 receipts:
-  notebook: ''
+  test: ''
   verified_on: ''
+  versions: {}

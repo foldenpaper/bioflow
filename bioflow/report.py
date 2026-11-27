@@ -6,6 +6,7 @@ import re
 from datetime import date
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from . import __version__
@@ -79,3 +80,103 @@ def check_numbers(project: str | Path, report: str | Path | None = None) -> list
             line = text[:m.start()].count("\n") + 1
             unmatched.append(f"line {line}: {m.group()!r} not found in results/tables")
     return unmatched
+
+
+# ---------------- direction and statistical-unit checks ----------------
+
+UP_WORDS = r"(up-?regulat\w*|increas\w*|elevat\w*|higher|induc\w*|上调|升高|增加|增高)"
+DOWN_WORDS = r"(down-?regulat\w*|decreas\w*|reduc\w*|lower|suppress\w*|下调|降低|减少|下降)"
+
+
+def _sentences(line: str) -> list[str]:
+    """Split on sentence ends without breaking decimals like 0.001."""
+    return [x for x in re.split(r"(?<=[.;!?])\s+|(?<=[。；！？])", line) if x.strip()]
+
+
+def _body(project, report) -> str:
+    text = Path(report or Path(project) / "report" / "report.md").read_text(encoding="utf-8")
+    return re.split(r"^##\s*References", text, flags=re.M | re.I)[0]
+
+
+def _de_tables(project) -> dict[str, pd.DataFrame]:
+    out = {}
+    for p in sorted((Path(project) / "results" / "tables").glob("de_*.csv")):
+        df = pd.read_csv(p)
+        if {"gene", "log2FoldChange"} <= set(df.columns):
+            out[p.stem.removeprefix("de_")] = df
+    return out
+
+
+def check_directions(project, report=None) -> list[str]:
+    """Flag sentences whose up/down wording contradicts the sign of log2FoldChange.
+
+    A sentence is checked when it names a gene present in a DE table and uses exactly one
+    direction (up or down). If the sentence names a cell type with a table (de_<celltype>),
+    only that table is used; otherwise the claim must agree with every table containing
+    the gene at padj < 0.05.
+    """
+    tables = _de_tables(project)
+    if not tables:
+        return []
+    genes = {g for df in tables.values() for g in df["gene"].astype(str)}
+    issues = []
+    for i, line in enumerate(_body(project, report).splitlines(), 1):
+        for sent in _sentences(line):
+            up = bool(re.search(UP_WORDS, sent, re.I))
+            down = bool(re.search(DOWN_WORDS, sent, re.I))
+            if up == down:
+                continue
+            claimed = 1 if up else -1
+            named_ct = [ct for ct in tables if re.search(rf"\b{re.escape(ct.replace('_', ' '))}", sent, re.I)]
+            use = {ct: tables[ct] for ct in named_ct} or tables
+            for g in set(re.findall(r"\b[A-Za-z][A-Za-z0-9-]{1,14}\b", sent)) & genes:
+                rows = pd.concat([df[df["gene"].astype(str) == g] for df in use.values()])
+                if "padj" in rows and not named_ct:
+                    rows = rows[rows["padj"] < 0.05]
+                if rows.empty:
+                    continue
+                signs = set(np.sign(rows["log2FoldChange"].dropna()).astype(int))
+                if signs and claimed not in signs:
+                    word = "up" if up else "down"
+                    issues.append(f"line {i}: {g} described as {word} but log2FoldChange is "
+                                  f"{'negative' if claimed == 1 else 'positive'} in "
+                                  f"{', '.join(use) if named_ct else 'all significant tables'}")
+    return issues
+
+
+def check_units(project, report=None) -> list[str]:
+    """Flag pseudo-replication: statistical claims whose n counts cells or spots.
+
+    Condition-level statistics must use biological replicates (n animals/donors/samples).
+    A sentence is flagged when it reports a P value or significance and gives n as cells,
+    nuclei or spots, or when n exceeds the number of samples in results/tables/qc_summary.csv.
+    """
+    issues = []
+    n_samples = None
+    qc = Path(project) / "results" / "tables" / "qc_summary.csv"
+    if qc.exists():
+        n_samples = len(pd.read_csv(qc))
+    stat = re.compile(r"(\bp\s*[<=>≤]|\bpadj\b|\bFDR\b|significan\w*|显著)", re.I)
+    n_cells = re.compile(r"\bn\s*=\s*[\d,]+\s*(cells?|nuclei|spots?|细胞|个细胞)", re.I)
+    n_any = re.compile(r"\bn\s*=\s*([\d,]+)(?!\s*(cells?|nuclei|spots?))", re.I)
+    for i, line in enumerate(_body(project, report).splitlines(), 1):
+        for sent in _sentences(line):
+            if not stat.search(sent):
+                continue
+            if n_cells.search(sent):
+                issues.append(f"line {i}: statistic reported with n = cells/spots; use biological "
+                              "replicates (pseudobulk) or state it is descriptive")
+                continue
+            if n_samples:
+                for m in n_any.finditer(sent):
+                    n = int(m.group(1).replace(",", ""))
+                    if n > n_samples:
+                        issues.append(f"line {i}: n = {n} exceeds the {n_samples} samples in "
+                                      "qc_summary; likely cells counted as replicates")
+    return issues
+
+
+def check_all(project, report=None) -> dict[str, list[str]]:
+    return {"numbers": check_numbers(project, report),
+            "directions": check_directions(project, report),
+            "units": check_units(project, report)}

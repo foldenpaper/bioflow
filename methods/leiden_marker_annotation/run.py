@@ -1,0 +1,56 @@
+"""Leiden clustering, cluster markers and marker-score annotation.
+
+markers: {cell_type: [genes]}. Matching is case-insensitive so the same dict works for
+human (ALB) and mouse (Alb). Clusters whose best score is below min_score are 'Unassigned'.
+"""
+from __future__ import annotations
+
+import pandas as pd
+import scanpy as sc
+
+from bioflow.figures import save_plot_data
+from bioflow.project import table_path
+
+LIVER_MARKERS = {
+    "Hepatocyte": ["ALB", "APOA1", "TTR", "SERPINA1A", "CYP2E1"],
+    "Kupffer": ["CLEC4F", "VSIG4", "MARCO", "CD5L"],
+    "LSEC": ["CLEC4G", "STAB2", "FCGR2B", "KDR"],
+    "Stellate": ["DCN", "LRAT", "PDGFRB", "RELN"],
+    "Cholangiocyte": ["KRT19", "EPCAM", "SOX9"],
+    "Neutrophil": ["S100A8", "S100A9", "CSF3R", "RETNLG"],
+}
+DEFAULTS = dict(resolution=0.5, n_neighbors=15, use_rep="X_pca", markers=None, min_score=0.5,
+                seed=0, key="cell_type")
+
+
+def run(adata, project=None, **params):
+    p = {**DEFAULTS, **params}
+    markers = p["markers"] or LIVER_MARKERS
+    sc.pp.neighbors(adata, n_neighbors=p["n_neighbors"], use_rep=p["use_rep"], random_state=p["seed"])
+    sc.tl.leiden(adata, resolution=p["resolution"], flavor="igraph", n_iterations=2,
+                 key_added="leiden", random_state=p["seed"])
+    sc.tl.umap(adata, random_state=p["seed"])
+    upper = {g.upper(): g for g in adata.var_names}
+    score_cols = []
+    for ct, genes in markers.items():
+        present = [upper[g.upper()] for g in genes if g.upper() in upper]
+        if len(present) < 2:
+            continue
+        col = f"score_{ct}"
+        sc.tl.score_genes(adata, present, score_name=col, random_state=p["seed"])
+        score_cols.append(col)
+    means = adata.obs.groupby("leiden", observed=True)[score_cols].mean()
+    best = means.idxmax(axis=1).str.removeprefix("score_")
+    best[means.max(axis=1) < p["min_score"]] = "Unassigned"
+    adata.obs[p["key"]] = adata.obs["leiden"].map(best).astype("category")
+    sc.tl.rank_genes_groups(adata, "leiden", method="wilcoxon")
+    if project is not None:
+        sc.get.rank_genes_groups_df(adata, None).to_csv(table_path(project, "cluster_markers"), index=False)
+        means.assign(cell_type=best).to_csv(table_path(project, "cluster_annotation"))
+        emb = pd.DataFrame(adata.obsm["X_umap"], columns=["UMAP1", "UMAP2"], index=adata.obs_names)
+        emb[p["key"]] = adata.obs[p["key"]].values
+        for c in ("sample", "condition"):
+            if c in adata.obs:
+                emb[c] = adata.obs[c].values
+        save_plot_data(emb, project, "umap")
+    return adata

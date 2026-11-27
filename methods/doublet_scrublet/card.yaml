@@ -4,22 +4,22 @@ slot: 01_qc_preprocessing
 modalities:
 - scRNA-seq
 - snRNA-seq
-tier: T1
+status: contract
 default: true
+language: python
 when_to_use: Droplet data, after QC, run per sample (batch_key) before integration.
 when_not_to_use: Plate-based data with one cell per well; already demultiplexed hashtag data where genetic
   or HTO doublet calls exist.
 requires:
   raw_counts: true
+  obs:
+  - sample
+  packages:
+  - scanpy
 inputs:
 - QC-filtered AnnData with counts
 outputs:
 - obs['doublet_score'], obs['predicted_doublet']
-recipe: 'import scanpy as sc
-
-  sc.pp.scrublet(adata, batch_key=''sample'')
-
-  adata = adata[~adata.obs.predicted_doublet].copy()'
 pitfalls:
 - Inspect doublet score histograms per sample; the automatic threshold can fail on small samples.
 source:
@@ -28,5 +28,6 @@ source:
   pmid: ''
   repo: https://github.com/swolock/scrublet
 receipts:
-  notebook: ''
+  test: ''
   verified_on: ''
+  versions: {}

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import platform
 import re
 import sys
@@ -14,9 +15,18 @@ import pandas as pd
 from . import search
 
 LAYOUT = ["data/raw", "data/processed", "results/tables", "results/figures",
-          "results/figures/plot_data", "literature", "report"]
-ROOT = Path(__file__).resolve().parent.parent
+          "results/figures/plot_data", "results/figures/scripts", "literature", "report"]
+ROOT = Path(__file__).resolve().parent.parent  # the tool repository
 
+
+def default_base() -> Path:
+    """Projects live OUTSIDE the tool repo: $BIOFLOW_PROJECTS, else Drive on Colab, else ~/bioflow_projects."""
+    if os.environ.get("BIOFLOW_PROJECTS"):
+        return Path(os.environ["BIOFLOW_PROJECTS"])
+    drive = Path("/content/drive/MyDrive")
+    if drive.exists():
+        return drive / "bioflow_projects"
+    return Path.home() / "bioflow_projects"
 
 
 def slugify(text: str) -> str:
@@ -24,8 +34,12 @@ def slugify(text: str) -> str:
     return s[:60] or "project"
 
 
-def init_project(topic: str, base: str | Path = "projects") -> Path:
-    root = Path(base) / slugify(topic)
+def init_project(topic: str, base: str | Path | None = None) -> Path:
+    base = Path(base) if base else default_base()
+    if base.resolve().is_relative_to(ROOT.resolve()):
+        raise ValueError(f"projects must live outside the tool repository ({ROOT}); "
+                         "set BIOFLOW_PROJECTS or pass base=")
+    root = base / slugify(topic)
     for d in LAYOUT:
         (root / d).mkdir(parents=True, exist_ok=True)
     meta = root / "project.json"
@@ -36,6 +50,13 @@ def init_project(topic: str, base: str | Path = "projects") -> Path:
             "status": "intake",
         }, ensure_ascii=False, indent=2), encoding="utf-8")
     return root
+
+
+def table_path(project: str | Path, name: str) -> Path:
+    """results/tables/<name>.csv inside a project (created if needed)."""
+    p = Path(project) / "results" / "tables" / f"{name}.csv"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return p
 
 
 def write_manifest(project: str | Path, seed: int, packages=None, extra: dict | None = None) -> Path:
@@ -72,7 +93,7 @@ def _paper_lines(papers) -> str:
 
 
 def run_intake(topic: str, query: str, modalities=("scRNA-seq", "snRNA-seq", "spatial"),
-               organisms=("Homo sapiens", "Mus musculus"), base="projects",
+               organisms=("Homo sapiens", "Mus musculus"), base=None,
                n_reviews: int = 10, n_recent: int = 20, require_any=None) -> Path:
     """Create the project folder and fill literature/, data/datasets.csv and analysis_plan.md."""
     root = init_project(topic, base)

@@ -1,19 +1,25 @@
+# Copy to methods/<id>/card.yaml and write methods/<id>/run.py with run(adata, project=None, **params)
 id: snake_case_unique_id
 title: Human readable title
 slot: 01_qc_preprocessing          # one of bioflow/methods.py SLOTS
 modalities: [scRNA-seq]            # scRNA-seq, snRNA-seq, spatial
-tier: T1                           # T0 concept, T1 verified code not run here, T2 run here
+status: draft                      # draft: idea only | contract: run.py written against the real API, not run | verified: passes a toy-data test
 default: false                     # true if this is the default choice for its slot
+language: python                   # python | r (R runner reserved, not implemented yet)
 when_to_use: >
   Situations where this method is the right choice.
 when_not_to_use: >
   Situations where it is wrong or misleading.
-requires:
-  raw_counts: true
-inputs: [AnnData with raw counts in .X or layers["counts"]]
-outputs: [what it adds to the object, tables written]
-recipe: |
-  # minimal working code using the real API
+requires:                          # checked automatically before run.py is called
+  raw_counts: false                # .X holds integer counts
+  layers: []                       # e.g. [counts]
+  obs: []                          # e.g. [sample, condition, cell_type]
+  obsm: []                         # e.g. [spatial, X_pca]
+  min_reps_per_group: 0            # biological replicates per condition
+  gpu: false
+  packages: []
+inputs: [AnnData description]
+outputs: [what it adds to the object; tables written to results/tables]
 pitfalls:
   - what reviewers will question
 source:
@@ -21,6 +27,7 @@ source:
   doi: ""
   pmid: ""
   repo: ""
-receipts:
-  notebook: ""
+receipts:                          # filled when status becomes verified
+  test: ""                         # e.g. tests/test_methods.py::test_sc_pipeline
   verified_on: ""
+  versions: {}

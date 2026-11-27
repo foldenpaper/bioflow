@@ -23,6 +23,27 @@ def test_cards_valid():
     assert methods.check_all() == {}
 
 
+def test_projects_must_live_outside_repo():
+    from bioflow.project import ROOT
+    with pytest.raises(ValueError):
+        init_project("x", ROOT / "projects")
+
+
+def test_palette_lock_stable(tmp_path):
+    a = figures.palette_lock(tmp_path, "cell_type", ["B", "A"])
+    b = figures.palette_lock(tmp_path, "cell_type", ["A", "C", "B"])
+    assert a["A"] == b["A"] and a["B"] == b["B"] and b["C"] not in (a["A"], a["B"])
+    c = figures.palette_lock(tmp_path, "condition", ["Sham", "IR"])
+    assert c["IR"] == figures.lock()["palettes"]["condition"]["IR"]
+
+
+def test_rasterize_dense_scatter(styled, tmp_path):
+    fig, ax = plt.subplots()
+    coll = ax.scatter(range(20000), range(20000), s=1, color=figures.palette()[0])
+    figures.save_figure(fig, tmp_path / "dense", check=False)
+    assert coll.get_rasterized()
+
+
 def test_method_search_defaults_first():
     res = methods.search(modality="spatial", slot="07_spatial_deconvolution")
     assert res[0]["id"] == "cell2location_deconvolution"
@@ -69,9 +90,39 @@ def test_report_number_check(tmp_path):
     rep = report.new_report(root, "Test")
     rep.write_text("## Results\nCxcl2 rose (log2FC 2.41, padj 3.2e-6); Hmox1 log2FC 1.1.\n"
                    "A made-up value 7.77 appears. Published in 2024 (PMID 12345678).\n"
+                   "Rounded 3.20 x 10^-6 is fine and so is 0.4%.\n"
                    "## References\n1. Something 99.9\n")
     bad = report.check_numbers(root)
     assert len(bad) == 1 and "7.77" in bad[0]
+
+
+def _de_project(tmp_path):
+    root = init_project("dir", tmp_path)
+    pd.DataFrame({"gene": ["Cxcl2", "Cyp7a1"], "log2FoldChange": [2.4, -2.0],
+                  "padj": [1e-10, 1e-8]}).to_csv(root / "results/tables/de_Kupffer.csv", index=False)
+    pd.DataFrame({"sample": list("abcdef"), "n_cells_after": [300] * 6}).to_csv(
+        root / "results/tables/qc_summary.csv", index=False)
+    return root
+
+
+def test_direction_check(tmp_path):
+    root = _de_project(tmp_path)
+    rep = report.new_report(root, "t")
+    rep.write_text("## Results\nIn Kupffer cells Cxcl2 was upregulated after IR.\n"
+                   "Cyp7a1 was increased in IR.\nCxcl2 被下调。\n")
+    bad = report.check_directions(root)
+    assert len(bad) == 2
+    assert "Cyp7a1" in bad[0] and "Cxcl2" in bad[1]
+
+
+def test_unit_check(tmp_path):
+    root = _de_project(tmp_path)
+    rep = report.new_report(root, "t")
+    rep.write_text("## Results\nIR vs Sham was significant (p < 0.001, n = 1,520 cells).\n"
+                   "Pseudobulk DE was significant (padj < 0.05, n = 3 mice per group).\n"
+                   "Kupffer fraction rose (P = 0.01, n = 1200).\n")
+    bad = report.check_units(root)
+    assert len(bad) == 2 and bad[0].startswith("line 2") and bad[1].startswith("line 4")
 
 
 def test_manifest(tmp_path):

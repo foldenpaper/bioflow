@@ -1,8 +1,14 @@
-"""Method cards: one YAML file per method in methods/. The index is built on the fly."""
+"""Method cards: methods/<id>/card.yaml (metadata) + methods/<id>/run.py (code).
+
+run.py exposes run(adata, project=None, **params) -> AnnData. Before it is called,
+the card's structured `requires` is checked against the AnnData.
+"""
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,54 +24,126 @@ SLOTS = {
     "07_spatial_deconvolution": "Mapping cell types onto spots",
     "08_trajectory": "Trajectory, pseudotime, RNA velocity",
 }
-REQUIRED = ["id", "title", "slot", "modalities", "tier", "when_to_use", "when_not_to_use",
-            "requires", "inputs", "outputs", "recipe", "source"]
-TIERS = {"T0": "concept only", "T1": "verified code and docs, not run here",
-         "T2": "run end to end in this repo"}
+STATUSES = {
+    "draft": "idea only, no code",
+    "contract": "run.py written against the real API, not yet run here",
+    "verified": "passes a toy-data test in tests/ (see receipts)",
+}
+REQUIRED = ["id", "title", "slot", "modalities", "status", "language", "when_to_use",
+            "when_not_to_use", "requires", "inputs", "outputs", "source"]
 
 
 def load_cards() -> list[dict]:
     cards = []
-    for p in sorted(CARDS.glob("*.yaml")):
-        if p.name.startswith("_"):
-            continue
-        c = yaml.safe_load(p.read_text(encoding="utf-8"))
-        c["_file"] = p.name
+    for f in sorted(CARDS.glob("*/card.yaml")):
+        c = yaml.safe_load(f.read_text(encoding="utf-8"))
+        c["_dir"] = f.parent
         cards.append(c)
     return cards
+
+
+def get(card_id: str) -> dict:
+    for c in load_cards():
+        if c["id"] == card_id:
+            return c
+    raise KeyError(f"no method card {card_id!r}")
 
 
 def validate(card: dict) -> list[str]:
     errs = [f"missing field: {k}" for k in REQUIRED if k not in card]
     if card.get("slot") not in SLOTS:
         errs.append(f"unknown slot: {card.get('slot')}")
-    if card.get("tier") not in TIERS:
-        errs.append(f"unknown tier: {card.get('tier')}")
+    status = card.get("status")
+    if status not in STATUSES:
+        errs.append(f"unknown status: {status}")
     src = card.get("source") or {}
     if not (src.get("doi") or src.get("pmid") or src.get("repo")):
         errs.append("source needs a doi, pmid or repo")
-    if card.get("_file") and card.get("id") and card["_file"] != f"{card['id']}.yaml":
-        errs.append("file name must be <id>.yaml")
+    d = card.get("_dir")
+    if d is not None:
+        if d.name != card.get("id"):
+            errs.append("folder name must equal id")
+        runner = d / ("run.R" if card.get("language") == "r" else "run.py")
+        if status in ("contract", "verified") and not runner.exists():
+            errs.append(f"status {status} needs {runner.name}")
+    if status == "verified" and not (card.get("receipts") or {}).get("test"):
+        errs.append("verified cards need receipts.test")
     return errs
 
 
 def check_all() -> dict[str, list[str]]:
     cards = load_cards()
-    problems = {c.get("id", c["_file"]): validate(c) for c in cards}
+    problems = {c.get("id", str(c["_dir"])): validate(c) for c in cards}
     ids = [c.get("id") for c in cards]
     for dup in {i for i in ids if ids.count(i) > 1}:
         problems.setdefault(dup, []).append("duplicate id")
     return {k: v for k, v in problems.items() if v}
 
 
-def search(modality: str | None = None, slot: str | None = None, keyword: str | None = None) -> list[dict]:
+def search(modality: str | None = None, slot: str | None = None, keyword: str | None = None,
+           status: str | None = None) -> list[dict]:
     out = []
     for c in load_cards():
         if modality and modality not in c["modalities"]:
             continue
         if slot and c["slot"] != slot:
             continue
-        if keyword and keyword.lower() not in yaml.safe_dump(c).lower():
+        if status and c["status"] != status:
+            continue
+        if keyword and keyword.lower() not in yaml.safe_dump({k: v for k, v in c.items()
+                                                              if k != "_dir"}).lower():
             continue
         out.append(c)
     return sorted(out, key=lambda c: (c["slot"], not c.get("default", False), c["id"]))
+
+
+def _is_integer_counts(X) -> bool:
+    data = X.data if hasattr(X, "data") and not isinstance(X, np.ndarray) else np.asarray(X)
+    sample = np.asarray(data).ravel()[:100000]
+    return sample.size > 0 and np.all(sample >= 0) and np.allclose(sample, np.round(sample))
+
+
+def check_requires(card: dict, adata, params: dict | None = None) -> list[str]:
+    """Return unmet requirements of a card for this AnnData (empty list = OK)."""
+    r = card.get("requires") or {}
+    params = params or {}
+    missing = []
+    if r.get("raw_counts") and not _is_integer_counts(adata.X):
+        missing.append(".X must hold raw integer counts")
+    for layer in r.get("layers", []):
+        if layer not in adata.layers:
+            missing.append(f"layers['{layer}'] missing")
+    for key in r.get("obs", []):
+        col = params.get(f"{key}_key", key)
+        if col not in adata.obs:
+            missing.append(f"obs['{col}'] missing")
+    for key in r.get("obsm", []):
+        if key not in adata.obsm:
+            missing.append(f"obsm['{key}'] missing")
+    n = r.get("min_reps_per_group", 0)
+    if n:
+        s, c = params.get("sample_key", "sample"), params.get("condition_key", "condition")
+        if s in adata.obs and c in adata.obs:
+            reps = adata.obs.groupby(c, observed=True)[s].nunique()
+            low = reps[reps < n]
+            if len(low):
+                missing.append(f"needs >= {n} biological replicates per group; got {low.to_dict()}")
+    if r.get("min_samples") and "sample" in adata.obs and adata.obs["sample"].nunique() < r["min_samples"]:
+        missing.append(f"needs >= {r['min_samples']} samples")
+    return missing
+
+
+def run(card_id: str, adata, project=None, force: bool = False, **params):
+    """Check requirements, then call methods/<id>/run.py::run."""
+    card = get(card_id)
+    if card.get("language") == "r":
+        raise NotImplementedError("R runners (run.R via rpy2) are reserved but not implemented yet")
+    if card["status"] == "draft":
+        raise RuntimeError(f"{card_id} is a draft card without code")
+    missing = check_requires(card, adata, params)
+    if missing and not force:
+        raise ValueError(f"{card_id} requirements not met: " + "; ".join(missing))
+    spec = importlib.util.spec_from_file_location(f"bioflow_method_{card_id}", card["_dir"] / "run.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.run(adata, project=project, **params)

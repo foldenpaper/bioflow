@@ -37,6 +37,16 @@ def apply_style() -> str:
     font = _font()
     s = L["fonts"]["size_pt"]
     ln = L["lines"]
+    try:  # scanpy first: its defaults (grid, sizes) are then overridden by the lock below
+        import scanpy as sc
+        sc.settings.set_figure_params(dpi=120, dpi_save=L["export"]["dpi"], frameon=False,
+                                      vector_friendly=True, fontsize=s["base"])
+    except ImportError:
+        pass
+    for name in ("sequential", "diverging"):
+        cm = mpl.colors.LinearSegmentedColormap.from_list(f"bioflow_{name[:3]}", L["palettes"][name])
+        if f"bioflow_{name[:3]}" not in mpl.colormaps:
+            mpl.colormaps.register(cm)
     mpl.rcParams.update({
         "font.family": "sans-serif", "font.sans-serif": [font],
         "font.size": s["base"], "axes.titlesize": s["title"], "axes.labelsize": s["label"],
@@ -45,22 +55,12 @@ def apply_style() -> str:
         "ytick.major.width": ln["tick_width_pt"], "xtick.major.size": ln["tick_length_pt"],
         "ytick.major.size": ln["tick_length_pt"],
         "axes.spines.top": False, "axes.spines.right": False, "axes.grid": False,
+        "axes.edgecolor": "black", "xtick.color": "black", "ytick.color": "black",
         "legend.frameon": False, "pdf.fonttype": 42, "svg.fonttype": "none",
         "savefig.dpi": L["export"]["dpi"], "figure.dpi": 120,
         "axes.prop_cycle": mpl.cycler(color=L["palettes"]["categorical"]),
         "image.cmap": "bioflow_seq",
     })
-    for name in ("sequential", "diverging"):
-        cm = mpl.colors.LinearSegmentedColormap.from_list(f"bioflow_{name[:3]}", L["palettes"][name])
-        if f"bioflow_{name[:3]}" not in mpl.colormaps:
-            mpl.colormaps.register(cm)
-    try:  # scanpy picks up rcParams; only set its own figure defaults
-        import scanpy as sc
-        sc.settings.set_figure_params(dpi=120, dpi_save=L["export"]["dpi"], frameon=False,
-                                      vector_friendly=True, fontsize=s["base"])
-        mpl.rcParams["font.sans-serif"] = [font]
-    except ImportError:
-        pass
     return font
 
 
@@ -142,14 +142,22 @@ def check_figure(fig) -> list[str]:
             if inter_w > 1 and inter_h > 1:
                 issues.append(f"text overlap: {t1.get_text()[:25]!r} / {t2.get_text()[:25]!r}")
     P = L["palettes"]
-    allowed_cols = {c.lower() for c in P["categorical"] + P["diverging"] + P["sequential"]
-                    + list(P["condition"].values()) + [P["na"]]}
+    allowed_cols = {P["na"].lower()}
+    for v in P.values():
+        if isinstance(v, list):
+            allowed_cols |= {c.lower() for c in v}
+        elif isinstance(v, dict):
+            allowed_cols |= {c.lower() for c in v.values()}
     used = _used_colors(fig)
     off = sorted(c for c in used if c.lower() not in allowed_cols)
     # continuous colormaps produce many interpolated colors; only flag small discrete sets
     if off and len(used) <= 24:
         issues.append(f"colors not in style.json: {', '.join(off[:8])}")
-    if 1 < len(used) <= 12:
+    if len(used) > 8:
+        issues_note = "more than 8 colors: grayscale separation not guaranteed; use labels or facets"
+        if len(used) <= 24:
+            issues.append(issues_note)
+    elif len(used) > 1:
         lum = sorted((_luminance(c), c) for c in used)
         for (l1, c1), (l2, c2) in zip(lum, lum[1:]):
             if l2 - l1 < 0.03:
@@ -186,3 +194,61 @@ def save_figure(fig, path_stem: str | Path, check: bool = True) -> list[Path]:
         fig.savefig(p, dpi=L["dpi"], bbox_inches="tight", transparent=L["transparent"])
         out.append(p)
     return out
+
+
+# ---------------- plot data and per-project palette lock ----------------
+
+def save_plot_data(df, project, name: str) -> Path:
+    """Write the exact table a figure is drawn from to results/figures/plot_data/<name>.csv.
+
+    Plotting code reads only these files, so restyling never requires recomputing.
+    """
+    import pandas as pd
+    p = Path(project) / "results" / "figures" / "plot_data" / f"{name}.csv"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    keep_index = not isinstance(df.index, pd.RangeIndex)
+    df.to_csv(p, index=keep_index)
+    return p
+
+
+def load_plot_data(project, name: str):
+    import pandas as pd
+    p = Path(project) / "results" / "figures" / "plot_data" / f"{name}.csv"
+    df = pd.read_csv(p)
+    first = df.columns[0]
+    if first.startswith("Unnamed") or first == "":
+        df = df.set_index(first).rename_axis(None)
+    return df
+
+
+def palette_lock(project, key: str, categories, refresh: bool = False) -> dict:
+    """Stable colors for a categorical variable across every figure of a project.
+
+    Stored in <project>/palette_lock.json. Existing categories keep their color; new ones
+    get the next unused color from style.json (keys that match a named palette in
+    style.json, e.g. 'condition' or 'regulation', use it first). refresh=True drops the
+    stored colors for this key, e.g. after style.json changed.
+    """
+    path = Path(project) / "palette_lock.json"
+    lockd = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    current = {} if refresh else lockd.get(key, {})
+    P = lock()["palettes"]
+    preferred = P[key] if isinstance(P.get(key), dict) else {}
+    used = set(current.values())
+    pool = [c for c in P["categorical"] if c not in used]
+    for cat in [str(c) for c in categories]:
+        if cat in current:
+            continue
+        color = preferred.get(cat)
+        if color is None or color in used:
+            if not pool:
+                raise ValueError(f"more than {len(P['categorical'])} categories for {key!r}; "
+                                 "extend palettes.categorical in style.json")
+            color = pool.pop(0)
+        current[cat] = color
+        used.add(color)
+        if color in pool:
+            pool.remove(color)
+    lockd[key] = current
+    path.write_text(json.dumps(lockd, indent=2, ensure_ascii=False), encoding="utf-8")
+    return current

@@ -1,0 +1,81 @@
+"""End-to-end runs of the verified method cards on synthetic data with known answers."""
+import warnings
+
+import pandas as pd
+import pytest
+
+pytest.importorskip("scanpy")
+pytest.importorskip("decoupler")
+pytest.importorskip("pydeseq2")
+
+from bioflow import methods, toydata  # noqa: E402
+from bioflow.project import init_project  # noqa: E402
+
+warnings.filterwarnings("ignore")
+
+
+@pytest.fixture(scope="module")
+def sc_result(tmp_path_factory):
+    proj = init_project("toy", tmp_path_factory.mktemp("p"))
+    a = toydata.make_sc()
+    a = methods.run("qc_mad_filtering", a, proj)
+    a = methods.run("normalize_hvg_pca", a, proj)
+    a = methods.run("leiden_marker_annotation", a, proj)
+    a = methods.run("pseudobulk_deseq2", a, proj)
+    return proj, a
+
+
+def test_qc_removes_planted_low_quality(sc_result):
+    proj, a = sc_result
+    assert a.obs["is_planted_low_quality"].sum() == 0
+    assert a.n_obs > 0.85 * 1800
+    assert (proj / "results/tables/qc_summary.csv").exists()
+
+
+def test_annotation_recovers_cell_types(sc_result):
+    _, a = sc_result
+    acc = (a.obs["cell_type"].astype(str) == a.obs["true_cell_type"].astype(str)).mean()
+    assert acc > 0.95
+
+
+def test_pseudobulk_recovers_planted_de(sc_result):
+    proj, _ = sc_result
+    for (ct, gene), lfc in toydata.TRUTH.items():
+        df = pd.read_csv(proj / f"results/tables/de_{ct}.csv").set_index("gene")
+        assert df.loc[gene, "padj"] < 1e-6, (ct, gene)
+        assert abs(df.loc[gene, "log2FoldChange"] - lfc) < 0.5, (ct, gene)
+        assert df.loc[gene, "n_samples_treated"] == 3
+
+
+def test_plot_data_written(sc_result):
+    proj, _ = sc_result
+    pd_dir = proj / "results/figures/plot_data"
+    assert (pd_dir / "umap.csv").exists() and (pd_dir / "volcano_Kupffer.csv").exists()
+
+
+def test_requires_blocks_bad_input():
+    a = toydata.make_sc(cells_per_sample=50)
+    with pytest.raises(ValueError, match="layers\\['counts'\\]"):
+        methods.run("pseudobulk_deseq2", a)
+    a.layers["counts"] = a.X.copy()
+    a.obs["cell_type"] = a.obs["true_cell_type"]
+    one = a[a.obs["sample"].isin(["Sham_1", "IR_1"])].copy()
+    with pytest.raises(ValueError, match="replicates"):
+        methods.run("pseudobulk_deseq2", one)
+
+
+def test_spatial_stats_find_domains(tmp_path):
+    pytest.importorskip("squidpy")
+    import scanpy as sc
+    proj = init_project("toy_spatial", tmp_path)
+    s = toydata.make_spatial()
+    s.layers["counts"] = s.X.copy()
+    s = methods.run("normalize_hvg_pca", s, proj, batch_key=None, n_top_genes=200)
+    sc.pp.neighbors(s, random_state=0)
+    sc.tl.leiden(s, resolution=0.3, flavor="igraph", n_iterations=2, random_state=0)
+    s = methods.run("squidpy_spatial_stats", s, proj, n_perms=20)
+    ct = pd.crosstab(s.obs["true_domain"], s.obs["leiden"])
+    assert (ct.max(axis=1) / ct.sum(axis=1)).min() > 0.95
+    top = set(s.uns["moranI"].head(8).index)
+    zon = {g for gs in toydata.ZONATION.values() for g in gs}
+    assert len(top & zon) >= 6

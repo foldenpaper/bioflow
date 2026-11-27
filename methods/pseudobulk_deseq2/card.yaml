@@ -5,26 +5,28 @@ modalities:
 - scRNA-seq
 - snRNA-seq
 - spatial
-tier: T1
+status: verified
 default: true
+language: python
 when_to_use: Any condition comparison (IR vs sham) within a cell type, with at least 2 (better 3+) biological
   replicates per group.
 when_not_to_use: 'One sample per condition: no valid inference; report descriptive fold changes only.
   Never use cell-level Wilcoxon p-values for condition claims.'
 requires:
-  raw_counts: true
-  min_replicates_per_group: 2
+  layers:
+  - counts
+  obs:
+  - sample
+  - condition
+  - cell_type
+  min_reps_per_group: 2
+  packages:
+  - decoupler>=2.0
+  - pydeseq2>=0.5
 inputs:
 - AnnData with layers['counts'], obs['sample'], obs['condition'], obs['cell_type']
 outputs:
 - results/tables/de_<celltype>.csv
-recipe: "import decoupler as dc  # decoupler >= 2.0 API\nfrom pydeseq2.dds import DeseqDataSet\nfrom pydeseq2.ds\
-  \ import DeseqStats\npdata = dc.pp.pseudobulk(adata, sample_col='sample', groups_col='cell_type', layer='counts',\
-  \ mode='sum')\ndc.pp.filter_samples(pdata, min_cells=10, min_counts=1000)\nfor ct in pdata.obs.cell_type.unique():\n\
-  \    sub = pdata[pdata.obs.cell_type == ct].copy()\n    dc.pp.filter_by_expr(sub, group='condition',\
-  \ min_count=10, min_total_count=15)\n    dds = DeseqDataSet(adata=sub, design='~condition', refit_cooks=True)\n\
-  \    dds.deseq2()\n    st = DeseqStats(dds, contrast=['condition', 'IR', 'Sham']); st.summary()\n  \
-  \  st.results_df.to_csv(f'results/tables/de_{ct}.csv')"
 pitfalls:
 - decoupler 1.x used dc.get_pseudobulk; pin the version in the manifest.
 - Older PyDESeq2 uses design_factors instead of design.
@@ -34,5 +36,10 @@ source:
   pmid: ''
   repo: https://github.com/owkin/PyDESeq2
 receipts:
-  notebook: ''
-  verified_on: ''
+  test: tests/test_methods.py::test_pseudobulk_recovers_planted_de
+  verified_on: 2026-11-27, synthetic toy data (bioflow.toydata), Python 3.13
+  versions:
+    scanpy: 1.13.0
+    anndata: 0.13.4
+    decoupler: 2.3.1
+    pydeseq2: 0.7.0

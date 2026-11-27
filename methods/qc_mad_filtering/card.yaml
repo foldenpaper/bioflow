@@ -4,8 +4,9 @@ slot: 01_qc_preprocessing
 modalities:
 - scRNA-seq
 - snRNA-seq
-tier: T1
+status: verified
 default: true
+language: python
 when_to_use: Default first step for any droplet sc/snRNA dataset. Thresholds adapt per sample using median
   absolute deviations instead of fixed cutoffs.
 when_not_to_use: Do not apply one global threshold across samples with very different depth; run per sample.
@@ -13,21 +14,16 @@ when_not_to_use: Do not apply one global threshold across samples with very diff
   rather than MAD on mt.
 requires:
   raw_counts: true
+  obs:
+  - sample
+  packages:
+  - scanpy
 inputs:
 - AnnData with raw integer counts in .X, obs['sample']
 outputs:
 - obs QC metrics and outlier flags
 - filtered AnnData
 - results/tables/qc_summary.csv
-recipe: "import scanpy as sc, numpy as np\nfrom scipy.stats import median_abs_deviation as mad\nadata.var['mt']\
-  \ = adata.var_names.str.upper().str.startswith('MT-')\nadata.var['ribo'] = adata.var_names.str.upper().str.startswith(('RPS','RPL'))\n\
-  sc.pp.calculate_qc_metrics(adata, qc_vars=['mt','ribo'], percent_top=[20], log1p=True, inplace=True)\n\
-  def outlier(x, n): return (x < np.median(x) - n*mad(x)) | (x > np.median(x) + n*mad(x))\nflags = []\n\
-  for s, idx in adata.obs.groupby('sample').groups.items():\n    o = adata.obs.loc[idx]\n    f = (outlier(o.log1p_total_counts,\
-  \ 5) | outlier(o.log1p_n_genes_by_counts, 5)\n         | outlier(o.pct_counts_in_top_20_genes, 5) |\
-  \ outlier(o.pct_counts_mt, 3) | (o.pct_counts_mt > 8))\n    flags.append(f)\nadata.obs['qc_outlier']\
-  \ = __import__('pandas').concat(flags).reindex(adata.obs_names)\nadata = adata[~adata.obs.qc_outlier].copy()\n\
-  sc.pp.filter_genes(adata, min_cells=3)\nadata.layers['counts'] = adata.X.copy()"
 pitfalls:
 - Report cells before and after QC per sample.
 - Hepatocytes and cardiomyocytes have naturally high mt fraction; check by cell type before filtering
@@ -38,5 +34,8 @@ source:
   pmid: ''
   repo: https://github.com/scverse/scanpy
 receipts:
-  notebook: ''
-  verified_on: ''
+  test: tests/test_methods.py::test_qc_removes_planted_low_quality
+  verified_on: 2026-11-27, synthetic toy data (bioflow.toydata), Python 3.13
+  versions:
+    scanpy: 1.13.0
+    anndata: 0.13.4

@@ -5,10 +5,10 @@
 ## 工作流程
 
 1. **课题拆解**：查文献、找 GEO 公共数据，生成 `plan.md`，你确认后再分析。
-2. **选方法**：从 `methods/` 的方法卡片里选（每张卡写明何时用、何时不能用、出处和代码）。
-3. **分析**：计算和作图分开。
-4. **出图**：统一走 `bioflow.figures`，保存时自动检查字号、文字重叠、配色、灰度可分辨性。
-5. **报告**：按模板输出，自动核对文中每个数字都能在结果表里找到。
+2. **选方法**：从 `methods/` 的方法卡片里选（每张卡写明何时用、何时不能用、出处，代码在 `run.py`）。
+3. **分析**：`bioflow.methods.run()` 运行前自动检查输入是否满足卡片要求；计算结果写入结果表，作图数据单独存成 `plot_data.csv`。
+4. **出图**：只从 plot_data 作图；每个课题有 `palette_lock.json` 锁定亚群配色；保存时自动检查字号、文字重叠、配色、灰度可分辨性，超过 1.5 万个点自动栅格化。
+5. **报告**：自动核对三件事：数字都能在结果表里找到、上调下调和 log2FC 符号一致、统计检验没有把细胞数当样本数。
 6. **进化**：新方法拆成卡片入库；项目结束后你确认的经验写进 `LESSONS.md`，下次开工先读。
 
 ## 快速开始（Colab）
@@ -32,12 +32,16 @@ python -m bioflow report projects/<课题> --check  # 核对报告数字
 | `AGENTS.md` | 所有 agent 的唯一规则；`CLAUDE.md`、`GEMINI.md` 只指向它 |
 | `LESSONS.md` | 你确认过的经验，agent 开工先读 |
 | `skills/` | 三份操作规程：`intake.md`、`report.md`、`learn.md` |
-| `methods/` | 每个方法一个 YAML 卡片 |
+| `methods/<方法>/` | `card.yaml` 元信息 + `run.py` 代码 |
 | `style.json` | 唯一定义字体、配色、导出格式的地方 |
-| `bioflow/` | `search` · `project` · `methods` · `figures` · `report` · `cli` |
-| `notebooks/` | Colab 入口 |
+| `bioflow/` | `search` · `project` · `methods` · `figures` · `plots` · `report` · `toydata` · `cli` |
+| `notebooks/` | `00` 安装和课题拆解，`01` 在 Colab 上验证单细胞和空转流程 |
 | `tests/` | `python -m pytest -q` |
 
-方法卡片等级：T0 只有概念，T1 代码和文档已核验但未在本仓库实跑，T2 已在本仓库跑通。
+方法卡片状态：`draft` 只有想法；`contract` 已按官方 API 写好 run.py 但未实跑；`verified` 已在合成数据上跑通并找回预设答案（见 `tests/test_methods.py`）。目前 5 张 verified：QC、标准化降维、聚类注释、伪批量差异分析、空间统计。
+
+课题目录放在工具仓外面：`$BIOFLOW_PROJECTS`，Colab 上默认是 `MyDrive/bioflow_projects`。
+
+R 方法预留了 `run.R` 位置，运行器暂未实现。
 
 设计借鉴 Cortex（跨 agent 路由、方法卡片、审美锁、出图审计），针对 Colab 和课题驱动的用法做了精简。

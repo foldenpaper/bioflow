@@ -1,0 +1,110 @@
+"""Small synthetic datasets with known ground truth, used to verify method cards.
+
+Everything is generated from a seed, so no download is needed and tests are exact
+about what the pipeline must recover:
+
+- sc: 6 mouse liver samples (3 Sham, 3 IR), 5 cell types with marker genes,
+  a few low-quality cells and planted IR effects (see TRUTH).
+- spatial: a Visium-like hex grid with a pericentral and a periportal domain.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+CELL_TYPES = {
+    "Hepatocyte": ["Alb", "Apoa1", "Cyp2e1", "Ttr", "Serpina1a"],
+    "Kupffer": ["Clec4f", "Vsig4", "Marco", "Cd5l", "C1qa"],
+    "LSEC": ["Clec4g", "Stab2", "Fcgr2b", "Kdr", "Pecam1"],
+    "Stellate": ["Dcn", "Lrat", "Pdgfrb", "Reln", "Colec11"],
+    "Neutrophil": ["S100a8", "S100a9", "Csf3r", "Retnlg", "Ly6g"],
+}
+# planted condition effects: (cell type, gene) -> log2 fold change IR vs Sham
+TRUTH = {
+    ("Kupffer", "Cxcl2"): 2.5,
+    ("Kupffer", "Hmox1"): 2.0,
+    ("Hepatocyte", "Mt2"): 2.0,
+    ("Hepatocyte", "Cyp7a1"): -2.0,
+}
+ZONATION = {"pericentral": ["Glul", "Cyp2e1", "Oat", "Lect2"],
+            "periportal": ["Cyp2f2", "Hal", "Sds", "Pck1"]}
+
+
+def _genes(n_background: int) -> list[str]:
+    named = sorted({g for gs in CELL_TYPES.values() for g in gs}
+                   | {g for _, g in TRUTH} | {g for gs in ZONATION.values() for g in gs})
+    return named + ["mt-Co1", "mt-Nd1", "mt-Atp6"] + [f"Gene{i:04d}" for i in range(n_background)]
+
+
+def make_sc(cells_per_sample: int = 300, n_background: int = 400, seed: int = 0):
+    """Return an AnnData with raw counts, obs: sample, condition, true_cell_type."""
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    genes = _genes(n_background)
+    gidx = {g: i for i, g in enumerate(genes)}
+    base = rng.gamma(0.6, 0.6, len(genes))  # background expression per gene
+    props = np.array([0.35, 0.2, 0.2, 0.15, 0.10])
+    types = list(CELL_TYPES)
+    samples = [("Sham_1", "Sham"), ("Sham_2", "Sham"), ("Sham_3", "Sham"),
+               ("IR_1", "IR"), ("IR_2", "IR"), ("IR_3", "IR")]
+    X, obs = [], []
+    for s, cond in samples:
+        sample_eff = rng.normal(0, 0.15, len(genes))  # donor-level noise
+        labels = rng.choice(len(types), cells_per_sample, p=props)
+        for ci in labels:
+            ct = types[ci]
+            mu = base * np.exp(sample_eff)
+            for g in CELL_TYPES[ct]:
+                mu[gidx[g]] += 25
+            for (tct, g), lfc in TRUTH.items():
+                if tct == ct:
+                    mu[gidx[g]] += 6.0
+                    if cond == "IR":
+                        mu[gidx[g]] *= 2 ** lfc
+            for g in ("mt-Co1", "mt-Nd1", "mt-Atp6"):
+                mu[gidx[g]] = 1.0
+            depth = rng.lognormal(0, 0.25)
+            X.append(rng.poisson(mu * depth))
+            obs.append((s, cond, ct))
+    X = np.asarray(X, dtype=np.float32)
+    obs = pd.DataFrame(obs, columns=["sample", "condition", "true_cell_type"])
+    # low-quality cells: few counts and high mitochondrial fraction
+    bad = rng.choice(len(obs), 40, replace=False)
+    X[bad] = np.floor(X[bad] * 0.08)
+    for g in ("mt-Co1", "mt-Nd1", "mt-Atp6"):
+        X[bad, gidx[g]] = rng.poisson(40, len(bad))
+    obs["is_planted_low_quality"] = False
+    obs.loc[bad, "is_planted_low_quality"] = True
+    obs.index = [f"cell{i:05d}" for i in range(len(obs))]
+    for c in ("sample", "condition", "true_cell_type"):
+        obs[c] = obs[c].astype("category")
+    return ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=genes))
+
+
+def make_spatial(n_rows: int = 30, n_cols: int = 30, n_background: int = 300, seed: int = 1):
+    """Visium-like hex grid. Left half pericentral, right half periportal (obs['true_domain'])."""
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    genes = _genes(n_background)
+    gidx = {g: i for i, g in enumerate(genes)}
+    base = rng.gamma(0.8, 0.8, len(genes))
+    coords, X, dom = [], [], []
+    for r in range(n_rows):
+        for c in range(n_cols):
+            x, y = c + 0.5 * (r % 2), r * np.sqrt(3) / 2
+            d = "pericentral" if c < n_cols / 2 else "periportal"
+            mu = base.copy()
+            for g in CELL_TYPES["Hepatocyte"]:
+                mu[gidx[g]] += 20
+            for g in ZONATION[d]:
+                mu[gidx[g]] += 15
+            X.append(rng.poisson(mu * rng.lognormal(0, 0.2)))
+            coords.append((x, y))
+            dom.append(d)
+    obs = pd.DataFrame({"sample": "Section_1", "true_domain": pd.Categorical(dom)},
+                       index=[f"spot{i:04d}" for i in range(len(dom))])
+    a = ad.AnnData(X=np.asarray(X, dtype=np.float32), obs=obs, var=pd.DataFrame(index=genes))
+    a.obsm["spatial"] = np.asarray(coords, dtype=float)
+    return a

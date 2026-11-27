@@ -18,11 +18,15 @@ update those cards instead of adding duplicates.
    (file name starting with `_draft_`, ignored by the index).
 3. **Choose a slot** from `bioflow/methods.py` SLOTS. Communication (05) and
    spatial domain (06) stay separate.
-4. **Write the card** by copying `methods/_template.yaml` to `methods/<id>.yaml`. Fill
-   `when_to_use`, `when_not_to_use`, `requires`, `recipe` (minimal working code
-   using the real API) and `pitfalls` (what reviewers will question).
-5. **Set the tier honestly:** T0 concept only, T1 verified code and docs but not run
-   here, T2 run end to end in this repo (link the notebook in `receipts`).
+4. **Write the card**: copy `methods/_template.yaml` to `methods/<id>/card.yaml` and fill
+   `when_to_use`, `when_not_to_use`, structured `requires` and `pitfalls` (what reviewers
+   will question). Write `methods/<id>/run.py` with `run(adata, project=None, **params)`
+   against the package's current real API; write tables with `table_path` and figure data
+   with `save_plot_data`. R-only methods get `language: r` and a `run.R`; the R runner is
+   reserved and not implemented yet, so say so to the user.
+5. **Set the status honestly:** `draft` (idea, no code), `contract` (run.py written against
+   the real API, not run), `verified` (a test in `tests/test_methods.py` runs it on
+   `bioflow.toydata` or a tiny public subset and checks a known answer; fill `receipts`).
 6. **Validate and index:** `python -m bioflow methods --check`. It must pass.
 7. If the new method replaces an older default, add `supersedes: <old id>` and tell
    the user; do not delete the old card.
@@ -31,3 +35,4 @@ update those cards instead of adding duplicates.
 At the end of each project, propose 1 to 5 lessons (what failed, what the user corrected,
 what worked better than the card's default). Ask the user to confirm, then append the
 confirmed ones to the top of `LESSONS.md` in its format. Never append unconfirmed lessons.
+If `LESSONS.md` has 30 or more entries, do the promote-and-prune pass described in its header.

@@ -16,6 +16,9 @@ description: Write the final standardized report for a topic from results tables
    Mark a target "docking ready" only if a structure exists (PDB or AlphaFold) and
    the binding site is known.
 5. Limitations are mandatory and specific.
-6. Run `python -m bioflow report <project> --check`. Every listed number must be fixed
-   (wrong value) or backed by a new table in `results/tables/` (missing source).
+6. Run `python -m bioflow report <project> --check`. It checks three things; fix every hit:
+   - numbers: each must appear in `results/tables/` (after rounding);
+   - directions: up/down wording must match the sign of log2FoldChange in `de_*.csv`;
+   - units: P values and significance must rest on biological replicates, never
+     n = cells or spots.
 7. Every figure referenced must have a `.check.json` with `"ok": true`.

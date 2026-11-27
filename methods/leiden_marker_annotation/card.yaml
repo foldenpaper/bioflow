@@ -1,0 +1,40 @@
+id: leiden_marker_annotation
+title: Leiden clustering with marker-based annotation
+slot: 03_annotation
+modalities:
+- scRNA-seq
+- snRNA-seq
+- spatial
+status: verified
+default: true
+language: python
+when_to_use: Always, as the transparent baseline annotation; combine with celltypist_reference_annotation
+  when a reference exists.
+when_not_to_use: Do not annotate from a single marker; do not over-cluster and call every cluster a new
+  state without markers.
+requires:
+  obsm:
+  - X_pca
+  packages:
+  - scanpy
+  - leidenalg
+  - igraph
+inputs:
+- AnnData with neighbors graph
+outputs:
+- obs['leiden'], obs['cell_type'], results/tables/markers.csv
+pitfalls:
+- Mouse genes are title case (Alb, Clec4f).
+- Report the marker dotplot used for every label.
+source:
+  citation: Traag et al., Scientific Reports, 2019 (Leiden)
+  doi: 10.1038/s41598-019-41695-z
+  pmid: ''
+  repo: https://github.com/scverse/scanpy
+receipts:
+  test: tests/test_methods.py::test_annotation_recovers_cell_types
+  verified_on: 2026-11-27, synthetic toy data (bioflow.toydata), Python 3.13
+  versions:
+    scanpy: 1.13.0
+    anndata: 0.13.4
+    leidenalg: 0.12.0

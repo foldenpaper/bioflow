@@ -17,7 +17,7 @@ def main(argv=None):
     a.add_argument("topic")
     a.add_argument("--query", required=True, help="PubMed/GEO query, English")
     a.add_argument("--require", nargs="*", help="dataset must mention one of these terms, e.g. liver hepat")
-    a.add_argument("--base", default="projects")
+    a.add_argument("--base", default=None, help="projects folder outside the tool repo (default: $BIOFLOW_PROJECTS, Drive, or ~/bioflow_projects)")
 
     a = sub.add_parser("pubmed")
     a.add_argument("query")
@@ -35,6 +35,7 @@ def main(argv=None):
     a.add_argument("--modality")
     a.add_argument("--slot")
     a.add_argument("--keyword")
+    a.add_argument("--status", choices=["draft", "contract", "verified"])
     a.add_argument("--check", action="store_true", help="validate all cards")
 
     a = sub.add_parser("report", help="create report.md or check its numbers")
@@ -56,14 +57,17 @@ def main(argv=None):
             problems = methods.check_all()
             print(json.dumps(problems or {"ok": len(methods.load_cards())}, indent=2))
             sys.exit(1 if problems else 0)
-        for c in methods.search(args.modality, args.slot, args.keyword):
+        for c in methods.search(args.modality, args.slot, args.keyword, args.status):
             star = "*" if c.get("default") else " "
-            print(f"{c['slot']}\t{star} {c['id']}\t{c['tier']}\t{c['title']}")
+            print(f"{c['slot']}\t{star} {c['id']}\t{c['status']}\t{c['title']}")
     elif args.cmd == "report":
         if args.check:
-            bad = report.check_numbers(args.project)
-            print("\n".join(bad) if bad else "all numbers match results/tables")
-            sys.exit(1 if bad else 0)
+            res = report.check_all(args.project)
+            for kind, bad in res.items():
+                print(f"[{kind}] " + ("OK" if not bad else f"{len(bad)} issue(s)"))
+                for b in bad:
+                    print("  " + b)
+            sys.exit(1 if any(res.values()) else 0)
         print(report.new_report(args.project, args.title or "Analysis report"))
 
 

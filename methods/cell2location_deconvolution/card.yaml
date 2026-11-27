@@ -3,40 +3,24 @@ title: cell2location spot deconvolution
 slot: 07_spatial_deconvolution
 modalities:
 - spatial
-tier: T1
+status: contract
 default: true
+language: python
 when_to_use: Visium or other multi-cell spot data with a matched single-cell reference of the same tissue
   and species; GPU runtime.
 when_not_to_use: 'Single-cell resolved platforms (Xenium, MERFISH, CosMx): annotate cells directly. No
   matched reference: results are unreliable.'
 requires:
   raw_counts: true
-  reference: annotated sc/snRNA AnnData
-  gpu_recommended: true
+  reference: annotated sc/snRNA AnnData with counts
+  gpu: true
+  packages:
+  - cell2location
 inputs:
 - reference AnnData with counts and obs['cell_type']
 - spatial AnnData with raw counts
 outputs:
 - obsm['q05_cell_abundance_w_sf'] in spatial AnnData
-recipe: 'import cell2location as c2l
-
-  c2l.models.RegressionModel.setup_anndata(ref, batch_key=''sample'', labels_key=''cell_type'')
-
-  reg = c2l.models.RegressionModel(ref); reg.train(max_epochs=250)
-
-  ref = reg.export_posterior(ref, sample_kwargs={''num_samples'': 1000, ''batch_size'': 2500})
-
-  sig = ref.varm[''means_per_cluster_mu_fg''].copy(); sig.columns = ref.uns[''mod''][''factor_names'']
-
-  shared = sig.index.intersection(vis.var_names); vis = vis[:, shared].copy(); sig = sig.loc[shared]
-
-  c2l.models.Cell2location.setup_anndata(vis, batch_key=''sample'')
-
-  m = c2l.models.Cell2location(vis, cell_state_df=sig, N_cells_per_location=8, detection_alpha=20)
-
-  m.train(max_epochs=30000, batch_size=None, train_size=1)
-
-  vis = m.export_posterior(vis, sample_kwargs={''num_samples'': 1000, ''batch_size'': m.adata.n_obs})'
 pitfalls:
 - N_cells_per_location should come from histology; liver Visium spots typically hold few large hepatocytes
   plus small non-parenchymal cells.
@@ -47,5 +31,6 @@ source:
   pmid: ''
   repo: https://github.com/BayraktarLab/cell2location
 receipts:
-  notebook: ''
+  test: ''
   verified_on: ''
+  versions: {}
