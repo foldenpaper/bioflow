@@ -56,6 +56,7 @@ class Paper:
     def to_dict(self) -> dict:
         d = asdict(self)
         d["url"] = self.url
+        d["found_by"] = "bioflow.search"
         return d
 
 
