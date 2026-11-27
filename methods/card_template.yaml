@@ -1,0 +1,26 @@
+id: snake_case_unique_id
+title: Human readable title
+slot: 01_qc_preprocessing          # one of bioflow/methods.py SLOTS
+modalities: [scRNA-seq]            # scRNA-seq, snRNA-seq, spatial
+tier: T1                           # T0 concept, T1 verified code not run here, T2 run here
+default: false                     # true if this is the default choice for its slot
+when_to_use: >
+  Situations where this method is the right choice.
+when_not_to_use: >
+  Situations where it is wrong or misleading.
+requires:
+  raw_counts: true
+inputs: [AnnData with raw counts in .X or layers["counts"]]
+outputs: [what it adds to the object, tables written]
+recipe: |
+  # minimal working code using the real API
+pitfalls:
+  - what reviewers will question
+source:
+  citation: Author et al., Journal, Year
+  doi: ""
+  pmid: ""
+  repo: ""
+receipts:
+  notebook: ""
+  verified_on: ""

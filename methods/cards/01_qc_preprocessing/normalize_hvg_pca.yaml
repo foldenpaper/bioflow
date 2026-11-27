@@ -1,0 +1,36 @@
+id: normalize_hvg_pca
+title: Log normalization, HVG selection and PCA
+slot: 01_qc_preprocessing
+modalities:
+- scRNA-seq
+- snRNA-seq
+- spatial
+tier: T1
+default: true
+when_to_use: Standard preprocessing before graph building, clustering and visualization.
+when_not_to_use: Do not use log-normalized values as input for pseudobulk DE or scVI; those need raw counts.
+requires:
+  raw_counts: true
+inputs:
+- AnnData with layers['counts']
+outputs:
+- log1p .X, var['highly_variable'], obsm['X_pca']
+recipe: 'import scanpy as sc
+
+  sc.pp.normalize_total(adata, target_sum=1e4)
+
+  sc.pp.log1p(adata)
+
+  sc.pp.highly_variable_genes(adata, n_top_genes=3000, flavor=''seurat_v3'', layer=''counts'', batch_key=''sample'')
+
+  sc.tl.pca(adata, n_comps=50, mask_var=''highly_variable'')'
+pitfalls:
+- seurat_v3 flavor needs raw counts (layer='counts').
+source:
+  citation: Wolf et al., Genome Biology, 2018 (Scanpy)
+  doi: 10.1186/s13059-017-1382-0
+  pmid: ''
+  repo: https://github.com/scverse/scanpy
+receipts:
+  notebook: ''
+  verified_on: ''

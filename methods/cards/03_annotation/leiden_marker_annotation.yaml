@@ -1,0 +1,38 @@
+id: leiden_marker_annotation
+title: Leiden clustering with marker-based annotation
+slot: 03_annotation
+modalities:
+- scRNA-seq
+- snRNA-seq
+- spatial
+tier: T1
+default: true
+when_to_use: Always, as the transparent baseline annotation; combine with celltypist_reference_annotation
+  when a reference exists.
+when_not_to_use: Do not annotate from a single marker; do not over-cluster and call every cluster a new
+  state without markers.
+requires: {}
+inputs:
+- AnnData with neighbors graph
+outputs:
+- obs['leiden'], obs['cell_type'], results/tables/markers.csv
+recipe: "import scanpy as sc\nsc.tl.leiden(adata, resolution=0.8, flavor='igraph', n_iterations=2, key_added='leiden')\n\
+  sc.tl.rank_genes_groups(adata, 'leiden', method='wilcoxon')\nmarkers = sc.get.rank_genes_groups_df(adata,\
+  \ None)\n# map clusters to cell types with a curated marker dict, e.g. liver:\nliver_markers = {'Hepatocyte':\
+  \ ['ALB','APOA1','CYP2E1'], 'Kupffer': ['CLEC4F','VSIG4','MARCO'],\n                 'LSEC': ['CLEC4G','STAB2','FCGR2B'],\
+  \ 'Stellate': ['DCN','LRAT','PDGFRB'],\n                 'Cholangiocyte': ['KRT19','EPCAM','SOX9'],\
+  \ 'Neutrophil': ['S100A8','S100A9','CSF3R']}\nfor ct, genes in liver_markers.items():\n    sc.tl.score_genes(adata,\
+  \ [g for g in genes if g in adata.var_names], score_name=f'score_{ct}')\nscores = adata.obs.groupby('leiden')[[f'score_{ct}'\
+  \ for ct in liver_markers]].mean()\nlabel = scores.idxmax(axis=1).str.replace('score_', '')\nadata.obs['cell_type']\
+  \ = adata.obs['leiden'].map(label).astype('category')"
+pitfalls:
+- Mouse genes are title case (Alb, Clec4f).
+- Report the marker dotplot used for every label.
+source:
+  citation: Traag et al., Scientific Reports, 2019 (Leiden)
+  doi: 10.1038/s41598-019-41695-z
+  pmid: ''
+  repo: https://github.com/scverse/scanpy
+receipts:
+  notebook: ''
+  verified_on: ''

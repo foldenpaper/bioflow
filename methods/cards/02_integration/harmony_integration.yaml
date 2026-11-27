@@ -1,0 +1,34 @@
+id: harmony_integration
+title: Harmony integration on PCA
+slot: 02_integration
+modalities:
+- scRNA-seq
+- snRNA-seq
+tier: T1
+default: true
+when_to_use: Several samples or batches of the same tissue with moderate batch effects; fast first choice.
+when_not_to_use: 'Strong technology differences (sc vs sn, different chemistries) or atlas-scale data:
+  prefer scvi_integration. Never use corrected embeddings as DE input.'
+requires:
+  min_samples: 2
+inputs:
+- AnnData with obsm['X_pca'] and obs['sample']
+outputs:
+- obsm['X_pca_harmony']
+recipe: 'import scanpy as sc
+
+  sc.external.pp.harmony_integrate(adata, key=''sample'')
+
+  sc.pp.neighbors(adata, use_rep=''X_pca_harmony'')
+
+  sc.tl.umap(adata)'
+pitfalls:
+- 'Check that condition differences are not removed: integrate on sample, not on condition.'
+source:
+  citation: Korsunsky et al., Nature Methods, 2019
+  doi: 10.1038/s41592-019-0619-0
+  pmid: ''
+  repo: https://github.com/slowkow/harmonypy
+receipts:
+  notebook: ''
+  verified_on: ''

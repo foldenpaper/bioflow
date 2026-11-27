@@ -1,0 +1,32 @@
+id: doublet_scrublet
+title: Scrublet doublet detection per sample
+slot: 01_qc_preprocessing
+modalities:
+- scRNA-seq
+- snRNA-seq
+tier: T1
+default: true
+when_to_use: Droplet data, after QC, run per sample (batch_key) before integration.
+when_not_to_use: Plate-based data with one cell per well; already demultiplexed hashtag data where genetic
+  or HTO doublet calls exist.
+requires:
+  raw_counts: true
+inputs:
+- QC-filtered AnnData with counts
+outputs:
+- obs['doublet_score'], obs['predicted_doublet']
+recipe: 'import scanpy as sc
+
+  sc.pp.scrublet(adata, batch_key=''sample'')
+
+  adata = adata[~adata.obs.predicted_doublet].copy()'
+pitfalls:
+- Inspect doublet score histograms per sample; the automatic threshold can fail on small samples.
+source:
+  citation: Wolock et al., Cell Systems, 2019
+  doi: 10.1016/j.cels.2018.11.005
+  pmid: ''
+  repo: https://github.com/swolock/scrublet
+receipts:
+  notebook: ''
+  verified_on: ''

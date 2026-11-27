@@ -1,0 +1,157 @@
+slots:
+  01_qc_preprocessing: QC, ambient RNA, doublets, normalization
+  02_integration: Batch correction and data integration
+  03_annotation: Clustering and cell type annotation
+  04_differential: Condition-level differential expression and composition
+  05_cell_communication: Ligand-receptor and cell-cell communication
+  06_spatial_domain: Spatial domains, niches, spatially variable genes
+  07_spatial_deconvolution: Mapping cell types onto spots
+  08_trajectory: Trajectory, pseudotime, RNA velocity
+card_count: 12
+cards:
+- id: doublet_scrublet
+  title: Scrublet doublet detection per sample
+  slot: 01_qc_preprocessing
+  modalities:
+  - scRNA-seq
+  - snRNA-seq
+  tier: T1
+  when_to_use: Droplet data, after QC, run per sample (batch_key) before integration.
+  when_not_to_use: Plate-based data with one cell per well; already demultiplexed
+    hashtag data where genetic or HTO doublet calls exist.
+  path: methods/cards/01_qc_preprocessing/doublet_scrublet.yaml
+- id: normalize_hvg_pca
+  title: Log normalization, HVG selection and PCA
+  slot: 01_qc_preprocessing
+  modalities:
+  - scRNA-seq
+  - snRNA-seq
+  - spatial
+  tier: T1
+  when_to_use: Standard preprocessing before graph building, clustering and visualization.
+  when_not_to_use: Do not use log-normalized values as input for pseudobulk DE or
+    scVI; those need raw counts.
+  path: methods/cards/01_qc_preprocessing/normalize_hvg_pca.yaml
+- id: qc_mad_filtering
+  title: Adaptive MAD-based cell QC
+  slot: 01_qc_preprocessing
+  modalities:
+  - scRNA-seq
+  - snRNA-seq
+  tier: T1
+  when_to_use: Default first step for any droplet sc/snRNA dataset. Thresholds adapt
+    per sample using median absolute deviations instead of fixed cutoffs.
+  when_not_to_use: Do not apply one global threshold across samples with very different
+    depth; run per sample. For snRNA, mitochondrial fraction is not a viability signal,
+    so use a tight absolute cap (e.g. <5%) rather than MAD on mt.
+  path: methods/cards/01_qc_preprocessing/qc_mad_filtering.yaml
+- id: harmony_integration
+  title: Harmony integration on PCA
+  slot: 02_integration
+  modalities:
+  - scRNA-seq
+  - snRNA-seq
+  tier: T1
+  when_to_use: Several samples or batches of the same tissue with moderate batch effects;
+    fast first choice.
+  when_not_to_use: 'Strong technology differences (sc vs sn, different chemistries)
+    or atlas-scale data: prefer scvi_integration. Never use corrected embeddings as
+    DE input.'
+  path: methods/cards/02_integration/harmony_integration.yaml
+- id: scvi_integration
+  title: scVI probabilistic integration
+  slot: 02_integration
+  modalities:
+  - scRNA-seq
+  - snRNA-seq
+  tier: T1
+  when_to_use: Combining sc and sn data, multiple studies, or strong batch effects;
+    needs a GPU runtime on Colab.
+  when_not_to_use: Very small datasets (<2,000 cells) where the model underfits; quick
+    exploratory runs where Harmony suffices.
+  path: methods/cards/02_integration/scvi_integration.yaml
+- id: celltypist_reference_annotation
+  title: CellTypist automated annotation
+  slot: 03_annotation
+  modalities:
+  - scRNA-seq
+  - snRNA-seq
+  tier: T1
+  when_to_use: Human immune or tissue data with a matching CellTypist model; use as
+    a second opinion next to markers.
+  when_not_to_use: Mouse data without a mouse model; tissues absent from the model's
+    training data.
+  path: methods/cards/03_annotation/celltypist_reference_annotation.yaml
+- id: leiden_marker_annotation
+  title: Leiden clustering with marker-based annotation
+  slot: 03_annotation
+  modalities:
+  - scRNA-seq
+  - snRNA-seq
+  - spatial
+  tier: T1
+  when_to_use: Always, as the transparent baseline annotation; combine with celltypist_reference_annotation
+    when a reference exists.
+  when_not_to_use: Do not annotate from a single marker; do not over-cluster and call
+    every cluster a new state without markers.
+  path: methods/cards/03_annotation/leiden_marker_annotation.yaml
+- id: pseudobulk_deseq2
+  title: Pseudobulk differential expression with PyDESeq2
+  slot: 04_differential
+  modalities:
+  - scRNA-seq
+  - snRNA-seq
+  - spatial
+  tier: T1
+  when_to_use: Any condition comparison (IR vs sham) within a cell type, with at least
+    2 (better 3+) biological replicates per group.
+  when_not_to_use: 'One sample per condition: no valid inference; report descriptive
+    fold changes only. Never use cell-level Wilcoxon p-values for condition claims.'
+  path: methods/cards/04_differential/pseudobulk_deseq2.yaml
+- id: liana_consensus_ccc
+  title: LIANA consensus ligand-receptor inference
+  slot: 05_cell_communication
+  modalities:
+  - scRNA-seq
+  - snRNA-seq
+  tier: T1
+  when_to_use: 'Default cell-cell communication: aggregates several methods (CellPhoneDB,
+    CellChat-like, NATMI, etc.) into one robust ranking.'
+  when_not_to_use: 'Comparing conditions with replicates: run per sample and use liana''s
+    multi-sample (tensor or MOFA) route instead of pooling. Not a spatial method;
+    for spatial co-localization use slot 06.'
+  path: methods/cards/05_cell_communication/liana_consensus_ccc.yaml
+- id: squidpy_spatial_stats
+  title: Squidpy spatial neighbors, SVGs and neighborhood enrichment
+  slot: 06_spatial_domain
+  modalities:
+  - spatial
+  tier: T1
+  when_to_use: 'Any spot or cell-resolved spatial dataset: spatially variable genes
+    (Moran''s I) and which clusters sit next to each other.'
+  when_not_to_use: Comparing conditions from a single section per group; neighborhood
+    z-scores are per section, aggregate across sections before claims.
+  path: methods/cards/06_spatial_domain/squidpy_spatial_stats.yaml
+- id: cell2location_deconvolution
+  title: cell2location spot deconvolution
+  slot: 07_spatial_deconvolution
+  modalities:
+  - spatial
+  tier: T1
+  when_to_use: Visium or other multi-cell spot data with a matched single-cell reference
+    of the same tissue and species; GPU runtime.
+  when_not_to_use: 'Single-cell resolved platforms (Xenium, MERFISH, CosMx): annotate
+    cells directly. No matched reference: results are unreliable.'
+  path: methods/cards/07_spatial_deconvolution/cell2location_deconvolution.yaml
+- id: paga_dpt_trajectory
+  title: PAGA graph abstraction with diffusion pseudotime
+  slot: 08_trajectory
+  modalities:
+  - scRNA-seq
+  - snRNA-seq
+  tier: T1
+  when_to_use: Continuous processes within one lineage (e.g. hepatocyte zonation,
+    macrophage activation after injury) with a biologically defensible root.
+  when_not_to_use: Discrete unrelated cell types; time-course claims without real
+    time points; snRNA velocity (unspliced fraction differs).
+  path: methods/cards/08_trajectory/paga_dpt_trajectory.yaml

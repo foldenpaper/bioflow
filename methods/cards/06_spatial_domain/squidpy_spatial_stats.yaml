@@ -1,0 +1,37 @@
+id: squidpy_spatial_stats
+title: Squidpy spatial neighbors, SVGs and neighborhood enrichment
+slot: 06_spatial_domain
+modalities:
+- spatial
+tier: T1
+default: true
+when_to_use: 'Any spot or cell-resolved spatial dataset: spatially variable genes (Moran''s I) and which
+  clusters sit next to each other.'
+when_not_to_use: Comparing conditions from a single section per group; neighborhood z-scores are per section,
+  aggregate across sections before claims.
+requires:
+  spatial_coords: obsm['spatial']
+inputs:
+- AnnData with obsm['spatial'] and obs cluster labels
+outputs:
+- uns['moranI'], uns['<cluster>_nhood_enrichment']
+recipe: 'import squidpy as sq
+
+  sq.gr.spatial_neighbors(adata, coord_type=''grid'', n_neighs=6)   # Visium; use coord_type=''generic''
+  for cell-level data
+
+  sq.gr.spatial_autocorr(adata, mode=''moran'', genes=adata.var_names[adata.var.highly_variable])
+
+  sq.gr.nhood_enrichment(adata, cluster_key=''leiden'')
+
+  sq.pl.nhood_enrichment(adata, cluster_key=''leiden'')'
+pitfalls:
+- Visium spots mix several cells; interpret domains, not cell types, unless deconvolved.
+source:
+  citation: Palla et al., Nature Methods, 2022
+  doi: 10.1038/s41592-021-01358-2
+  pmid: ''
+  repo: https://github.com/scverse/squidpy
+receipts:
+  notebook: ''
+  verified_on: ''

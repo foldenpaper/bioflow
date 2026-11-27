@@ -1,0 +1,36 @@
+id: celltypist_reference_annotation
+title: CellTypist automated annotation
+slot: 03_annotation
+modalities:
+- scRNA-seq
+- snRNA-seq
+tier: T1
+default: false
+when_to_use: Human immune or tissue data with a matching CellTypist model; use as a second opinion next
+  to markers.
+when_not_to_use: Mouse data without a mouse model; tissues absent from the model's training data.
+requires:
+  normalization: log1p of counts normalized to 10,000
+inputs:
+- log-normalized AnnData
+outputs:
+- obs['majority_voting'], obs['conf_score']
+recipe: 'import celltypist
+
+  from celltypist import models
+
+  models.download_models(model=[''Immune_All_Low.pkl''])
+
+  pred = celltypist.annotate(adata, model=''Immune_All_Low.pkl'', majority_voting=True)
+
+  adata = pred.to_adata()'
+pitfalls:
+- Low confidence labels should stay 'unassigned' rather than be forced.
+source:
+  citation: Dominguez Conde et al., Science, 2022
+  doi: 10.1126/science.abl5197
+  pmid: ''
+  repo: https://github.com/Teichlab/celltypist
+receipts:
+  notebook: ''
+  verified_on: ''

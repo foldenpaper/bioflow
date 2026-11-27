@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+data/
+results/
+projects/
+*.h5ad
+*.rds
+*.loom
+.ipynb_checkpoints/

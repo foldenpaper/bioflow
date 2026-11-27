@@ -1,0 +1,20 @@
+{
+  "version": "0.1",
+  "note": "Draft style lock. The full visual system is step 3 of the plan; every figure already reads from here so changing this file restyles everything.",
+  "fonts": {
+    "family": ["Arial", "Liberation Sans", "Helvetica"],
+    "forbidden": ["DejaVu Sans"],
+    "size_pt": {"base": 7, "title": 8, "label": 7, "tick": 6, "legend": 6, "panel_letter": 9}
+  },
+  "lines": {"axis_width_pt": 0.6, "tick_length_pt": 2.5, "tick_width_pt": 0.6},
+  "export": {"formats": ["pdf", "png"], "dpi": 300, "rasterize_points_over": 15000, "transparent": false},
+  "figure_width_mm": {"single": 89, "one_and_half": 120, "double": 183},
+  "palettes": {
+    "categorical": ["#3E5C76", "#C08552", "#8C3B4A", "#5E8B7E", "#7A6C9D", "#B5A642",
+                    "#4F7CAC", "#D19C97", "#6B8F4E", "#A0522D", "#8DA9C4", "#9E9E9E"],
+    "condition": {"Sham": "#7F8C8D", "Control": "#7F8C8D", "IR": "#8C3B4A", "Treatment": "#3E5C76"},
+    "diverging": ["#2F4B7C", "#8DA9C4", "#F4F1EC", "#D9A38A", "#8C3B4A"],
+    "sequential": ["#F4F1EC", "#C9D6DF", "#8DA9C4", "#4F7CAC", "#24364F"],
+    "na": "#D9D9D9"
+  }
+}

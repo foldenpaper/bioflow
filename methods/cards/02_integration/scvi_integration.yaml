@@ -1,0 +1,43 @@
+id: scvi_integration
+title: scVI probabilistic integration
+slot: 02_integration
+modalities:
+- scRNA-seq
+- snRNA-seq
+tier: T1
+default: false
+when_to_use: Combining sc and sn data, multiple studies, or strong batch effects; needs a GPU runtime
+  on Colab.
+when_not_to_use: Very small datasets (<2,000 cells) where the model underfits; quick exploratory runs
+  where Harmony suffices.
+requires:
+  raw_counts: true
+  gpu_recommended: true
+inputs:
+- AnnData with layers['counts'], HVG subset, obs['sample']
+outputs:
+- obsm['X_scVI']
+recipe: 'import scvi, scanpy as sc
+
+  bdata = adata[:, adata.var.highly_variable].copy()
+
+  scvi.model.SCVI.setup_anndata(bdata, layer=''counts'', batch_key=''sample'')
+
+  model = scvi.model.SCVI(bdata, n_latent=30)
+
+  model.train()
+
+  adata.obsm[''X_scVI''] = model.get_latent_representation()
+
+  sc.pp.neighbors(adata, use_rep=''X_scVI''); sc.tl.umap(adata)'
+pitfalls:
+- Set scvi.settings.seed for reproducibility.
+- Save the model with model.save() to Drive.
+source:
+  citation: Lopez et al., Nature Methods, 2018
+  doi: 10.1038/s41592-018-0229-2
+  pmid: ''
+  repo: https://github.com/scverse/scvi-tools
+receipts:
+  notebook: ''
+  verified_on: ''
