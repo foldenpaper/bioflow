@@ -134,3 +134,16 @@ def test_colab_monitor_parsing(tmp_path, monkeypatch):
     assert s["sessions"][0]["kind"] == "GPU G4" and s["sessions"][0]["project"] == "dss"
     assert s["sessions"][0]["log"][-1] == "INFO step 2"
     assert s["orphans"][0]["kind"] == "TPU v5e1"
+
+
+def test_knowledge_base(tmp_path):
+    from bioflow import knowledge
+    p = _proj(tmp_path)
+    nb.record_method_run(p, {"slot": "01_qc_preprocessing", "id": "qc_mad_filtering"}, "GSE1", "done",
+                         params={"nmads": 4})
+    idx = knowledge.index(tmp_path)
+    assert {c["id"] for c in idx["cards"]} >= {"qc_mad_filtering", "pseudobulk_deseq2"}
+    assert next(c for c in idx["cards"] if c["id"] == "qc_mad_filtering")["n_projects"] == 1
+    assert idx["skills"] and idx["style"]["palettes"] and "Lessons" in idx["lessons"]
+    m = knowledge.method(tmp_path, "qc_mad_filtering")
+    assert m["defaults"]["nmads"] == 5 and m["usage"][0]["params"]["nmads"] == 4 and "id:" in m["card_yaml"]

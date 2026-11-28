@@ -81,6 +81,14 @@ def make_handler(base: Path):
                 if path == "/api/colab":
                     from . import colab_monitor
                     return self._send(200, colab_monitor.status(base))
+                if path == "/api/kb":
+                    from . import knowledge
+                    return self._send(200, knowledge.index(base))
+                if path == "/api/method":
+                    from urllib.parse import parse_qs
+                    from . import knowledge
+                    q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    return self._send(200, knowledge.method(base, q["id"]))
                 if path == "/api/step":
                     from urllib.parse import parse_qs
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}

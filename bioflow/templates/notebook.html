@@ -267,6 +267,41 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 .mini td,.mini th{border:1px solid var(--line);padding:3px 8px;font-variant-numeric:tabular-nums}
 .mini th{background:var(--soft);font-weight:500}
 @media (max-width:900px){.two{grid-template-columns:1fr}}
+/* knowledge base */
+.navlink{color:var(--muted);text-decoration:none;font-size:13.5px;padding:4px 10px;border-radius:8px}
+.navlink:hover{background:var(--soft);color:var(--ink-deep)}
+.kbt{padding:8px 16px;text-decoration:none;color:var(--muted);font-size:14px;border-bottom:2px solid transparent;margin-bottom:-1px}
+.kbt.on{color:var(--ink-deep);border-bottom-color:var(--accent);font-weight:600}
+.kbbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0 8px;font-size:12.5px}
+.fchip{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:3px 12px;cursor:pointer;font-size:12.5px;color:var(--muted)}
+.fchip.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.slothd{display:flex;align-items:baseline;gap:10px;margin:26px 0 12px}
+.slothd .num{font:600 13px var(--serif);color:var(--accent);font-variant-numeric:tabular-nums}
+.slothd b{font:600 18px var(--serif)}
+.slothd .sub{font-size:12.5px}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.mtile{padding:18px 20px;text-decoration:none;display:flex;flex-direction:column;gap:8px;transition:transform .18s,box-shadow .18s;min-height:210px}
+.mtile:hover{transform:translateY(-2px);box-shadow:0 14px 32px -20px color-mix(in srgb,var(--ink) 45%,transparent)}
+.mtile h3{font:600 17px/1.35 var(--serif);margin:4px 0 0}
+.mtile .idl{color:var(--muted);font:12px ui-monospace,Menlo,monospace}
+.mtile p{margin:0;color:var(--muted);font-size:12.5px;line-height:1.6;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.mtile .meta{gap:6px;align-items:center}
+.kbcols{display:grid;grid-template-columns:260px minmax(0,1fr);gap:22px;align-items:start}
+.sknav{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;border:0;background:none;text-align:left;padding:10px 12px;border-radius:10px;cursor:pointer}
+.sknav b{font:600 12.5px ui-monospace,Menlo,monospace}.sknav span{font-size:12px;color:var(--muted)}
+.sknav:hover{background:var(--soft)}.sknav.on{background:var(--soft);box-shadow:inset 3px 0 0 var(--accent)}
+.md{font-size:14px;line-height:1.75}
+.md .mdh{font-family:var(--serif);margin:22px 0 8px}.md h2.mdh{font-size:24px;margin-top:4px}.md h3.mdh{font-size:18px}.md h4.mdh{font-size:15.5px}
+.md p{margin:8px 0}.mdl{padding-left:20px;margin:8px 0}.mdl li{margin-bottom:6px}
+.mdq{margin:10px 0;padding:8px 14px;border-left:3px solid var(--accent);background:var(--soft);border-radius:0 8px 8px 0;color:var(--muted)}
+.md .lk{border-bottom:1px dotted var(--muted)}
+.pal{margin-bottom:18px}.pal h4{margin:0 0 8px;font-size:12.5px;color:var(--muted);font-weight:600;letter-spacing:.5px}
+.swrow{display:flex;flex-wrap:wrap;gap:10px}
+.sw{display:flex;flex-direction:column;gap:3px;width:86px;font-size:11.5px}
+.sw i{height:46px;border-radius:10px;border:1px solid var(--line)}
+.sw b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sw code{background:none;padding:0;color:var(--muted)}
+.ramp{height:14px;border-radius:7px;margin-top:10px;max-width:560px;border:1px solid var(--line)}
+@media (max-width:900px){.kbcols{grid-template-columns:1fr}}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink-deep);color:var(--paper);
   padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;transition:all .25s;pointer-events:none}
 .toast.on{opacity:1;transform:translateX(-50%)}
@@ -276,6 +311,7 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 <body>
 <header class="top"><div class="wrap">
   <a class="brand" href="#/"><b>BioFlow</b><span>项目笔记本</span></a>
+  <a class="navlink" href="#/">课题</a><a class="navlink" href="#/kb">知识库</a>
   <div class="crumb" id="crumb"></div>
   <a class="cchip" id="colabChip" href="#/" title="Colab 运行状态" style="margin-left:auto"><i></i><span>Colab …</span></a>
   <div class="sync" style="margin-left:14px"><i class="dot" id="dot"></i><span id="syncText">连接中…</span></div>
@@ -481,11 +517,12 @@ function logSection(p){
 /* ---------------- render + events ---------------- */
 function route(){ const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+))?$/);
   return m ? {name: decodeURIComponent(m[1]), ds: m[2] && decodeURIComponent(m[2]), step: m[3]} : {}; }
-function current(){ const r = route(); return r.name ? S.projects.find(p=>p.name===r.name) : null; }
+function current(){ if (!S) return null; const r = route(); return r.name ? S.projects.find(p=>p.name===r.name) : null; }
 function render(){
   if (!S) return;
   const p = current();
   const focus = document.activeElement && document.activeElement.id === "todoText" ? $("#todoText").value : null;
+  if (/^#\/kb/.test(location.hash)){ kbPage(); return; }
   const rt = route();
   if (p && rt.step){ stepPage(p, rt.ds, rt.step); return; }
   $("#app").innerHTML = (p ? project(p) : overview()) + `<div class="foot">数据来自 ${esc(S.base)} 下各课题的 datasets.yaml · progress.md · todo.md，任何 agent 或手动修改都会在几秒内显示。</div>`;
@@ -578,6 +615,7 @@ async function loadColab(){
   if (STATIC) return;
   try{ const r = await fetch("/api/colab"); C = await r.json(); }catch(e){ C = {ok:false,error:"服务未连接",sessions:[],orphans:[],finished:[]}; }
   colabChip();
+  if (/^#\/kb/.test(location.hash) || route().step) return;
   const box = $("#colab"), want = colabPanel(current()?.name || null);
   if (box && want){ const t = document.createElement("div"); t.innerHTML = want; box.replaceWith(t.firstElementChild); }
   else if (!box && want) render(); else if (box && !want) box.remove();
@@ -607,6 +645,9 @@ const PARAM_ZH = {
   n_neighs:"空间邻居数", cluster_key:"空间统计用的分群列", n_perms:"置换检验次数", n_latent:"scVI 隐变量维数", max_epochs:"最大训练轮数",
   groupby:"按哪一列做细胞通讯", resource_name:"配体-受体数据库", expr_prop:"配体/受体至少在多少比例细胞中表达", reference:"单细胞参考数据", labels_key:"参考中的细胞类型列",
   model:"CellTypist 模型", majority_voting:"是否按簇多数投票", groups_key:"PAGA 分组列", root_group:"拟时序起点群",
+  "pseudobulk_deseq2.reference":"对照组（DESeq2 参考水平）", "pseudobulk_deseq2.treated":"处理组", "pseudobulk_deseq2.min_counts":"伪批量样本的最少总计数",
+  "pseudobulk_deseq2.min_reps":"每组至少几个生物学重复才做差异", "pseudobulk_deseq2.min_count":"基因过滤：单样本最少计数", "pseudobulk_deseq2.min_total_count":"基因过滤：所有样本合计最少计数",
+  "pseudobulk_deseq2.top_genes":"火山图上标注的基因数", "pseudobulk_deseq2.exclude":"不做差异的细胞类型",
 };
 let DETAIL = {key:null, data:null, tab:{}};
 const fmtV = v => v===null||v===undefined ? "—" : typeof v==="object" ? JSON.stringify(v) : String(v);
@@ -647,33 +688,165 @@ async function stepPage(p, ds, step){
   if (!d.cards.length) h += `<div class="card sec">${d.other_methods.length
       ? `这一步用的是 <b>${esc(d.other_methods.join("、"))}</b>，不是方法卡片，没有登记阈值和代码。具体做法写在分析脚本里（notebooks/ 或 results/figures/scripts/），备注见上。`
       : `这一步还没有运行记录。跑过方法卡片后，这里会显示它的阈值、适用条件、注意事项和代码。`}</div>`;
-  h += d.cards.map(c => {
-    const tab = DETAIL.tab[c.id] || "params";
-    const keys = [...new Set([...Object.keys(c.defaults||{}), ...Object.keys(c.used||{})])];
-    const params = keys.length ? `<table class="ptab"><thead><tr><th>参数</th><th>默认</th><th>本次使用</th><th>含义</th></tr></thead><tbody>
-      ${keys.map(k=>{ const dv = fmtV(c.defaults?.[k]), uv = c.used ? fmtV(c.used[k]) : "—", chg = c.used && dv !== uv;
-        return `<tr class="${chg?"chg":""}"><td class="k">${esc(k)}</td><td class="v">${esc(dv)}</td><td class="v used">${esc(uv)}${chg?" ●":""}</td><td class="zh">${esc(PARAM_ZH[k]||"")}</td></tr>`;}).join("")}</tbody></table>
-      ${c.default_notes.length?`<div class="sub" style="font-size:12.5px;margin-top:8px">${c.default_notes.map(esc).join("<br>")}</div>`:""}
-      <div class="sub" style="font-size:12px;margin-top:8px">${c.used?`“本次使用”来自 ${esc(c.used_time)} 的运行记录；● 表示改过默认值。`:"还没有这张卡片的参数记录（升级前跑的步骤只记了方法名），表中为默认值。"}</div>` : `<div class="empty">这张卡片没有可调参数。</div>`;
-    const src = c.source||{};
-    const info = `<div class="two"><div class="box ok"><h4>什么时候用</h4>${esc(c.when_to_use||"—")}</div><div class="box no"><h4>什么时候不能用</h4>${esc(c.when_not_to_use||"—")}</div></div>
-      ${c.pitfalls.length?`<div class="box"><h4>注意事项</h4><ul class="pit" style="margin:0;padding-left:18px">${c.pitfalls.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}
-      <div class="two"><div class="box"><h4>输入 / 前提</h4>${(c.inputs||[]).map(esc).join("<br>")}${Object.keys(c.requires).length?`<div class="sub" style="font-size:12px;margin-top:6px">运行前自动检查：${esc(JSON.stringify(c.requires))}</div>`:""}</div>
-        <div class="box"><h4>输出</h4>${(c.outputs||[]).map(esc).join("<br>")}</div></div>
-      <div class="box"><h4>出处与验证</h4>${esc(src.citation||"")}${src.doi?` · <a href="https://doi.org/${esc(src.doi)}" target="_blank">doi:${esc(src.doi)}</a>`:""}${src.repo?` · <a href="${esc(src.repo)}" target="_blank">代码仓库</a>`:""}
-        ${c.receipts.test?`<div class="sub" style="font-size:12px;margin-top:6px">验证测试：${esc(c.receipts.test)}</div>`:""}${c.receipts.verified_on?`<div class="sub" style="font-size:12px">${esc(c.receipts.verified_on)}</div>`:""}</div>`;
-    const tables = c.tables.length ? c.tables.map(t=>`<div style="margin-bottom:14px"><b style="font-size:13px">${esc(t.name)}</b>
-      <div style="overflow-x:auto"><table class="mini">${t.rows.map((r,i)=>`<tr>${r.map(x=>i?`<td>${esc(x)}</td>`:`<th>${esc(x)}</th>`).join("")}</tr>`).join("")}</table></div></div>`).join("") : `<div class="empty">没有找到这一步写出的结果表。</div>`;
-    const code = `<div class="sub" style="font-size:12px;margin-bottom:8px">${esc(c.code_path)} · 由 bioflow.methods.run("${esc(c.id)}", …) 调用</div><div class="code">${hl(c.code)}</div>`;
-    const body = {params, info, tables, code}[tab];
-    return `<section class="card mcard"><h2>${esc(c.title)}<span class="badge ${esc(c.status)}">${esc(c.status)}</span>${c.default?`<span class="badge" style="background:var(--ink)">默认</span>`:""}</h2>
-      <div class="idl">${esc(c.id)}</div>
-      <div class="tabs">${[["params","阈值与参数"],["info","技术说明"],["tables","结果表"],["code","代码"]].map(([k,l])=>`<button data-tab="${k}" data-card="${esc(c.id)}" class="${k===tab?"on":""}">${l}</button>`).join("")}</div>${body}</section>`;
-  }).join("");
+  h += d.cards.map(c => cardBlock(c, "step")).join("");
   $("#app").innerHTML = h;
 }
 document.addEventListener("click", e => { const t = e.target.closest("[data-tab]"); if (!t) return;
   DETAIL.tab[t.dataset.card] = t.dataset.tab; render(); });
+
+/* ---------------- shared method-card block (step page + knowledge base) ---------------- */
+function cardBlock(c, mode){
+  const tab = DETAIL.tab[c.id] || "params";
+  const step = mode === "step";
+  const keys = [...new Set([...Object.keys(c.defaults||{}), ...Object.keys(c.used||{})])];
+  const params = keys.length ? `<table class="ptab"><thead><tr><th>参数</th><th>默认</th>${step?"<th>本次使用</th>":""}<th>含义</th></tr></thead><tbody>
+    ${keys.map(k=>{ const dv = fmtV(c.defaults?.[k]), uv = c.used ? fmtV(c.used[k]) : "—", chg = c.used && dv !== uv;
+      return `<tr class="${chg?"chg":""}"><td class="k">${esc(k)}</td><td class="v">${esc(dv)}</td>${step?`<td class="v used">${esc(uv)}${chg?" ●":""}</td>`:""}<td class="zh">${esc(PARAM_ZH[c.id+"."+k]||PARAM_ZH[k]||"")}</td></tr>`;}).join("")}</tbody></table>
+    ${c.default_notes.length?`<div class="sub" style="font-size:12.5px;margin-top:8px">${c.default_notes.map(esc).join("<br>")}</div>`:""}
+    ${step?`<div class="sub" style="font-size:12px;margin-top:8px">${c.used?`“本次使用”来自 ${esc(c.used_time)} 的运行记录；● 表示改过默认值。`:"还没有这张卡片的参数记录（升级前跑的步骤只记了方法名），表中为默认值。"}</div>`
+          :`<div class="sub" style="font-size:12px;margin-top:8px">各课题实际用的值见“用过的课题”。调用时传同名参数即可覆盖默认值：methods.run("${esc(c.id)}", adata, project, 参数=值)。</div>`}`
+    : `<div class="empty">这张卡片没有可调参数。</div>`;
+  const src = c.source||{};
+  const info = `<div class="two"><div class="box ok"><h4>什么时候用</h4>${esc(c.when_to_use||"—")}</div><div class="box no"><h4>什么时候不能用</h4>${esc(c.when_not_to_use||"—")}</div></div>
+    ${c.pitfalls.length?`<div class="box"><h4>注意事项</h4><ul class="pit" style="margin:0;padding-left:18px">${c.pitfalls.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}
+    <div class="two"><div class="box"><h4>输入 / 前提</h4>${(c.inputs||[]).map(esc).join("<br>")}${Object.keys(c.requires).length?`<div class="sub" style="font-size:12px;margin-top:6px">运行前自动检查：${esc(JSON.stringify(c.requires))}</div>`:""}</div>
+      <div class="box"><h4>输出</h4>${(c.outputs||[]).map(esc).join("<br>")}</div></div>
+    <div class="box"><h4>出处与验证</h4>${esc(src.citation||"")}${src.doi?` · <a href="https://doi.org/${esc(src.doi)}" target="_blank">doi:${esc(src.doi)}</a>`:""}${src.repo?` · <a href="${esc(src.repo)}" target="_blank">代码仓库</a>`:""}
+      ${c.receipts.test?`<div class="sub" style="font-size:12px;margin-top:6px">验证测试：${esc(c.receipts.test)}</div>`:""}${c.receipts.verified_on?`<div class="sub" style="font-size:12px">${esc(c.receipts.verified_on)}</div>`:""}</div>`;
+  const tables = (c.tables||[]).length ? c.tables.map(t=>`<div style="margin-bottom:14px"><b style="font-size:13px">${esc(t.name)}</b>
+    <div style="overflow-x:auto"><table class="mini">${t.rows.map((r,i)=>`<tr>${r.map(x=>i?`<td>${esc(x)}</td>`:`<th>${esc(x)}</th>`).join("")}</tr>`).join("")}</table></div></div>`).join("") : `<div class="empty">没有找到这一步写出的结果表。</div>`;
+  const usage = (c.usage||[]).length ? `<table class="ptab"><thead><tr><th>课题</th><th>数据集</th><th>步骤</th><th>状态</th><th>更新</th><th>和默认不同的参数</th></tr></thead><tbody>
+    ${c.usage.map(u=>{ const diff = u.params ? Object.entries(u.params).filter(([k,v])=>fmtV(v)!==fmtV(c.defaults?.[k])) : null;
+      return `<tr><td><a href="#/p/${encodeURIComponent(u.project)}">${esc(u.topic)}</a></td>
+        <td><a href="#/p/${encodeURIComponent(u.project)}/s/${encodeURIComponent(u.dataset)}/${u.step}">${esc(u.dataset)}</a></td><td>${esc(u.label)}</td>
+        <td><span class="chip s-${u.status}" style="color:var(--c)"><i></i>${STEP_STATUS_ZH[u.status]||u.status}</span></td><td style="white-space:nowrap">${esc(u.updated)}</td>
+        <td class="v" style="font:12px ui-monospace,Menlo,monospace">${diff===null?'<span class="sub">无参数记录</span>':diff.length?diff.map(([k,v])=>`${esc(k)}=${esc(fmtV(v))}`).join("<br>"):'<span class="sub">全部默认</span>'}</td></tr>`;}).join("")}</tbody></table>`
+    : `<div class="empty">还没有课题用过这张卡片。</div>`;
+  const code = `<div class="sub" style="font-size:12px;margin-bottom:8px">${esc(c.code_path)} · 由 bioflow.methods.run("${esc(c.id)}", …) 调用</div><div class="code">${hl(c.code)}</div>`
+    + (c.card_yaml ? `<div class="sub" style="font-size:12px;margin:16px 0 8px">methods/${esc(c.id)}/card.yaml</div><div class="code">${hl(c.card_yaml)}</div>` : "");
+  const tabs = step ? [["params","阈值与参数"],["info","技术说明"],["tables","结果表"],["code","代码"]]
+                    : [["params","参数与默认值"],["info","技术说明"],["usage",`用过的课题 · ${(c.usage||[]).length}`],["code","代码与卡片"]];
+  const body = {params, info, tables, usage, code}[tab] || params;
+  return `<section class="card mcard">${step?`<h2>${esc(c.title)}<span class="badge ${esc(c.status)}">${esc(c.status)}</span>${c.default?`<span class="badge" style="background:var(--ink)">默认</span>`:""}</h2>
+    <div class="idl"><a href="#/kb/m/${encodeURIComponent(c.id)}" style="color:inherit">${esc(c.id)} · 在方法库中查看 →</a></div>`:""}
+    <div class="tabs" style="${step?"":"margin-top:0"}">${tabs.map(([k,l])=>`<button data-tab="${k}" data-card="${esc(c.id)}" class="${k===tab?"on":""}">${l}</button>`).join("")}</div>${body}</section>`;
+}
+
+/* ---------------- knowledge base ---------------- */
+let KB = null, KBM = {}, kbFilter = {mod:"", status:""};
+const STATUS_ZH = {verified:"已验证", contract:"已写代码未验证", draft:"仅想法"};
+function md(src){
+  const lines = src.replace(/\r/g,"").split("\n"); let out = "", i = 0;
+  const inline = t => esc(t).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>")
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(m,a,b)=>/^https?:/.test(b)?`<a href="${b}" target="_blank">${a}</a>`:`<span class="lk">${a}</span>`);
+  while (i < lines.length){
+    let l = lines[i];
+    if (/^```/.test(l)){ const buf=[]; i++; while(i<lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++;
+      out += `<div class="code" style="max-height:none;margin:10px 0">${hl(buf.join("\n"))}</div>`; continue; }
+    if (/^<!--/.test(l)){ while(i<lines.length && !/-->/.test(lines[i])) i++; i++; continue; }
+    let m = l.match(/^(#{1,4})\s+(.*)/);
+    if (m){ out += `<h${m[1].length+1} class="mdh">${inline(m[2])}</h${m[1].length+1}>`; i++; continue; }
+    if (/^\|/.test(l)){ const rows=[]; while(i<lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
+      const cells = r => r.replace(/^\||\|$/g,"").split("|").map(x=>x.trim());
+      out += `<div style="overflow-x:auto"><table class="ptab">${rows.filter(r=>!/^\|[\s:|-]+\|$/.test(r)).map((r,j)=>`<tr>${cells(r).map(x=>j?`<td>${inline(x)}</td>`:`<th>${inline(x)}</th>`).join("")}</tr>`).join("")}</table></div>`; continue; }
+    if (/^\s*([-*]|\d+\.)\s/.test(l)){ const ord=/^\s*\d+\./.test(l); const items=[];
+      while(i<lines.length && (/^\s*([-*]|\d+\.)\s/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))){
+        if (/^\s*([-*]|\d+\.)\s/.test(lines[i])) items.push(lines[i].replace(/^\s*([-*]|\d+\.)\s/,"")); else items[items.length-1]+=" "+lines[i].trim(); i++; }
+      out += `<${ord?"ol":"ul"} class="mdl">${items.map(x=>`<li>${inline(x)}</li>`).join("")}</${ord?"ol":"ul"}>`; continue; }
+    if (/^>\s?/.test(l)){ const b=[]; while(i<lines.length && /^>\s?/.test(lines[i])) b.push(lines[i++].replace(/^>\s?/,""));
+      out += `<blockquote class="mdq">${inline(b.join(" "))}</blockquote>`; continue; }
+    if (!l.trim()){ i++; continue; }
+    const p=[]; while(i<lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\||\s*([-*]|\d+\.)\s|>)/.test(lines[i])) p.push(lines[i++]);
+    out += `<p>${inline(p.join(" "))}</p>`;
+  }
+  return `<div class="md">${out}</div>`;
+}
+async function loadKB(force){
+  if (STATIC) return;
+  if (!KB || force){ KB = await (await fetch("/api/kb")).json(); }
+}
+function kbRoute(){ const m = location.hash.match(/^#\/kb(?:\/(m)\/([^/]+)|\/(\w+))?$/); return m ? {method: m[2] && decodeURIComponent(m[2]), tab: m[3] || "methods"} : null; }
+function slotLabel(slot){ const s = (S.steps||[]).find(([k])=>k===slot); return s ? s[1] : slot; }
+async function kbPage(){
+  $("#crumb").innerHTML = `/ <a href="#/kb">知识库</a>`;
+  document.title = "知识库 · BioFlow";
+  if (STATIC){ $("#app").innerHTML = `<section class="hero"><h1>知识库</h1></section><div class="card sec empty">只读快照没有知识库，请用 python -m bioflow notebook 打开。</div>`; return; }
+  if (!KB){ $("#app").innerHTML = `<section class="hero"><h1>知识库</h1><p>加载中…</p></section>`; await loadKB(); }
+  const r = kbRoute();
+  if (r.method) return kbMethod(r.method);
+  const tabs = [["methods",`方法库 · ${KB.cards.length}`],["lessons","经验"],["skills","操作规程"],["style","配色与字体"]];
+  let h = `<section class="hero"><div class="eyebrow">Knowledge Base</div><h1>知识库</h1>
+    <p>方法卡片、经验和规程都直接读自 MyDrive/bioflow，和 agent 用的是同一份。</p></section>
+    <div class="tabs" style="margin-top:0">${tabs.map(([k,l])=>`<a href="#/kb/${k}" class="kbt ${k===r.tab?"on":""}">${l}</a>`).join("")}</div>`;
+  if (r.tab === "methods") h += kbMethods();
+  else if (r.tab === "lessons") h += `<section class="card sec">${md(KB.lessons)}</section>`;
+  else if (r.tab === "skills") h += kbSkills();
+  else if (r.tab === "style") h += kbStyle();
+  $("#app").innerHTML = h;
+}
+function kbMethods(){
+  const mods = [...new Set(KB.cards.flatMap(c=>c.modalities))].sort();
+  const cards = KB.cards.filter(c=>(!kbFilter.mod || c.modalities.includes(kbFilter.mod)) && (!kbFilter.status || c.status===kbFilter.status));
+  const vc = s => KB.cards.filter(c=>c.status===s).length;
+  let h = `<div class="kbbar"><span class="sub">组学</span>${["",...mods].map(m=>`<button class="fchip ${kbFilter.mod===m?"on":""}" data-fmod="${esc(m)}">${m?esc(m):"全部"}</button>`).join("")}
+    <span class="sub" style="margin-left:14px">状态</span>${["","verified","contract","draft"].map(s=>`<button class="fchip ${kbFilter.status===s?"on":""}" data-fstatus="${s}">${s?`${STATUS_ZH[s]} ${vc(s)}`:"全部"}</button>`).join("")}</div>`;
+  const slots = Object.keys(KB.slots).filter(s=>cards.some(c=>c.slot===s));
+  if (!slots.length) return h + `<div class="card sec empty">没有符合条件的卡片</div>`;
+  return h + slots.map(s=>`<div class="slothd"><span class="num">${s.slice(0,2)}</span><b>${esc(slotLabel(s))}</b><span class="sub">${esc(KB.slots[s])}</span></div>
+    <div class="mgrid">${cards.filter(c=>c.slot===s).sort((a,b)=>(b.default-a.default)||a.id.localeCompare(b.id)).map(c=>`
+      <a class="card mtile" href="#/kb/m/${encodeURIComponent(c.id)}">
+        <div class="row" style="gap:6px;flex-wrap:wrap"><span class="badge ${esc(c.status)}" style="margin:0">${STATUS_ZH[c.status]||c.status}</span>${c.default?`<span class="badge" style="margin:0;background:var(--ink)">默认</span>`:""}
+          ${c.language==="r"?`<span class="badge" style="margin:0;background:var(--lav);color:var(--ink-deep)">R</span>`:""}</div>
+        <h3>${esc(c.title)}</h3><div class="idl">${esc(c.id)}</div>
+        <p>${esc(c.when_to_use||"")}</p>
+        <div class="meta" style="margin-top:auto">${c.modalities.map(m=>`<span class="mod ${modClass(m)}">${esc(m)}</span>`).join("")}
+          <span style="margin-left:auto">${c.n_projects?`用于 <b>${c.n_projects}</b> 个课题`:"未用过"}</span></div></a>`).join("")}</div>`).join("");
+}
+function kbSkills(){
+  const r = new URLSearchParams(location.search); // not used; selection kept in memory
+  const docs = [{name:"AGENTS", title:"工作规则（AGENTS.md）", md:KB.agents}, ...KB.skills];
+  const sel = docs.find(d=>d.name===kbFilter.skill) || docs[0];
+  return `<div class="kbcols"><div class="card sec" style="padding:10px">${docs.map(d=>`<button class="sknav ${d===sel?"on":""}" data-skill="${esc(d.name)}">
+      <b>${esc(d.name==="AGENTS"?"AGENTS.md":"skills/"+d.name+".md")}</b><span>${esc(d.title)}</span></button>`).join("")}</div>
+    <section class="card sec">${md(sel.md)}</section></div>`;
+}
+function kbStyle(){
+  const st = KB.style, pal = st.palettes||{};
+  const sw = (hex, label) => `<div class="sw"><i style="background:${esc(hex)}"></i><b>${esc(label||"")}</b><code>${esc(hex)}</code></div>`;
+  const block = (name, v) => Array.isArray(v) ? `<div class="pal"><h4>${esc(name)}</h4><div class="swrow">${v.map((x,i)=>sw(x, name==="categorical"?String(i+1):"")).join("")}</div>
+      ${/sequential|diverging/.test(name)?`<div class="ramp" style="background:linear-gradient(90deg,${v.join(",")})"></div>`:""}</div>`
+    : typeof v === "object" ? `<div class="pal"><h4>${esc(name)}</h4><div class="swrow">${Object.entries(v).map(([k,x])=>sw(x,k)).join("")}</div></div>`
+    : `<div class="pal"><h4>${esc(name)}</h4><div class="swrow">${sw(v,"")}</div></div>`;
+  const f = st.fonts||{};
+  return `<section class="card sec"><div class="hd"><h2>色板 <small>style.json v${esc(st.version)} · ${esc(st.name||"")}</small></h2></div>
+      ${Object.entries(pal).map(([k,v])=>block(k,v)).join("")}
+      <div class="sub" style="font-size:12.5px;margin-top:10px">${esc(st.note||"")}</div></section>
+    <div class="two" style="margin:0 0 22px"><section class="card sec" style="margin:0"><div class="hd"><h2>字体与字号</h2></div>
+      <div class="m" style="font-size:13.5px;line-height:1.9">字体：<b>${esc((f.family||[]).join(" / "))}</b><br>禁用：${esc((f.forbidden||[]).join(", "))}<br>
+      ${Object.entries(f.size_pt||{}).map(([k,v])=>`${esc(k)} <b>${v} pt</b>`).join(" · ")}</div>
+      <div class="sub" style="font-size:12.5px;margin-top:10px">图宽：${Object.entries(st.figure_width_mm||{}).map(([k,v])=>`${esc(k)} ${v} mm`).join(" · ")}<br>
+      导出：${esc((st.export?.formats||[]).join(" + "))} · ${esc(st.export?.dpi)} dpi</div></section>
+    <section class="card sec" style="margin:0"><div class="hd"><h2>修改记录</h2></div>
+      ${(st.changelog||[]).length?`<ul class="mdl">${(Array.isArray(st.changelog)?st.changelog:Object.entries(st.changelog).map(([k,v])=>`${k}: ${v}`)).map(x=>`<li>${esc(typeof x==="string"?x:JSON.stringify(x))}</li>`).join("")}</ul>`:`<div class="empty">无</div>`}
+      <div class="sub" style="font-size:12px;margin-top:8px">改颜色只改 style.json（全部课题）或课题的 palette_lock.json（单个课题），再从 plot_data 重画。</div></section></div>`;
+}
+async function kbMethod(id){
+  if (!KBM[id]){ $("#app").innerHTML = `<section class="hero"><h1>加载中…</h1></section>`; KBM[id] = await (await fetch(`/api/method?id=${encodeURIComponent(id)}`)).json(); }
+  const c = KBM[id];
+  $("#crumb").innerHTML = `/ <a href="#/kb">知识库</a> / <a href="#/kb/methods">方法库</a> / ${esc(c.id)}`;
+  document.title = `${c.title} · 方法库`;
+  $("#app").innerHTML = `<section class="phead"><div style="flex:1"><a class="back" href="#/kb/methods">← 方法库</a>
+      <div class="eyebrow" style="margin-top:14px">${esc(c.slot.slice(0,2))} · ${esc(slotLabel(c.slot))}</div>
+      <h1>${esc(c.title)}<span class="badge ${esc(c.status)}">${STATUS_ZH[c.status]||c.status}</span>${c.default?`<span class="badge" style="background:var(--ink)">默认</span>`:""}</h1>
+      <div class="links"><span class="chip" style="font-family:ui-monospace,Menlo,monospace">${esc(c.id)}</span>${c.modalities.map(m=>`<span class="mod ${modClass(m)}">${esc(m)}</span>`).join("")}
+        <span class="chip">${c.language==="r"?"R":"Python"}</span><span class="chip">用于 ${new Set(c.usage.map(u=>u.project)).size} 个课题</span></div></div></section>
+    ${cardBlock(c, "kb")}`;
+}
+document.addEventListener("click", e => {
+  const fm = e.target.closest("[data-fmod]"), fs = e.target.closest("[data-fstatus]"), sk = e.target.closest("[data-skill]");
+  if (fm){ kbFilter.mod = fm.dataset.fmod; render(); } else if (fs){ kbFilter.status = fs.dataset.fstatus; render(); }
+  else if (sk){ kbFilter.skill = sk.dataset.skill; render(); }
+});
 load(); if (!STATIC){ setInterval(poll, 3000); loadColab(); setInterval(loadColab, 15000); }
 </script>
 </body>
