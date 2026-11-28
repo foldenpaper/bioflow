@@ -43,6 +43,13 @@ off-palette colors, grayscale collisions, width, panel letters) and re-save.
 Then open the PNG and look at it: the check cannot judge balance or empty space.
 Typical fixes: change the mosaic or height, shorten labels, move legends with `legend="on_data"`.
 
+What the user checks when looking (see LESSONS.md):
+- Points: dense layers are small and slightly translucent, not blobs; labelled points stay findable.
+- Space: panels in a row are wide and close; no large empty gaps. Give a panel with long
+  labels its own row (`layout` lays rows out independently) or tune `width_ratios` per row.
+- Dot plots: dashed guides between rows and marker blocks.
+- Labels: every data label sits near its point (leader line only when moved), none overlap.
+
 ## 5. Evolve the style
 All look-and-feel lives in `style.json`. When the user likes or dislikes something
 ("make it look like this Nature figure", "colors too dark"):
