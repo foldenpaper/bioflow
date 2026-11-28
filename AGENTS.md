@@ -26,11 +26,11 @@ large inputs. Generic CLI help: `colab skill`.
 
 | Step | Do | Read | Command |
 | --- | --- | --- | --- |
-| 1 Intake | Literature + public datasets -> `plan.md`. **Stop for user approval.** | `skills/intake.md` | `python -m bioflow intake` |
+| 1 Intake | Literature + public datasets -> `plan.md`; profile datasets; draft `plan.yaml`. **Stop for user approval.** | `skills/intake.md` | `python -m bioflow intake`, `profile`, `plan` |
 | 2 Methods | Pick cards whose `when_to_use` fits and `when_not_to_use` does not. Default cards are starred. Prefer `verified` over `contract`. | `methods/<id>/card.yaml` | `python -m bioflow methods --modality <m>` |
-| 3 Analysis | Run cards with `bioflow.methods.run(id, adata, project, **params)`; it checks `requires` first. Compute writes `results/tables/` and the exact figure data to `results/figures/plot_data/`. | `methods/<id>/run.py` | |
+| 3 Analysis | Approved `plan.yaml`: `python -m bioflow run <project> --report` runs every dataset through its recipe (cards, figures, report draft). Outside the recipes, run cards with `bioflow.methods.run(id, adata, project, **params)`; it checks `requires` first. Compute writes `results/tables/` and the exact figure data to `results/figures/plot_data/`. | `methods/<id>/run.py` | |
 | 4 Figures | Plan the story, draw only from plot_data (`bioflow.plots`), compose with `layout()`, fix every issue in `<fig>.check.json`, then look at the PNG. | `skills/figures.md`, `style.json` | |
-| 5 Report | Fill the template; numbers, up/down directions and statistical units must all pass. | `skills/report.md` | `python -m bioflow report <project> --check` |
+| 5 Report | `draft` fills data, methods, results and captions from the run; you finish every `<!-- AGENT -->` item; numbers, up/down directions and statistical units must all pass. | `skills/report.md` | `python -m bioflow draft`, `report <project> --check`, `export --to docx` |
 | 6 Learn | New paper or method -> new or updated card. After a project, propose lessons; append only those the user confirms. | `skills/learn.md` | `python -m bioflow methods --check` |
 
 ## Project notebook (keep it current)
@@ -85,6 +85,7 @@ which merges progress instead of overwriting it.
 | `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `learn.md`; `colab.md` for running on Colab via the CLI |
 | `methods/<id>/` | `card.yaml` (metadata, status, requires) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
 | `style.json` | Fonts, sizes, palettes, export settings |
-| `bioflow/` | `search` (PubMed, GEO) · `io` (download, 10x matrix, Visium h5 + spatial → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
-| `notebooks/` | Colab entry notebooks; `02_ir_liver_gse315482.py` is the worked real-data example (sc + Visium) |
+| `docs/baseline.md` | Which standard workflows (plugin skills, scverse) each step follows, and what BioFlow adds |
+| `bioflow/` | `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
+| `notebooks/` | Colab entry notebooks; `run_plan.py` runs any approved plan (Colab one-command entry); `02_ir_liver_gse315482.py` is the hand-written example the recipes were generalized from |
 | `bioflow/notebook.py`, `notebook_server.py`, `templates/notebook.html` | Project notebook files and their local web view |

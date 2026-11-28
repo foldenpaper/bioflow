@@ -1,0 +1,278 @@
+"""Draft report.md from a finished `bioflow run`, then let the agent finish the prose.
+
+    python -m bioflow run <project> --report         # or: python -m bioflow draft <project>
+    python -m bioflow report <project> --check        # numbers, directions, units
+    python -m bioflow export <project> --to docx      # pandoc: docx, pdf, html
+
+What the draft fills by itself, from results/summary/*.json, the DE tables and method cards:
+Data table, Methods (one paragraph per step with card citation and parameters), Results
+(cell numbers, composition shifts, DE counts and top genes per cell type or zone, spatial
+read-outs), figure links with their captions, Limitations that follow from the design
+(replicates, excluded samples, clusters that follow the condition).
+
+What it leaves to the agent, marked `<!-- AGENT: ... -->`: Summary, Background with verified
+citations, interpretation, candidate targets, next steps. Every number the draft writes is
+also written to results/tables/<dataset>/summary_numbers.csv, so `report --check` can trace it.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+
+from . import __version__, methods
+
+STEP_CARDS = {
+    "sc_condition": ["qc_mad_filtering", "doublet_scrublet", "normalize_hvg_pca", "harmony_integration",
+                     "leiden_marker_annotation", "pseudobulk_deseq2"],
+    "spatial_condition": ["qc_mad_filtering", "normalize_hvg_pca", "leiden_marker_annotation",
+                          "squidpy_spatial_stats", "pseudobulk_deseq2"],
+}
+METHOD_TEXT = {
+    "qc_mad_filtering": "Cells (spots) were filtered per sample with median absolute deviation (MAD) "
+                        "thresholds on log counts, log genes and top-20-gene fraction (nmads = {nmads}) and "
+                        "a mitochondrial cap of {max_pct_mt}%, following scverse best practices",
+    "doublet_scrublet": "Doublets were called per sample with Scrublet and removed",
+    "normalize_hvg_pca": "Counts were library-size normalized and log-transformed; highly variable genes "
+                         "were selected and reduced by PCA",
+    "harmony_integration": "Batches were integrated with Harmony on the PCA embedding",
+    "leiden_marker_annotation": "Leiden clusters (resolution {resolution}) were named by the highest mean "
+                                "marker-gene score; clusters below {min_score} stayed Unassigned",
+    "squidpy_spatial_stats": "Spatial neighbourhood enrichment and autocorrelation were computed per "
+                             "section with squidpy (sections kept apart)",
+    "pseudobulk_deseq2": "Condition differences were tested by pseudobulk DESeq2: counts summed per "
+                         "sample and {group}, samples as replicates, Benjamini-Hochberg adjusted P",
+}
+
+
+def _cite(card_id: str) -> str:
+    try:
+        s = methods.get(card_id).get("source", {})
+    except KeyError:
+        return ""
+    ref = s.get("doi") and f"doi:{s['doi']}" or s.get("pmid") and f"PMID {s['pmid']}" or ""
+    return f" ({s.get('citation', '')}{'; ' + ref if ref else ''})" if s.get("citation") else ""
+
+
+def _fmt(x) -> str:
+    return f"{x:,}" if isinstance(x, int) else f"{x:.2f}" if isinstance(x, float) else str(x)
+
+
+def _numbers_table(project: Path, ds: str, rows: list[tuple[str, float]]):
+    t = project / "results" / "tables" / ds
+    t.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(rows, columns=["what", "value"]).to_csv(t / "summary_numbers.csv", index=False)
+
+
+def _top_genes(project: Path, ds: str, group: str, n=5, padj=0.05, lfc=1.0):
+    f = project / "results" / "tables" / ds / f"de_{group.replace(' ', '_').replace('/', '_')}.csv"
+    if not f.exists():
+        return [], []
+    d = pd.read_csv(f).dropna(subset=["padj"])
+    sig = d[(d.padj < padj) & (d.log2FoldChange.abs() > lfc)]
+    up = sig[sig.log2FoldChange > 0].nsmallest(n, "padj")
+    down = sig[sig.log2FoldChange < 0].nsmallest(n, "padj")
+    return list(up["gene"]), list(down["gene"])
+
+
+def _sc_results(project, d, s, nums) -> list[str]:
+    c = s["contrast"]
+    t, r = c["treated"], c["reference"]
+    reps = ", ".join(f"{k} {v}" for k, v in s["replicates"].items())
+    nums += [("cells after QC", s["n_cells"])] + [(f"cells {k}", v) for k, v in s["cell_types"].items()]
+    out = [f"### {d['id']}: cell types and {t} vs {r}", ""]
+    types = sorted(s["cell_types"].items(), key=lambda kv: -kv[1])
+    out.append(f"After QC, {s['n_cells']:,} cells from {reps} samples were annotated into "
+               f"{len(types)} groups; the largest were " +
+               ", ".join(f"{k} ({v:,} cells)" for k, v in types[:4]) + " (Figure, a–c).")
+    frac = s.get("mean_fraction", {})
+    if t in frac and r in frac:
+        diff = {ct: frac[t].get(ct, 0) - frac[r].get(ct, 0) for ct in set(frac[t]) | set(frac[r])}
+        top = sorted(diff, key=lambda k: -abs(diff[k]))[:3]
+        parts = []
+        for ct in top:
+            a, b = 100 * frac[r].get(ct, 0), 100 * frac[t].get(ct, 0)
+            nums += [(f"{ct} % {r}", round(a, 1)), (f"{ct} % {t}", round(b, 1))]
+            parts.append(f"{ct} {a:.1f}% → {b:.1f}%")
+        out.append(f"The largest shifts in mean cell-type fraction from {r} to {t} were " + "; ".join(parts)
+                   + " (Figure, b). Fractions are descriptive (one value per sample, no test).")
+    for ct in s["de_order"][:3]:
+        k = s["de"][ct]
+        nums += [(f"{ct} up", k["up"]), (f"{ct} down", k["down"]), (f"{ct} tested", k["tested"])]
+        up, down = _top_genes(project, d["id"], ct)
+        line = (f"In {ct}, pseudobulk DESeq2 found {k['up']} genes higher and {k['down']} lower in {t} "
+                f"(padj < 0.05, |log2FC| > 1, of {k['tested']:,} tested).")
+        if up:
+            line += f" Up in {t} in {ct}: {', '.join(up)}."
+        if down:
+            line += f" Down in {t} in {ct}: {', '.join(down)}."
+        out.append(line)
+    out.append("<!-- AGENT: one or two sentences interpreting these cell types for the topic, cited. -->")
+    return out
+
+
+def _spatial_results(project, d, s, nums) -> list[str]:
+    c = s["contrast"]
+    t, r = c["treated"], c["reference"]
+    secs = ", ".join(f"{k} {v}" for k, v in s["sections"].items())
+    nums += [("spots after QC", s["n_spots"])] + [(f"spots {k}", v) for k, v in s["domains"].items()]
+    out = [f"### {d['id']}: tissue context", ""]
+    out.append(f"{s['n_spots']:,} spots from {secs} sections were grouped into expression clusters "
+               + ", ".join(f"{k} ({v:,} spots)" for k, v in s["domains"].items()) + ".")
+    if s.get("clusters_follow_condition"):
+        out.append(f"The clusters largely follow the condition ({t} sections are dominated by different "
+                   f"clusters than {r}), so the comparison is made inside a within-section gradient "
+                   f"instead of inside clusters.")
+    rz = s.get("readout_by_zone")
+    g = d["params"].get("gradient") or {}
+    if rz and t in rz and r in rz:
+        parts = []
+        for z in rz[t]:
+            nums += [(f"{g.get('readout')} {z} {t}", rz[t][z]), (f"{g.get('readout')} {z} {r}", rz[r][z])]
+            parts.append(f"{z} {rz[r][z]:.2f} vs {rz[t][z]:.2f}")
+        out.append(f"Mean {g.get('readout')} score per {g.get('name', 'gradient')} tertile, {r} vs {t}: "
+                   + "; ".join(parts) + " (one value per section, descriptive).")
+    for z in s["de_order"][:3]:
+        k = s["de"][z]
+        nums += [(f"{z} up", k["up"]), (f"{z} down", k["down"])]
+        up, down = _top_genes(project, d["id"], z)
+        line = f"Within {z}, {k['up']} genes were higher and {k['down']} lower in {t} (padj < 0.05, |log2FC| > 1)."
+        if up:
+            line += f" Up in {t} in {z}: {', '.join(up)}."
+        out.append(line)
+    sig = s.get("signature")
+    if sig and t in sig["by_condition"] and r in sig["by_condition"]:
+        a, b = sig["by_condition"][r], sig["by_condition"][t]
+        nums += [("signature score " + r, a), ("signature score " + t, b), ("signature genes", sig["n_genes"])]
+        out.append(f"The {sig['cell_type']} {t}-up signature from {sig['from']} ({sig['n_genes']} genes) "
+                   f"scored {a:.2f} on {r} and {b:.2f} on {t} sections (mean per section, descriptive).")
+    out.append("<!-- AGENT: what the tissue context adds to the single-cell result, cited. -->")
+    return out
+
+
+def draft_report(project, title: str | None = None) -> Path:
+    from .plan import load
+
+    project = Path(project)
+    plan = load(project)
+    sums = {p.stem: json.loads(p.read_text(encoding="utf-8"))
+            for p in sorted((project / "results" / "summary").glob("*.json"))}
+    blocks = [d for d in plan["datasets"] if d["id"] in sums]
+    L = [f"# {title or plan.get('topic', project.name)}", "",
+         f"Topic: {plan.get('topic')} · Date: {date.today().isoformat()} · BioFlow {__version__} · "
+         f"Run manifest: `results/run_manifest.json`", "",
+         "## Summary", "<!-- AGENT: 3–5 sentences: question, data, main finding with its numbers, implication. -->", "",
+         "## 1. Background",
+         "<!-- AGENT: short, every claim cited from literature/papers.json (verified PMID or DOI). State the gap. -->", "",
+         "## 2. Data", "",
+         "| Dataset | Modality | Organism | Groups (n biological replicates) | Cells or spots after QC | Excluded |",
+         "|---|---|---|---|---|---|"]
+    for d in blocks:
+        s = sums[d["id"]]
+        conds = [x["condition"] for x in d["samples"]]
+        groups = ", ".join(f"{k} {conds.count(k)}" for k in dict.fromkeys(conds))
+        n = s.get("n_cells") or s.get("n_spots")
+        exc = "; ".join(f"{e['sample']} ({e['reason']})" for e in d.get("excluded", [])) or "none"
+        L.append(f"| [{d['gse']}](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={d['gse']}) "
+                 f"{d['id']} | {d['modality']} | {d.get('organism', '')} | {groups} | {n:,} | {exc} |")
+    L += ["", "## 3. Methods", ""]
+    seen = set()
+    for d in blocks:
+        p = d["params"]
+        for cid in STEP_CARDS[d["recipe"]]:
+            if cid == "harmony_integration" and p.get("integrate") != "harmony":
+                continue
+            if cid == "doublet_scrublet" and not p.get("doublets", True):
+                continue
+            key = (cid, d["recipe"])
+            if key in seen:
+                continue
+            seen.add(key)
+            qc = p.get("qc") or {}
+            ann = p.get("annotation") or p.get("domains") or {}
+            text = METHOD_TEXT[cid].format(nmads=qc.get("nmads", 5), max_pct_mt=qc.get("max_pct_mt", 8),
+                                           resolution=ann.get("resolution", 0.5),
+                                           min_score=ann.get("min_score", 0.5),
+                                           group="cell type" if d["recipe"] == "sc_condition"
+                                           else "spatial group")
+            L.append(f"- {d['modality']}: {text}{_cite(cid)}. Card `{cid}`.")
+    man = project / "results" / "run_manifest.json"
+    if man.exists():
+        m = json.loads(man.read_text(encoding="utf-8"))
+        pk = m.get("packages") or {}
+        if pk:
+            L.append("- Software: " + ", ".join(f"{k} {v}" for k, v in pk.items()) + f"; seed {m.get('seed')}.")
+    L.append("- Statistical unit: the biological sample (animal, donor or section); cell-level P values "
+             "are not used for condition claims.")
+    L += ["", "## 4. Results", ""]
+    for d in blocks:
+        s, nums = sums[d["id"]], []
+        L += (_sc_results if d["recipe"] == "sc_condition" else _spatial_results)(project, d, s, nums)
+        fig = project / "results" / "figures" / f"Figure_{d['id']}.png"
+        if fig.exists():
+            cap = fig.with_suffix(".caption.md")
+            L += ["", f"![Figure {d['id']}](../results/figures/{fig.name})", "",
+                  f"*Figure {d['id']}.* " + (cap.read_text(encoding="utf-8").strip() if cap.exists() else "")]
+        L.append("")
+        _numbers_table(project, d["id"], nums)
+    L += ["## 5. Key findings and candidate targets", "",
+          "| Rank | Gene / pathway / cell state | Evidence across datasets | Strength | Druggable / docking ready |",
+          "|---|---|---|---|---|",
+          "<!-- AGENT: rank from the DE tables above; check druggability with ChEMBL / Open Targets. -->", "",
+          "## 6. Limitations", ""]
+    for d in blocks:
+        s = sums[d["id"]]
+        reps = s.get("replicates") or s.get("sections") or {}
+        if reps and min(reps.values()) < 3:
+            L.append(f"- {d['id']}: {min(reps.values())} replicates in the smallest group; DE is exploratory.")
+        if d.get("excluded"):
+            L.append(f"- {d['id']}: {len(d['excluded'])} samples excluded (no per-sample processed files).")
+        if s.get("clusters_follow_condition"):
+            L.append(f"- {d['id']}: expression clusters follow the condition, so they are not anatomical domains.")
+    L += ["- Cell types are named from marker scores; check `cluster_annotation.csv` before strong claims.",
+          "<!-- AGENT: model mismatch, technical caveats, what was not tested. -->", "",
+          "## 7. Suggested next steps",
+          "<!-- AGENT: wet-lab validation, more datasets, follow-up analyses (deconvolution, CCC). -->", "",
+          "## References", "<!-- AGENT: numbered, verified (PMID or DOI); unverified marked UNVERIFIED. -->", ""]
+    for d in blocks:
+        L.append(f"- {d['gse']}: https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={d['gse']}")
+    out = project / "report" / "report.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists() and "<!-- AGENT" not in out.read_text(encoding="utf-8"):
+        out = out.with_name("report.draft.md")  # never overwrite a report the agent finished
+    out.write_text("\n".join(L) + "\n", encoding="utf-8")
+    return out
+
+
+def todo_markers(report) -> list[str]:
+    """AGENT placeholders still open in a report."""
+    return re.findall(r"<!-- AGENT: (.*?) -->", Path(report).read_text(encoding="utf-8"))
+
+
+def export(project, to: str = "docx", report=None) -> Path:
+    """report.md -> docx / pdf / html with pandoc (figures embedded)."""
+    project = Path(project)
+    src = Path(report or project / "report" / "report.md")
+    if not shutil.which("pandoc"):
+        raise RuntimeError("pandoc not found; on Colab: !apt-get -qq install pandoc")
+    out = src.with_suffix(f".{to}")
+    cmd = ["pandoc", src.name, "-o", out.name, "--resource-path", str(src.parent)]
+    if to == "pdf":
+        eng = next((e for e in ("xelatex", "wkhtmltopdf", "weasyprint") if shutil.which(e)), None)
+        if eng is None:
+            raise RuntimeError("no PDF engine; export docx or html instead")
+        cmd += ["--pdf-engine", eng]
+    if to == "html":
+        cmd += ["--embed-resources", "--standalone"]
+    text = src.read_text(encoding="utf-8")
+    tmp = src.with_name(src.stem + ".export.md")  # drop agent placeholders from the shared file
+    tmp.write_text(re.sub(r"<!-- AGENT: .*? -->\n?", "", text), encoding="utf-8")
+    cmd[1] = tmp.name
+    subprocess.run(cmd, cwd=src.parent, check=True)
+    tmp.unlink()
+    return out

@@ -91,7 +91,9 @@ def write_manifest(project: str | Path, seed: int, packages=None, extra: dict | 
         try:
             versions[p] = metadata.version(p)
         except metadata.PackageNotFoundError:
-            versions[p] = None
+            continue
+    from . import __version__
+    versions["bioflow"] = __version__  # the source tree, not a stale installed copy
     out = Path(project) / "results" / "run_manifest.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({

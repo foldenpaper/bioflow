@@ -48,7 +48,7 @@ echo 'import os; os.environ["BIOFLOW_PROJECTS"]="/content/bioflow_projects"' | c
 # 3b. for an existing project, carry its notebook so methods.run(..., dataset=...) on the VM
 #     appends to the same ledger and progress (P = project folder name)
 P=<project>; (cd "$DRIVE/bioflow_projects" && COPYFILE_DISABLE=1 tar -czf $W/nb.tgz \
-  $(ls -d $P/project.json $P/datasets.yaml $P/progress.md 2>/dev/null))
+  $(ls -d $P/project.json $P/plan.yaml $P/datasets.yaml $P/progress.md 2>/dev/null))
 colab upload -s $S $W/nb.tgz /content/nb.tgz
 printf '%s\n' '%%bash' 'mkdir -p /content/bioflow_projects && tar -xzf /content/nb.tgz -C /content/bioflow_projects' | colab exec -s $S
 
@@ -57,6 +57,10 @@ cp "$DRIVE/bioflow/notebooks/01_verify_sc_spatial.ipynb" $W/
 colab exec -s $S -f $W/01_verify_sc_spatial.ipynb --timeout 900 > $W/run.log 2>&1
 #     outputs are saved to $W/01_verify_sc_spatial_output.ipynb
 # 4b. or any script:  colab exec -s $S -f my_step.py --timeout 900
+# 4c. an approved plan.yaml (the usual case): one command runs every dataset, the figures,
+#     the report draft and report.docx
+echo "import os; os.environ['BIOFLOW_PROJECT']='$P'" | colab exec -s $S
+colab exec -s $S -f "$DRIVE/bioflow/notebooks/run_plan.py" --timeout 0 > $W/run.log 2>&1
 
 # 5. pull results back into MyDrive/bioflow_projects (Drive for Desktop syncs it up).
 #    `note sync` copies results and MERGES datasets.yaml / progress.md (newer step wins) and

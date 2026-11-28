@@ -1,0 +1,26 @@
+# Baseline: which standard workflows BioFlow builds on
+
+BioFlow does not reinvent the standard steps. Each step below follows a published or
+plugin-provided workflow; BioFlow adds only what that workflow lacks for topic-driven,
+multi-dataset, report-ready work. Plugin skills are Apache-2.0 (Claude bio-research and
+PIASO plugins); we borrow procedures and thresholds, not code, unless noted.
+
+| BioFlow step | Standard it follows | What BioFlow adds |
+| --- | --- | --- |
+| GEO metadata, sample grouping | `nextflow-development` (`sra_geo_fetch.py info/groups`, `ncbi_utils.group_samples_by_type`, `sample_inference.py`): E-utilities with rate limiting, group runs by library strategy, infer replicate numbers from names | `bioflow.geo.profile`: parses the full GEO SOFT record (characteristics, supplementary files), finds the condition and batch factors, counts biological replicates per group, detects processed-file formats, scores the dataset and writes a sample sheet for `bioflow.io` readers. FASTQ re-alignment (nf-core) stays the fallback when only raw reads exist. |
+| Cell QC | `single-cell-rna-qc` (scverse best practices, Heumos 2023): MAD 5 on log counts / log genes / top-20 %, MAD 3 on mt % plus a hard cap, per sample | Already identical in `qc_mad_filtering`; adds ribosomal and hemoglobin metrics (from the plugin), a warning when the mt prefix matches no gene (PIASO gotcha), and per-sample before/after table for the report. |
+| Doublets | `single-cell-rna-qc` next steps, PIASO step 3 (Scrublet per library, score > 0.3 convention) | `doublet_scrublet` per sample; contract card until a toy test promotes it. |
+| Normalize, HVG, PCA, Leiden, UMAP | scanpy standard; PIASO end-to-end steps 4–5 | Seeded, writes plot data for figures. |
+| Integration | `scvi-tools` (scVI/scANVI, `integrate_datasets.py`), Harmony | Chosen by plan only when batches exist; scVI needs a GPU (Colab G4). |
+| Annotation | PIASO steps 6–8 (markers per cluster, flag artefact clusters, name cell types via marker DB), `scvi-tools` label transfer | Marker sets live in `plan.yaml` so the agent writes them per topic; clusters below a score stay `Unassigned`. |
+| Condition DE | scverse pseudobulk guidance; PyDESeq2 | Hard rule: replicate is the unit; small n is labelled exploratory in figures and report. |
+| Spatial | PIASO spatial workflow (coverage check, clusters on tissue, several sections), squidpy | Per-section stats with `library_key`; when clusters follow the condition, compare inside a score gradient (e.g. zonation tertiles) instead. |
+| Deconvolution | `scvi-tools` `spatial_deconvolution.md`, cell2location | contract card, GPU only. |
+| Cell communication | PIASO LARIS, LIANA | Kept separate from spatial domains (hard rule). |
+
+What none of the plugins provide, and BioFlow does:
+1. Topic to datasets: literature plus GEO search, dataset scoring, plan for approval.
+2. One executable `plan.yaml` per project and `bioflow run`, so every agent runs the same steps.
+3. Publication figures from a single style file, with automatic layout checks and user lessons.
+4. A report whose numbers, directions and units are checked against the result tables.
+5. A project notebook (datasets, progress, todos) shared by every agent and Colab run.

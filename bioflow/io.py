@@ -6,6 +6,8 @@
 - read_visium(h5, spatial, ...): Space Ranger `filtered_feature_bc_matrix.h5` plus the
   `spatial/` folder or its .tar.gz; fills obsm['spatial'] (full-resolution pixels) and
   uns['spatial'][library] (images + scalefactors) like scanpy.read_visium.
+- read_10x_h5, read_h5ad; read_sample(reader, files, ...) dispatches on the name
+  bioflow.geo gives each sample.
 - concat(adatas): join samples, keep raw counts in .X and layers['counts'].
 
 Every reader sets obs['sample'] and obs['condition'] (plus any extra obs given) and keeps
@@ -131,6 +133,51 @@ def read_visium(h5: str | Path, spatial: str | Path, sample: str, condition: str
     a = _annotate(a, sample, condition, obs)
     a.obs["library_id"] = a.obs["sample"]
     return a
+
+
+def read_10x_h5(h5: str | Path, sample: str, condition: str, obs: dict | None = None):
+    """Cell Ranger filtered_feature_bc_matrix.h5 -> AnnData (gene expression only)."""
+    import scanpy as sc
+
+    a = sc.read_10x_h5(h5)
+    a.X = a.X.astype(np.float32)
+    return _annotate(a, sample, condition, obs)
+
+
+def read_h5ad(path: str | Path, sample: str, condition: str, obs: dict | None = None):
+    """A per-sample .h5ad with raw counts in .X or layers['counts']."""
+    import anndata as ad
+
+    a = ad.read_h5ad(path)
+    if "counts" in a.layers:
+        a.X = a.layers["counts"]
+    a.X = a.X.astype(np.float32)
+    return _annotate(a, sample, condition, obs)
+
+
+def read_sample(reader: str, files: list[Path], sample: str, condition: str, obs: dict | None = None):
+    """Dispatch on the reader name bioflow.geo assigns; files are local paths."""
+    by = {Path(f).name.lower(): Path(f) for f in files}
+    if reader == "read_visium":
+        h5 = next(p for n, p in by.items() if n.endswith(".h5"))
+        sp = next(p for n, p in by.items() if "spatial" in n and ".tar" in n)
+        return read_visium(h5, sp, sample, condition, obs)
+    if reader == "read_10x_mtx":
+        tar = next((p for n, p in by.items() if ".tar" in n), None)
+        if tar is not None:
+            return read_10x_mtx(tar, sample, condition, obs)
+        with tempfile.TemporaryDirectory() as tmp:  # loose GEO triplet: GSMxxx_barcodes.tsv.gz ...
+            for n, p in by.items():
+                for stem in ("barcodes.tsv", "features.tsv", "genes.tsv", "matrix.mtx"):
+                    if stem in n:
+                        dst = stem.replace("genes", "features") + (".gz" if n.endswith(".gz") else "")
+                        (Path(tmp) / dst).symlink_to(p.resolve())
+            return read_10x_mtx(Path(tmp), sample, condition, obs)
+    if reader == "read_10x_h5":
+        return read_10x_h5(next(p for n, p in by.items() if n.endswith(".h5")), sample, condition, obs)
+    if reader == "read_h5ad":
+        return read_h5ad(next(p for n, p in by.items() if ".h5ad" in n), sample, condition, obs)
+    raise ValueError(f"no reader '{reader}'")
 
 
 def concat(adatas: list, join: str = "outer"):

@@ -30,11 +30,27 @@ rather than a single file. This is always step 1.
    the right model or tissue, at least 2 biological replicates per group where a
    condition comparison is planned, and downloadable counts (or raw reads if the user
    accepts realignment). Fill "Selected datasets" and "Exclusion notes".
-5. **Draft the route.** For each step pick a card with
-   `python -m bioflow methods --modality <m> --slot <slot>`. If no card fits,
-   say so and propose one (see `skills/learn.md`). Fill sections 4 and 5.
-6. **Stop.** Send the user the plan with a 5 line summary and ask for approval.
-   Do not download data or run analysis before approval.
+   Profile every shortlisted series instead of judging by eye:
+   `python -m bioflow profile GSE… GSE… --organism "Mus musculus"`. It reads the full GEO
+   record and reports per modality the condition and batch factors, biological replicates
+   with usable files, which `bioflow.io` reader opens them, and a 0–100 score with reasons.
+   Samples without per-sample files (series-only archives, SRA reads only) are listed.
+5. **Draft the executable plan.**
+   `python -m bioflow plan <project> --gse <chosen GSEs> --organism "<organism>" --topic "<topic>"`
+   writes `plan.yaml`: one block per dataset with its sample sheet, contrast, recipe
+   (`sc_condition`, `spatial_condition`) and default parameters. Then fill what only you can
+   judge: `annotation.markers` / `domains.markers` for this tissue (a dict or a built-in set),
+   condition labels if the short ones are unclear, `de.exclude` for contaminant cell types,
+   a spatial `gradient` if the tissue has one (liver zonation, cortex layers, crypt–villus).
+   `python -m bioflow plan <project> --check` must list only the approval line. For steps
+   no recipe covers, pick cards with `python -m bioflow methods --modality <m> --slot <slot>`;
+   if no card fits, say so and propose one (see `skills/learn.md`). Fill sections 4 and 5 of plan.md.
+6. **Stop.** Send the user the plan with a 5 line summary (`plan --check` prints one) and ask
+   for approval. Do not download data or run analysis before approval. After approval set
+   `status: approved` in plan.yaml and run it: `python -m bioflow run <project> --report`
+   (on Colab: `skills/colab.md` step 4c). Then finish every `<!-- AGENT: … -->` in
+   `report/report.md`, run `python -m bioflow report <project> --check`, and
+   `python -m bioflow export <project> --to docx`.
 
 ## Quality bar
 - No invented accessions or PMIDs: everything comes from the generated files or a live lookup.

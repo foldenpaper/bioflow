@@ -70,7 +70,82 @@ def main(argv=None):
     b = nsub.add_parser("log", help="append a free-text line to the run log")
     b.add_argument("project"); b.add_argument("message")
 
+    a = sub.add_parser("profile", help="GEO series design, replicates, file formats, score")
+    a.add_argument("gse", nargs="+")
+    a.add_argument("--organism")
+    a.add_argument("--sheet", metavar="DIR", help="also write <gse>_<modality>_samplesheet.csv here")
+
+    a = sub.add_parser("plan", help="draft plan.yaml from GEO series, or check it")
+    a.add_argument("project")
+    a.add_argument("--gse", nargs="*", default=[])
+    a.add_argument("--organism")
+    a.add_argument("--topic")
+    a.add_argument("--check", action="store_true")
+
+    a = sub.add_parser("run", help="execute an approved plan.yaml")
+    a.add_argument("project")
+    a.add_argument("--only", nargs="*", help="dataset ids")
+    a.add_argument("--data", help="download cache (default /content/data or ~/bioflow_data)")
+    a.add_argument("--quick", action="store_true", help="subsample cells for a smoke test")
+    a.add_argument("--force", action="store_true", help="run a plan that is not approved yet (tests)")
+    a.add_argument("--report", action="store_true", help="draft report.md afterwards")
+
+    a = sub.add_parser("draft", help="draft report.md from a finished run")
+    a.add_argument("project")
+    a.add_argument("--title")
+
+    a = sub.add_parser("export", help="report.md -> docx/pdf/html (pandoc)")
+    a.add_argument("project")
+    a.add_argument("--to", default="docx", choices=["docx", "pdf", "html"])
+
     args = ap.parse_args(argv)
+    if args.cmd in ("draft", "export"):
+        from . import draft
+        if args.cmd == "draft":
+            out = draft.draft_report(args.project, args.title)
+            print(out)
+            print("open AGENT items:", len(draft.todo_markers(out)))
+        else:
+            print(draft.export(args.project, args.to))
+        return
+    if args.cmd == "profile":
+        from pathlib import Path
+        from . import geo
+        for gse in args.gse:
+            prof = geo.profile(gse, organism=args.organism)
+            print(geo.report(prof))
+            if args.sheet:
+                Path(args.sheet).mkdir(parents=True, exist_ok=True)
+                for mod in prof.groups:
+                    f = Path(args.sheet) / f"{gse}_{mod.replace('/', '_')}_samplesheet.csv"
+                    geo.samplesheet(prof, mod, only_ready=False).to_csv(f, index=False)
+                    print("wrote", f)
+        return
+    if args.cmd == "plan":
+        from . import plan as pl
+        if args.check:
+            p = pl.load(args.project)
+            print(pl.summary(p))
+            bad = pl.check(p)
+            print("OK" if not bad else "\n".join("- " + b for b in bad))
+            sys.exit(1 if bad else 0)
+        out = pl.draft(args.project, args.gse, organism=args.organism, topic=args.topic)
+        print(out)
+        print(pl.summary(pl.load(args.project)))
+        bad = pl.check(pl.load(args.project))
+        if bad:
+            print("to fill before approval:\n" + "\n".join("- " + b for b in bad))
+        return
+    if args.cmd == "run":
+        from . import plan as pl, recipes
+        res = recipes.run_plan(args.project, pl.load(args.project), args.data, args.only,
+                               args.quick, args.force)
+        print(json.dumps({k: {kk: v.get(kk) for kk in ("n_cells", "n_spots", "de_order")}
+                          for k, v in res.items()}, indent=2, default=str))
+        if args.report:
+            from . import draft
+            print(draft.draft_report(args.project))
+        return
     if args.cmd == "notebook":
         from . import notebook_server
         from .project import default_base

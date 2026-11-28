@@ -20,7 +20,15 @@ def _outlier(x: pd.Series, n: float) -> pd.Series:
 def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
     adata.var["mt"] = adata.var_names.str.startswith(tuple(p["mt_prefixes"]))
-    sc.pp.calculate_qc_metrics(adata, qc_vars=["mt"], percent_top=[20], log1p=True, inplace=True)
+    if not adata.var["mt"].any():  # prefixes are case-sensitive and match nothing silently
+        import warnings
+        warnings.warn(f"no mitochondrial genes match {p['mt_prefixes']}; mt filter does nothing")
+    # ribosomal and hemoglobin fractions are recorded (not filtered), as in the scverse QC skill
+    up = adata.var_names.str.upper()
+    adata.var["ribo"] = up.str.startswith(("RPS", "RPL"))
+    adata.var["hb"] = up.str.contains(r"^HB[^(P|E|S)]", regex=True)
+    sc.pp.calculate_qc_metrics(adata, qc_vars=["mt", "ribo", "hb"], percent_top=[20], log1p=True,
+                               inplace=True)
     flags = []
     for _, idx in adata.obs.groupby(p["sample_key"], observed=True).groups.items():
         o = adata.obs.loc[idx]
