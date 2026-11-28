@@ -7,6 +7,12 @@ description: Run BioFlow on Google Colab from the Mac with the `colab` CLI (goog
 
 Generic CLI reference: run `colab skill` (bundled SKILL.md) or `colab help <cmd>`. This file only adds what is specific to BioFlow on this Mac.
 
+## Runtime choice (user rule, 2026-11-28)
+
+1. Ask for a **G4 GPU** first and wait at most 3 minutes for it.
+2. If none is assigned in time, `colab stop -s $S`, then ask for a **v5e1 TPU**.
+3. If neither is available, **ask the user** before falling back to CPU. Do not use CPU silently.
+
 ## Facts about this setup
 
 - CLI: `/Users/cc/.local/bin/colab` (uv tool `google-colab-cli`, 0.8.0). Auth is oauth2 and already signed in; check with `colab whoami` and `colab usage` (compute-unit balance).
@@ -26,8 +32,10 @@ DRIVE=$(ls -d ~/Library/CloudStorage/GoogleDrive-*/我的云端硬盘 | head -1)
 S=bf                      # always name the session
 W=$(mktemp -d)            # local scratch, never write into $DRIVE/bioflow
 
-# 1. runtime (CPU is enough for the verification; --gpu T4 if a step needs it)
-colab new -s $S
+# 1. runtime: G4 GPU (3-minute limit) -> v5e1 TPU -> ask the user before CPU
+perl -e 'alarm 180; exec @ARGV' colab new -s $S --gpu G4 </dev/null \
+  || { colab stop -s $S </dev/null; colab new -s $S --tpu v5e1 </dev/null; } \
+  || echo "No G4 or v5e1: ask the user before using CPU"
 
 # 2. push code (exclude macOS metadata or GNU tar on the VM prints warnings)
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --no-fflags -czf $W/bioflow.tgz \

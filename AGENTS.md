@@ -15,7 +15,8 @@ Read `LESSONS.md`. Lessons there override defaults in method cards.
 ## Running on Colab
 
 Every agent drives Colab from the Mac with the `colab` CLI (google-colab-cli), never with
-colab-mcp or a browser tab. Follow `skills/colab.md`: `colab new -s <name>`, push this repo
+colab-mcp or a browser tab. Follow `skills/colab.md`: `colab new -s <name> --gpu G4` (if no G4 within
+3 minutes: `colab stop`, then `--tpu v5e1`; if neither, ask the user before using CPU), push this repo
 from the local Drive mirror with `colab upload`, run with `colab exec -f <script.py|.ipynb>`,
 bring `bioflow_projects` back with `colab download`, and always end with `colab stop`.
 Mounting Drive on the VM (`colab drivemount`) needs the user's click, so use it only for
