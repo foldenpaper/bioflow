@@ -12,6 +12,15 @@ with figures, key findings, candidate targets, next experiments and references.
 
 Read `LESSONS.md`. Lessons there override defaults in method cards.
 
+## Running on Colab
+
+Every agent drives Colab from the Mac with the `colab` CLI (google-colab-cli), never with
+colab-mcp or a browser tab. Follow `skills/colab.md`: `colab new -s <name>`, push this repo
+from the local Drive mirror with `colab upload`, run with `colab exec -f <script.py|.ipynb>`,
+bring `bioflow_projects` back with `colab download`, and always end with `colab stop`.
+Mounting Drive on the VM (`colab drivemount`) needs the user's click, so use it only for
+large inputs. Generic CLI help: `colab skill`.
+
 ## Workflow (always in this order)
 
 | Step | Do | Read | Command |
@@ -22,6 +31,24 @@ Read `LESSONS.md`. Lessons there override defaults in method cards.
 | 4 Figures | Draw only from plot_data (`bioflow.plots`, or your own script in `results/figures/scripts/` using `apply_style`, `palette_lock`, `save_figure`). Fix every issue in `<fig>.check.json`. | `style.json` | |
 | 5 Report | Fill the template; numbers, up/down directions and statistical units must all pass. | `skills/report.md` | `python -m bioflow report <project> --check` |
 | 6 Learn | New paper or method -> new or updated card. After a project, propose lessons; append only those the user confirms. | `skills/learn.md` | `python -m bioflow methods --check` |
+
+## Project notebook (keep it current)
+
+Every project folder holds three plain-text files that the user reads in a local web view
+(`python -m bioflow notebook`, http://127.0.0.1:8765). They are the shared record across agents:
+
+- `datasets.yaml`: dataset ledger (id, title, modality, organism, samples, design, source, url,
+  role, status = candidate/downloaded/analyzing/done/excluded, notes). `intake` fills candidates.
+- `progress.md`: one table per dataset, one row per step (00 data … 10 report), plus a log.
+  `methods.run(..., dataset="GSE…")` marks its step done or failed by itself. Steps that are not
+  method cards (download, figures, report, R scripts) are marked with
+  `python -m bioflow note step <project> <dataset> <NN> <done|running|failed|skip> --method … --note …`.
+- `todo.md`: `- [ ] text  @YYYY-MM-DD  !`. Add follow-ups you leave for the user with `note todo`.
+
+Before working on a project, read its `todo.md` (the user's open items, important `!` first) and `progress.md`,
+and tick a todo (`- [x]`) when you finish it. Edit these files with the `note` commands or by hand; never rewrite them wholesale. After a Colab
+run, bring results back with `python -m bioflow note sync <unpacked> <projects>` (see `skills/colab.md`),
+which merges progress instead of overwriting it.
 
 ## Hard rules
 
@@ -52,8 +79,9 @@ Read `LESSONS.md`. Lessons there override defaults in method cards.
 | Path | Purpose |
 | --- | --- |
 | `LESSONS.md` | User-confirmed lessons, read first |
-| `skills/` | Step procedures: `intake.md`, `report.md`, `learn.md` |
+| `skills/` | Step procedures: `intake.md`, `report.md`, `learn.md`; `colab.md` for running on Colab via the CLI |
 | `methods/<id>/` | `card.yaml` (metadata, status, requires) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
 | `style.json` | Fonts, sizes, palettes, export settings |
 | `bioflow/` | `search` (PubMed, GEO) · `project` (intake, layout, manifest) · `methods` (cards, requires, runner) · `figures` (style, check, plot_data, palette lock) · `plots` (standard figures from plot_data) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
 | `notebooks/` | Colab entry notebooks |
+| `bioflow/notebook.py`, `notebook_server.py`, `templates/notebook.html` | Project notebook files and their local web view |

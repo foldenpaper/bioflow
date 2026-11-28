@@ -25,6 +25,27 @@ python -m bioflow methods --check                # 校验所有卡片
 python -m bioflow report projects/<课题> --check  # 核对报告数字
 ```
 
+## 项目笔记本
+
+每个课题目录里有三个纯文本文件，所有 agent 共用，也可以直接手改：
+
+| 文件 | 内容 |
+| --- | --- |
+| `datasets.yaml` | 数据集台账：编号、类型、物种、样本数、设计、用途、状态（候选/已下载/分析中/已完成/排除）、备注 |
+| `progress.md` | 每个数据集一张步骤表（00 数据 … 10 报告）和运行日志；`methods.run(..., dataset="GSE…")` 跑完一步自动打勾 |
+| `todo.md` | 待办，`- [ ] 内容  @截止日期  !重要` |
+
+打开可视化界面（课题总览、进度矩阵/看板、数据集台账、待办、最新图表）：双击 `打开项目笔记本.command`，或
+
+```bash
+python -m bioflow notebook            # http://127.0.0.1:8765 ，文件一变页面几秒内自动刷新
+python -m bioflow notebook --export 快照.html   # 单文件只读快照，可发到手机
+python -m bioflow note todo <课题目录> "下载 GSE216189 原始矩阵" --due 2026-12-01
+python -m bioflow note step <课题目录> GSE216189 00 done --note "8 个样本"
+```
+
+Colab 跑完后用 `python -m bioflow note sync <解压目录>` 取回结果：进度按时间合并，你本地的待办不会被覆盖。
+
 ## 目录
 
 | 路径 | 作用 |

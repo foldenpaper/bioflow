@@ -1,0 +1,135 @@
+"""Local web view of the project notebook: python -m bioflow notebook [--port 8765].
+
+Standard library only. Reads <base>/<project>/{datasets.yaml,progress.md,todo.md} on every
+request, so edits by any agent, by hand, or by results synced back from Colab appear in the
+open page within a few seconds (it polls /api/version). Binds to 127.0.0.1 only.
+"""
+from __future__ import annotations
+
+import json
+import mimetypes
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+from . import notebook as nb
+from .project import ROOT, default_base
+
+PAGE = Path(__file__).resolve().parent / "templates" / "notebook.html"
+
+
+def _style() -> dict:
+    s = json.loads((ROOT / "style.json").read_text(encoding="utf-8"))
+    return {"palettes": s.get("palettes", {})}
+
+
+def _state(base: Path) -> dict:
+    snap = nb.snapshot(base)
+    shown = str(base.resolve())
+    if "/CloudStorage/GoogleDrive-" in shown and "/" in shown.split("/CloudStorage/GoogleDrive-", 1)[1]:
+        shown = "MyDrive/" + shown.split("/CloudStorage/GoogleDrive-", 1)[1].split("/", 2)[2]
+    snap["base"] = shown.replace(str(Path.home()), "~")
+    snap["style"] = _style()
+    snap["steps"] = nb.STEPS
+    snap["step_status"] = nb.STEP_STATUS
+    snap["dataset_status"] = nb.DATASET_STATUS
+    return snap
+
+
+def export_html(base, out) -> Path:
+    """A single self-contained, read-only HTML snapshot (open it anywhere, e.g. on a phone)."""
+    data = json.dumps(_state(Path(base)), ensure_ascii=False).replace("</", "<\\/")
+    html = PAGE.read_text(encoding="utf-8").replace(
+        "<!--STATIC-->", f"<script>window.__STATIC__ = {data};</script>")
+    out = Path(out)
+    out.write_text(html, encoding="utf-8")
+    return out
+
+
+def make_handler(base: Path):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):  # quiet
+            pass
+
+        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+            if isinstance(body, (dict, list)):
+                body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            elif isinstance(body, str):
+                body = body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _project(self, name) -> Path:
+            for p in nb.list_projects(base):
+                if p.name == name:
+                    return p
+            raise KeyError(name)
+
+        def do_GET(self):
+            path = unquote(urlparse(self.path).path)
+            try:
+                if path in ("/", "/index.html"):
+                    return self._send(200, PAGE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
+                if path == "/api/state":
+                    return self._send(200, _state(base))
+                if path == "/api/version":
+                    return self._send(200, {"version": nb.snapshot(base)["version"]})
+                if path.startswith("/fig/"):
+                    _, _, name, fname = path.split("/", 3)
+                    p = self._project(name) / "results" / "figures" / Path(fname).name
+                    if p.suffix.lower() != ".png" or not p.exists():
+                        return self._send(404, {"error": "not found"})
+                    return self._send(200, p.read_bytes(), mimetypes.guess_type(p.name)[0])
+                return self._send(404, {"error": "not found"})
+            except (KeyError, ValueError):
+                return self._send(404, {"error": "not found"})
+
+        def do_POST(self):
+            path = urlparse(self.path).path
+            try:
+                n = int(self.headers.get("Content-Length", 0))
+                req = json.loads(self.rfile.read(n) or b"{}")
+                proj = self._project(req["project"])
+                if path == "/api/todo":
+                    act = req["action"]
+                    if act == "add":
+                        nb.add_todo(proj, req["text"], req.get("due", ""), bool(req.get("important")))
+                        ok = True
+                    else:
+                        ok = nb.edit_todo(proj, int(req["line"]), req["expect"],
+                                          done=req.get("done"), delete=act == "delete",
+                                          text=req.get("text"), due=req.get("due"),
+                                          important=req.get("important"))
+                elif path == "/api/step":
+                    nb.set_step(proj, req["dataset"], req["step"], req["status"])
+                    ok = True
+                elif path == "/api/dataset":
+                    allowed = {"status", "role", "notes"}
+                    nb.upsert_dataset(proj, req["id"], **{k: v for k, v in req.items() if k in allowed})
+                    ok = True
+                else:
+                    return self._send(404, {"error": "not found"})
+                return self._send(200 if ok else 409, {"ok": ok, "state": _state(base)})
+            except (KeyError, ValueError, json.JSONDecodeError) as e:
+                return self._send(400, {"error": str(e)})
+
+    return H
+
+
+def serve(base=None, port: int = 8765, open_browser: bool = True) -> None:
+    base = Path(base) if base else default_base()
+    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(base))
+    url = f"http://127.0.0.1:{port}/"
+    print(f"BioFlow 项目笔记本: {url}  (课题目录 {base}; Ctrl+C 退出)")
+    if open_browser:
+        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass

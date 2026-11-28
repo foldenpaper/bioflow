@@ -141,4 +141,23 @@ def run_intake(topic: str, query: str, modalities=("scRNA-seq", "snRNA-seq", "sp
                .replace("{{OFF_TOPIC}}", ", ".join(off["accession"]) if len(off) else "none"))
     out = root / "plan.md"
     out.write_text(plan, encoding="utf-8")
+    _seed_notebook(root, df)
     return out
+
+
+def _seed_notebook(root: Path, df: pd.DataFrame) -> None:
+    """Project notebook: candidate datasets from intake, a todo to approve the plan."""
+    from . import notebook
+    first = not (root / "todo.md").exists()
+    items = [{"id": r.accession, "title": r.title, "modality": r.modality, "organism": r.organism,
+              "samples": int(r.n_samples) if pd.notna(r.n_samples) else None, "design": "",
+              "source": "GEO", "url": r.url, "role": "", "status": "candidate", "notes": ""}
+             for r in df.itertuples()] if not df.empty else []
+    notebook.init_notebook(root, items)
+    known = {str(d["id"]) for d in notebook.read_datasets(root)}
+    for it in items:  # a re-run of intake adds new hits but keeps the user's edits
+        if it["id"] not in known:
+            notebook.upsert_dataset(root, it["id"], **{k: v for k, v in it.items() if k != "id"})
+    notebook.log(root, f"课题拆解完成：{len(items)} 个候选数据集写入 datasets.yaml")
+    if first:
+        notebook.add_todo(root, "审阅 plan.md，确定主数据集和验证集（在台账里填 role）", important=True)

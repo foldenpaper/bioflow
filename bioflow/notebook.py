@@ -1,0 +1,431 @@
+"""Project notebook: plain-text files per topic that every agent (and the user) can edit.
+
+<project>/datasets.yaml   dataset ledger (one entry per dataset)
+<project>/progress.md     per-dataset step tables + a run log; methods.run() updates it
+<project>/todo.md         markdown checkboxes: "- [ ] text  @2026-12-01  !"
+
+The text files are the source of truth. The web view (bioflow.notebook_server) only
+reads them and writes small edits back, so nothing is lost if the view is never opened.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import yaml
+
+# (key, label). The key prefix (two digits) is what progress.md rows are matched on.
+STEPS = [
+    ("00_data", "数据获取"),
+    ("01_qc_preprocessing", "质控预处理"),
+    ("02_integration", "整合去批次"),
+    ("03_annotation", "聚类注释"),
+    ("04_differential", "差异分析"),
+    ("05_cell_communication", "细胞通讯"),
+    ("06_spatial_domain", "空间域"),
+    ("07_spatial_deconvolution", "空间去卷积"),
+    ("08_trajectory", "轨迹"),
+    ("09_figures", "出图"),
+    ("10_report", "报告"),
+]
+STEP_LABEL = dict(STEPS)
+STEP_BY_NUM = {k[:2]: k for k, _ in STEPS}
+STEP_STATUS = ["todo", "running", "done", "failed", "skip"]
+DATASET_STATUS = ["candidate", "downloaded", "analyzing", "done", "excluded"]
+
+# Default steps shown for a new dataset, by modality.
+DEFAULT_STEPS = {
+    "spatial": ["00_data", "01_qc_preprocessing", "03_annotation", "06_spatial_domain",
+                "07_spatial_deconvolution", "09_figures", "10_report"],
+    "bulk": ["00_data", "01_qc_preprocessing", "04_differential", "09_figures", "10_report"],
+}
+SC_STEPS = ["00_data", "01_qc_preprocessing", "02_integration", "03_annotation",
+            "04_differential", "05_cell_communication", "09_figures", "10_report"]
+
+DATASETS_HEADER = """\
+# BioFlow 数据集台账：每个数据集一条，人和 agent 都可以直接改。
+# status: candidate 候选 / downloaded 已下载 / analyzing 分析中 / done 已完成 / excluded 排除
+# role: 例如 主数据集、验证集、外部队列
+"""
+PROGRESS_HEADER = """\
+# 分析进度
+
+<!-- BioFlow 自动维护：bioflow.methods.run() 每跑完一步就更新对应行，也可以手改。
+状态：todo 待做 / running 进行中 / done 完成 / failed 失败 / skip 不做 -->
+"""
+TODO_HEADER = "# 待办\n\n<!-- 每行一条：- [ ] 内容  @2026-12-01（截止，可选）  !（重要，可选） -->\n"
+FILES = ("datasets.yaml", "progress.md", "todo.md")
+
+
+# One clock for every machine: a Colab VM runs on UTC, the Mac on local time, and the
+# Colab merge compares these stamps. Override with BIOFLOW_TZ.
+TZ = os.environ.get("BIOFLOW_TZ", "Asia/Shanghai")
+
+
+def now() -> str:
+    return datetime.now(ZoneInfo(TZ)).strftime("%Y-%m-%d %H:%M")
+
+
+def _steps_for(modality: str | None) -> list[str]:
+    m = (modality or "").lower()
+    if "spatial" in m or "visium" in m:
+        return DEFAULT_STEPS["spatial"]
+    if "bulk" in m:
+        return DEFAULT_STEPS["bulk"]
+    return SC_STEPS
+
+
+# ---------------------------------------------------------------- datasets.yaml
+def read_datasets(project) -> list[dict]:
+    f = Path(project) / "datasets.yaml"
+    if not f.exists():
+        return []
+    data = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+    items = data.get("datasets", data) if isinstance(data, dict) else data
+    return [d for d in (items or []) if isinstance(d, dict) and d.get("id")]
+
+
+def write_datasets(project, items: list[dict]) -> Path:
+    f = Path(project) / "datasets.yaml"
+    body = yaml.safe_dump({"datasets": items}, allow_unicode=True, sort_keys=False, width=100)
+    f.write_text(DATASETS_HEADER + "\n" + body, encoding="utf-8")
+    return f
+
+
+def upsert_dataset(project, id: str, **fields) -> dict:
+    items = read_datasets(project)
+    for d in items:
+        if str(d["id"]) == str(id):
+            d.update({k: v for k, v in fields.items() if v is not None})
+            break
+    else:
+        d = {"id": id, "title": "", "modality": "", "organism": "", "samples": None,
+             "design": "", "source": "", "url": "", "role": "", "status": "candidate",
+             "notes": ""}
+        d.update({k: v for k, v in fields.items() if v is not None})
+        items.append(d)
+    write_datasets(project, items)
+    return d
+
+
+# ---------------------------------------------------------------- progress.md
+_ROW = re.compile(r"^\|(.+)\|\s*$")
+
+
+def read_progress(project) -> dict:
+    """{'datasets': {id: [{step,label,status,method,updated,note}]}, 'log': [str]}"""
+    f = Path(project) / "progress.md"
+    out = {"datasets": {}, "log": []}
+    if not f.exists():
+        return out
+    section = None
+    for line in f.read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            name = line[3:].strip()
+            section = "__log__" if name in ("日志", "Log") else name
+            if section != "__log__":
+                out["datasets"].setdefault(section, [])
+            continue
+        if section == "__log__":
+            if line.startswith("- "):
+                out["log"].append(line[2:].strip())
+            continue
+        m = _ROW.match(line)
+        if not (section and m):
+            continue
+        cells = [c.strip() for c in m.group(1).split("|")]
+        num = cells[0][:2]
+        if num not in STEP_BY_NUM:
+            continue  # header or separator row
+        cells += [""] * (5 - len(cells))
+        key = STEP_BY_NUM[num]
+        status = cells[1].lower() if cells[1].lower() in STEP_STATUS else "todo"
+        out["datasets"][section].append({
+            "step": key, "label": cells[0][2:].strip() or STEP_LABEL[key], "status": status,
+            "method": cells[2], "updated": cells[3], "note": cells[4]})
+    return out
+
+
+def write_progress(project, prog: dict) -> Path:
+    lines = [PROGRESS_HEADER]
+    for ds, rows in prog["datasets"].items():
+        lines += [f"## {ds}", "", "| 步骤 | 状态 | 方法 | 更新 | 备注 |", "|---|---|---|---|---|"]
+        order = {k: i for i, (k, _) in enumerate(STEPS)}
+        for r in sorted(rows, key=lambda r: order.get(r["step"], 99)):
+            esc = lambda s: str(s or "").replace("|", "/").replace("\n", " ")
+            lines.append(f"| {r['step'][:2]} {esc(r['label'])} | {r['status']} | {esc(r['method'])} "
+                         f"| {esc(r['updated'])} | {esc(r['note'])} |")
+        lines.append("")
+    lines += ["## 日志", ""] + [f"- {e}" for e in prog["log"][:200]] + [""]
+    f = Path(project) / "progress.md"
+    f.write_text("\n".join(lines), encoding="utf-8")
+    return f
+
+
+def ensure_dataset_steps(prog: dict, dataset: str, modality: str | None = None) -> list[dict]:
+    rows = prog["datasets"].setdefault(dataset, [])
+    if not rows:
+        rows += [{"step": k, "label": STEP_LABEL[k], "status": "todo", "method": "",
+                  "updated": "", "note": ""} for k in _steps_for(modality)]
+    return rows
+
+
+def log(project, message: str) -> None:
+    prog = read_progress(project)
+    prog["log"].insert(0, f"{now()} · {message}")
+    write_progress(project, prog)
+
+
+def set_step(project, dataset: str, step: str, status: str, method: str | None = None,
+             note: str | None = None, append_method: bool = True, keep_note: bool = False) -> dict:
+    """Mark one step of one dataset. step: key ('03_annotation') or its two digits ('03')."""
+    step = STEP_BY_NUM.get(str(step)[:2], step)
+    if step not in STEP_LABEL:
+        raise ValueError(f"unknown step {step!r}; one of {list(STEP_LABEL)}")
+    if status not in STEP_STATUS:
+        raise ValueError(f"status must be one of {STEP_STATUS}")
+    project = Path(project)
+    ds = next((d for d in read_datasets(project) if str(d["id"]) == str(dataset)), {})
+    prog = read_progress(project)
+    rows = ensure_dataset_steps(prog, dataset, ds.get("modality"))
+    row = next((r for r in rows if r["step"] == step), None)
+    if row is None:
+        row = {"step": step, "label": STEP_LABEL[step], "status": "todo", "method": "",
+               "updated": "", "note": ""}
+        rows.append(row)
+    row["status"] = status
+    if method:
+        have = [m.strip() for m in row["method"].split(",") if m.strip()]
+        if not append_method:
+            have = []
+        if method not in have:
+            have.append(method)
+        row["method"] = ", ".join(have)
+    if note is not None and not (keep_note and row["note"]):
+        row["note"] = note
+    row["updated"] = now()
+    msg = f"{dataset} · {step[:2]} {row['label']} → {status}"
+    prog["log"].insert(0, f"{now()} · {msg}" + (f"（{method}）" if method else "")
+                       + (f"：{note}" if note else ""))
+    write_progress(project, prog)
+    # A dataset with a running/finished step is at least "analyzing".
+    if ds and ds.get("status") in ("candidate", "downloaded") and status in ("running", "done"):
+        upsert_dataset(project, dataset, status="analyzing")
+    return row
+
+
+def record_method_run(project, card: dict, dataset: str | None, status: str, note: str = "",
+                      auto_note: bool = False) -> None:
+    """Called by bioflow.methods.run(); never raises (the analysis matters more than the log)."""
+    try:
+        if project is None:
+            return
+        project = Path(project)
+        if dataset is None:
+            ids = [str(d["id"]) for d in read_datasets(project)]
+            dataset = ids[0] if len(ids) == 1 else "未指定数据集"
+        set_step(project, dataset, card["slot"], status, method=card["id"], note=note,
+                 keep_note=auto_note)  # an automatic shape note never replaces a written one
+    except Exception as e:  # noqa: BLE001
+        print(f"[bioflow.notebook] progress not updated: {e}")
+
+
+# ---------------------------------------------------------------- todo.md
+_TODO = re.compile(r"^(\s*)[-*] \[( |x|X)\] (.*)$")
+
+
+def read_todos(project) -> list[dict]:
+    f = Path(project) / "todo.md"
+    if not f.exists():
+        return []
+    out = []
+    for i, line in enumerate(f.read_text(encoding="utf-8").splitlines()):
+        m = _TODO.match(line)
+        if not m:
+            continue
+        text = m.group(3)
+        due = re.search(r"\s@(\d{4}-\d{2}-\d{2})", " " + text)
+        important = bool(re.search(r"(^|\s)!(\s|$)", text))
+        clean = re.sub(r"\s@\d{4}-\d{2}-\d{2}", "", " " + text)
+        clean = re.sub(r"(^|\s)!(?=\s|$)", " ", clean).strip()
+        out.append({"line": i, "done": m.group(2) != " ", "text": clean,
+                    "due": due.group(1) if due else "", "important": important,
+                    "indent": len(m.group(1))})
+    return out
+
+
+def _todo_line(text: str, done=False, due="", important=False) -> str:
+    s = f"- [{'x' if done else ' '}] {text.strip()}"
+    if due:
+        s += f"  @{due}"
+    if important:
+        s += "  !"
+    return s
+
+
+def add_todo(project, text: str, due: str = "", important: bool = False) -> None:
+    f = Path(project) / "todo.md"
+    body = f.read_text(encoding="utf-8") if f.exists() else TODO_HEADER
+    if not body.endswith("\n"):
+        body += "\n"
+    f.write_text(body + _todo_line(text, False, due, important) + "\n", encoding="utf-8")
+
+
+def edit_todo(project, line: int, expect: str, done=None, delete=False, text=None,
+              due=None, important=None) -> bool:
+    """Change one todo by line number; `expect` (its current text) guards against stale edits."""
+    f = Path(project) / "todo.md"
+    lines = f.read_text(encoding="utf-8").splitlines()
+    cur = {t["line"]: t for t in read_todos(project)}.get(line)
+    if cur is None or cur["text"] != expect:
+        return False
+    if delete:
+        del lines[line]
+    else:
+        lines[line] = " " * cur["indent"] + _todo_line(
+            text if text is not None else cur["text"],
+            cur["done"] if done is None else done,
+            cur["due"] if due is None else due,
+            cur["important"] if important is None else important)
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return True
+
+
+# ---------------------------------------------------------------- project level
+def init_notebook(project, datasets: list[dict] | None = None) -> None:
+    """Create the three files if missing. `datasets`: optional list of ledger entries."""
+    project = Path(project)
+    if not (project / "datasets.yaml").exists():
+        write_datasets(project, datasets or [])
+    if not (project / "progress.md").exists():
+        prog = {"datasets": {}, "log": [f"{now()} · 建立项目笔记本"]}
+        for d in datasets or []:
+            if d.get("status") != "excluded" and d.get("role"):
+                ensure_dataset_steps(prog, str(d["id"]), d.get("modality"))
+        write_progress(project, prog)
+    if not (project / "todo.md").exists():
+        (project / "todo.md").write_text(TODO_HEADER, encoding="utf-8")
+
+
+def summarize(project) -> dict:
+    project = Path(project)
+    meta = {}
+    if (project / "project.json").exists():
+        meta = json.loads((project / "project.json").read_text(encoding="utf-8"))
+    datasets = read_datasets(project)
+    prog = read_progress(project)
+    todos = read_todos(project)
+    rows = [r for rs in prog["datasets"].values() for r in rs if r["status"] != "skip"]
+    done = sum(r["status"] == "done" for r in rows)
+    mtimes = [(project / f).stat().st_mtime for f in FILES + ("project.json",)
+              if (project / f).exists()]
+    figs = sorted(p.name for p in (project / "results" / "figures").glob("*.png")) \
+        if (project / "results" / "figures").exists() else []
+    return {
+        "name": project.name,
+        "topic": meta.get("topic", project.name),
+        "status": meta.get("status", ""),
+        "created": meta.get("created", ""),
+        "datasets": datasets,
+        "progress": prog,
+        "todos": todos,
+        "figures": figs,
+        "has_plan": (project / "plan.md").exists(),
+        "has_report": (project / "report" / "report.md").exists(),
+        "stats": {
+            "n_datasets": len([d for d in datasets if d.get("status") != "excluded"]),
+            "steps_done": done, "steps_total": len(rows),
+            "pct": round(100 * done / len(rows)) if rows else 0,
+            "todo_open": sum(not t["done"] for t in todos),
+            "todo_done": sum(t["done"] for t in todos),
+            "running": sum(r["status"] == "running" for r in rows),
+            "failed": sum(r["status"] == "failed" for r in rows),
+        },
+        "updated": datetime.fromtimestamp(max(mtimes)).strftime("%Y-%m-%d %H:%M") if mtimes else "",
+        "mtime": max(mtimes) if mtimes else 0,
+    }
+
+
+def list_projects(base) -> list[Path]:
+    base = Path(base)
+    if not base.exists():
+        return []
+    return sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith((".", "_"))
+                  and ((p / "project.json").exists() or any((p / f).exists() for f in FILES)))
+
+
+def snapshot(base) -> dict:
+    projects = [summarize(p) for p in list_projects(base)]
+    projects.sort(key=lambda p: -p["mtime"])
+    return {"base": str(base), "projects": projects,
+            "version": max((p["mtime"] for p in projects), default=0),
+            "generated": now()}
+
+
+# ---------------------------------------------------------------- Colab round trip
+def merge_progress(src, dst) -> None:
+    """Merge src/progress.md into dst/progress.md: per (dataset, step) the newer row wins,
+    logs are united. Lets results computed on a Colab VM come back without erasing local edits."""
+    a, b = read_progress(dst), read_progress(src)
+    for ds, rows in b["datasets"].items():
+        mine = {r["step"]: r for r in a["datasets"].setdefault(ds, [])}
+        for r in rows:
+            cur = mine.get(r["step"])
+            if cur is None:
+                a["datasets"][ds].append(r)
+            elif (r["updated"] or "") > (cur["updated"] or ""):
+                cur.update(r)
+    seen = set(a["log"])  # keep each side's order within the same minute (sort is stable)
+    a["log"] = sorted(a["log"] + [e for e in b["log"] if e not in seen], key=lambda e: e[:16], reverse=True)
+    write_progress(dst, a)
+
+
+def merge_datasets(src, dst) -> None:
+    """New datasets from src are added; for known ones only fields empty in dst are filled,
+    and status may move forward (candidate -> ... -> done), never back."""
+    mine = read_datasets(dst)
+    by = {str(d["id"]): d for d in mine}
+    rank = {s: i for i, s in enumerate(DATASET_STATUS[:-1])}
+    for d in read_datasets(src):
+        cur = by.get(str(d["id"]))
+        if cur is None:
+            mine.append(d)
+            continue
+        for k, v in d.items():
+            if v not in (None, "") and cur.get(k) in (None, ""):
+                cur[k] = v
+        if rank.get(d.get("status"), -1) > rank.get(cur.get("status"), 99):
+            cur["status"] = d["status"]
+    write_datasets(dst, mine)
+
+
+def sync_projects(src_base, dst_base) -> list[str]:
+    """Copy projects from src_base (e.g. results unpacked from a Colab VM) into dst_base.
+    Everything is copied, except the notebook files, which are merged; todo.md stays local."""
+    import shutil
+    src_base, dst_base = Path(src_base), Path(dst_base)
+    done = []
+    for src in sorted(p for p in src_base.iterdir() if p.is_dir()):
+        dst = dst_base / src.name
+        dst.mkdir(parents=True, exist_ok=True)
+        for item in src.iterdir():
+            if item.name in FILES:
+                continue
+            if item.is_dir():
+                shutil.copytree(item, dst / item.name, dirs_exist_ok=True)
+            elif not (item.name == "project.json" and (dst / item.name).exists()):
+                shutil.copy2(item, dst / item.name)
+        if (src / "datasets.yaml").exists():
+            merge_datasets(src, dst) if (dst / "datasets.yaml").exists() else \
+                shutil.copy2(src / "datasets.yaml", dst / "datasets.yaml")
+        if (src / "progress.md").exists():
+            merge_progress(src, dst) if (dst / "progress.md").exists() else \
+                shutil.copy2(src / "progress.md", dst / "progress.md")
+        if (src / "todo.md").exists() and not (dst / "todo.md").exists():
+            shutil.copy2(src / "todo.md", dst / "todo.md")
+        done.append(src.name)
+    return done
