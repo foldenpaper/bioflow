@@ -30,6 +30,8 @@ The VM does not see Drive unless it is mounted, and mounting needs the user's cl
 
 ```bash
 DRIVE=$(ls -d ~/Library/CloudStorage/GoogleDrive-*/我的云端硬盘 | head -1)
+REPO=~/code/bioflow       # the git clone (needed from step 1 on)
+PY=$REPO/.venv/bin/python # Mac env with BioFlow installed (uv venv; system python3 is 3.9)
 S=bf                      # always name the session
 W=$(mktemp -d)            # local scratch, never write into the repo
 
@@ -38,16 +40,15 @@ W=$(mktemp -d)            # local scratch, never write into the repo
 #    `colab stop` cannot reach (seen 2026-11-28); `colab_monitor orphans --release` frees it.
 #    v5e1 took ~4-8 min to assign on 2026-11-28, so give the TPU request no 3-minute limit.
 perl -e 'alarm 180; exec @ARGV' colab new -s $S --gpu G4 </dev/null \
-  || { colab stop -s $S </dev/null; (cd "$REPO" && python3 -m bioflow.colab_monitor orphans --release); \
+  || { colab stop -s $S </dev/null; (cd "$REPO" && $PY -m bioflow.colab_monitor orphans --release); \
        colab new -s $S --tpu v5e1 </dev/null; } \
   || echo "No G4 or v5e1: ask the user before using CPU"
 # register the run so the notebook's Colab panel shows project, script and log tail:
-#   (cd "$REPO" && python3 -m bioflow.colab_monitor start $S --project $P --script <script> --log $W/run.log)
-#   ... and after `colab stop`: python3 -m bioflow.colab_monitor end $S
+#   (cd "$REPO" && $PY -m bioflow.colab_monitor start $S --project $P --script <script> --log $W/run.log)
+#   ... and after `colab stop`: $PY -m bioflow.colab_monitor end $S
 
 # 2. push code: the committed HEAD of the local clone (no GitHub token ever goes to the VM;
 #    commit first, uncommitted edits are not in the archive)
-REPO=~/code/bioflow
 git -C $REPO pull --rebase --autostash
 git -C $REPO archive --format=tar.gz --prefix=bioflow/ -o $W/bioflow.tgz HEAD
 colab upload -s $S $W/bioflow.tgz /content/bioflow.tgz
@@ -78,7 +79,7 @@ colab exec -s $S -f "$REPO/notebooks/run_plan.py" --timeout 0 > $W/run.log 2>&1
 printf '%s\n' '%%bash' 'cd /content/bioflow_projects && ls && tar -czf /content/out.tgz .' | colab exec -s $S
 colab download -s $S /content/out.tgz $W/out.tgz
 mkdir -p $W/out && tar -xzf $W/out.tgz -C $W/out
-(cd "$REPO" && python3 -m bioflow note sync $W/out "$DRIVE/bioflow_projects")
+(cd "$REPO" && $PY -m bioflow note sync $W/out "$DRIVE/bioflow_projects")
 
 # 6. always release the VM
 colab stop -s $S
