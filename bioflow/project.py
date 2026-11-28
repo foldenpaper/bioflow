@@ -23,12 +23,16 @@ ROOT = Path(__file__).resolve().parent.parent  # the tool repository
 
 
 def default_base() -> Path:
-    """Projects live OUTSIDE the tool repo: $BIOFLOW_PROJECTS, else Drive on Colab, else ~/bioflow_projects."""
+    """Projects live OUTSIDE the tool repo: $BIOFLOW_PROJECTS, else Drive on Colab, else the
+    Google Drive for Desktop mirror on a Mac (MyDrive/bioflow_projects), else ~/bioflow_projects."""
     if os.environ.get("BIOFLOW_PROJECTS"):
         return Path(os.environ["BIOFLOW_PROJECTS"])
     drive = Path("/content/drive/MyDrive")
     if drive.exists():
         return drive / "bioflow_projects"
+    mirror = sorted(Path.home().glob("Library/CloudStorage/GoogleDrive-*/*/bioflow_projects"))
+    if mirror:
+        return mirror[0]
     return Path.home() / "bioflow_projects"
 
 
