@@ -48,7 +48,12 @@ def _dotplot_data(adata, markers, upper, key, per_type=3):
     import numpy as np
     rows = []
     types = [t for t in markers if t in set(adata.obs[key].astype(str))]
-    genes = [upper[g.upper()] for t in types for g in markers[t][:per_type] if g.upper() in upper]
+    owner = {}
+    for t in types:
+        for g in markers[t][:per_type]:
+            if g.upper() in upper:
+                owner.setdefault(upper[g.upper()], t)
+    genes = list(owner)
     X = adata[:, genes].X
     X = X.toarray() if hasattr(X, "toarray") else np.asarray(X)
     labels = adata.obs[key].astype(str).values
@@ -56,7 +61,7 @@ def _dotplot_data(adata, markers, upper, key, per_type=3):
         m = labels == t
         for j, g in enumerate(genes):
             rows.append({"cell_type": t, "gene": g, "mean_expr": float(X[m, j].mean()),
-                         "frac_expr": float((X[m, j] > 0).mean())})
+                         "frac_expr": float((X[m, j] > 0).mean()), "marker_of": owner[g]})
     return pd.DataFrame(rows)
 
 

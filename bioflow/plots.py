@@ -17,13 +17,14 @@ import numpy as np
 import pandas as pd
 
 from .figures import (apply_style, cmap, fig_size, gene_label, load_plot_data, lock, palette_lock,
+                      point_alpha, root_figure,
                       point_size, save_figure)
 
 
 def _start(ax, width="single", height_mm=60):
     apply_style()
     if ax is not None:
-        return ax.figure, ax, False
+        return root_figure(ax), ax, False
     fig, ax = plt.subplots(figsize=fig_size(width, height_mm), layout="constrained")
     return fig, ax, True
 
@@ -56,13 +57,13 @@ def _place_labels(ax, items, fontsize, pad_px=2.0, leader=True, center_first=Fal
     Placement runs at save time (figures.save_figure), after the layout is final, because
     constrained layout still resizes panels while other panels are added.
     """
-    fig = ax.figure
+    fig = root_figure(ax)
     jobs = fig.__dict__.setdefault("_bioflow_deferred", [])
     jobs.append(lambda: _place_labels_now(ax, items, fontsize, pad_px, leader, center_first))
 
 
 def _place_labels_now(ax, items, fontsize, pad_px, leader, center_first):
-    fig = ax.figure
+    fig = root_figure(ax)
     fig.canvas.draw()
     r = fig.canvas.get_renderer()
     box = ax.get_window_extent(r)
@@ -110,10 +111,11 @@ def embedding(project, data="umap", color="cell_type", x="UMAP1", y="UMAP2", ax=
     fig, ax, own = _start(ax, "single", 65)
     cats = sorted(df[color].astype(str).unique())
     pal = palette_lock(project, color, cats)
-    s = point_size(len(df))
+    s = point_size(len(df), ax)
     order = np.random.default_rng(0).permutation(len(df))  # no category drawn entirely on top
     d = df.iloc[order]
-    ax.scatter(d[x], d[y], s=s, c=[pal[str(v)] for v in d[color]], linewidths=0, rasterized=len(df) > 5000)
+    ax.scatter(d[x], d[y], s=s, c=[pal[str(v)] for v in d[color]], linewidths=0,
+               alpha=point_alpha(len(df)), rasterized=len(df) > 5000)
     ax.set_xticks([])
     ax.set_yticks([])
     ax.set_xlabel(x)
@@ -134,8 +136,12 @@ def embedding(project, data="umap", color="cell_type", x="UMAP1", y="UMAP2", ax=
 
 
 def dotplot(project, data="marker_dotplot", ax=None, name=None, group="cell_type", gene="gene",
-            mean="mean_expr", frac="frac_expr", max_size=40):
-    """Marker dot plot: color = scaled mean expression, size = fraction of cells expressing."""
+            mean="mean_expr", frac="frac_expr", max_size=40, grid=True):
+    """Marker dot plot: color = scaled mean expression, size = fraction of cells expressing.
+
+    grid=True draws dashed reference lines between rows (groups) and between the gene
+    blocks of each group (column 'marker_of' if present, else the group where each gene
+    is highest), so the diagonal of markers reads at a glance."""
     df = load_plot_data(project, data)
     fig, ax, own = _start(ax, "single", 55)
     groups = list(dict.fromkeys(df[group].astype(str)))
@@ -146,6 +152,19 @@ def dotplot(project, data="marker_dotplot", ax=None, name=None, group="cell_type
     yi = {g: i for i, g in enumerate(groups)}
     sc_ = ax.scatter(df["_x"].map(xi), df["_g"].map(yi), s=df[frac].clip(0, 1) * max_size,
                      c=df["_scaled"], cmap=cmap("sequential"), vmin=0, vmax=1, linewidths=0)
+    if grid:
+        ln = lock()["lines"]
+        kw = dict(lw=ln["reference_line_pt"], ls=(0, (3, 2)), color=ln["reference_line_color"], zorder=0)
+        if "marker_of" in df:
+            owner = df.drop_duplicates("_x").set_index("_x")["marker_of"].astype(str)
+        else:
+            owner = df.loc[df.groupby("_x")[mean].idxmax()].set_index("_x")["_g"]
+        blocks = [owner.get(g) for g in genes]
+        for i in range(1, len(genes)):
+            if blocks[i] != blocks[i - 1]:
+                ax.axvline(i - 0.5, **kw)
+        for j in range(1, len(groups)):
+            ax.axhline(j - 0.5, **kw)
     ax.set_xticks(range(len(genes)), [gene_label(g) for g in genes], rotation=90)
     ax.set_yticks(range(len(groups)), groups)
     ax.set_xlim(-0.6, len(genes) - 0.4)
@@ -201,10 +220,12 @@ def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, 
     up = (df.log2FoldChange >= lfc) & (df.padj < padj)
     down = (df.log2FoldChange <= -lfc) & (df.padj < padj)
     pal = palette_lock(project, "regulation", ["Up", "Down", "NS"])
-    s = lock()["markers"]["strip_size"] * 0.6
+    # genes are many and mostly overlapping: small points, NS lighter and drawn first
+    s = min(max(point_size(len(df), ax) * 3, 1.5), 4.0)
     for mask, lab in ((~(up | down), "NS"), (down, "Down"), (up, "Up")):
         ax.scatter(df.loc[mask, "log2FoldChange"], df.loc[mask, "nlp"], s=s, linewidths=0,
-                   color=pal[lab], label=f"{lab} ({int(mask.sum())})")
+                   color=pal[lab], alpha=0.6 if lab == "NS" else 0.9,
+                   label=f"{lab} ({int(mask.sum())})", rasterized=len(df) > 5000)
     lim = max(abs(df.log2FoldChange).max(), lfc) * 1.15
     _ref_line(ax, "v", lfc)
     _ref_line(ax, "v", -lfc)
@@ -213,11 +234,15 @@ def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, 
     ax.set_ylim(0, df["nlp"].max() * 1.08 + 0.1)
     top = pd.concat([df[up].nlargest(label_top - label_top // 2, "nlp"),
                      df[down].nlargest(label_top // 2, "nlp")]).sort_values("nlp", ascending=False)
+    for lab in ("Up", "Down"):  # labelled genes: slightly larger, outlined, so they stay findable
+        t = top[(top.log2FoldChange > 0) == (lab == "Up")]
+        ax.scatter(t["log2FoldChange"], t["nlp"], s=s * 2.5, color=pal[lab], edgecolors="black",
+                   linewidths=lock()["lines"]["min_width_pt"] + 0.05, zorder=4)
     _place_labels(ax, [(r["log2FoldChange"], r["nlp"], gene_label(r["gene"])) for _, r in top.iterrows()],
                   lock()["fonts"]["size_pt"]["annotation"])
     ax.set_xlabel(r"log$_2$ fold change")
     ax.set_ylabel(r"$-$log$_{10}$ adjusted $P$")
-    ax.legend(loc="upper left", markerscale=1.5, handletextpad=0.1)
+    ax.legend(loc="upper left", markerscale=max(1.5, (9 / s) ** 0.5), handletextpad=0.1)
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or data)
@@ -290,7 +315,8 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
         ax.set_ylim(xy[:, 1].min() - spacing, xy[:, 1].max() + spacing)
         marker = "h"
     else:
-        ax.scatter(xy[:, 0], xy[:, 1], s=point_size(len(df)), c=colors, linewidths=0)
+        ax.scatter(xy[:, 0], xy[:, 1], s=point_size(len(df), ax), c=colors, linewidths=0,
+                   alpha=point_alpha(len(df)), rasterized=len(df) > 5000)
         marker = "o"
     ax.set_aspect("equal")
     ax.invert_yaxis()

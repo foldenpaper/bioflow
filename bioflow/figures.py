@@ -94,12 +94,42 @@ def fig_size(width: str = "single", height_mm: float = 60) -> tuple[float, float
     return lock()["figure_width_mm"][width] * MM, height_mm * MM
 
 
-def point_size(n: int) -> float:
-    """Scatter marker size (pt^2) for n points, from markers.scatter_size_by_n."""
-    for limit, size in lock()["markers"]["scatter_size_by_n"]:
+def root_figure(ax):
+    """The top-level Figure of an axes (axes in a layout() row live in a SubFigure)."""
+    f = ax.figure
+    while hasattr(f, "figure") and f.figure is not f and f.figure is not None:
+        f = f.figure
+    return f
+
+
+def _by_n(table, n):
+    for limit, v in table:
         if n <= limit:
-            return size
-    return lock()["markers"]["scatter_size_by_n"][-1][1]
+            return v
+    return table[-1][1]
+
+
+def point_size(n: int, ax=None) -> float:
+    """Scatter marker size (pt^2) for n points (markers.scatter_size_by_n).
+
+    With ax, the size also scales with the panel's area relative to
+    markers.reference_panel_mm, so a dense UMAP keeps its fine texture in a small panel."""
+    m = lock()["markers"]
+    size = _by_n(m["scatter_size_by_n"], n)
+    if ax is not None and "reference_panel_mm" in m:
+        root = root_figure(ax)
+        bb = ax.get_window_extent()  # display pixels, valid inside subfigures too
+        w = bb.width / root.dpi / MM
+        h = bb.height / root.dpi / MM
+        rw, rh = m["reference_panel_mm"]
+        size *= min(max((w * h) / (rw * rh), 0.5), 2.0)
+    return size
+
+
+def point_alpha(n: int) -> float:
+    """Marker opacity for n points (markers.scatter_alpha_by_n); dense layers get lighter."""
+    t = lock()["markers"].get("scatter_alpha_by_n")
+    return _by_n(t, n) if t else 1.0
 
 
 def gene_label(gene: str) -> str:
@@ -113,11 +143,15 @@ def gene_label(gene: str) -> str:
 # ---------------- multi-panel layout ----------------
 
 def layout(mosaic: str, width: str = "double", height_mm: float = 120,
-           width_ratios=None, height_ratios=None, letters: bool = True):
+           width_ratios=None, height_ratios=None, letters: bool = True, rows: str = "independent"):
     """Create a journal-sized multi-panel figure.
 
     mosaic uses one character per panel and ';' between rows, e.g. "AAB;CDE".
     Panels are lettered a, b, c ... in reading order ('.' = empty space).
+    rows="independent" (default) lays out each row on its own, so a wide panel with long
+    labels in one row (a dot plot) does not push the margins of panels in other rows;
+    width_ratios may then be a list per row. rows="shared" keeps one column grid for all
+    rows (use when panels must line up vertically).
     Spacing is solved by matplotlib's constrained layout (legends and colorbars included);
     letters are placed at save time, left of each panel's outermost label.
     Returns (fig, axes_dict).
@@ -126,21 +160,40 @@ def layout(mosaic: str, width: str = "double", height_mm: float = 120,
     L = lock()
     lay = L["layout"]
     w_in, h_in = fig_size(width, height_mm)
-    rows = mosaic.split(";")
-    fig, axd = mpl.pyplot.subplot_mosaic(
-        [list(r) for r in rows], figsize=(w_in, h_in), empty_sentinel=".",
-        width_ratios=width_ratios, height_ratios=height_ratios, layout="constrained")
-    fig.get_layout_engine().set(w_pad=lay["margin_mm"] * MM, h_pad=lay["margin_mm"] * MM,
-                                wspace=lay["wspace_mm"] / L["figure_width_mm"][width],
-                                hspace=lay["hspace_mm"] / height_mm)
+    row_specs = mosaic.split(";")
+    pad = dict(w_pad=lay["margin_mm"] * MM, h_pad=lay["margin_mm"] * MM,
+               wspace=lay["wspace_mm"] / L["figure_width_mm"][width])
+    if rows == "independent" and len(row_specs) > 1:
+        fig = mpl.pyplot.figure(figsize=(w_in, h_in), layout="constrained")
+        fig.get_layout_engine().set(**pad, hspace=0)
+        subs = fig.subfigures(len(row_specs), 1, height_ratios=height_ratios,
+                              hspace=lay["hspace_mm"] / height_mm)
+        axd = {}
+        for i, (sf, r) in enumerate(zip(subs, row_specs)):
+            wr = width_ratios
+            if wr is not None and len(wr) and isinstance(wr[0], (list, tuple)):
+                wr = wr[i]
+            if wr is not None and len(wr) != len(r):
+                wr = None
+            axd.update(sf.subplot_mosaic([list(r)], empty_sentinel=".", width_ratios=wr))
+    else:
+        fig, axd = mpl.pyplot.subplot_mosaic(
+            [list(r) for r in row_specs], figsize=(w_in, h_in), empty_sentinel=".",
+            width_ratios=width_ratios, height_ratios=height_ratios, layout="constrained")
+        fig.get_layout_engine().set(**pad, hspace=lay["hspace_mm"] / height_mm)
     order = []
-    for ch in "".join(rows):
+    for ch in "".join(row_specs):
         if ch not in order and ch != ".":
             order.append(ch)
     fig._bioflow_width = width
     fig._bioflow_panels = order
     fig._bioflow_letter_axes = [axd[k] for k in order] if letters else []
     return fig, axd
+
+
+def _row_key(ax):
+    """Panels in the same layout row share a letter baseline."""
+    return (id(ax.figure), ax.get_subplotspec().rowspan.start)
 
 
 def _place_panel_letters(fig) -> None:
@@ -154,14 +207,14 @@ def _place_panel_letters(fig) -> None:
     fig.canvas.draw()
     fig.set_layout_engine("none")
     r = fig.canvas.get_renderer()
-    inv = fig.transFigure.inverted()
+    inv = fig.transFigure.inverted()  # display -> root figure fraction
     dx, dy = lay["panel_letter_offset_mm"]
     tops, spots = {}, []
     for ax in axes:
         bb = inv.transform_bbox(ax.get_tightbbox(r))
-        row = ax.get_subplotspec().rowspan.start
-        top = max(ax.get_position().y1, bb.y1)
-        tops[row] = max(tops.get(row, 0), top)
+        box = inv.transform_bbox(ax.get_window_extent(r))
+        row = _row_key(ax)
+        tops[row] = max(tops.get(row, 0), box.y1, bb.y1)
         spots.append((ax, bb.x0, row))
     for i, (ax, x0, row) in enumerate(spots):  # same baseline for every panel in a row
         letter = chr(ord("a") + i)

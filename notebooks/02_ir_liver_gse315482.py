@@ -206,8 +206,8 @@ P = f"{SC_ID}/"
 tables = project / "results" / "tables" / SC_ID
 de_files = sorted(tables.glob("de_*.csv"))
 order = sorted(sig, key=sig.get, reverse=True)
-fig, ax = layout("ADB;CCC;EFG", width="double", height_mm=215, height_ratios=[1.1, 1, 1.1],
-                 width_ratios=[1.25, 1, 1])
+fig, ax = layout("ADB;C;EFG", width="double", height_mm=215, height_ratios=[1.1, 1, 1.1],
+                 width_ratios=[[1.1, 1, 1.15], None, [1, 1, 0.9]])
 plots.embedding(project, P + "umap", color="cell_type", ax=ax["A"], legend="on_data")
 plots.composition(project, P + "umap", ax=ax["B"])
 plots.dotplot(project, P + "marker_dotplot", ax=ax["C"])
