@@ -300,12 +300,20 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
 
     df = load_plot_data(project, data)
     fig, ax, own = _start(ax, "single", 65)
-    cats = sorted(df[color].astype(str).unique())
-    pal = palette_lock(project, palette_key or color, cats)
+    continuous = pd.api.types.is_float_dtype(df[color])
+    if continuous:  # a score: shared colour scale across sections (robust 1-99 % range)
+        import matplotlib as mpl
+        lo, hi = np.nanpercentile(df[color], [1, 99])
+        norm = mpl.colors.Normalize(lo, hi)
+        cm = mpl.colormaps[cmap("sequential")]
+    else:
+        cats = sorted(df[color].astype(str).unique())
+        pal = palette_lock(project, palette_key or color, cats)
     for k, v in (where or {}).items():
         df = df[df[k].astype(str) == str(v)]
     xy = df[["x", "y"]].to_numpy(float)
-    colors = [pal[str(v)] for v in df[color]]
+    colors = cm(norm(df[color].to_numpy(float))) if continuous else [pal[str(v)] for v in df[color]]
+    ax._bioflow_continuous = continuous
     if spot == "hex" or (spot == "auto" and len(df) <= 20000):
         d, _ = cKDTree(xy).query(xy, k=2)
         spacing = float(np.median(d[:, 1]))
@@ -321,7 +329,12 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
     ax.set_aspect("equal")
     ax.invert_yaxis()
     ax.axis("off")
-    if legend:
+    if legend and continuous:
+        import matplotlib as mpl
+        cb = fig.colorbar(mpl.cm.ScalarMappable(norm=norm, cmap=cm), ax=ax, fraction=0.04, pad=0.02)
+        cb.set_label(legend if isinstance(legend, str) else color)
+        cb.outline.set_visible(False)
+    elif legend:
         for c in cats:
             ax.scatter([], [], s=14, color=pal[c], label=c, marker=marker, linewidths=0)
         _legend_right(ax, markerscale=1)

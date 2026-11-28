@@ -33,6 +33,7 @@ BATCH_KEYS = ("batch", "run", "chip", "slide", "lane", "sequencing")
 
 FORMAT_PATTERNS = [  # (format, regex on file name), first match wins
     ("visium_spatial", r"spatial\.tar(\.gz)?$|tissue_positions"),
+    ("visium_extra", r"scalefactors_json|tissue_(hires|lowres)_image"),
     ("10x_h5", r"\.h5$"),
     ("10x_mtx_tar", r"(feature|filtered|raw)?_?bc_matri(x|ces).*\.tar(\.gz)?$|matrix\.tar(\.gz)?$"),
     ("10x_matrix", r"matrix\.mtx(\.gz)?$"),
@@ -138,7 +139,9 @@ def reader_for(formats: list[str], modality: str) -> str:
         return "read_visium"
     if "10x_mtx_tar" in f or {"10x_matrix", "10x_barcodes", "10x_features"} <= f:
         return "read_10x_mtx"
-    if "10x_h5" in f and modality != "spatial":
+    if "10x_h5" in f and modality == "spatial":
+        return ""  # Visium matrix without coordinates: not usable as spatial data
+    if "10x_h5" in f:
         return "read_10x_h5"
     if "h5ad" in f:
         return "read_h5ad"

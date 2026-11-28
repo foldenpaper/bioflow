@@ -36,7 +36,7 @@ STEP_CARDS = {
 METHOD_TEXT = {
     "qc_mad_filtering": "Cells (spots) were filtered per sample with median absolute deviation (MAD) "
                         "thresholds on log counts, log genes and top-20-gene fraction (nmads = {nmads}) and "
-                        "a mitochondrial cap of {max_pct_mt}%, following scverse best practices",
+                        "a mitochondrial cap of {max_pct_mt}, following scverse best practices",
     "doublet_scrublet": "Doublets were called per sample with Scrublet and removed",
     "normalize_hvg_pca": "Counts were library-size normalized and log-transformed; highly variable genes "
                          "were selected and reduced by PCA",
@@ -149,7 +149,7 @@ def _spatial_results(project, d, s, nums) -> list[str]:
     if sig and t in sig["by_condition"] and r in sig["by_condition"]:
         a, b = sig["by_condition"][r], sig["by_condition"][t]
         nums += [("signature score " + r, a), ("signature score " + t, b), ("signature genes", sig["n_genes"])]
-        out.append(f"The {sig['cell_type']} {t}-up signature from {sig['from']} ({sig['n_genes']} genes) "
+        out.append(f"The {sig['cell_type']} {sig.get('treated', t)}-up signature from {sig['from']} ({sig['n_genes']} genes) "
                    f"scored {a:.2f} on {r} and {b:.2f} on {t} sections (mean per section, descriptive).")
     out.append("<!-- AGENT: what the tissue context adds to the single-cell result, cited. -->")
     return out
@@ -195,7 +195,9 @@ def draft_report(project, title: str | None = None) -> Path:
             seen.add(key)
             qc = p.get("qc") or {}
             ann = p.get("annotation") or p.get("domains") or {}
-            text = METHOD_TEXT[cid].format(nmads=qc.get("nmads", 5), max_pct_mt=qc.get("max_pct_mt", 8),
+            mt = qc.get("max_pct_mt", 8)
+            mt = ("median + 3 MAD of all cells, clipped to 10–50%" if mt == "auto" else f"{mt}%")
+            text = METHOD_TEXT[cid].format(nmads=qc.get("nmads", 5), max_pct_mt=mt,
                                            resolution=ann.get("resolution", 0.5),
                                            min_score=ann.get("min_score", 0.5),
                                            group="cell type" if d["recipe"] == "sc_condition"

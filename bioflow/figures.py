@@ -318,6 +318,8 @@ def check_figure(fig) -> list[str]:
             allowed_cols |= {c.lower() for c in v.values()}
     all_used = set()
     for i, ax in enumerate(fig.axes):
+        if getattr(ax, "_bioflow_continuous", False):  # colormap fill, checked via style cmap
+            continue
         used = _discrete_colors(ax)
         all_used |= used
         if 1 < len(used) <= 8:

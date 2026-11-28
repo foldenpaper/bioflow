@@ -159,9 +159,23 @@ def read_sample(reader: str, files: list[Path], sample: str, condition: str, obs
     """Dispatch on the reader name bioflow.geo assigns; files are local paths."""
     by = {Path(f).name.lower(): Path(f) for f in files}
     if reader == "read_visium":
-        h5 = next(p for n, p in by.items() if n.endswith(".h5"))
-        sp = next(p for n, p in by.items() if "spatial" in n and ".tar" in n)
-        return read_visium(h5, sp, sample, condition, obs)
+        h5s = [p for n, p in by.items() if n.endswith(".h5")]
+        h5 = next((p for p in h5s if "filtered" in p.name.lower()), h5s[0])
+        sp = next((p for n, p in by.items() if "spatial" in n and ".tar" in n), None)
+        if sp is not None:
+            return read_visium(h5, sp, sample, condition, obs)
+        import gzip
+        import shutil
+        with tempfile.TemporaryDirectory() as tmp:  # loose GEO files: GSMxxx_tissue_positions_list.csv.gz ...
+            for stem in ("tissue_positions_list.csv", "tissue_positions.csv", "scalefactors_json.json",
+                         "tissue_hires_image.png", "tissue_lowres_image.png"):
+                src = next((p for n, p in by.items() if stem in n), None)
+                if src is None:
+                    continue
+                with (gzip.open(src) if src.name.endswith(".gz") else open(src, "rb")) as fi, \
+                        open(Path(tmp) / stem, "wb") as fo:
+                    shutil.copyfileobj(fi, fo)
+            return read_visium(h5, Path(tmp), sample, condition, obs)
     if reader == "read_10x_mtx":
         tar = next((p for n, p in by.items() if ".tar" in n), None)
         if tar is not None:

@@ -95,10 +95,13 @@ def sc_condition(project, d: dict, ctx: dict) -> dict:
         comp["fraction"] = comp["n_cells"] / comp.groupby("sample")["n_cells"].transform("sum")
         comp.to_csv(_tables(project, ds) / "composition.csv", index=False)
 
-    de_p = {"exclude": ["Unassigned"], **(p.get("de") or {})}
-    de_p["exclude"] = tuple(de_p["exclude"])
-    adata = methods.run("pseudobulk_deseq2", adata, project, dataset=ds, treated=c["treated"],
-                        reference=c["reference"], condition_key=c.get("key", "condition"), **de_p)
+    if p.get("de") is not None:
+        de_p = {"exclude": ["Unassigned"], **(p.get("de") or {})}
+        de_p["exclude"] = tuple(de_p["exclude"])
+        adata = methods.run("pseudobulk_deseq2", adata, project, dataset=ds, treated=c["treated"],
+                            reference=c["reference"], condition_key=c.get("key", "condition"), **de_p)
+    else:
+        _step(project, ds, "04", "skip", "", "fewer than 2 replicates per group: descriptive only")
     de = adata.uns.get("pseudobulk_de", {})
     counts = _de_counts(de)
     order = sorted(counts, key=lambda k: counts[k]["up"] + counts[k]["down"], reverse=True)
@@ -112,6 +115,7 @@ def sc_condition(project, d: dict, ctx: dict) -> dict:
                "contrast": c, "excluded": d.get("excluded", [])}
     ctx.setdefault("adata", {})[ds] = adata
     ctx.setdefault("de", {})[ds] = de
+    ctx.setdefault("contrast", {})[ds] = c
     sc_figure(project, d, summary)
     return summary
 
@@ -218,10 +222,13 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
                                               .mean().round(4).unstack().to_dict())
         _step(project, ds, "06", "done", "gradient tertiles",
               f"zone = per-section tertile of {g['high']} − {g['low']} score")
-    de_p = dict(p.get("de") or {})
-    st = methods.run("pseudobulk_deseq2", st, project, dataset=ds, group_key=group_key,
-                     treated=c["treated"], reference=c["reference"], condition_key=c.get("key", "condition"),
-                     exclude=("Unassigned",), **de_p)
+    if p.get("de") is not None:
+        st = methods.run("pseudobulk_deseq2", st, project, dataset=ds, group_key=group_key,
+                         treated=c["treated"], reference=c["reference"],
+                         condition_key=c.get("key", "condition"), exclude=("Unassigned",),
+                         **dict(p.get("de") or {}))
+    else:
+        _step(project, ds, "04", "skip", "", "fewer than 2 sections per group: descriptive only")
     de = st.uns.get("pseudobulk_de", {})
     summary["de_group"] = group_key
     summary["de"] = _de_counts(de)
@@ -248,6 +255,7 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
                     xy["sample"] = st.obs["sample"].values
                     save_plot_data(xy, project, "signature_spatial")
                 summary["signature"] = {"from": src, "cell_type": best, "n_genes": len(up),
+                                        "treated": ctx.get("contrast", {}).get(src, c)["treated"],
                                         "by_condition": per.groupby("condition")["mean_score"].mean()
                                         .round(4).to_dict()}
     ctx.setdefault("adata", {})[ds] = st
@@ -291,6 +299,11 @@ def spatial_figure(project, d: dict, summary: dict, name: str | None = None) -> 
         z = summary["de_order"][0]
         plots.volcano(project, Q + f"volcano_{_safe(z)}", ax=ax["J"],
                       title=f"{z}, {c['treated']} vs {c['reference']}", label_top=8)
+    elif summary.get("signature"):
+        sg = summary["signature"]
+        smp = by.get(c["treated"], sections)[0]
+        plots.spatial(project, Q + "signature_spatial", color="score", ax=ax["J"], where={"sample": smp},
+                      title=f"{smp}\n{sg['cell_type']} {sg.get('treated', c['treated'])}-up signature", legend="score")
     else:
         ax["J"].set_axis_off()
     out = Path(project) / "results" / "figures" / (name or f"Figure_{ds}")
@@ -311,8 +324,13 @@ def spatial_figure(project, d: dict, summary: dict, name: str | None = None) -> 
             cap += f" {abc[i]}, mean {g['readout']} score per tertile, one dot per section."
     else:
         cap += f" {abc[i]}, cluster fractions per section."
-    cap += (f" {abc[i + 1]}, pseudobulk DESeq2 within the {summary['de_group']} with most DE genes, "
-            f"sections as replicates ({', '.join(f'{k} n = {v}' for k, v in n.items())}).")
+    if summary["de_order"]:
+        cap += (f" {abc[i + 1]}, pseudobulk DESeq2 within the {summary['de_group']} with most DE genes, "
+                f"sections as replicates ({', '.join(f'{k} n = {v}' for k, v in n.items())}).")
+    elif summary.get("signature"):
+        sg = summary["signature"]
+        cap += (f" {abc[i + 1]}, score of the {sg['n_genes']} genes up in {sg.get('treated', c['treated'])} {sg['cell_type']} "
+                f"({sg['from']}) on a {c['treated']} section.")
     if min(n.values(), default=0) < 3:
         cap += " Fewer than three sections per group: exploratory."
     out.with_suffix(".caption.md").write_text(cap + "\n", encoding="utf-8")

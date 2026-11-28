@@ -84,9 +84,11 @@ def test_plan_draft_and_check(tmp_path):
     bad = plan.check(p)
     assert any("not 'approved'" in b for b in bad)
     assert any("annotation.markers" in b for b in bad)
-    assert any("only 1 replicate" in b for b in bad)
+    assert sc_["params"]["de"] is None and "descriptive" in sc_["notes"][0]  # 1 treated replicate
+    assert not any("only 1 replicate" in b for b in bad)
     # filling markers and approving leaves only the real design problem (1 treated replicate)
     sc_["params"]["annotation"]["markers"] = "liver"
+    sc_["params"]["de"] = {"min_reps": 2}  # asking for DE anyway is flagged
     p["datasets"][1]["params"]["domains"]["markers"] = {"A": ["X", "Y"]}
     p["status"] = "approved"
     (tmp_path / "plan.yaml").write_text(yaml.safe_dump(p))

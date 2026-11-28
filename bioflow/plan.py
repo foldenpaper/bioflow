@@ -20,7 +20,7 @@ from . import geo
 RECIPE_FOR = {"scRNA-seq": "sc_condition", "snRNA-seq": "sc_condition", "spatial": "spatial_condition"}
 
 SC_DEFAULTS = {
-    "qc": {"nmads": 5, "max_pct_mt": 20.0},
+    "qc": {"nmads": 5, "max_pct_mt": "auto"},
     "doublets": True,
     "normalize": {},
     "integrate": None,  # "harmony" when samples come in several batches
@@ -30,7 +30,7 @@ SC_DEFAULTS = {
 }
 SN_OVERRIDES = {"qc": {"nmads": 5, "max_pct_mt": 5.0}}
 SPATIAL_DEFAULTS = {
-    "qc": {"nmads": 5, "max_pct_mt": 25.0},
+    "qc": {"nmads": 5, "max_pct_mt": "auto"},
     "normalize": {},
     "domains": {"markers": "TODO: dict {domain or program: [genes]}", "resolution": 0.5,
                 "min_score": 0.1},
@@ -58,6 +58,12 @@ def _dataset_block(prof, modality: str) -> dict:
         params.update(SN_OVERRIDES)
     if g["batch_key"] and sheet["batch"].nunique() > 1 and modality != "spatial":
         params["integrate"] = "harmony"
+    conds = list(sheet["condition"].map(short))
+    small = min((conds.count(x) for x in set(conds)), default=0) < 2
+    notes = []
+    if small:
+        params["de"] = None
+        notes.append("fewer than 2 replicates in a group: no DE, descriptive comparison only")
     tag = {"scRNA-seq": "scRNA", "snRNA-seq": "snRNA", "spatial": "spatial"}.get(modality, modality)
     return {
         "id": f"{prof.gse}_{tag}",
@@ -76,6 +82,7 @@ def _dataset_block(prof, modality: str) -> dict:
         "excluded": [{"gsm": r.gsm, "sample": r.sample, "reason": "no per-sample processed files"}
                      for r in g["_df"].itertuples() if not r.reader],
         "params": params,
+        "notes": notes,
     }
 
 
@@ -127,11 +134,12 @@ def check(plan: dict) -> list[str]:
                 out.append(f"{i}: contrast.{k} not set")
             elif c[k] not in conds:
                 out.append(f"{i}: contrast.{k} '{c[k]}' is not a sample condition {sorted(set(conds))}")
+        p = d.get("params", {})
         for k in ("reference", "treated"):
             n = conds.count(c.get(k))
-            if 0 < n < 2:
-                out.append(f"{i}: only {n} replicate for '{c[k]}'; DE needs >= 2")
-        p = d.get("params", {})
+            if 0 < n < 2 and p.get("de") is not None:
+                out.append(f"{i}: only {n} replicate for '{c[k]}'; DE needs >= 2 (set params.de: null "
+                           "for a descriptive comparison)")
         for blk in ("annotation", "domains"):
             m = (p.get(blk) or {}).get("markers")
             if blk in p and (m is None or (isinstance(m, str) and m.startswith("TODO"))):

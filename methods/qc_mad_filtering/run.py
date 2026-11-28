@@ -9,7 +9,9 @@ from scipy.stats import median_abs_deviation
 from bioflow.project import table_path
 
 DEFAULTS = dict(sample_key="sample", nmads=5, nmads_mt=3, max_pct_mt=8.0, min_cells_per_gene=3,
-                mt_prefixes=("MT-", "mt-"))
+                mt_prefixes=("MT-", "mt-"), auto_mt_floor=10.0, auto_mt_ceiling=50.0,
+                warn_removed_frac=0.4)
+# max_pct_mt="auto": cap = median + 3 MAD of mt % over all cells, clipped to [floor, ceiling]
 
 
 def _outlier(x: pd.Series, n: float) -> pd.Series:
@@ -29,6 +31,11 @@ def run(adata, project=None, **params):
     adata.var["hb"] = up.str.contains(r"^HB[^(P|E|S)]", regex=True)
     sc.pp.calculate_qc_metrics(adata, qc_vars=["mt", "ribo", "hb"], percent_top=[20], log1p=True,
                                inplace=True)
+    cap = p["max_pct_mt"]
+    if cap == "auto":  # tissues differ (colon epithelium, hepatocytes sit at 20-50 %): read the data
+        mt = adata.obs.pct_counts_mt
+        cap = float(np.clip(np.median(mt) + 3 * median_abs_deviation(mt), p["auto_mt_floor"],
+                            p["auto_mt_ceiling"]))
     flags = []
     for _, idx in adata.obs.groupby(p["sample_key"], observed=True).groups.items():
         o = adata.obs.loc[idx]
@@ -36,11 +43,21 @@ def run(adata, project=None, **params):
                      | _outlier(o.log1p_n_genes_by_counts, p["nmads"])
                      | _outlier(o.pct_counts_in_top_20_genes, p["nmads"])
                      | _outlier(o.pct_counts_mt, p["nmads_mt"])
-                     | (o.pct_counts_mt > p["max_pct_mt"]))
+                     | (o.pct_counts_mt > cap))
     adata.obs["qc_outlier"] = pd.concat(flags).reindex(adata.obs_names).astype(bool)
     summary = (adata.obs.groupby(p["sample_key"], observed=True)["qc_outlier"]
                .agg(n_cells_before="size", n_removed="sum").reset_index())
     summary["n_cells_after"] = summary.n_cells_before - summary.n_removed
+    summary["median_pct_mt"] = (adata.obs.groupby(p["sample_key"], observed=True)["pct_counts_mt"]
+                                .median().round(1).values)
+    summary["max_pct_mt_used"] = round(cap, 1)
+    summary["flag"] = np.where(summary.n_removed > p["warn_removed_frac"] * summary.n_cells_before,
+                               "check: large loss", "")
+    if (summary["flag"] != "").any():
+        import warnings
+        warnings.warn("QC removes more than "
+                      f"{p['warn_removed_frac']:.0%} of cells in {list(summary.loc[summary.flag != '', p['sample_key']])}; "
+                      "check the mt distribution and thresholds before going on")
     if project is not None:
         summary.to_csv(table_path(project, "qc_summary"), index=False)
     adata = adata[~adata.obs.qc_outlier].copy()
