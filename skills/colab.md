@@ -18,7 +18,8 @@ Generic CLI reference: run `colab skill` (bundled SKILL.md) or `colab help <cmd>
 - CLI: `/Users/cc/.local/bin/colab` (uv tool `google-colab-cli`, 0.8.0). Auth is oauth2 and already signed in; check with `colab whoami` and `colab usage` (compute-unit balance).
 - Google Drive for Desktop mirrors MyDrive at
   `~/Library/CloudStorage/GoogleDrive-<account>/我的云端硬盘/` (the folder name is Chinese; find it with `ls ~/Library/CloudStorage`). Call it `$DRIVE` below.
-  - Code: `$DRIVE/bioflow` (= `MyDrive/bioflow`)
+  - Code: the git clone `$REPO=~/code/bioflow` of the private GitHub repo `foldenpaper/bioflow`
+    (never inside the Drive folder: Drive sync corrupts `.git`). `MyDrive/bioflow` is retired.
   - Outputs: `$DRIVE/bioflow_projects` (= `MyDrive/bioflow_projects`)
 - Every `colab` command run from a shell tool: add `</dev/null` where it might wait for input, and pass `--timeout 900` (or `0`) to `exec` for steps that print nothing for >30 s (pip install, DE).
 - Kernel state persists between `colab exec` calls in the same session.
@@ -30,23 +31,25 @@ The VM does not see Drive unless it is mounted, and mounting needs the user's cl
 ```bash
 DRIVE=$(ls -d ~/Library/CloudStorage/GoogleDrive-*/我的云端硬盘 | head -1)
 S=bf                      # always name the session
-W=$(mktemp -d)            # local scratch, never write into $DRIVE/bioflow
+W=$(mktemp -d)            # local scratch, never write into the repo
 
 # 1. runtime: G4 GPU (3-minute limit) -> v5e1 TPU -> ask the user before CPU
 #    A `colab new` killed mid-assignment can leave a billed runtime with no session name, which
 #    `colab stop` cannot reach (seen 2026-11-28); `colab_monitor orphans --release` frees it.
 #    v5e1 took ~4-8 min to assign on 2026-11-28, so give the TPU request no 3-minute limit.
 perl -e 'alarm 180; exec @ARGV' colab new -s $S --gpu G4 </dev/null \
-  || { colab stop -s $S </dev/null; (cd "$DRIVE/bioflow" && python3 -m bioflow.colab_monitor orphans --release); \
+  || { colab stop -s $S </dev/null; (cd "$REPO" && python3 -m bioflow.colab_monitor orphans --release); \
        colab new -s $S --tpu v5e1 </dev/null; } \
   || echo "No G4 or v5e1: ask the user before using CPU"
 # register the run so the notebook's Colab panel shows project, script and log tail:
-#   (cd "$DRIVE/bioflow" && python3 -m bioflow.colab_monitor start $S --project $P --script <script> --log $W/run.log)
+#   (cd "$REPO" && python3 -m bioflow.colab_monitor start $S --project $P --script <script> --log $W/run.log)
 #   ... and after `colab stop`: python3 -m bioflow.colab_monitor end $S
 
-# 2. push code (exclude macOS metadata or GNU tar on the VM prints warnings)
-COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --no-fflags -czf $W/bioflow.tgz \
-  -C "$DRIVE" --exclude bioflow.egg-info --exclude __pycache__ --exclude .DS_Store bioflow
+# 2. push code: the committed HEAD of the local clone (no GitHub token ever goes to the VM;
+#    commit first, uncommitted edits are not in the archive)
+REPO=~/code/bioflow
+git -C $REPO pull --rebase --autostash
+git -C $REPO archive --format=tar.gz --prefix=bioflow/ -o $W/bioflow.tgz HEAD
 colab upload -s $S $W/bioflow.tgz /content/bioflow.tgz
 printf '%s\n' '%%bash' 'cd /content && rm -rf bioflow && tar -xzf bioflow.tgz && ls bioflow' | colab exec -s $S
 
@@ -60,14 +63,14 @@ colab upload -s $S $W/nb.tgz /content/nb.tgz
 printf '%s\n' '%%bash' 'mkdir -p /content/bioflow_projects && tar -xzf /content/nb.tgz -C /content/bioflow_projects' | colab exec -s $S
 
 # 4a. verification notebook (installs [sc,spatial] itself, ~3 min on CPU)
-cp "$DRIVE/bioflow/notebooks/01_verify_sc_spatial.ipynb" $W/
+cp "$REPO/notebooks/01_verify_sc_spatial.ipynb" $W/
 colab exec -s $S -f $W/01_verify_sc_spatial.ipynb --timeout 900 > $W/run.log 2>&1
 #     outputs are saved to $W/01_verify_sc_spatial_output.ipynb
 # 4b. or any script:  colab exec -s $S -f my_step.py --timeout 900
 # 4c. an approved plan.yaml (the usual case): one command runs every dataset, the figures,
 #     the report draft and report.docx
 echo "import os; os.environ['BIOFLOW_PROJECT']='$P'" | colab exec -s $S
-colab exec -s $S -f "$DRIVE/bioflow/notebooks/run_plan.py" --timeout 0 > $W/run.log 2>&1
+colab exec -s $S -f "$REPO/notebooks/run_plan.py" --timeout 0 > $W/run.log 2>&1
 
 # 5. pull results back into MyDrive/bioflow_projects (Drive for Desktop syncs it up).
 #    `note sync` copies results and MERGES datasets.yaml / progress.md (newer step wins) and
@@ -75,7 +78,7 @@ colab exec -s $S -f "$DRIVE/bioflow/notebooks/run_plan.py" --timeout 0 > $W/run.
 printf '%s\n' '%%bash' 'cd /content/bioflow_projects && ls && tar -czf /content/out.tgz .' | colab exec -s $S
 colab download -s $S /content/out.tgz $W/out.tgz
 mkdir -p $W/out && tar -xzf $W/out.tgz -C $W/out
-(cd "$DRIVE/bioflow" && python3 -m bioflow note sync $W/out "$DRIVE/bioflow_projects")
+(cd "$REPO" && python3 -m bioflow note sync $W/out "$DRIVE/bioflow_projects")
 
 # 6. always release the VM
 colab stop -s $S

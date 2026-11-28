@@ -8,3 +8,7 @@ projects/
 *.rds
 *.loom
 .ipynb_checkpoints/
+*.egg-info/
+.DS_Store
+.env
+*.zip

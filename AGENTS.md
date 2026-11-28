@@ -17,10 +17,24 @@ Read `LESSONS.md`. Lessons there override defaults in method cards.
 Every agent drives Colab from the Mac with the `colab` CLI (google-colab-cli), never with
 colab-mcp or a browser tab. Follow `skills/colab.md`: `colab new -s <name> --gpu G4` (if no G4 within
 3 minutes: `colab stop`, then `--tpu v5e1`; if neither, ask the user before using CPU), push this repo
-from the local Drive mirror with `colab upload`, run with `colab exec -f <script.py|.ipynb>`,
+from the local git clone with `colab upload` (`git archive HEAD`), run with `colab exec -f <script.py|.ipynb>`,
 bring `bioflow_projects` back with `colab download`, and always end with `colab stop`.
 Mounting Drive on the VM (`colab drivemount`) needs the user's click, so use it only for
 large inputs. Generic CLI help: `colab skill`.
+
+## Code lives in git
+
+The single copy of BioFlow is the private GitHub repo `foldenpaper/bioflow` (branch `main`).
+Every agent and machine works in its own clone; nobody passes zips or replaces folders.
+
+- Start of every session: `git pull --rebase`. End of every change: small commit with a clear
+  message, `git pull --rebase`, run the tests (`pytest -q`), `git push`.
+- Larger or risky changes go on a branch (`mac/<topic>`, `cloud/<topic>`) and merge by pull request.
+- Bump `version` in `pyproject.toml` and `bioflow/__init__.py` when behaviour changes, and tag
+  releases (`git tag v0.5.1`).
+- Never commit data, results, projects, notebooks with outputs, tokens or `.env` files.
+- On the Mac the clone is `~/code/bioflow`, outside Google Drive (Drive sync corrupts `.git`).
+  Colab gets the committed HEAD as an archive (see `skills/colab.md`), so no token goes to the VM.
 
 ## Workflow (always in this order)
 
