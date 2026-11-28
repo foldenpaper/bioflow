@@ -228,10 +228,10 @@ Q = f"{ST_ID}/"
 sections = [s[2] for s in ST_SAMPLES]
 fig, ax = layout("ABCD;EFGH;IIJJ", width="double", height_mm=190, height_ratios=[1, 1, 1.1])
 for k, smp in zip("ABCD", sections):
-    plots.spatial(project, Q + "spatial_clusters", color="domain", ax=ax[k], title=smp,
+    plots.spatial(project, Q + "spatial_clusters", color="domain", ax=ax[k], title=f"{smp}\nexpression clusters",
                   where={"sample": smp}, legend=(k == "D"))
 for k, smp in zip("EFGH", sections):
-    plots.spatial(project, Q + "spatial_zones", color="zone", ax=ax[k], title=smp,
+    plots.spatial(project, Q + "spatial_zones", color="zone", ax=ax[k], title=f"{smp}\nzonation tertiles",
                   where={"sample": smp}, legend=(k == "H"), palette_key="domain")
 plots.sample_expression(project, Q + "stress_by_zone", ax=ax["I"], ylabel="stress/injury score", italic=False)
 st_res = st_de.uns["pseudobulk_de"]
@@ -239,6 +239,14 @@ if st_res:
     top_zone = max(st_res, key=lambda c: int((st_res[c].padj < 0.05).sum()))
     plots.volcano(project, Q + f"volcano_{top_zone}", ax=ax["J"], title=f"{top_zone} zone, IR vs Sham", label_top=8)
 save_figure(fig, project / "results" / "figures" / "Figure2_Visium_GSE315482")
+(project / "results" / "figures" / "Figure2_Visium_GSE315482.caption.md").write_text(
+    "a–d, Leiden expression clusters per section, named by marker scores. On these sections the "
+    "clusters follow the treatment group (IR spots are dominated by the stress/injury program), "
+    "so a–d show the global IR vs Sham difference, not anatomical domains. "
+    "e–h, hepatocyte zonation tertiles within each section (pericentral − periportal score). "
+    "i, mean stress/injury score per zone, one dot per section (n = 2 per group, descriptive). "
+    "j, pseudobulk DESeq2 within the zone with most DE genes, IR vs Sham, sections as replicates "
+    "(n = 2 vs 2, exploratory).\n", encoding="utf-8")
 step(ST_ID, "09", "done", "bioflow.plots", "Figure2_Visium_GSE315482")
 
 # %% [markdown]
