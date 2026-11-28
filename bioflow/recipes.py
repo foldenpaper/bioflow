@@ -20,7 +20,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import io, methods, notebook as nb
+from . import decisions, io, methods, notebook as nb, rules
+from .decisions import DecisionPending
 from .figures import layout, save_figure, save_plot_data
 from .project import output_group
 
@@ -47,11 +48,24 @@ def load_dataset(project, d: dict, data_dir: Path, quick: bool = False, seed: in
     _step(project, ds, "00", "running", "bioflow.io")
     parts = []
     for s in d["samples"]:
-        files = [io.download(u, data_dir / d["gse"]) for u in s["files"]]
+        if s["sample"] in user_excluded(project, ds):
+            continue
         obs = {"gsm": s["gsm"]}
         if s.get("batch"):
             obs["batch"] = s["batch"]
-        parts.append(io.read_sample(s["reader"], files, s["sample"], s["condition"], obs))
+        try:
+            files = [io.download(u, data_dir / d["gse"]) for u in s["files"]]
+            parts.append(io.read_sample(s["reader"], files, s["sample"], s["condition"], obs))
+        except Exception as e:  # noqa: BLE001  files missing or not matching the sample sheet
+            choice = decisions.ask(
+                project, f"{ds}:sample:{s['sample']}", f"Sample {s['sample']} cannot be read",
+                options=[{"id": "exclude", "label": "Leave this sample out",
+                          "consequence": "Its group has one replicate fewer."},
+                         {"id": "stop", "label": "Stop this dataset",
+                          "consequence": "Nothing else runs for it until the files are fixed."}],
+                recommended="exclude", detail=f"{type(e).__name__}: {str(e)[:200]}", dataset=ds, step="00")
+            if choice == "stop":
+                raise DecisionPending(decisions.find(project, f"{ds}:sample:{s['sample']}")) from e
     adata = io.concat(parts)
     if quick:
         sc.pp.subsample(adata, n_obs=min(6000, adata.n_obs), random_state=seed)
@@ -64,6 +78,50 @@ def load_dataset(project, d: dict, data_dir: Path, quick: bool = False, seed: in
     return adata
 
 
+def user_excluded(project, ds: str) -> set:
+    """Samples the user chose to leave out (sample or QC decisions answered 'exclude')."""
+    return {d["key"].split(":")[2] for d in decisions.load(project)
+            if d["key"].startswith(f"{ds}:") and d["key"].split(":")[1] in ("sample", "qc")
+            and d.get("chosen") == "exclude"}
+
+
+def _card(d: dict, step: str, legacy=None):
+    return rules.card_for(d.get("steps"), step, legacy)
+
+
+def qc_decisions(project, ds: str, max_loss: float = 0.3) -> None:
+    """notify: a sample lost > 30 % of cells, or the auto mt cap reached its ceiling."""
+    f = _tables(project, ds) / "qc_summary.csv"
+    if not f.exists():
+        return
+    q = pd.read_csv(f)
+    if "max_pct_mt_used" in q:
+        decisions.auto(project, f"{ds}:qc:mt_cap", f"mt cap {q['max_pct_mt_used'].iloc[0]}%",
+                       "computed from the data (median + 3 MAD, clipped to 10–50 %)", dataset=ds, step="01")
+    for r in q.itertuples():
+        loss = r.n_removed / max(r.n_cells_before, 1)
+        flag = str(getattr(r, "flag", "") or "")
+        if loss <= max_loss and "high mt" not in flag:
+            continue
+        why = []
+        if loss > max_loss:
+            why.append(f"QC removed {loss:.0%} of its cells ({r.n_cells_before} → {r.n_cells_after})")
+        if "high mt" in flag:
+            why.append(f"median mt {r.median_pct_mt}% close to the cap {r.max_pct_mt_used}%")
+        decisions.notify(project, f"{ds}:qc:{r.sample}", f"Sample {r.sample}: " + "; ".join(why),
+                         "Kept with the computed thresholds. Leave it out if you think the sample is damaged.",
+                         dataset=ds, step="01",
+                         options=[{"id": "keep", "label": "Keep the sample", "consequence": "No change."},
+                                  {"id": "exclude", "label": "Leave the sample out",
+                                   "consequence": "It is dropped on the next run."}],
+                         recommended="keep")
+
+
+def _design_choice(project, ds: str) -> str | None:
+    d = decisions.find(project, f"{ds}:batch_confounded")
+    return d.get("chosen") if d and d.get("status") == "resolved" else None
+
+
 def _de_counts(de: dict, padj=0.05, lfc=1.0) -> dict:
     return {ct: {"up": int(((d.padj < padj) & (d.log2FoldChange > lfc)).sum()),
                  "down": int(((d.padj < padj) & (d.log2FoldChange < -lfc)).sum()),
@@ -73,20 +131,30 @@ def _de_counts(de: dict, padj=0.05, lfc=1.0) -> dict:
 def sc_condition(project, d: dict, ctx: dict) -> dict:
     ds, p, c = d["id"], d["params"], d["contrast"]
     seed = ctx.get("seed", 0)
+    design = _design_choice(project, ds)
+    if design == "drop":
+        nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user: batch = condition")
+        return {"id": ds, "dropped": True}
     adata = load_dataset(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
     adata = methods.run("qc_mad_filtering", adata, project, dataset=ds, **(p.get("qc") or {}))
-    if p.get("doublets", True):
+    qc_decisions(project, ds)
+    if _card(d, "doublets", "doublet_scrublet" if p.get("doublets", True) else None):
         try:
             adata = methods.run("doublet_scrublet", adata, project, dataset=ds)
         except Exception as e:  # noqa: BLE001  contract card: record and go on
             _step(project, ds, "01", "failed", "doublet_scrublet", f"skipped: {e}")
+            decisions.notify(project, f"{ds}:doublets:failed", "Doublet detection failed, run went on",
+                             str(e)[:200], dataset=ds, step="01")
     adata = methods.run("normalize_hvg_pca", adata, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
     ann = dict(p.get("annotation") or {})
-    if p.get("integrate") == "harmony":
-        adata = methods.run("harmony_integration", adata, project, dataset=ds, batch_key="batch", seed=seed)
-        ann.setdefault("use_rep", "X_pca_harmony")
+    integ = _card(d, "integration", "harmony_integration" if p.get("integrate") == "harmony" else None)
+    if design == "integrate":
+        integ = integ or "harmony_integration"
+    if integ:
+        adata = methods.run(integ, adata, project, dataset=ds, batch_key="batch", seed=seed)
+        ann.setdefault("use_rep", "X_pca_harmony" if integ == "harmony_integration" else "X_scVI")
     else:
-        _step(project, ds, "02", "skip", "", "one batch, no integration")
+        _step(project, ds, "02", "skip", "", "no integration (see plan steps)")
     adata = methods.run("leiden_marker_annotation", adata, project, dataset=ds, seed=seed, **ann)
 
     with output_group(ds):
@@ -95,13 +163,13 @@ def sc_condition(project, d: dict, ctx: dict) -> dict:
         comp["fraction"] = comp["n_cells"] / comp.groupby("sample")["n_cells"].transform("sum")
         comp.to_csv(_tables(project, ds) / "composition.csv", index=False)
 
-    if p.get("de") is not None:
+    if _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None):
         de_p = {"exclude": ["Unassigned"], **(p.get("de") or {})}
         de_p["exclude"] = tuple(de_p["exclude"])
         adata = methods.run("pseudobulk_deseq2", adata, project, dataset=ds, treated=c["treated"],
                             reference=c["reference"], condition_key=c.get("key", "condition"), **de_p)
     else:
-        _step(project, ds, "04", "skip", "", "fewer than 2 replicates per group: descriptive only")
+        _step(project, ds, "04", "skip", "", "descriptive only (too few replicates, see plan steps)")
     de = adata.uns.get("pseudobulk_de", {})
     counts = _de_counts(de)
     order = sorted(counts, key=lambda k: counts[k]["up"] + counts[k]["down"], reverse=True)
@@ -184,8 +252,12 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
 
     ds, p, c = d["id"], d["params"], d["contrast"]
     seed = ctx.get("seed", 0)
+    if _design_choice(project, ds) == "drop":
+        nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
+        return {"id": ds, "dropped": True}
     st = load_dataset(project, d, ctx["data_dir"], False, seed)
     st = methods.run("qc_mad_filtering", st, project, dataset=ds, **(p.get("qc") or {}))
+    qc_decisions(project, ds)
     st = methods.run("normalize_hvg_pca", st, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
     dom = dict(p.get("domains") or {})
     markers = dom.get("markers")
@@ -222,13 +294,13 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
                                               .mean().round(4).unstack().to_dict())
         _step(project, ds, "06", "done", "gradient tertiles",
               f"zone = per-section tertile of {g['high']} − {g['low']} score")
-    if p.get("de") is not None:
+    if _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None):
         st = methods.run("pseudobulk_deseq2", st, project, dataset=ds, group_key=group_key,
                          treated=c["treated"], reference=c["reference"],
                          condition_key=c.get("key", "condition"), exclude=("Unassigned",),
                          **dict(p.get("de") or {}))
     else:
-        _step(project, ds, "04", "skip", "", "fewer than 2 sections per group: descriptive only")
+        _step(project, ds, "04", "skip", "", "descriptive only (too few sections, see plan steps)")
     de = st.uns.get("pseudobulk_de", {})
     summary["de_group"] = group_key
     summary["de"] = _de_counts(de)
@@ -346,7 +418,7 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     from .plan import check
     from .project import write_manifest
 
-    problems = [x for x in check(plan) if not (force and "approved" in x)]
+    problems = [x for x in check(plan, project) if not (force and "approved" in x)]
     if problems:
         raise ValueError("plan not runnable:\n- " + "\n- ".join(problems))
     project = Path(project)
@@ -365,13 +437,78 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
                           url=f"https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={d['gse']}",
                           design=f"{d['contrast']['treated']} vs {d['contrast']['reference']}")
         np.random.seed(ctx["seed"])
-        out[d["id"]] = RECIPES[d["recipe"]](project, d, ctx)
+        try:
+            res = RECIPES[d["recipe"]](project, d, ctx)
+        except DecisionPending as e:
+            _paused(project, d["id"], e.decision)
+            continue
+        if res.get("dropped"):
+            continue
+        out[d["id"]] = res
         nb.upsert_dataset(project, d["id"], status="analyzing")
         sdir = project / "results" / "summary"
         sdir.mkdir(parents=True, exist_ok=True)
-        (sdir / f"{d['id']}.json").write_text(json.dumps(out[d["id"]], indent=2, default=str,
-                                                         ensure_ascii=False), encoding="utf-8")
+        (sdir / f"{d['id']}.json").write_text(json.dumps(res, indent=2, default=str, ensure_ascii=False),
+                                              encoding="utf-8")
+        try:  # results exist; only the report waits if they contradict the hypothesis
+            check_hypotheses(project, plan, d, res)
+        except DecisionPending as e:
+            _paused(project, d["id"], e.decision)
     write_manifest(project, seed=ctx["seed"], extra={"datasets": list(out), "quick": quick,
                                                      "runtime_min": round((time.time() - t0) / 60, 1)})
     nb.log(project, f"bioflow run: {', '.join(out)} in {(time.time() - t0) / 60:.1f} min")
+    msg = decisions.summary_text(project)
+    if msg:  # agents relay this to the user; the notebook shows the same items
+        print("\n=== decisions for the user ===\n" + msg)
     return out
+
+
+STEP_OF = {"design": "00", "report": "10"}
+
+
+def _paused(project, ds: str, q: dict) -> None:
+    step = STEP_OF.get(q.get("step"), q.get("step") or "00")
+    _step(project, ds, step, "waiting", "decision", q["title"])
+    nb.log(project, f"{ds} paused: waiting for the user ({q['title']})")
+    print(f"[paused] {ds}: {q['title']}")
+
+
+def check_hypotheses(project, plan: dict, d: dict, summary: dict) -> None:
+    """ask when a result runs against the stated hypothesis (plan.yaml `hypothesis`).
+
+    Items: {cell_type, measure: fraction, direction: up|down} or
+           {gene, cell_type, measure: expression, direction: up|down}; optional dataset id.
+    """
+    c = d["contrast"]
+    for i, h in enumerate(plan.get("hypothesis") or []):
+        if h.get("dataset") not in (None, d["id"]) or d["recipe"] != "sc_condition":
+            continue
+        want = 1 if h.get("direction", "up") == "up" else -1
+        seen, text = None, ""
+        if h.get("measure", "fraction") == "fraction":
+            fr = summary.get("mean_fraction", {})
+            a = fr.get(c["reference"], {}).get(h["cell_type"])
+            b = fr.get(c["treated"], {}).get(h["cell_type"])
+            if a is not None and b is not None and a != b:
+                seen = 1 if b > a else -1
+                text = f"{h['cell_type']} fraction {100 * a:.1f}% → {100 * b:.1f}%"
+        else:
+            f = _tables(project, d["id"]) / f"de_{_safe(h['cell_type'])}.csv"
+            if f.exists():
+                t = pd.read_csv(f).dropna(subset=["padj"])
+                row = t[(t["gene"] == h["gene"]) & (t["padj"] < 0.05)]
+                if len(row):
+                    lfc = float(row["log2FoldChange"].iloc[0])
+                    seen, text = (1 if lfc > 0 else -1), f"{h['gene']} in {h['cell_type']}: log2FC {lfc:.2f}"
+        if seen is None or seen == want:
+            if seen == want:
+                decisions.auto(project, f"{d['id']}:hypothesis:{i}", f"Hypothesis supported: {text}",
+                               dataset=d["id"], step="report")
+            continue
+        decisions.ask(project, f"{d['id']}:hypothesis:{i}", "Result runs against the hypothesis",
+                      options=[{"id": "report", "label": "Report it as found",
+                                "consequence": "The report states the contradiction and discusses it."},
+                               {"id": "recheck", "label": "Re-check annotation and QC first",
+                                "consequence": "The report waits; the agent reviews cell labels and thresholds."}],
+                      recommended="report", dataset=d["id"], step="report",
+                      detail=f"Expected {h.get('direction', 'up')} in {c['treated']} vs {c['reference']}; found {text}.")

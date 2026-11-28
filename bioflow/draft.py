@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import __version__, methods
+from . import __version__, decisions, methods
 
 STEP_CARDS = {
     "sc_condition": ["qc_mad_filtering", "doublet_scrublet", "normalize_hvg_pca", "harmony_integration",
@@ -41,6 +41,7 @@ METHOD_TEXT = {
     "normalize_hvg_pca": "Counts were library-size normalized and log-transformed; highly variable genes "
                          "were selected and reduced by PCA",
     "harmony_integration": "Batches were integrated with Harmony on the PCA embedding",
+    "scvi_integration": "Batches were integrated with scVI and the latent space used for clustering",
     "leiden_marker_annotation": "Leiden clusters (resolution {resolution}) were named by the highest mean "
                                 "marker-gene score; clusters below {min_score} stayed Unassigned",
     "squidpy_spatial_stats": "Spatial neighbourhood enrichment and autocorrelation were computed per "
@@ -184,10 +185,16 @@ def draft_report(project, title: str | None = None) -> Path:
     seen = set()
     for d in blocks:
         p = d["params"]
-        for cid in STEP_CARDS[d["recipe"]]:
-            if cid == "harmony_integration" and p.get("integrate") != "harmony":
-                continue
-            if cid == "doublet_scrublet" and not p.get("doublets", True):
+        if d.get("steps"):  # cards the plan's rules picked (or the user switched to)
+            cards = [st["card"] for st in d["steps"] if st["card"]]
+        else:  # older plans
+            cards = [c for c in STEP_CARDS[d["recipe"]]
+                     if not (c == "harmony_integration" and p.get("integrate") != "harmony")
+                     and not (c == "doublet_scrublet" and not p.get("doublets", True))
+                     and not (c == "pseudobulk_deseq2" and p.get("de") is None)]
+        for cid in cards:
+            if cid not in METHOD_TEXT:
+                L.append(f"- {d['modality']}: card `{cid}`{_cite(cid)}.")
                 continue
             key = (cid, d["recipe"])
             if key in seen:
@@ -248,9 +255,17 @@ def draft_report(project, title: str | None = None) -> Path:
           "<!-- AGENT: model mismatch, technical caveats, what was not tested. -->", "",
           "## 7. Suggested next steps",
           "<!-- AGENT: wet-lab validation, more datasets, follow-up analyses (deconvolution, CCC). -->", "",
+          "## Decision log",
+          "Choices made during the analysis: automatic ones (from rules and the data), ones made "
+          "and reported to the user, and ones the user decided.", "",
+          decisions.report_section(project) or "_No decisions recorded._", "",
           "## References", "<!-- AGENT: numbered, verified (PMID or DOI); unverified marked UNVERIFIED. -->", ""]
     for d in blocks:
         L.append(f"- {d['gse']}: https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={d['gse']}")
+    waiting = [q for q in decisions.pending(project)]
+    if waiting:
+        L.insert(2, "> **Waiting for decisions:** " + "; ".join(f"{q.get('dataset') or ''} {q['title']}"
+                                                              for q in waiting) + "\n")
     out = project / "report" / "report.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists() and "<!-- AGENT" not in out.read_text(encoding="utf-8"):

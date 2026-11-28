@@ -138,6 +138,31 @@ def make_handler(base: Path):
                 elif path == "/api/step":
                     nb.set_step(proj, req["dataset"], req["step"], req["status"])
                     ok = True
+                elif path == "/api/decision":
+                    from . import decisions
+                    if req.get("seen"):
+                        decisions.mark_seen(proj, [req["key"]])
+                    else:
+                        decisions.resolve(proj, req["key"], str(req["chosen"]), by="user")
+                    ok = True
+                elif path == "/api/plan/step":
+                    from . import plan as pl
+                    pl.set_step_card(proj, req["dataset"], req["step"], req.get("card") or None)
+                    ok = True
+                elif path == "/api/plan/approve":
+                    from . import decisions, plan as pl
+                    import yaml
+                    bad = [b for b in pl.check(pl.load(proj), proj) if "approved" not in b]
+                    if bad:
+                        return self._send(409, {"ok": False, "error": "；".join(bad)})
+                    raw = pl.load(proj)
+                    raw["status"] = "approved"
+                    pl.plan_path(proj).write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True,
+                                                                 width=100), encoding="utf-8")
+                    decisions.record(proj, "plan:approved", "auto", "Plan approved", "approved in the notebook",
+                                     step="plan", chosen="approved")
+                    decisions.resolve(proj, "plan:approved", "approved", by="user")
+                    ok = True
                 elif path == "/api/dataset":
                     allowed = {"status", "role", "notes"}
                     nb.upsert_dataset(proj, req["id"], **{k: v for k, v in req.items() if k in allowed})

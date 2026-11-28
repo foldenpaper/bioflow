@@ -98,7 +98,31 @@ def main(argv=None):
     a.add_argument("project")
     a.add_argument("--to", default="docx", choices=["docx", "pdf", "html"])
 
+    a = sub.add_parser("decisions", help="list, answer or acknowledge a project's decisions")
+    a.add_argument("project")
+    a.add_argument("--resolve", nargs=2, metavar=("KEY", "OPTION"), help="answer a decision")
+    a.add_argument("--seen", action="store_true", help="mark notices as told to the user")
+    a.add_argument("--all", action="store_true", help="print the whole log")
+
+    a = sub.add_parser("method", help="switch a plan step to another card: method <project> <dataset> <step> <card|none>")
+    a.add_argument("project"); a.add_argument("dataset"); a.add_argument("step"); a.add_argument("card")
+
     args = ap.parse_args(argv)
+    if args.cmd == "decisions":
+        from . import decisions as dc
+        if args.resolve:
+            print(dc.resolve(args.project, args.resolve[0], args.resolve[1]))
+        elif args.seen:
+            dc.mark_seen(args.project)
+        elif args.all:
+            print(dc.report_section(args.project))
+        else:
+            print(dc.summary_text(args.project) or "nothing waiting")
+        return
+    if args.cmd == "method":
+        from . import plan as pl
+        print(pl.set_step_card(args.project, args.dataset, args.step, None if args.card == "none" else args.card))
+        return
     if args.cmd in ("draft", "export"):
         from . import draft
         if args.cmd == "draft":
@@ -126,7 +150,7 @@ def main(argv=None):
         if args.check:
             p = pl.load(args.project)
             print(pl.summary(p))
-            bad = pl.check(p)
+            bad = pl.check(p, args.project)
             print("OK" if not bad else "\n".join("- " + b for b in bad))
             sys.exit(1 if bad else 0)
         out = pl.draft(args.project, args.gse, organism=args.organism, topic=args.topic)
@@ -143,8 +167,10 @@ def main(argv=None):
         print(json.dumps({k: {kk: v.get(kk) for kk in ("n_cells", "n_spots", "de_order")}
                           for k, v in res.items()}, indent=2, default=str))
         if args.report:
-            from . import draft
+            from . import decisions as dc, draft
             print(draft.draft_report(args.project))
+            if dc.pending(args.project):
+                print("report drafted with a 'waiting for decisions' banner; answer them and re-run")
         return
     if args.cmd == "notebook":
         from . import notebook_server

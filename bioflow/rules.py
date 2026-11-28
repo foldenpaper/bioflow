@@ -1,0 +1,93 @@
+"""Method selection rules: one default card per step, switched by features of the data.
+
+`choose(features, recipe)` returns the plan's `steps`: for every step the card picked, why,
+and the alternatives the user can switch to (in plan.yaml or by clicking the step in the
+notebook). Rules are plain data in RULES so every agent applies the same ones.
+
+Features (from bioflow.geo / the sample sheet): modality, n_samples, min_reps (smallest
+group), n_batches, batch_confounded (each batch holds one condition), est_cells, gpu, organism.
+"""
+from __future__ import annotations
+
+# DE needs >= 3 biological replicates per group to be the default (user rule 2026-11-28);
+# with 2 it is offered as an exploratory alternative, with 1 it is not offered.
+MIN_REPS_DE = 3
+SCVI_MIN_CELLS = 50_000  # above this, and with a GPU, scVI is the default integration
+
+
+def _step(step, card, why, alternatives=()):
+    return {"step": step, "card": card, "why": why,
+            "alternatives": [{"card": c, "when": w} for c, w in alternatives]}
+
+
+def _de(f, unit, group_word):
+    if f["min_reps"] >= MIN_REPS_DE:
+        return _step("de", "pseudobulk_deseq2",
+                     f"{f['min_reps']}+ {unit} per group: pseudobulk DESeq2 per {group_word}, {unit} as replicates",
+                     [(None, "descriptive only")])
+    if f["min_reps"] == 2:
+        return _step("de", None,
+                     f"only 2 {unit} in the smallest group (< {MIN_REPS_DE}): descriptive comparison, no test",
+                     [("pseudobulk_deseq2", "exploratory DE with 2 vs 2, labelled exploratory")])
+    return _step("de", None, f"{f['min_reps']} {unit} in the smallest group: descriptive only")
+
+
+def choose(f: dict, recipe: str) -> list[dict]:
+    steps = []
+    if recipe == "sc_condition":
+        sn = f["modality"] == "snRNA-seq"
+        steps.append(_step("qc", "qc_mad_filtering",
+                           "per-sample MAD on counts, genes, top-20 share; mt cap "
+                           + ("5 % (nuclei)" if sn else "from the data (median + 3 MAD, 10–50 %)")))
+        steps.append(_step("doublets", "doublet_scrublet", "droplet data: Scrublet per sample",
+                           [(None, "skip (plate-based or already filtered)")]))
+        steps.append(_step("normalize", "normalize_hvg_pca", "log-normalize, seurat_v3 HVGs per sample, PCA"))
+        if f["n_batches"] <= 1:
+            steps.append(_step("integration", None, "one batch: no integration",
+                               [("harmony_integration", "if samples still separate by sample in the UMAP")]))
+        elif f.get("batch_confounded"):
+            steps.append(_step("integration", None,
+                               "each batch holds one condition: integrating would remove the condition "
+                               "effect too (decision logged)",
+                               [("harmony_integration", "only if the user accepts losing the condition signal")]))
+        elif f.get("gpu") and f.get("est_cells", 0) >= SCVI_MIN_CELLS:
+            steps.append(_step("integration", "scvi_integration",
+                               f"{f['n_batches']} batches, ~{f['est_cells']:,} cells and a GPU: scVI",
+                               [("harmony_integration", "faster, CPU")]))
+        else:
+            steps.append(_step("integration", "harmony_integration",
+                               f"{f['n_batches']} batches: Harmony on PCA",
+                               [("scvi_integration", "large data with a GPU")]))
+        steps.append(_step("annotation", "leiden_marker_annotation",
+                           "Leiden clusters named by marker scores from plan markers",
+                           [("celltypist_reference_annotation", "human data with a matching CellTypist model")]))
+        steps.append(_de(f, "samples", "cell type"))
+    elif recipe == "spatial_condition":
+        steps.append(_step("qc", "qc_mad_filtering", "per-section MAD; mt cap from the data"))
+        steps.append(_step("normalize", "normalize_hvg_pca", "log-normalize, HVGs, PCA"))
+        steps.append(_step("domains", "leiden_marker_annotation", "expression clusters named by marker programs"))
+        steps.append(_step("stats", "squidpy_spatial_stats", "neighbourhood enrichment per section"))
+        steps.append(_step("deconvolution", None, "not by default (needs a matched sc reference and a GPU)",
+                           [("cell2location_deconvolution", "with a same-organism sc dataset in the plan and a GPU")]))
+        steps.append(_de(f, "sections", "cluster or gradient tertile"))
+    return steps
+
+
+def features(sheet_rows: list[dict], modality: str, gpu: bool = False, est_cells: int = 0) -> dict:
+    conds = [r["condition"] for r in sheet_rows]
+    groups = {c: conds.count(c) for c in dict.fromkeys(conds)}
+    batches = {}
+    for r in sheet_rows:
+        batches.setdefault(r.get("batch") or "_", set()).add(r["condition"])
+    confounded = len(batches) > 1 and all(len(v) == 1 for v in batches.values()) and len(groups) > 1
+    return {"modality": modality, "n_samples": len(sheet_rows), "groups": groups,
+            "min_reps": min(groups.values()) if groups else 0, "n_batches": len(batches),
+            "batch_confounded": confounded, "gpu": gpu, "est_cells": est_cells}
+
+
+def card_for(steps: list[dict], step: str, default=None):
+    """The card a plan's steps list picked for `step` (None = skipped)."""
+    for s in steps or []:
+        if s["step"] == step:
+            return s["card"]
+    return default

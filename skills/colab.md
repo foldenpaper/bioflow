@@ -80,6 +80,8 @@ printf '%s\n' '%%bash' 'cd /content/bioflow_projects && ls && tar -czf /content/
 colab download -s $S /content/out.tgz $W/out.tgz
 mkdir -p $W/out && tar -xzf $W/out.tgz -C $W/out
 (cd "$REPO" && $PY -m bioflow note sync $W/out "$DRIVE/bioflow_projects")
+# 5b. relay what needs the user (AGENTS.md "Decisions"): pending asks and new notices
+(cd "$REPO" && $PY -m bioflow decisions "$DRIVE/bioflow_projects/$P")
 
 # 6. always release the VM
 colab stop -s $S

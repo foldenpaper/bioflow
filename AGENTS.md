@@ -41,7 +41,7 @@ Every agent and machine works in its own clone; nobody passes zips or replaces f
 | Step | Do | Read | Command |
 | --- | --- | --- | --- |
 | 1 Intake | Literature + public datasets -> `plan.md`; profile datasets; draft `plan.yaml`. **Stop for user approval.** | `skills/intake.md` | `python -m bioflow intake`, `profile`, `plan` |
-| 2 Methods | Pick cards whose `when_to_use` fits and `when_not_to_use` does not. Default cards are starred. Prefer `verified` over `contract`. | `methods/<id>/card.yaml` | `python -m bioflow methods --modality <m>` |
+| 2 Methods | `plan` picks one card per step by the rules in `bioflow/rules.py` (replicates, batches, GPU, cell count) and writes card, why and alternatives into `plan.yaml`. Change a step only to an offered alternative (`bioflow method`, or the notebook select). New cards: `when_to_use` fits, `when_not_to_use` does not, prefer `verified` over `contract`. | `methods/<id>/card.yaml` | `python -m bioflow methods --modality <m>`, `method <project> <dataset> <step> <card>` |
 | 3 Analysis | Approved `plan.yaml`: `python -m bioflow run <project> --report` runs every dataset through its recipe (cards, figures, report draft). Outside the recipes, run cards with `bioflow.methods.run(id, adata, project, **params)`; it checks `requires` first. Compute writes `results/tables/` and the exact figure data to `results/figures/plot_data/`. | `methods/<id>/run.py` | |
 | 4 Figures | Plan the story, draw only from plot_data (`bioflow.plots`), compose with `layout()`, fix every issue in `<fig>.check.json`, then look at the PNG. | `skills/figures.md`, `style.json` | |
 | 5 Report | `draft` fills data, methods, results and captions from the run; you finish every `<!-- AGENT -->` item; numbers, up/down directions and statistical units must all pass. | `skills/report.md` | `python -m bioflow draft`, `report <project> --check`, `export --to docx` |
@@ -67,6 +67,23 @@ and tick a todo (`- [x]`) when you finish it. Edit these files with the `note` c
 run, bring results back with `python -m bioflow note sync <unpacked> <projects>` (see `skills/colab.md`),
 which merges progress instead of overwriting it.
 
+## Decisions: automatic by default, ask only for exceptions
+
+Every judgement the pipeline makes goes into the project's `decisions.yaml` (`bioflow.decisions`):
+
+- `auto`: routine and computed from the data (mt cap, method picked by a rule). Recorded only.
+- `notify`: the run goes on with the recommended option and the user is told; they can change it
+  later (mt cap at its ceiling, a sample loses > 30 % of its cells or has high mt).
+- `ask`: that dataset pauses until the user chooses (batch fully confounded with condition,
+  a sample does not match its files, a result contradicts `plan.yaml` `hypothesis`).
+
+The user confirms the plan once (notebook "确认方案" or status `approved`); after that do not ask
+about anything the rules decide. After every `bioflow run`, read
+`python -m bioflow decisions <project>` and relay each "[needs your choice]" item to the user
+with its options and the recommended one, and the "[done, you can change it]" items in one line.
+Record a relayed answer with `python -m bioflow decisions <project> --resolve KEY OPTION`, then
+run again: answered decisions are not asked twice. The report appends the decision log by itself.
+
 ## Hard rules
 
 - Never change scientific values, thresholds or ordering to make a figure look nicer.
@@ -88,7 +105,7 @@ which merges progress instead of overwriting it.
   `palette_lock.json`, so the same cell type has the same color in every figure.
 - A `contract` card that you run successfully on real data is not `verified`: only a
   toy-data test in `tests/` with known answers promotes a card.
-- Ask the user only at: plan approval, adding a method card, confirming lessons,
+- Ask the user only at: plan approval, `ask` decisions, adding a method card, confirming lessons,
   and pushing to a shared remote. Do not ask during routine coding or plotting.
 
 ## Map
@@ -100,6 +117,6 @@ which merges progress instead of overwriting it.
 | `methods/<id>/` | `card.yaml` (metadata, status, requires) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
 | `style.json` | Fonts, sizes, palettes, export settings |
 | `docs/baseline.md` | Which standard workflows (plugin skills, scverse) each step follows, and what BioFlow adds |
-| `bioflow/` | `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
+| `bioflow/` | `decisions` (auto/notify/ask log, `decisions.yaml`) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
 | `notebooks/` | Colab entry notebooks; `run_plan.py` runs any approved plan (Colab one-command entry); `02_ir_liver_gse315482.py` is the hand-written example the recipes were generalized from |
 | `bioflow/notebook.py`, `notebook_server.py`, `templates/notebook.html` | Project notebook files and their local web view |

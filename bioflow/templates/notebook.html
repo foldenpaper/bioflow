@@ -78,7 +78,7 @@ button,input,select{font:inherit;color:inherit}
 .seg i{flex:1;height:8px;border-radius:3px;background:var(--soft);border:1px solid var(--line)}
 
 /* status colors */
-.s-done{--c:var(--ok)}.s-running{--c:var(--gold)}.s-failed{--c:var(--bad)}.s-todo{--c:var(--na)}.s-skip{--c:transparent}
+.s-done{--c:var(--ok)}.s-waiting{--c:var(--accent)}.s-running{--c:var(--gold)}.s-failed{--c:var(--bad)}.s-todo{--c:var(--na)}.s-skip{--c:transparent}
 .seg i.s-done,.seg i.s-running,.seg i.s-failed{background:var(--c);border-color:var(--c)}
 .seg i.s-skip{opacity:.35}
 .ds-candidate{color:var(--muted)}.ds-downloaded{color:var(--info)}.ds-analyzing{color:var(--accent)}
@@ -118,6 +118,16 @@ button,input,select{font:inherit;color:inherit}
 .cell.s-running{background:color-mix(in srgb,var(--gold) 30%,var(--card));border-color:var(--gold);color:var(--ink-deep)}
 .cell.s-running::after{content:"";position:absolute;inset:-1px;border-radius:9px;border:1.5px solid var(--gold);animation:pulse2 1.6s infinite}
 @keyframes pulse2{50%{opacity:.2}}
+.cell.s-waiting{background:color-mix(in srgb,var(--accent) 28%,var(--card));border-color:var(--accent);color:var(--ink-deep)}
+.dec{border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 7%,var(--card));border-radius:14px;padding:14px 16px;margin-top:10px}
+.dec.n{border-color:var(--line);background:var(--card)}
+.dec h4{margin:0 0 4px;font-size:14.5px}.dec .opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.dec .opts button{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:6px 12px;cursor:pointer;font-size:13px;text-align:left;max-width:320px}
+.dec .opts button.rec{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink) inset}
+.dec .opts button small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.dec .opts button:hover{background:var(--soft)}
+.steps td,.steps th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;font-size:13px;vertical-align:top}
+.steps select{font:inherit;border:1px solid var(--line);border-radius:8px;padding:2px 6px;background:var(--card)}
 .cell.s-failed{background:color-mix(in srgb,var(--bad) 85%,white);border-color:transparent;color:white}
 .cell.s-skip{background:repeating-linear-gradient(135deg,transparent 0 5px,var(--line) 5px 6px);color:var(--na)}
 .cell.none{visibility:hidden}
@@ -324,7 +334,9 @@ const STATIC = window.__STATIC__ || null;
 let S = null, view = localStorage.getItem("bf.view") || "matrix", showDone = false;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const STEP_STATUS_ZH = {todo:"待做", running:"进行中", done:"完成", failed:"失败", skip:"不做"};
+const STEP_STATUS_ZH = {todo:"待做", running:"进行中", waiting:"等你决定", done:"完成", failed:"失败", skip:"不做"};
+const LEVEL_ZH = {auto:"自动", notify:"已处理·告知你", ask:"你来定"};
+const STEP_ZH = {qc:"质控", doublets:"双细胞", normalize:"标准化", integration:"批次整合", annotation:"注释", de:"差异分析", domains:"空间域", stats:"空间统计", deconvolution:"去卷积"};
 const SHORT = {"00_data":"数据","01_qc_preprocessing":"质控","02_integration":"整合","03_annotation":"注释","04_differential":"差异",
   "05_cell_communication":"通讯","06_spatial_domain":"空间域","07_spatial_deconvolution":"去卷积","08_trajectory":"轨迹","09_figures":"出图","10_report":"报告"};
 const DS_ZH = {candidate:"候选", downloaded:"已下载", analyzing:"分析中", done:"已完成", excluded:"排除"};
@@ -332,6 +344,7 @@ const PROJ_ZH = {intake:"课题拆解", planned:"方案已定", analysis:"分析
 const ICON = {
   done:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>',
   failed:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>',
+  waiting:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6.2a2 2 0 1 1 2.6 1.9c-.4.2-.6.5-.6.9v.6"/><circle cx="8" cy="11.8" r=".6" fill="currentColor"/></svg>',
   running:'<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="4" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12" cy="8" r="1.4"/></svg>',
 };
 
@@ -400,6 +413,7 @@ function overview(){
       <div class="strip">${strip || `<div class="sub">还没有登记分析步骤</div>`}</div>
       <div class="meta"><span><b>${p.stats.n_datasets}</b> 数据集</span><span><b>${p.stats.steps_done}</b>/${p.stats.steps_total} 步</span>
         <span><b>${p.stats.todo_open}</b> 待办</span>${p.stats.failed?`<span style="color:var(--bad)"><b style="color:inherit">${p.stats.failed}</b> 失败</span>`:""}
+        ${p.stats.waiting?`<span style="color:var(--accent)"><b style="color:inherit">${p.stats.waiting}</b> 待决策</span>`:""}
         ${p.status?`<span class="chip" style="margin-left:auto">${esc(PROJ_ZH[p.status]||p.status)}</span>`:""}</div>
       ${next?`<div class="sub" style="border-top:1px dashed var(--line);padding-top:10px">下一件事：<span style="color:var(--ink-deep)">${esc(next.text)}</span></div>`:""}
     </a>`;}).join("") + `</div>`;
@@ -419,6 +433,7 @@ function project(p){
       <span class="chip" style="${p.has_report?"":"opacity:.45"}">report ${p.has_report?"✓":"未生成"}</span>
       ${p.created?`<span class="chip">创建 ${esc(p.created.slice(0,10))}</span>`:""}</div></div></section>`;
   h += colabPanel(p.name);
+  h += decisionPanel(p);
 
   h += `<div class="kpis">
     <div class="card kpi">${ring(st.pct, 76, 7)}<div><div class="v">${st.steps_done}<span style="font-size:16px;color:var(--muted)"> / ${st.steps_total}</span></div>
@@ -430,7 +445,9 @@ function project(p){
   </div>`;
 
   h += `<div class="cols"><div>${progressSection(p)}</div><div>${todoSection(p)}</div></div>`;
+  h += planSection(p);
   h += ledgerSection(p);
+  h += decisionLog(p);
   h += `<div class="cols"><div>`;
   if (p.figures.length) h += `<section class="card sec"><div class="hd"><h2>最新图表 <small>results/figures · ${p.figures.length} 张</small></h2></div>
     <div class="figs">${p.figures.slice(0,12).map(f=>{const u = STATIC ? "" : `/fig/${encodeURIComponent(p.name)}/${encodeURIComponent(f)}`;
@@ -440,6 +457,48 @@ function project(p){
   h += logSection(p);
   h += `</div></div>`;
   return h;
+}
+
+
+/* ---------------- decisions + plan ---------------- */
+function decOpts(p, d, done){
+  return `<div class="opts">${(d.options||[]).map(o=>`<button data-dec="${esc(d.key)}" data-opt="${esc(o.id)}" class="${o.id===d.recommended?"rec":""}">
+    ${esc(o.label)}${o.id===d.recommended?" · 推荐":""}${done&&o.id===d.chosen?" ✓":""}<small>${esc(o.consequence||"")}</small></button>`).join("")}
+    ${done?`<button data-seen="${esc(d.key)}">知道了</button>`:""}</div>`;
+}
+function decisionPanel(p){
+  const D = p.decisions||[];
+  const ask = D.filter(d=>d.level==="ask"&&d.status==="pending"), note = D.filter(d=>d.level==="notify"&&!d.seen);
+  if (!ask.length && !note.length) return "";
+  let h = `<section class="card sec"><div class="hd"><h2>待决策 <small>${ask.length} 件等你定 · ${note.length} 件已按推荐处理</small></h2></div>`;
+  h += ask.map(d=>`<div class="dec"><h4>${esc(d.title)}</h4><div class="sub">${esc(d.dataset||"")}${d.step?" · "+esc(d.step):""}　${esc(d.detail||"")}</div>
+    <div class="sub" style="margin-top:4px">这个数据集已暂停，选好后重新运行 <code>bioflow run</code> 就会接着跑。</div>${decOpts(p,d,false)}</div>`).join("");
+  h += note.map(d=>`<div class="dec n"><h4>${esc(d.title)}</h4><div class="sub">${esc(d.dataset||"")}${d.step?" · "+esc(d.step):""}　${esc(d.detail||"")}</div>
+    ${(d.options||[]).length?decOpts(p,d,true):`<div class="opts"><button data-seen="${esc(d.key)}">知道了</button></div>`}</div>`).join("");
+  return h + `</section>`;
+}
+function planSection(p){
+  const P = p.plan; if (!P || !(P.datasets||[]).length) return "";
+  const draft = P.status !== "approved";
+  let h = `<section class="card sec"><div class="hd"><h2>分析方案 <small>plan.yaml · ${draft?"草稿，等你确认":"已确认"}</small></h2>
+    ${draft?`<button class="btn" style="height:32px" data-approve="1">确认方案</button>`:""}</div>`;
+  h += P.datasets.map(d=>{ const f = d.features||{}, c = d.contrast||{};
+    return `<div style="margin-top:10px"><b>${esc(d.id)}</b> <span class="sub">${esc(d.modality||"")} · ${esc(c.treated)} vs ${esc(c.reference)} · 每组 ${esc(Object.entries(f.groups||{}).map(([k,v])=>k+" "+v).join("，"))}${f.n_batches>1?` · ${f.n_batches} 个批次`:""}</span>
+    <table class="steps" style="width:100%;margin-top:6px"><thead><tr><th>步骤</th><th>方法</th><th>为什么</th></tr></thead><tbody>
+    ${(d.steps||[]).map(st=>{ const opts = [st.card, ...(st.alternatives||[]).map(a=>a.card)];
+      return `<tr><td>${esc(STEP_ZH[st.step]||st.step)}</td><td>${opts.length>1?`<select data-plan-ds="${esc(d.id)}" data-plan-step="${esc(st.step)}">
+        ${opts.map((o,i)=>`<option value="${esc(o||"")}" ${i===0?"selected":""}>${esc(o||"不做")}${i?" · "+esc((st.alternatives[i-1]||{}).when||""):""}</option>`).join("")}</select>`:esc(st.card||"不做")}</td>
+        <td class="sub">${esc(st.why)}</td></tr>`;}).join("")}</tbody></table></div>`;}).join("");
+  return h + `</section>`;
+}
+function decisionLog(p){
+  const D = p.decisions||[]; if (!D.length) return "";
+  return `<section class="card sec"><details><summary style="cursor:pointer"><b>决策日志</b> <span class="sub">${D.length} 条 · 报告里会附上</span></summary>
+    <table class="steps" style="width:100%;margin-top:8px"><thead><tr><th>时间</th><th>数据集</th><th>决策</th><th>级别</th><th>选择</th><th>由谁</th></tr></thead><tbody>
+    ${D.slice().reverse().map(d=>{ const o = Object.fromEntries((d.options||[]).map(x=>[x.id,x.label]));
+      return `<tr><td class="sub">${esc((d.resolved_at||d.time||"").slice(5,16).replace("T"," "))}</td><td>${esc(d.dataset||"")}</td><td>${esc(d.title)}</td>
+      <td>${esc(LEVEL_ZH[d.level]||d.level)}</td><td>${esc(d.chosen?(o[d.chosen]||d.chosen):(d.status==="pending"?"等你决定":""))}</td><td class="sub">${esc(d.by==="user"?"你":d.by==="agent"?"agent":"")}</td></tr>`;}).join("")}
+    </tbody></table></details></section>`;
 }
 
 function progressSection(p){
@@ -460,7 +519,7 @@ function progressSection(p){
             return `<td><div class="cell s-${r.status}" title="${esc(tip)}" data-ds="${esc(id)}" data-step="${k}" data-st="${r.status}">${ICON[r.status]||""}</div></td>`;}).join("")}
           <td><div class="pbar">${d}/${act.length}<span><i style="width:${pct}%"></i></span></div></td></tr>`;}).join("")}
       </tbody></table></div>
-      <div class="legend">${["done","running","todo","failed","skip"].map(s=>`<span><i class="cell s-${s}" style="display:inline-block;height:11px;width:11px;border-radius:3px;cursor:default"></i>${STEP_STATUS_ZH[s]}</span>`).join("")}<span style="margin-left:auto">点击格子看阈值、技术说明和代码</span></div>`;
+      <div class="legend">${["done","running","waiting","todo","failed","skip"].map(s=>`<span><i class="cell s-${s}" style="display:inline-block;height:11px;width:11px;border-radius:3px;cursor:default"></i>${STEP_STATUS_ZH[s]}</span>`).join("")}<span style="margin-left:auto">点击格子看阈值、技术说明和代码</span></div>`;
   } else {
     const cols = [["todo","待做"],["running","进行中"],["done","完成"],["failed","失败"]];
     const items = ds.flatMap(([id, rows]) => rows.map(r => ({...r, ds:id})));
@@ -542,12 +601,18 @@ document.addEventListener("click", e => {
   if (c && p && !e.altKey && !c.closest(".legend")){ location.hash = `#/p/${encodeURIComponent(p.name)}/s/${encodeURIComponent(c.dataset.ds)}/${c.dataset.step}`; return; }
   const ki = e.target.closest(".kitem[data-step]");
   if (ki && p){ location.hash = `#/p/${encodeURIComponent(p.name)}/s/${encodeURIComponent(ki.dataset.ds)}/${ki.dataset.step}`; return; }
+  const db = e.target.closest("[data-dec]");
+  if (db && p){ post("/api/decision", {project:p.name, key:db.dataset.dec, chosen:db.dataset.opt}).then(()=>toast("已记录你的选择")); return; }
+  const sn = e.target.closest("[data-seen]");
+  if (sn && p){ post("/api/decision", {project:p.name, key:sn.dataset.seen, seen:true}); return; }
+  const ap = e.target.closest("[data-approve]");
+  if (ap && p){ post("/api/plan/approve", {project:p.name}).then(()=>toast("方案已确认")); return; }
   const sb = e.target.closest("[data-setstatus]");
   if (sb && p){ post("/api/step", {project:p.name, dataset:sb.dataset.ds, step:sb.dataset.step, status:sb.dataset.setstatus}).then(()=>render()); return; }
   if (c && p){ const r = c.getBoundingClientRect(), m = document.createElement("div");
     m.className = "menu"; Object.assign(m.dataset, {ds:c.dataset.ds, step:c.dataset.step, st:c.dataset.st});
     m.style.left = (r.left + scrollX) + "px"; m.style.top = (r.bottom + scrollY + 6) + "px";
-    m.innerHTML = `<div class="mt">${esc(c.dataset.ds)} · ${esc(SHORT[c.dataset.step])}</div>` + ["done","running","todo","failed","skip"].map(s=>
+    m.innerHTML = `<div class="mt">${esc(c.dataset.ds)} · ${esc(SHORT[c.dataset.step])}</div>` + ["done","running","waiting","todo","failed","skip"].map(s=>
       `<button data-s="${s}" class="${s===c.dataset.st?"cur":""}"><i class="cell s-${s}" style="height:12px;width:12px;border-radius:4px"></i>${STEP_STATUS_ZH[s]}${s===c.dataset.st?" ✓":""}</button>`).join("");
     document.body.appendChild(m); return; }
   if (e.target.id === "fold"){ showDone = !showDone; return render(); }
@@ -562,6 +627,7 @@ document.addEventListener("click", e => {
 document.addEventListener("change", e => {
   const p = current();
   if (e.target.matches("select.st") && p) post("/api/dataset", {project:p.name, id:e.target.dataset.id, status:e.target.value});
+  if (e.target.matches("select[data-plan-step]") && p) post("/api/plan/step", {project:p.name, dataset:e.target.dataset.planDs, step:e.target.dataset.planStep, card:e.target.value||null}).then(()=>toast("方法已改，下次运行生效"));
   if (e.target.id === "todoDue") e.target.classList.toggle("set", !!e.target.value);
 });
 document.addEventListener("submit", e => {
@@ -683,7 +749,7 @@ async function stepPage(p, ds, step){
   document.title = `${row.label} · ${ds} · BioFlow`;
   let h = `<section class="phead"><div style="flex:1;min-width:300px"><a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a>
     <div class="eyebrow" style="margin-top:14px">${esc(ds)} · 步骤 ${row.step.slice(0,2)}</div><h1>${esc(row.label)}</h1>
-    <div class="stbar">${["done","running","todo","failed","skip"].map(s=>`<button class="${s===row.status?"on":""}" data-setstatus="${s}" data-ds="${esc(ds)}" data-step="${row.step}"><i class="cell s-${s}" style="height:10px;width:10px;border-radius:3px;cursor:pointer"></i>${STEP_STATUS_ZH[s]}</button>`).join("")}</div>
+    <div class="stbar">${["done","running","waiting","todo","failed","skip"].map(s=>`<button class="${s===row.status?"on":""}" data-setstatus="${s}" data-ds="${esc(ds)}" data-step="${row.step}"><i class="cell s-${s}" style="height:10px;width:10px;border-radius:3px;cursor:pointer"></i>${STEP_STATUS_ZH[s]}</button>`).join("")}</div>
     <div class="meta" style="margin-top:12px">${row.updated?`<span>更新 <b>${esc(row.updated)}</b></span>`:""}${row.method?`<span>方法 <b>${esc(row.method)}</b></span>`:""}${row.note?`<span>备注 <b>${esc(row.note)}</b></span>`:""}</div></div></section>`;
   if (!d.cards.length) h += `<div class="card sec">${d.other_methods.length
       ? `这一步用的是 <b>${esc(d.other_methods.join("、"))}</b>，不是方法卡片，没有登记阈值和代码。具体做法写在分析脚本里（notebooks/ 或 results/figures/scripts/），备注见上。`

@@ -34,7 +34,7 @@ STEPS = [
 ]
 STEP_LABEL = dict(STEPS)
 STEP_BY_NUM = {k[:2]: k for k, _ in STEPS}
-STEP_STATUS = ["todo", "running", "done", "failed", "skip"]
+STEP_STATUS = ["todo", "running", "waiting", "done", "failed", "skip"]
 DATASET_STATUS = ["candidate", "downloaded", "analyzing", "done", "excluded"]
 
 # Default steps shown for a new dataset, by modality.
@@ -55,7 +55,7 @@ PROGRESS_HEADER = """\
 # 分析进度
 
 <!-- BioFlow 自动维护：bioflow.methods.run() 每跑完一步就更新对应行，也可以手改。
-状态：todo 待做 / running 进行中 / done 完成 / failed 失败 / skip 不做 -->
+状态：todo 待做 / running 进行中 / waiting 等你决定 / done 完成 / failed 失败 / skip 不做 -->
 """
 TODO_HEADER = "# 待办\n\n<!-- 每行一条：- [ ] 内容  @2026-12-01（截止，可选）  !（重要，可选） -->\n"
 FILES = ("datasets.yaml", "progress.md", "todo.md")
@@ -330,6 +330,17 @@ def summarize(project) -> dict:
     done = sum(r["status"] == "done" for r in rows)
     mtimes = [(project / f).stat().st_mtime for f in FILES + ("project.json",)
               if (project / f).exists()]
+    mtimes += [(project / f).stat().st_mtime for f in ("decisions.yaml", "plan.yaml") if (project / f).exists()]
+    from . import decisions as _dc
+    dec = _dc.load(project)
+    plan = {}
+    if (project / "plan.yaml").exists():
+        import yaml as _y
+        raw = _y.safe_load((project / "plan.yaml").read_text(encoding="utf-8")) or {}
+        plan = {"status": raw.get("status"), "hypothesis": raw.get("hypothesis") or [],
+                "datasets": [{"id": d.get("id"), "modality": d.get("modality"), "contrast": d.get("contrast"),
+                              "features": d.get("features"), "steps": d.get("steps") or []}
+                             for d in raw.get("datasets", [])]}
     figs = sorted(p.name for p in (project / "results" / "figures").glob("*.png")) \
         if (project / "results" / "figures").exists() else []
     return {
@@ -342,6 +353,8 @@ def summarize(project) -> dict:
         "todos": todos,
         "figures": figs,
         "has_plan": (project / "plan.md").exists(),
+        "decisions": dec,
+        "plan": plan,
         "has_report": (project / "report" / "report.md").exists(),
         "stats": {
             "n_datasets": len([d for d in datasets if d.get("status") != "excluded"]),
@@ -351,6 +364,8 @@ def summarize(project) -> dict:
             "todo_done": sum(t["done"] for t in todos),
             "running": sum(r["status"] == "running" for r in rows),
             "failed": sum(r["status"] == "failed" for r in rows),
+            "waiting": sum(d.get("level") == "ask" and d.get("status") == "pending" for d in dec),
+            "notices": sum(d.get("level") == "notify" and not d.get("seen") for d in dec),
         },
         "updated": datetime.fromtimestamp(max(mtimes)).strftime("%Y-%m-%d %H:%M") if mtimes else "",
         "mtime": max(mtimes) if mtimes else 0,

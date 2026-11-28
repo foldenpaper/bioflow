@@ -10,7 +10,7 @@ from bioflow.project import table_path
 
 DEFAULTS = dict(sample_key="sample", nmads=5, nmads_mt=3, max_pct_mt=8.0, min_cells_per_gene=3,
                 mt_prefixes=("MT-", "mt-"), auto_mt_floor=10.0, auto_mt_ceiling=50.0,
-                warn_removed_frac=0.4)
+                warn_removed_frac=0.3)
 # max_pct_mt="auto": cap = median + 3 MAD of mt % over all cells, clipped to [floor, ceiling]
 
 

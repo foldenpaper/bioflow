@@ -73,22 +73,25 @@ def test_short_labels_and_reference():
 def test_plan_draft_and_check(tmp_path):
     prof = geo.profile("GSE1", organism="Mus musculus", text=SOFT)
     plan.draft(tmp_path, ["GSE1"], organism="Mus musculus", profiles={"GSE1": prof})
+    from bioflow import decisions
+    assert decisions.find(tmp_path, "GSE1_scRNA:method:de")["level"] == "auto"
     p = plan.load(tmp_path)
     ids = [d["id"] for d in p["datasets"]]
     assert ids == ["GSE1_scRNA", "GSE1_spatial"]
     sc_ = p["datasets"][0]
     assert sc_["contrast"] == {"key": "condition", "reference": "Vehicle", "treated": "CT"}
     assert [e["gsm"] for e in sc_["excluded"]] == ["GSM4"]
-    assert sc_["params"]["integrate"] == "harmony" or sc_["params"]["integrate"] is None
+    steps = {st["step"]: st for st in sc_["steps"]}
+    assert steps["integration"]["card"] is None  # all readable samples are batch B1
+    assert steps["de"]["card"] is None and "descriptive" in steps["de"]["why"]  # 1 treated replicate
     assert p["datasets"][1]["params"]["signature_from"] == "GSE1_scRNA"
     bad = plan.check(p)
     assert any("not 'approved'" in b for b in bad)
     assert any("annotation.markers" in b for b in bad)
-    assert sc_["params"]["de"] is None and "descriptive" in sc_["notes"][0]  # 1 treated replicate
     assert not any("only 1 replicate" in b for b in bad)
     # filling markers and approving leaves only the real design problem (1 treated replicate)
     sc_["params"]["annotation"]["markers"] = "liver"
-    sc_["params"]["de"] = {"min_reps": 2}  # asking for DE anyway is flagged
+    next(st for st in sc_["steps"] if st["step"] == "de")["card"] = "pseudobulk_deseq2"  # flagged
     p["datasets"][1]["params"]["domains"]["markers"] = {"A": ["X", "Y"]}
     p["status"] = "approved"
     (tmp_path / "plan.yaml").write_text(yaml.safe_dump(p))
