@@ -168,5 +168,6 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
     auto = note is None
     if auto and hasattr(out, "n_obs"):
         note = f"{out.n_obs:,} × {out.n_vars:,}"
-    notebook.record_method_run(project, card, dataset, "done", note or "", auto_note=auto)
+    used = {**getattr(mod, "DEFAULTS", {}), **params}  # exact thresholds, for the notebook detail page
+    notebook.record_method_run(project, card, dataset, "done", note or "", auto_note=auto, params=used)
     return out

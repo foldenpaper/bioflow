@@ -236,6 +236,14 @@ def draft_report(project, title: str | None = None) -> Path:
             L.append(f"- {d['id']}: {len(d['excluded'])} samples excluded (no per-sample processed files).")
         if s.get("clusters_follow_condition"):
             L.append(f"- {d['id']}: expression clusters follow the condition, so they are not anatomical domains.")
+        qcf = project / "results" / "tables" / d["id"] / "qc_summary.csv"
+        if qcf.exists():
+            q = pd.read_csv(qcf)
+            if "flag" in q:
+                for r in q[q["flag"].fillna("") != ""].itertuples():
+                    L.append(f"- {d['id']}: sample {r.sample} {r.flag.removeprefix('check: ')} "
+                             f"(median mt {r.median_pct_mt}%, cap {r.max_pct_mt_used}%, "
+                             f"{r.n_cells_before} → {r.n_cells_after} cells).")
     L += ["- Cell types are named from marker scores; check `cluster_annotation.csv` before strong claims.",
           "<!-- AGENT: model mismatch, technical caveats, what was not tested. -->", "",
           "## 7. Suggested next steps",

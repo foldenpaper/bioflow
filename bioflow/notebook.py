@@ -219,7 +219,7 @@ def set_step(project, dataset: str, step: str, status: str, method: str | None =
 
 
 def record_method_run(project, card: dict, dataset: str | None, status: str, note: str = "",
-                      auto_note: bool = False) -> None:
+                      auto_note: bool = False, params: dict | None = None) -> None:
     """Called by bioflow.methods.run(); never raises (the analysis matters more than the log)."""
     try:
         if project is None:
@@ -230,6 +230,13 @@ def record_method_run(project, card: dict, dataset: str | None, status: str, not
             dataset = ids[0] if len(ids) == 1 else "未指定数据集"
         set_step(project, dataset, card["slot"], status, method=card["id"], note=note,
                  keep_note=auto_note)  # an automatic shape note never replaces a written one
+        if params is not None:  # exact settings of this run, shown on the step detail page
+            f = project / "results" / "run_params.jsonl"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            with f.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"time": now(), "dataset": dataset, "card": card["id"],
+                                     "slot": card["slot"], "status": status, "params": params},
+                                    ensure_ascii=False, default=str) + "\n")
     except Exception as e:  # noqa: BLE001
         print(f"[bioflow.notebook] progress not updated: {e}")
 
@@ -429,3 +436,89 @@ def sync_projects(src_base, dst_base) -> list[str]:
             shutil.copy2(src / "todo.md", dst / "todo.md")
         done.append(src.name)
     return done
+
+
+# ---------------------------------------------------------------- step detail page
+def _read_defaults(code: str):
+    """DEFAULTS of a run.py, read with ast (no heavy imports), plus the comment lines under it."""
+    import ast
+    out, notes = {}, []
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return out, notes
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "DEFAULTS" for t in node.targets):
+            v = node.value
+            pairs = ([(k.arg, k.value) for k in v.keywords] if isinstance(v, ast.Call)
+                     else [(ast.literal_eval(k), x) for k, x in zip(v.keys, v.values)] if isinstance(v, ast.Dict) else [])
+            for k, x in pairs:
+                try:
+                    out[k] = ast.literal_eval(x)
+                except ValueError:
+                    out[k] = ast.unparse(x)
+            for line in code.splitlines()[node.end_lineno:node.end_lineno + 6]:
+                if not line.startswith("#"):
+                    break
+                notes.append(line.lstrip("# ").rstrip())
+    return out, notes
+
+
+def _table_preview(f: Path, n: int = 8) -> dict:
+    import csv
+    try:
+        with f.open(encoding="utf-8") as fh:
+            rows = [r for _, r in zip(range(n + 1), csv.reader(fh))]
+    except (OSError, UnicodeDecodeError):
+        return {"name": f.name, "rows": []}
+    return {"name": f.name, "path": str(f), "rows": rows, "size": f.stat().st_size}
+
+
+def step_detail(project, dataset: str, step: str) -> dict:
+    """Everything behind one cell of the progress matrix: the row, each method card (thresholds,
+    when (not) to use, pitfalls, source), the exact parameters of its runs, the code, and the
+    result tables the card says it writes."""
+    from . import methods as M
+    project = Path(project)
+    step = STEP_BY_NUM.get(str(step)[:2], step)
+    rows = read_progress(project)["datasets"].get(dataset, [])
+    row = next((r for r in rows if r["step"] == step), None) or {"step": step, "label": STEP_LABEL.get(step, step),
+                                                                   "status": "todo", "method": "", "updated": "", "note": ""}
+    runs = []
+    f = project / "results" / "run_params.jsonl"
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("dataset") == dataset and r.get("slot") == step:
+                runs.append(r)
+    names = [m.strip() for m in row["method"].split(",") if m.strip()]
+    cards = {c["id"]: c for c in M.load_cards() if c.get("slot") == step}
+    ids = [n for n in names if n in cards] + [i for i in {r["card"] for r in runs} if i not in names and i in cards]
+    out_cards = []
+    for cid in ids:
+        c = cards[cid]
+        code_f = c["_dir"] / ("run.R" if c.get("language") == "r" else "run.py")
+        code = code_f.read_text(encoding="utf-8") if code_f.exists() else ""
+        defaults, notes = _read_defaults(code)
+        last = next((r for r in reversed(runs) if r["card"] == cid), None)
+        tdir = project / "results" / "tables" / dataset
+        tdir = tdir if tdir.exists() else project / "results" / "tables"
+        outs = " ".join(map(str, c.get("outputs") or []))
+        tables = [_table_preview(t) for t in sorted(tdir.glob("*.csv"))
+                  if t.name in outs or t.stem.split("_")[0] + "_" in outs][:4]
+        out_cards.append({
+            "id": cid, "title": c.get("title"), "status": c.get("status"), "default": c.get("default", False),
+            "when_to_use": c.get("when_to_use"), "when_not_to_use": c.get("when_not_to_use"),
+            "pitfalls": c.get("pitfalls") or [], "requires": c.get("requires") or {},
+            "inputs": c.get("inputs") or [], "outputs": c.get("outputs") or [], "source": c.get("source") or {},
+            "receipts": c.get("receipts") or {}, "defaults": defaults, "default_notes": notes,
+            "used": (last or {}).get("params"), "used_time": (last or {}).get("time"),
+            "code": code, "code_path": str(code_f.relative_to(M.ROOT)) if code_f.exists() else "",
+            "tables": tables,
+        })
+    others = [n for n in names if n not in cards]
+    return {"project": project.name, "dataset": dataset, "row": row, "cards": out_cards,
+            "other_methods": others, "runs": runs[-10:]}

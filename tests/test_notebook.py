@@ -105,3 +105,32 @@ def test_clock_and_auto_note(tmp_path, monkeypatch):
     nb.record_method_run(p, {"slot": "03_annotation", "id": "leiden"}, "GSE1", "done", "900 × 300", auto_note=True)
     row = next(r for r in nb.read_progress(p)["datasets"]["GSE1"] if r["step"] == "03_annotation")
     assert row["note"] == "accuracy 1.0" and "leiden" in row["method"]
+
+
+def test_step_detail_and_params(tmp_path):
+    p = _proj(tmp_path)
+    card = {"slot": "01_qc_preprocessing", "id": "qc_mad_filtering"}
+    nb.record_method_run(p, card, "GSE1", "done", "kept 900", params={"nmads": 4, "max_pct_mt": "auto"})
+    d = nb.step_detail(p, "GSE1", "01")
+    c = d["cards"][0]
+    assert c["id"] == "qc_mad_filtering" and c["defaults"]["nmads"] == 5
+    assert c["used"]["nmads"] == 4 and "def run" in c["code"] and c["when_to_use"]
+    nb.set_step(p, "GSE1", "00", "done", method="bioflow.io")
+    assert nb.step_detail(p, "GSE1", "00")["other_methods"] == ["bioflow.io"]
+
+
+def test_colab_monitor_parsing(tmp_path, monkeypatch):
+    from bioflow import colab_monitor as cm
+    out = {"usage": "Current balance: 712.07 compute units\nUsage rate: 3.26/hr\n",
+           "sessions": "[bf] gpu-g4-abc | Hardware: G4 | Shape: Standard | Variant: GPU\n"
+                       "[?] tpu-v5e1-xyz | Hardware: V5E1 | Shape: Standard | Variant: TPU\n"}
+    monkeypatch.setattr(cm, "_run", lambda *a, **k: out[a[0]])
+    monkeypatch.setattr(cm, "CFG", tmp_path)
+    log = tmp_path / "run.log"
+    log.write_text("step 1\n\x1b[34mINFO\x1b[0m step 2\n")
+    cm.register(tmp_path, "bf", "dss", "notebooks/run_plan.py", str(log))
+    s = cm.status(tmp_path, 0)
+    assert s["balance"] == 712.07 and s["rate"] == 3.26
+    assert s["sessions"][0]["kind"] == "GPU G4" and s["sessions"][0]["project"] == "dss"
+    assert s["sessions"][0]["log"][-1] == "INFO step 2"
+    assert s["orphans"][0]["kind"] == "TPU v5e1"

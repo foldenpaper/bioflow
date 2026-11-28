@@ -51,8 +51,13 @@ def run(adata, project=None, **params):
     summary["median_pct_mt"] = (adata.obs.groupby(p["sample_key"], observed=True)["pct_counts_mt"]
                                 .median().round(1).values)
     summary["max_pct_mt_used"] = round(cap, 1)
-    summary["flag"] = np.where(summary.n_removed > p["warn_removed_frac"] * summary.n_cells_before,
-                               "check: large loss", "")
+    big_loss = summary.n_removed > p["warn_removed_frac"] * summary.n_cells_before
+    # auto cap pinned at the ceiling: the tissue is mt-rich or the sample is stressed; a sample whose
+    # own median sits near the cap is the one to question, not the threshold
+    high_mt = (p["max_pct_mt"] == "auto") & (cap >= p["auto_mt_ceiling"]) & \
+        (summary.median_pct_mt > 0.6 * cap)
+    summary["flag"] = np.select([big_loss & high_mt, big_loss, high_mt],
+                                ["check: large loss, high mt", "check: large loss", "check: high mt"], "")
     if (summary["flag"] != "").any():
         import warnings
         warnings.warn("QC removes more than "

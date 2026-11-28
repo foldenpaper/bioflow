@@ -33,9 +33,16 @@ S=bf                      # always name the session
 W=$(mktemp -d)            # local scratch, never write into $DRIVE/bioflow
 
 # 1. runtime: G4 GPU (3-minute limit) -> v5e1 TPU -> ask the user before CPU
+#    A `colab new` killed mid-assignment can leave a billed runtime with no session name, which
+#    `colab stop` cannot reach (seen 2026-11-28); `colab_monitor orphans --release` frees it.
+#    v5e1 took ~4-8 min to assign on 2026-11-28, so give the TPU request no 3-minute limit.
 perl -e 'alarm 180; exec @ARGV' colab new -s $S --gpu G4 </dev/null \
-  || { colab stop -s $S </dev/null; colab new -s $S --tpu v5e1 </dev/null; } \
+  || { colab stop -s $S </dev/null; (cd "$DRIVE/bioflow" && python3 -m bioflow.colab_monitor orphans --release); \
+       colab new -s $S --tpu v5e1 </dev/null; } \
   || echo "No G4 or v5e1: ask the user before using CPU"
+# register the run so the notebook's Colab panel shows project, script and log tail:
+#   (cd "$DRIVE/bioflow" && python3 -m bioflow.colab_monitor start $S --project $P --script <script> --log $W/run.log)
+#   ... and after `colab stop`: python3 -m bioflow.colab_monitor end $S
 
 # 2. push code (exclude macOS metadata or GNU tar on the VM prints warnings)
 COPYFILE_DISABLE=1 tar --no-xattrs --no-mac-metadata --no-fflags -czf $W/bioflow.tgz \

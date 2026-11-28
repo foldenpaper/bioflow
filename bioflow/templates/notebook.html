@@ -200,6 +200,73 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 .menu button i{width:12px;height:12px;border-radius:4px}
 .menu button.cur{font-weight:600}
 .foot{color:var(--muted);font-size:12px;margin-top:30px;text-align:center}
+/* colab panel */
+.cchip{display:inline-flex;align-items:center;gap:7px;padding:3px 11px;border-radius:999px;border:1px solid var(--line);background:var(--card);
+  font-size:12.5px;color:var(--muted);cursor:pointer;text-decoration:none}
+.cchip.live{color:var(--ink-deep);border-color:color-mix(in srgb,var(--ok) 45%,var(--line))}
+.cchip.warn{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,var(--line))}
+.cchip i{width:7px;height:7px;border-radius:50%;background:var(--na)}
+.cchip.live i{background:var(--ok);animation:pulse 2.4s infinite}
+.cchip.warn i{background:var(--bad)}
+.colab{padding:20px 22px;margin-bottom:26px}
+.colab .hd{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.colab h2{font:600 18px var(--serif);margin:0}
+.bal{display:flex;gap:18px;margin-left:auto;color:var(--muted);font-size:12.5px}
+.bal b{font:600 17px var(--serif);color:var(--ink-deep);font-variant-numeric:tabular-nums;margin-right:3px}
+.rt{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:18px;border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--soft);margin-top:12px}
+.rt .k{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;padding:2px 10px;border-radius:7px;color:white;background:var(--ink)}
+.rt .k.gpu{background:var(--ok)}.rt .k.tpu{background:var(--accent)}.rt .k.cpu{background:var(--muted)}
+.rt h3{margin:10px 0 4px;font:600 17px var(--serif)}
+.rt .m{color:var(--muted);font-size:12.5px;line-height:1.7}
+.rt .m b{color:var(--ink-deep);font-weight:600}
+.timer{font:600 26px var(--serif);font-variant-numeric:tabular-nums;margin-top:8px}
+.timer small{font:400 12px var(--sans);color:var(--muted);margin-left:6px}
+.logbox{background:var(--ink-deep);color:color-mix(in srgb,var(--paper) 88%,transparent);border-radius:10px;padding:10px 12px;
+  font:11.5px/1.55 ui-monospace,Menlo,monospace;max-height:210px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+.logbox .dim{opacity:.55}
+.stopbtn{margin-top:12px;border:1px solid color-mix(in srgb,var(--bad) 55%,transparent);color:var(--bad);background:var(--card);
+  border-radius:9px;padding:5px 14px;cursor:pointer;font-size:12.5px}
+.stopbtn:hover{background:var(--bad);color:white}
+.orph{display:flex;align-items:center;gap:12px;margin-top:12px;padding:10px 14px;border-radius:10px;font-size:13px;
+  background:color-mix(in srgb,var(--bad) 9%,var(--card));border:1px solid color-mix(in srgb,var(--bad) 30%,transparent)}
+.idle{color:var(--muted);font-size:13px;display:flex;gap:10px;align-items:center}
+@media (max-width:900px){.rt{grid-template-columns:1fr}}
+/* step detail */
+.back{color:var(--muted);text-decoration:none;font-size:13px}.back:hover{color:var(--ink)}
+.stbar{display:flex;gap:6px;flex-wrap:wrap}
+.stbar button{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:3px 12px;font-size:12.5px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.stbar button.on{border-color:var(--ink);font-weight:600}
+.stbar i{width:10px;height:10px;border-radius:3px}
+.mcard{padding:22px 24px;margin-bottom:22px}
+.mcard h2{font:600 21px var(--serif);margin:0 0 4px}
+.mcard .idl{color:var(--muted);font:12.5px ui-monospace,Menlo,monospace}
+.badge{display:inline-block;font-size:11.5px;padding:1px 9px;border-radius:6px;margin-left:6px;vertical-align:2px;color:white}
+.badge.verified{background:var(--ok)}.badge.contract{background:var(--accent)}.badge.draft{background:var(--na);color:var(--ink-deep)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:16px 0}
+.box{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--soft);font-size:13.5px;line-height:1.65}
+.box h4{margin:0 0 6px;font-size:12.5px;color:var(--muted);font-weight:600;letter-spacing:.5px}
+.box.ok{border-left:3px solid var(--ok)}.box.no{border-left:3px solid var(--bad)}
+.ptab{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+.ptab th{text-align:left;font-weight:500;color:var(--muted);font-size:12px;padding:6px 10px;border-bottom:1px solid var(--line)}
+.ptab td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.ptab td.k{font:12.5px ui-monospace,Menlo,monospace;white-space:nowrap}
+.ptab td.v{font:12.5px ui-monospace,Menlo,monospace}
+.ptab tr.chg td.v.used{color:var(--accent);font-weight:600}
+.ptab .zh{color:var(--muted);font-size:12px}
+.pit li{margin-bottom:6px}
+.code{background:var(--ink-deep);color:color-mix(in srgb,var(--paper) 92%,transparent);border-radius:12px;overflow:auto;max-height:560px;
+  font:12px/1.6 ui-monospace,Menlo,monospace;counter-reset:ln;padding:12px 0}
+.code div{white-space:pre;padding:0 16px 0 0}
+.code div::before{counter-increment:ln;content:counter(ln);display:inline-block;width:42px;padding-right:14px;text-align:right;opacity:.35}
+.code .kw{color:var(--gold)}.code .st{color:color-mix(in srgb,var(--ok) 55%,white)}.code .cm{color:color-mix(in srgb,var(--paper) 45%,transparent);font-style:italic}
+.code .df{color:color-mix(in srgb,var(--info) 70%,white)}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin:18px 0 14px}
+.tabs button{border:0;background:none;padding:8px 14px;cursor:pointer;color:var(--muted);font-size:13.5px;border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button.on{color:var(--ink-deep);border-bottom-color:var(--accent);font-weight:600}
+.mini{font-size:12px;border-collapse:collapse;margin-top:6px}
+.mini td,.mini th{border:1px solid var(--line);padding:3px 8px;font-variant-numeric:tabular-nums}
+.mini th{background:var(--soft);font-weight:500}
+@media (max-width:900px){.two{grid-template-columns:1fr}}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink-deep);color:var(--paper);
   padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;transition:all .25s;pointer-events:none}
 .toast.on{opacity:1;transform:translateX(-50%)}
@@ -210,7 +277,8 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 <header class="top"><div class="wrap">
   <a class="brand" href="#/"><b>BioFlow</b><span>项目笔记本</span></a>
   <div class="crumb" id="crumb"></div>
-  <div class="sync"><i class="dot" id="dot"></i><span id="syncText">连接中…</span></div>
+  <a class="cchip" id="colabChip" href="#/" title="Colab 运行状态" style="margin-left:auto"><i></i><span>Colab …</span></a>
+  <div class="sync" style="margin-left:14px"><i class="dot" id="dot"></i><span id="syncText">连接中…</span></div>
 </div></header>
 <main class="wrap" id="app"></main>
 <div class="toast" id="toast"></div>
@@ -280,6 +348,7 @@ function overview(){
   const nd = P.reduce((a,p)=>a+p.stats.n_datasets,0), nt = P.reduce((a,p)=>a+p.stats.todo_open,0);
   let h = `<section class="hero"><div class="eyebrow">Research Notebook</div>
     <h1>全部课题</h1><p>${P.length} 个课题 · ${nd} 个数据集 · ${nt} 条待办未完成</p></section>`;
+  h += colabPanel(null);
   if (!P.length) return h + `<div class="card sec empty">还没有课题。运行 <code>python -m bioflow intake …</code> 或 <code>python -m bioflow note init &lt;课题目录&gt;</code> 新建。</div>`;
   h += `<div class="grid">` + P.map(p => {
     const dsRows = Object.entries(p.progress.datasets);
@@ -313,6 +382,7 @@ function project(p){
       <span class="chip" style="${p.has_plan?"":"opacity:.45"}">plan.md ${p.has_plan?"✓":"未生成"}</span>
       <span class="chip" style="${p.has_report?"":"opacity:.45"}">report ${p.has_report?"✓":"未生成"}</span>
       ${p.created?`<span class="chip">创建 ${esc(p.created.slice(0,10))}</span>`:""}</div></div></section>`;
+  h += colabPanel(p.name);
 
   h += `<div class="kpis">
     <div class="card kpi">${ring(st.pct, 76, 7)}<div><div class="v">${st.steps_done}<span style="font-size:16px;color:var(--muted)"> / ${st.steps_total}</span></div>
@@ -350,17 +420,17 @@ function progressSection(p){
         const meta = p.datasets.find(x=>String(x.id)===id);
         return `<tr><td class="n" title="${esc(id)}">${esc(id)}<small>${esc(meta?.modality||"")}${meta?.role?" · "+esc(meta.role):""}</small></td>
           ${used.map(([k])=>{ const r = by[k]; if(!r) return `<td><div class="cell none"></div></td>`;
-            const tip = `${r.label} · ${STEP_STATUS_ZH[r.status]}${r.method?"\n方法："+r.method:""}${r.updated?"\n更新："+r.updated:""}${r.note?"\n"+r.note:""}\n（点击修改状态）`;
+            const tip = `${r.label} · ${STEP_STATUS_ZH[r.status]}${r.method?"\n方法："+r.method:""}${r.updated?"\n更新："+r.updated:""}${r.note?"\n"+r.note:""}\n（点击看阈值、说明和代码；按住 Option 点击可直接改状态）`;
             return `<td><div class="cell s-${r.status}" title="${esc(tip)}" data-ds="${esc(id)}" data-step="${k}" data-st="${r.status}">${ICON[r.status]||""}</div></td>`;}).join("")}
           <td><div class="pbar">${d}/${act.length}<span><i style="width:${pct}%"></i></span></div></td></tr>`;}).join("")}
       </tbody></table></div>
-      <div class="legend">${["done","running","todo","failed","skip"].map(s=>`<span><i class="cell s-${s}" style="display:inline-block;height:11px;width:11px;border-radius:3px;cursor:default"></i>${STEP_STATUS_ZH[s]}</span>`).join("")}<span style="margin-left:auto">点击格子可手动修改状态</span></div>`;
+      <div class="legend">${["done","running","todo","failed","skip"].map(s=>`<span><i class="cell s-${s}" style="display:inline-block;height:11px;width:11px;border-radius:3px;cursor:default"></i>${STEP_STATUS_ZH[s]}</span>`).join("")}<span style="margin-left:auto">点击格子看阈值、技术说明和代码</span></div>`;
   } else {
     const cols = [["todo","待做"],["running","进行中"],["done","完成"],["failed","失败"]];
     const items = ds.flatMap(([id, rows]) => rows.map(r => ({...r, ds:id})));
     body = `<div class="kb">${cols.map(([s,l])=>{ const its = items.filter(i=>i.status===s);
       return `<div class="kcol"><h4 class="s-${s}"><i class="chip" style="padding:0;width:8px;height:8px;border:0;background:var(--c)"></i>${l}<em>${its.length}</em></h4>
-        ${its.map(i=>`<div class="kitem s-${s}"><b>${esc(i.label)}</b><small>${esc(i.ds)}${i.method?" · "+esc(i.method):""}</small>${i.note?`<div class="sub" style="font-size:11.5px;margin-top:3px">${esc(i.note)}</div>`:""}</div>`).join("") || `<div class="sub" style="font-size:12px">—</div>`}</div>`;}).join("")}</div>`;
+        ${its.map(i=>`<div class="kitem s-${s}" data-ds="${esc(i.ds)}" data-step="${i.step}" style="cursor:pointer"><b>${esc(i.label)}</b><small>${esc(i.ds)}${i.method?" · "+esc(i.method):""}</small>${i.note?`<div class="sub" style="font-size:11.5px;margin-top:3px">${esc(i.note)}</div>`:""}</div>`).join("") || `<div class="sub" style="font-size:12px">—</div>`}</div>`;}).join("")}</div>`;
   }
   return `<section class="card sec"><div class="hd"><h2>分析进度 <small>progress.md</small></h2>
     <div class="seg-btn"><button data-view="matrix" class="${view==="matrix"?"on":""}">矩阵</button><button data-view="kanban" class="${view==="kanban"?"on":""}">看板</button></div></div>${body}</section>`;
@@ -409,11 +479,15 @@ function logSection(p){
 }
 
 /* ---------------- render + events ---------------- */
-function current(){ const m = location.hash.match(/^#\/p\/(.+)$/); return m ? S.projects.find(p=>p.name===decodeURIComponent(m[1])) : null; }
+function route(){ const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+))?$/);
+  return m ? {name: decodeURIComponent(m[1]), ds: m[2] && decodeURIComponent(m[2]), step: m[3]} : {}; }
+function current(){ const r = route(); return r.name ? S.projects.find(p=>p.name===r.name) : null; }
 function render(){
   if (!S) return;
   const p = current();
   const focus = document.activeElement && document.activeElement.id === "todoText" ? $("#todoText").value : null;
+  const rt = route();
+  if (p && rt.step){ stepPage(p, rt.ds, rt.step); return; }
   $("#app").innerHTML = (p ? project(p) : overview()) + `<div class="foot">数据来自 ${esc(S.base)} 下各课题的 datasets.yaml · progress.md · todo.md，任何 agent 或手动修改都会在几秒内显示。</div>`;
   if (focus !== null){ const el = $("#todoText"); el.value = focus; el.focus(); }
   document.title = p ? `${p.topic} · BioFlow 笔记本` : "BioFlow · 项目笔记本";
@@ -428,6 +502,11 @@ document.addEventListener("click", e => {
     return; }
   document.querySelectorAll(".menu").forEach(m=>m.remove());
   const c = e.target.closest(".cell[data-step]");
+  if (c && p && !e.altKey && !c.closest(".legend")){ location.hash = `#/p/${encodeURIComponent(p.name)}/s/${encodeURIComponent(c.dataset.ds)}/${c.dataset.step}`; return; }
+  const ki = e.target.closest(".kitem[data-step]");
+  if (ki && p){ location.hash = `#/p/${encodeURIComponent(p.name)}/s/${encodeURIComponent(ki.dataset.ds)}/${ki.dataset.step}`; return; }
+  const sb = e.target.closest("[data-setstatus]");
+  if (sb && p){ post("/api/step", {project:p.name, dataset:sb.dataset.ds, step:sb.dataset.step, status:sb.dataset.setstatus}).then(()=>render()); return; }
   if (c && p){ const r = c.getBoundingClientRect(), m = document.createElement("div");
     m.className = "menu"; Object.assign(m.dataset, {ds:c.dataset.ds, step:c.dataset.step, st:c.dataset.st});
     m.style.left = (r.left + scrollX) + "px"; m.style.top = (r.bottom + scrollY + 6) + "px";
@@ -454,7 +533,148 @@ document.addEventListener("submit", e => {
   $("#todoText").value = ""; post("/api/todo", {project:p.name, action:"add", text, due:$("#todoDue").value});
 });
 window.addEventListener("hashchange", () => { render(); scrollTo(0,0); });
-load(); if (!STATIC) setInterval(poll, 3000);
+
+/* ---------------- colab ---------------- */
+let C = null;
+const kindCls = k => /^GPU/.test(k)?"gpu":/^TPU/.test(k)?"tpu":"cpu";
+function fmtMin(m){ if (m==null) return "—"; const h=Math.floor(m/60), mm=Math.floor(m%60); return h?`${h} 小时 ${mm} 分`:`${mm} 分钟`; }
+function colabChip(){
+  const el = $("#colabChip"); if (!el) return;
+  if (STATIC){ el.style.display="none"; return; }
+  if (!C){ el.className="cchip"; el.lastChild.textContent="Colab …"; return; }
+  const n = C.sessions.length, o = C.orphans.length;
+  el.className = "cchip" + (o?" warn":n?" live":"");
+  el.lastChild.textContent = !C.ok ? "Colab 不可用" : o ? `Colab · ${o} 个未登记运行时` :
+    n ? `Colab · ${n} 个运行中 · ${C.sessions.map(s=>s.kind.split(" ")[1]||s.kind).join("/")}` : "Colab 空闲";
+}
+function colabPanel(only){
+  if (STATIC || !C) return "";
+  let ss = C.sessions; if (only) ss = ss.filter(s=>s.project===only);
+  if (only && !ss.length) return "";
+  const bal = C.balance!=null ? `<div class="bal"><span><b>${C.balance.toFixed(1)}</b>计算单元余额</span><span><b>${(C.rate||0).toFixed(2)}</b>单元 / 小时</span></div>` : "";
+  let h = `<section class="card colab" id="colab"><div class="hd"><h2>Colab 运行状态</h2><small class="sub" style="font-size:12px">每 15 秒刷新 · colab CLI</small>${bal}</div>`;
+  if (!C.ok) h += `<div class="idle">读取失败：${esc(C.error||"")}</div>`;
+  if (!ss.length && C.ok && !C.orphans.length){
+    const f = C.finished[0];
+    h += `<div class="idle">● 没有运行中的运行时，不在计费。${f?`最近一次：<b style="color:var(--ink-deep)">${esc(f.project||"")}</b> · ${esc((f.script||"").split("/").pop())}${f.ended?" · 结束于 "+new Date(f.ended).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):""}`:""}</div>`;
+  }
+  h += ss.map(s => {
+    const log = s.log.length ? s.log.map(l=>esc(l)).join("\n")
+      : s.recent.map(r=>`<span class="dim">${new Date(r.t).toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"})}</span> ${r.kind==="exec"?"▸ ":"⇅ "+esc(r.kind)+" "}${esc(r.text)}${r.out?"\n  "+esc(r.out.trim().split("\n").slice(-2).join(" / ")):""}`).join("\n") || '<span class="dim">暂无输出</span>';
+    return `<div class="rt"><div>
+        <span class="k ${kindCls(s.kind)}">${esc(s.kind)}</span>
+        <h3>${esc(s.project || "未登记课题")}</h3>
+        <div class="m">会话 <b>${esc(s.name)}</b>${s.script?` · 脚本 <b>${esc(s.script.split("/").pop())}</b>`:""}<br>
+          ${s.started?`开机于 ${new Date(s.started).toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"})}`:""}${s.project?` · <a href="#/p/${encodeURIComponent(s.project)}">打开课题</a>`:""}</div>
+        <div class="timer" data-start="${esc(s.started||"")}">${fmtMin(s.minutes)}<small>已运行</small></div>
+        <button class="stopbtn" data-stop="${esc(s.name)}">■ 停止并释放</button></div>
+      <div><div class="sub" style="font-size:12px;margin-bottom:6px">${s.log.length?"运行日志（最近几行）":"最近执行的单元"}</div><div class="logbox">${log}</div></div></div>`;
+  }).join("");
+  if (!only) h += C.orphans.map(o => `<div class="orph"><b>未登记的运行时</b>${esc(o.kind)} · ${esc(o.endpoint)}<span class="sub" style="font-size:12px">仍在计费，但没有会话名（常见于中断的 colab new），colab stop 停不掉</span>
+      <button class="stopbtn" style="margin:0 0 0 auto" data-release="1">释放</button></div>`).join("");
+  return h + `</section>`;
+}
+async function loadColab(){
+  if (STATIC) return;
+  try{ const r = await fetch("/api/colab"); C = await r.json(); }catch(e){ C = {ok:false,error:"服务未连接",sessions:[],orphans:[],finished:[]}; }
+  colabChip();
+  const box = $("#colab"), want = colabPanel(current()?.name || null);
+  if (box && want){ const t = document.createElement("div"); t.innerHTML = want; box.replaceWith(t.firstElementChild); }
+  else if (!box && want) render(); else if (box && !want) box.remove();
+}
+setInterval(()=>document.querySelectorAll(".timer[data-start]").forEach(el=>{ if(!el.dataset.start) return;
+  const m=(Date.now()-new Date(el.dataset.start))/60000; el.firstChild.textContent=fmtMin(m); }), 20000);
+document.addEventListener("click", async e => {
+  const st = e.target.closest("[data-stop]"), rl = e.target.closest("[data-release]");
+  if (!st && !rl) return;
+  const msg = st ? `停止 Colab 会话「${st.dataset.stop}」？\n正在跑的分析会中断，未取回的结果会丢失。` : "释放所有未登记的运行时？它们上面的内容会丢失。";
+  if (!confirm(msg)) return;
+  (st||rl).disabled = true; (st||rl).textContent = "处理中…";
+  const r = await fetch(st ? "/api/colab/stop" : "/api/colab/release", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify(st ? {name: st.dataset.stop} : {})});
+  const j = await r.json(); if (j.colab) C = j.colab; toast(r.ok ? (st ? "已停止" : "已释放") : "失败：" + (j.error||r.status)); render(); colabChip();
+});
+
+/* ---------------- step detail page ---------------- */
+const PARAM_ZH = {
+  nmads:"总 UMI、基因数离群判定的 MAD 倍数（越大越宽松）", nmads_mt:"线粒体比例离群判定的 MAD 倍数", max_pct_mt:"线粒体比例上限（%）；auto = 中位数 + 3 MAD，限制在上下限之间",
+  min_cells_per_gene:"基因至少在多少个细胞中检出才保留", mt_prefixes:"线粒体基因名前缀", auto_mt_floor:"auto 模式线粒体上限的下限（%）", auto_mt_ceiling:"auto 模式线粒体上限的上限（%）",
+  warn_removed_frac:"某样本被删比例超过此值时报警", sample_key:"样本列名（obs）", remove:"是否直接删除双细胞", seed:"随机种子",
+  target_sum:"每个细胞归一化到的总计数", n_top_genes:"高变基因数", batch_key:"批次列名（按批次选高变基因）", n_comps:"主成分数",
+  resolution:"Leiden 聚类分辨率（越大簇越多）", n_neighbors:"邻居图的近邻数", use_rep:"建图用的降维结果", markers:"marker 基因集（None = 内置）",
+  min_score:"marker 得分低于此值记为 Unknown", group_key:"按哪一列分组做差异", condition_key:"处理组列名", ref_level:"对照组", alpha:"显著性阈值（校正后 P）",
+  lfc_threshold:"log2FC 阈值", min_cells:"每个样本×细胞类型最少细胞数，少于则不进伪批量", coord_type:"空间坐标类型（grid = Visium 六边形）",
+  n_neighs:"空间邻居数", cluster_key:"空间统计用的分群列", n_perms:"置换检验次数", n_latent:"scVI 隐变量维数", max_epochs:"最大训练轮数",
+  groupby:"按哪一列做细胞通讯", resource_name:"配体-受体数据库", expr_prop:"配体/受体至少在多少比例细胞中表达", reference:"单细胞参考数据", labels_key:"参考中的细胞类型列",
+  model:"CellTypist 模型", majority_voting:"是否按簇多数投票", groups_key:"PAGA 分组列", root_group:"拟时序起点群",
+};
+let DETAIL = {key:null, data:null, tab:{}};
+const fmtV = v => v===null||v===undefined ? "—" : typeof v==="object" ? JSON.stringify(v) : String(v);
+const KW = new Set("def return import from as if elif else for in not and or with try except raise class None True False lambda is while yield pass continue break global assert".split(" "));
+function hl(code){
+  // one-pass tokenizer: triple and single quoted strings, comments, identifiers
+  const re = /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|#[^\n]*|[A-Za-z_]\w*)/g;
+  let out = "", last = 0, prevDef = false, m;
+  while ((m = re.exec(code))){
+    out += esc(code.slice(last, m.index)); const t = m[0];
+    if (t[0] === "#") out += `<span class="cm">${esc(t)}</span>`;
+    else if (t[0] === '"' || t[0] === "'") out += t.split("\n").map(x=>`<span class="st">${esc(x)}</span>`).join("\n");
+    else if (KW.has(t)) out += `<span class="kw">${t}</span>`;
+    else out += prevDef ? `<span class="df">${t}</span>` : t;
+    prevDef = t === "def" || t === "class";
+    last = m.index + t.length;
+  }
+  out += esc(code.slice(last));
+  return out.split("\n").map(l=>`<div>${l||" "}</div>`).join("");
+}
+async function stepPage(p, ds, step){
+  const key = `${p.name}|${ds}|${step}`;
+  if (DETAIL.key !== key){
+    DETAIL.key = key; DETAIL.data = null;
+    $("#app").innerHTML = `<section class="phead"><div><a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a><h1 style="margin-top:12px">加载中…</h1></div></section>`;
+    if (STATIC){ $("#app").innerHTML += `<div class="card sec empty">只读快照没有步骤详情，请用 python -m bioflow notebook 打开。</div>`; return; }
+    try{ DETAIL.data = await (await fetch(`/api/step?project=${encodeURIComponent(p.name)}&dataset=${encodeURIComponent(ds)}&step=${step}`)).json(); }
+    catch(e){ $("#app").innerHTML += `<div class="card sec empty">读取失败</div>`; return; }
+  }
+  const d = DETAIL.data; if (!d) return;
+  const row = (p.progress.datasets[ds]||[]).find(r=>r.step===d.row.step) || d.row;
+  $("#crumb").innerHTML = `/ <a href="#/">全部课题</a> / <a href="#/p/${encodeURIComponent(p.name)}">${esc(p.name)}</a> / ${esc(ds)} / ${esc(row.label)}`;
+  document.title = `${row.label} · ${ds} · BioFlow`;
+  let h = `<section class="phead"><div style="flex:1;min-width:300px"><a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a>
+    <div class="eyebrow" style="margin-top:14px">${esc(ds)} · 步骤 ${row.step.slice(0,2)}</div><h1>${esc(row.label)}</h1>
+    <div class="stbar">${["done","running","todo","failed","skip"].map(s=>`<button class="${s===row.status?"on":""}" data-setstatus="${s}" data-ds="${esc(ds)}" data-step="${row.step}"><i class="cell s-${s}" style="height:10px;width:10px;border-radius:3px;cursor:pointer"></i>${STEP_STATUS_ZH[s]}</button>`).join("")}</div>
+    <div class="meta" style="margin-top:12px">${row.updated?`<span>更新 <b>${esc(row.updated)}</b></span>`:""}${row.method?`<span>方法 <b>${esc(row.method)}</b></span>`:""}${row.note?`<span>备注 <b>${esc(row.note)}</b></span>`:""}</div></div></section>`;
+  if (!d.cards.length) h += `<div class="card sec">${d.other_methods.length
+      ? `这一步用的是 <b>${esc(d.other_methods.join("、"))}</b>，不是方法卡片，没有登记阈值和代码。具体做法写在分析脚本里（notebooks/ 或 results/figures/scripts/），备注见上。`
+      : `这一步还没有运行记录。跑过方法卡片后，这里会显示它的阈值、适用条件、注意事项和代码。`}</div>`;
+  h += d.cards.map(c => {
+    const tab = DETAIL.tab[c.id] || "params";
+    const keys = [...new Set([...Object.keys(c.defaults||{}), ...Object.keys(c.used||{})])];
+    const params = keys.length ? `<table class="ptab"><thead><tr><th>参数</th><th>默认</th><th>本次使用</th><th>含义</th></tr></thead><tbody>
+      ${keys.map(k=>{ const dv = fmtV(c.defaults?.[k]), uv = c.used ? fmtV(c.used[k]) : "—", chg = c.used && dv !== uv;
+        return `<tr class="${chg?"chg":""}"><td class="k">${esc(k)}</td><td class="v">${esc(dv)}</td><td class="v used">${esc(uv)}${chg?" ●":""}</td><td class="zh">${esc(PARAM_ZH[k]||"")}</td></tr>`;}).join("")}</tbody></table>
+      ${c.default_notes.length?`<div class="sub" style="font-size:12.5px;margin-top:8px">${c.default_notes.map(esc).join("<br>")}</div>`:""}
+      <div class="sub" style="font-size:12px;margin-top:8px">${c.used?`“本次使用”来自 ${esc(c.used_time)} 的运行记录；● 表示改过默认值。`:"还没有这张卡片的参数记录（升级前跑的步骤只记了方法名），表中为默认值。"}</div>` : `<div class="empty">这张卡片没有可调参数。</div>`;
+    const src = c.source||{};
+    const info = `<div class="two"><div class="box ok"><h4>什么时候用</h4>${esc(c.when_to_use||"—")}</div><div class="box no"><h4>什么时候不能用</h4>${esc(c.when_not_to_use||"—")}</div></div>
+      ${c.pitfalls.length?`<div class="box"><h4>注意事项</h4><ul class="pit" style="margin:0;padding-left:18px">${c.pitfalls.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}
+      <div class="two"><div class="box"><h4>输入 / 前提</h4>${(c.inputs||[]).map(esc).join("<br>")}${Object.keys(c.requires).length?`<div class="sub" style="font-size:12px;margin-top:6px">运行前自动检查：${esc(JSON.stringify(c.requires))}</div>`:""}</div>
+        <div class="box"><h4>输出</h4>${(c.outputs||[]).map(esc).join("<br>")}</div></div>
+      <div class="box"><h4>出处与验证</h4>${esc(src.citation||"")}${src.doi?` · <a href="https://doi.org/${esc(src.doi)}" target="_blank">doi:${esc(src.doi)}</a>`:""}${src.repo?` · <a href="${esc(src.repo)}" target="_blank">代码仓库</a>`:""}
+        ${c.receipts.test?`<div class="sub" style="font-size:12px;margin-top:6px">验证测试：${esc(c.receipts.test)}</div>`:""}${c.receipts.verified_on?`<div class="sub" style="font-size:12px">${esc(c.receipts.verified_on)}</div>`:""}</div>`;
+    const tables = c.tables.length ? c.tables.map(t=>`<div style="margin-bottom:14px"><b style="font-size:13px">${esc(t.name)}</b>
+      <div style="overflow-x:auto"><table class="mini">${t.rows.map((r,i)=>`<tr>${r.map(x=>i?`<td>${esc(x)}</td>`:`<th>${esc(x)}</th>`).join("")}</tr>`).join("")}</table></div></div>`).join("") : `<div class="empty">没有找到这一步写出的结果表。</div>`;
+    const code = `<div class="sub" style="font-size:12px;margin-bottom:8px">${esc(c.code_path)} · 由 bioflow.methods.run("${esc(c.id)}", …) 调用</div><div class="code">${hl(c.code)}</div>`;
+    const body = {params, info, tables, code}[tab];
+    return `<section class="card mcard"><h2>${esc(c.title)}<span class="badge ${esc(c.status)}">${esc(c.status)}</span>${c.default?`<span class="badge" style="background:var(--ink)">默认</span>`:""}</h2>
+      <div class="idl">${esc(c.id)}</div>
+      <div class="tabs">${[["params","阈值与参数"],["info","技术说明"],["tables","结果表"],["code","代码"]].map(([k,l])=>`<button data-tab="${k}" data-card="${esc(c.id)}" class="${k===tab?"on":""}">${l}</button>`).join("")}</div>${body}</section>`;
+  }).join("");
+  $("#app").innerHTML = h;
+}
+document.addEventListener("click", e => { const t = e.target.closest("[data-tab]"); if (!t) return;
+  DETAIL.tab[t.dataset.card] = t.dataset.tab; render(); });
+load(); if (!STATIC){ setInterval(poll, 3000); loadColab(); setInterval(loadColab, 15000); }
 </script>
 </body>
 </html>

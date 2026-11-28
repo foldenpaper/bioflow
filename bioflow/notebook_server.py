@@ -78,6 +78,13 @@ def make_handler(base: Path):
                     return self._send(200, PAGE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
                 if path == "/api/state":
                     return self._send(200, _state(base))
+                if path == "/api/colab":
+                    from . import colab_monitor
+                    return self._send(200, colab_monitor.status(base))
+                if path == "/api/step":
+                    from urllib.parse import parse_qs
+                    q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    return self._send(200, nb.step_detail(self._project(q["project"]), q["dataset"], q["step"]))
                 if path == "/api/version":
                     return self._send(200, {"version": nb.snapshot(base)["version"]})
                 if path.startswith("/fig/"):
@@ -95,6 +102,20 @@ def make_handler(base: Path):
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 req = json.loads(self.rfile.read(n) or b"{}")
+                if path.startswith("/api/colab/"):
+                    from . import colab_monitor
+                    if path == "/api/colab/stop":
+                        name = str(req["name"])
+                        if name not in {x["name"] for x in colab_monitor.status(base)["sessions"]}:
+                            return self._send(404, {"error": "no such session"})
+                        out = colab_monitor.stop(name)
+                        colab_monitor.finish(base, name)
+                    elif path == "/api/colab/release":
+                        out = "\n".join(colab_monitor.orphans(release=True))
+                    else:
+                        return self._send(404, {"error": "not found"})
+                    return self._send(200, {"ok": True, "output": out[-500:],
+                                            "colab": colab_monitor.status(base, 0)})
                 proj = self._project(req["project"])
                 if path == "/api/todo":
                     act = req["action"]
@@ -118,6 +139,8 @@ def make_handler(base: Path):
                 return self._send(200 if ok else 409, {"ok": ok, "state": _state(base)})
             except (KeyError, ValueError, json.JSONDecodeError) as e:
                 return self._send(400, {"error": str(e)})
+            except Exception as e:  # noqa: BLE001  (colab CLI failures)
+                return self._send(502, {"error": str(e)[-300:]})
 
     return H
 
