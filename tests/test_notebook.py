@@ -1,0 +1,107 @@
+"""Project notebook: plain-text files round-trip, step updates, todos, Colab merge, web view."""
+import json
+import threading
+import urllib.request
+
+from bioflow import notebook as nb
+
+
+def _proj(tmp_path, name="p"):
+    p = tmp_path / name
+    p.mkdir()
+    (p / "project.json").write_text(json.dumps({"topic": "Liver IR", "status": "analysis"}))
+    nb.init_notebook(p, [{"id": "GSE1", "modality": "scRNA-seq", "role": "主数据集", "status": "downloaded"},
+                         {"id": "GSE2", "modality": "spatial", "status": "candidate"}])
+    return p
+
+
+def test_init_and_steps(tmp_path):
+    p = _proj(tmp_path)
+    prog = nb.read_progress(p)
+    assert list(prog["datasets"]) == ["GSE1"]  # only datasets with a role get step rows
+    assert [r["step"] for r in prog["datasets"]["GSE1"]] == nb.SC_STEPS
+    nb.set_step(p, "GSE1", "01", "done", method="qc_mad_filtering", note="kept 900")
+    nb.set_step(p, "GSE1", "01_qc_preprocessing", "done", method="normalize_hvg_pca")
+    row = next(r for r in nb.read_progress(p)["datasets"]["GSE1"] if r["step"] == "01_qc_preprocessing")
+    assert row["status"] == "done" and row["method"] == "qc_mad_filtering, normalize_hvg_pca"
+    assert row["note"] == "kept 900"
+    assert next(d for d in nb.read_datasets(p) if d["id"] == "GSE1")["status"] == "analyzing"
+    nb.set_step(p, "GSE2", "06", "failed", note="a | b")  # pipe must not break the table
+    s = nb.summarize(p)
+    assert s["stats"]["steps_done"] == 1 and s["stats"]["failed"] == 1
+    assert nb.read_progress(p)["log"][0].endswith("a | b")
+
+
+def test_record_method_run_never_raises(tmp_path):
+    nb.record_method_run(None, {"slot": "01_qc_preprocessing", "id": "x"}, None, "done")
+    p = _proj(tmp_path)
+    nb.record_method_run(p, {"slot": "nonsense", "id": "x"}, "GSE1", "done")  # prints, no raise
+
+
+def test_todos(tmp_path):
+    p = _proj(tmp_path)
+    nb.add_todo(p, "审阅 plan.md", due="2026-12-01", important=True)
+    nb.add_todo(p, "下载 GSE1")
+    t = nb.read_todos(p)
+    assert [x["text"] for x in t] == ["审阅 plan.md", "下载 GSE1"]
+    assert t[0]["due"] == "2026-12-01" and t[0]["important"] and not t[1]["important"]
+    assert not nb.edit_todo(p, t[1]["line"], "stale text", done=True)
+    assert nb.edit_todo(p, t[1]["line"], "下载 GSE1", done=True)
+    assert nb.read_todos(p)[1]["done"]
+    assert nb.edit_todo(p, t[0]["line"], "审阅 plan.md", delete=True)
+    assert [x["text"] for x in nb.read_todos(p)] == ["下载 GSE1"]
+
+
+def test_sync_from_colab_merges(tmp_path):
+    local = tmp_path / "local"
+    vm = tmp_path / "vm"
+    local.mkdir(), vm.mkdir()
+    a = _proj(local)
+    nb.add_todo(a, "local todo")
+    nb.set_step(a, "GSE1", "00", "done", note="local")
+    b = vm / "p"
+    b.mkdir()
+    (b / "results").mkdir()
+    (b / "results" / "t.csv").write_text("x\n1\n")
+    nb.write_progress(b, {"datasets": {"GSE1": [{"step": "03_annotation", "label": "聚类注释", "status": "done",
+                                                 "method": "leiden", "updated": "2099-01-01 00:00", "note": ""}]},
+                          "log": ["2099-01-01 00:00 · GSE1 · 03 聚类注释 → done"]})
+    (b / "todo.md").write_text("# 待办\n- [ ] vm todo\n")
+    assert nb.sync_projects(vm, local) == ["p"]
+    rows = {r["step"]: r for r in nb.read_progress(a)["datasets"]["GSE1"]}
+    assert rows["00_data"]["note"] == "local" and rows["03_annotation"]["status"] == "done"
+    assert [t["text"] for t in nb.read_todos(a)] == ["local todo"]  # todo.md stays local
+    assert (a / "results" / "t.csv").exists()
+    assert nb.read_progress(a)["log"][0].startswith("2099")
+
+
+def test_web_view(tmp_path):
+    from http.server import ThreadingHTTPServer
+    from bioflow import notebook_server
+    _proj(tmp_path)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), notebook_server.make_handler(tmp_path))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        st = json.load(urllib.request.urlopen(url + "/api/state"))
+        assert st["projects"][0]["topic"] == "Liver IR" and st["style"]["palettes"]["categorical"]
+        req = urllib.request.Request(url + "/api/todo", method="POST", data=json.dumps(
+            {"project": "p", "action": "add", "text": "from web"}).encode())
+        st = json.load(urllib.request.urlopen(req))["state"]
+        assert st["projects"][0]["todos"][0]["text"] == "from web"
+        assert b"BioFlow" in urllib.request.urlopen(url + "/").read()
+    finally:
+        srv.shutdown()
+    out = notebook_server.export_html(tmp_path, tmp_path / "snap.html")
+    assert "window.__STATIC__" in out.read_text(encoding="utf-8")
+
+
+def test_clock_and_auto_note(tmp_path, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    assert nb.now() == datetime.now(ZoneInfo(nb.TZ)).strftime("%Y-%m-%d %H:%M")  # same on UTC VMs
+    p = _proj(tmp_path)
+    nb.set_step(p, "GSE1", "03", "done", note="accuracy 1.0")
+    nb.record_method_run(p, {"slot": "03_annotation", "id": "leiden"}, "GSE1", "done", "900 × 300", auto_note=True)
+    row = next(r for r in nb.read_progress(p)["datasets"]["GSE1"] if r["step"] == "03_annotation")
+    assert row["note"] == "accuracy 1.0" and "leiden" in row["method"]

@@ -133,9 +133,17 @@ def check_requires(card: dict, adata, params: dict | None = None) -> list[str]:
     return missing
 
 
-def run(card_id: str, adata, project=None, force: bool = False, **params):
-    """Check requirements, then call methods/<id>/run.py::run."""
+def run(card_id: str, adata, project=None, force: bool = False, dataset: str | None = None,
+        note: str | None = None, **params):
+    """Check requirements, then call methods/<id>/run.py::run.
+
+    With a project, the step is recorded in <project>/progress.md (the project notebook):
+    `dataset` names the row (default: adata.uns['dataset'], or the only dataset in
+    datasets.yaml); `note` is an optional remark.
+    """
     card = get(card_id)
+    if dataset is None and hasattr(adata, "uns"):
+        dataset = adata.uns.get("dataset")
     if card.get("language") == "r":
         raise NotImplementedError("R runners (run.R via rpy2) are reserved but not implemented yet")
     if card["status"] == "draft":
@@ -146,4 +154,14 @@ def run(card_id: str, adata, project=None, force: bool = False, **params):
     spec = importlib.util.spec_from_file_location(f"bioflow_method_{card_id}", card["_dir"] / "run.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.run(adata, project=project, **params)
+    from . import notebook
+    try:
+        out = mod.run(adata, project=project, **params)
+    except Exception as e:
+        notebook.record_method_run(project, card, dataset, "failed", f"{type(e).__name__}: {e}"[:160])
+        raise
+    auto = note is None
+    if auto and hasattr(out, "n_obs"):
+        note = f"{out.n_obs:,} × {out.n_vars:,}"
+    notebook.record_method_run(project, card, dataset, "done", note or "", auto_note=auto)
+    return out
