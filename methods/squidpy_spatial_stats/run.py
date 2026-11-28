@@ -10,7 +10,7 @@ from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
 DEFAULTS = dict(coord_type="grid", n_neighs=6, cluster_key="leiden", n_perms=100, seed=0,
-                genes=None)
+                genes=None, library_key=None)
 
 
 def _seed(func, seed):
@@ -23,10 +23,14 @@ def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
     if "spatial" not in adata.obsm:
         raise ValueError("obsm['spatial'] coordinates are required")
-    if p["coord_type"] == "grid":
-        sq.gr.spatial_neighbors(adata, coord_type="grid", n_neighs=p["n_neighs"])
-    else:
-        sq.gr.spatial_neighbors(adata, coord_type="generic", n_neighs=p["n_neighs"])
+    # library_key keeps several sections apart: no neighbor edges across sections
+    lib = p["library_key"]
+    if lib is None and "library_id" in adata.obs and adata.obs["library_id"].nunique() > 1:
+        lib = "library_id"
+    kw = {"library_key": lib} if lib else {}
+    if lib:
+        adata.obs[lib] = adata.obs[lib].astype("category")
+    sq.gr.spatial_neighbors(adata, coord_type=p["coord_type"], n_neighs=p["n_neighs"], **kw)
     genes = p["genes"]
     if genes is None:
         genes = (adata.var_names[adata.var.highly_variable].tolist()
@@ -44,5 +48,8 @@ def run(adata, project=None, **params):
         save_plot_data(z, project, "nhood_enrichment_z")
         xy = pd.DataFrame(adata.obsm["spatial"], columns=["x", "y"], index=adata.obs_names)
         xy[p["cluster_key"]] = adata.obs[p["cluster_key"]].values
+        for c in ("sample", "condition"):
+            if c in adata.obs:
+                xy[c] = adata.obs[c].values
         save_plot_data(xy, project, "spatial_clusters")
     return adata

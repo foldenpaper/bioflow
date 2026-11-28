@@ -219,7 +219,19 @@ def check_figure(fig) -> list[str]:
     renderer = fig.canvas.get_renderer()
     allowed = set(L["fonts"]["family"])
     min_pt = L["fonts"]["min_pt"]
-    texts = [t for t in fig.findobj(mpl.text.Text) if t.get_visible() and t.get_text().strip()]
+    hidden = {id(t) for a in fig.axes if not a.axison for t in a.get_xticklabels() + a.get_yticklabels()}
+    for a in fig.axes:  # tick labels of ticks outside the view limits are kept but never drawn
+        for axis in (a.xaxis, a.yaxis):
+            try:
+                drawn = {id(t) for tk in axis._update_ticks() for t in (tk.label1, tk.label2)}
+            except Exception:  # private API; skip the filter if it changes
+                continue
+            for tk in axis.get_major_ticks() + axis.get_minor_ticks():
+                for t in (tk.label1, tk.label2):
+                    if id(t) not in drawn:
+                        hidden.add(id(t))
+    texts = [t for t in fig.findobj(mpl.text.Text)
+             if t.get_visible() and t.get_text().strip() and id(t) not in hidden]
     boxes = []
     for t in texts:
         if t.get_fontsize() < min_pt - 0.01:
@@ -236,7 +248,9 @@ def check_figure(fig) -> list[str]:
             inter_w = min(b1.x1, b2.x1) - max(b1.x0, b2.x0)
             inter_h = min(b1.y1, b2.y1) - max(b1.y0, b2.y0)
             if inter_w > 1 and inter_h > 1:
-                issues.append(f"text overlap: {t1.get_text()[:25]!r} / {t2.get_text()[:25]!r}")
+                where = (t1.axes or t2.axes)
+                panel = f"panel {fig.axes.index(where) + 1}: " if where in fig.axes else ""
+                issues.append(f"{panel}text overlap: {t1.get_text()[:25]!r} / {t2.get_text()[:25]!r}")
     min_lw = L["lines"]["min_width_pt"]
     for line in fig.findobj(mpl.lines.Line2D):
         if line.get_visible() and line.get_linestyle() not in ("None", "") and 0 < line.get_linewidth() < min_lw:
@@ -259,9 +273,9 @@ def check_figure(fig) -> list[str]:
                 if l2 - l1 < 0.03:
                     issues.append(f"panel {i + 1}: {c1} and {c2} look the same in grayscale; "
                                   "add marker/hatch or change color")
-        elif len(used) > 8:
-            issues.append(f"panel {i + 1}: {len(used)} colors; grayscale separation not guaranteed, "
-                          "label groups directly or facet")
+        elif len(used) > 8 and not getattr(ax, "_bioflow_direct_labels", False):
+            issues.append(f"note: panel {i + 1}: {len(used)} colors; grayscale separation not "
+                          "guaranteed, label groups directly or facet")
     off = sorted(c for c in all_used if c.lower() not in allowed_cols)
     if off:
         issues.append(f"colors not in style.json: {', '.join(off[:8])}")
@@ -290,11 +304,19 @@ def save_figure(fig, path_stem: str | Path, check: bool = True) -> list[Path]:
     stem = Path(path_stem)
     stem.parent.mkdir(parents=True, exist_ok=True)
     _place_panel_letters(fig)
+    jobs = getattr(fig, "_bioflow_deferred", [])
+    if jobs:  # e.g. data labels from bioflow.plots: place them once the layout is final
+        fig.canvas.draw()
+        if fig.get_layout_engine() is not None:
+            fig.set_layout_engine("none")
+        while jobs:
+            jobs.pop(0)()
     if check:
         issues = check_figure(fig)
         stem.with_suffix(".check.json").write_text(
             json.dumps({"figure": stem.name, "style_version": lock()["version"],
-                        "ok": not issues, "issues": issues}, indent=2), encoding="utf-8")
+                        "ok": not [x for x in issues if not x.startswith("note:")],
+                        "issues": issues}, indent=2), encoding="utf-8")
         for i in issues:
             print(f"[figure check] {stem.name}: {i}")
     for ax in fig.axes:
@@ -317,12 +339,15 @@ def save_figure(fig, path_stem: str | Path, check: bool = True) -> list[Path]:
 # ---------------- plot data and per-project palette lock ----------------
 
 def save_plot_data(df, project, name: str) -> Path:
-    """Write the exact table a figure is drawn from to results/figures/plot_data/<name>.csv.
+    """Write the exact table a figure is drawn from to results/figures/plot_data/[<dataset>/]<name>.csv.
 
     Plotting code reads only these files, so restyling never requires recomputing.
+    Inside project.output_group(dataset) the file goes to that dataset's subfolder;
+    load it back with load_plot_data(project, "<dataset>/<name>").
     """
     import pandas as pd
-    p = Path(project) / "results" / "figures" / "plot_data" / f"{name}.csv"
+    from .project import grouped
+    p = Path(project) / "results" / "figures" / "plot_data" / f"{grouped(name)}.csv"
     p.parent.mkdir(parents=True, exist_ok=True)
     keep_index = not isinstance(df.index, pd.RangeIndex)
     df.to_csv(p, index=keep_index)

@@ -40,7 +40,9 @@ Every project folder holds three plain-text files that the user reads in a local
 - `datasets.yaml`: dataset ledger (id, title, modality, organism, samples, design, source, url,
   role, status = candidate/downloaded/analyzing/done/excluded, notes). `intake` fills candidates.
 - `progress.md`: one table per dataset, one row per step (00 data … 10 report), plus a log.
-  `methods.run(..., dataset="GSE…")` marks its step done or failed by itself. Steps that are not
+  `methods.run(..., dataset="GSE…")` marks its step done or failed by itself and writes that
+  dataset's tables and plot data into `results/tables/<dataset>/` and
+  `results/figures/plot_data/<dataset>/`, so several datasets share one project safely. Steps that are not
   method cards (download, figures, report, R scripts) are marked with
   `python -m bioflow note step <project> <dataset> <NN> <done|running|failed|skip> --method … --note …`.
 - `todo.md`: `- [ ] text  @YYYY-MM-DD  !`. Add follow-ups you leave for the user with `note todo`.
@@ -82,6 +84,6 @@ which merges progress instead of overwriting it.
 | `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `learn.md`; `colab.md` for running on Colab via the CLI |
 | `methods/<id>/` | `card.yaml` (metadata, status, requires) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
 | `style.json` | Fonts, sizes, palettes, export settings |
-| `bioflow/` | `search` (PubMed, GEO) · `project` (intake, layout, manifest) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
-| `notebooks/` | Colab entry notebooks |
+| `bioflow/` | `search` (PubMed, GEO) · `io` (download, 10x matrix, Visium h5 + spatial → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
+| `notebooks/` | Colab entry notebooks; `02_ir_liver_gse315482.py` is the worked real-data example (sc + Visium) |
 | `bioflow/notebook.py`, `notebook_server.py`, `templates/notebook.html` | Project notebook files and their local web view |

@@ -17,7 +17,8 @@ from bioflow.project import table_path
 
 DEFAULTS = dict(sample_key="sample", group_key="cell_type", condition_key="condition",
                 treated="IR", reference="Sham", min_cells=10, min_counts=1000, min_reps=2,
-                min_count=10, min_total_count=15, alpha=0.05, top_genes=12)
+                min_count=10, min_total_count=15, alpha=0.05, top_genes=12,
+                exclude=("Unassigned",))
 
 
 def run(adata, project=None, **params):
@@ -29,6 +30,8 @@ def run(adata, project=None, **params):
     dc.pp.filter_samples(pdata, min_cells=p["min_cells"], min_counts=p["min_counts"])
     results, skipped = {}, []
     for ct in sorted(pdata.obs[p["group_key"]].unique()):
+        if ct in set(p["exclude"] or ()):
+            continue
         sub = pdata[pdata.obs[p["group_key"]] == ct].copy()
         reps = sub.obs[p["condition_key"]].value_counts()
         if reps.get(p["treated"], 0) < p["min_reps"] or reps.get(p["reference"], 0) < p["min_reps"]:

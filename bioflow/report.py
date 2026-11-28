@@ -100,7 +100,7 @@ def _body(project, report) -> str:
 
 def _de_tables(project) -> dict[str, pd.DataFrame]:
     out = {}
-    for p in sorted((Path(project) / "results" / "tables").glob("de_*.csv")):
+    for p in sorted((Path(project) / "results" / "tables").rglob("de_*.csv")):
         df = pd.read_csv(p)
         if {"gene", "log2FoldChange"} <= set(df.columns):
             out[p.stem.removeprefix("de_")] = df
@@ -153,9 +153,9 @@ def check_units(project, report=None) -> list[str]:
     """
     issues = []
     n_samples = None
-    qc = Path(project) / "results" / "tables" / "qc_summary.csv"
-    if qc.exists():
-        n_samples = len(pd.read_csv(qc))
+    qcs = list((Path(project) / "results" / "tables").rglob("qc_summary.csv"))
+    if qcs:  # one per dataset; the largest sample count is the most permissive bound
+        n_samples = max(len(pd.read_csv(q)) for q in qcs)
     stat = re.compile(r"(\bp\s*[<=>≤]|\bpadj\b|\bFDR\b|significan\w*|显著)", re.I)
     n_cells = re.compile(r"\bn\s*=\s*[\d,]+\s*(cells?|nuclei|spots?|细胞|个细胞)", re.I)
     n_any = re.compile(r"\bn\s*=\s*([\d,]+)(?!\s*(cells?|nuclei|spots?))", re.I)

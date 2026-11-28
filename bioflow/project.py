@@ -1,6 +1,9 @@
 """A topic project: folder layout, intake (literature + datasets -> plan), run manifest."""
 from __future__ import annotations
 
+import contextlib
+import contextvars
+
 import json
 import os
 import platform
@@ -52,9 +55,30 @@ def init_project(topic: str, base: str | Path | None = None) -> Path:
     return root
 
 
+_OUTPUT_GROUP = contextvars.ContextVar("bioflow_output_group", default="")
+
+
+@contextlib.contextmanager
+def output_group(name: str | None):
+    """Write tables and plot data of the enclosed steps under a subfolder (one per dataset),
+    so two datasets in one project never overwrite each other's results.
+    methods.run(..., dataset=...) opens this group for you."""
+    token = _OUTPUT_GROUP.set(str(name) if name else "")
+    try:
+        yield
+    finally:
+        _OUTPUT_GROUP.reset(token)
+
+
+def grouped(name: str) -> str:
+    """'<group>/<name>' inside an output_group, else name."""
+    g = _OUTPUT_GROUP.get()
+    return f"{g}/{name}" if g else name
+
+
 def table_path(project: str | Path, name: str) -> Path:
-    """results/tables/<name>.csv inside a project (created if needed)."""
-    p = Path(project) / "results" / "tables" / f"{name}.csv"
+    """results/tables/[<dataset>/]<name>.csv inside a project (created if needed)."""
+    p = Path(project) / "results" / "tables" / f"{grouped(name)}.csv"
     p.parent.mkdir(parents=True, exist_ok=True)
     return p
 

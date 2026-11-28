@@ -113,8 +113,9 @@ def check_requires(card: dict, adata, params: dict | None = None) -> list[str]:
     for layer in r.get("layers", []):
         if layer not in adata.layers:
             missing.append(f"layers['{layer}'] missing")
+    aliases = {"cell_type": "group_key"}  # cards that group by any label take group_key
     for key in r.get("obs", []):
-        col = params.get(f"{key}_key", key)
+        col = params.get(f"{key}_key", params.get(aliases.get(key, ""), key))
         if col not in adata.obs:
             missing.append(f"obs['{col}'] missing")
     for key in r.get("obsm", []):
@@ -139,7 +140,9 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
 
     With a project, the step is recorded in <project>/progress.md (the project notebook):
     `dataset` names the row (default: adata.uns['dataset'], or the only dataset in
-    datasets.yaml); `note` is an optional remark.
+    datasets.yaml); `note` is an optional remark. When `dataset` is given (or set in
+    adata.uns), tables and plot data go to results/tables/<dataset>/ and
+    results/figures/plot_data/<dataset>/.
     """
     card = get(card_id)
     if dataset is None and hasattr(adata, "uns"):
@@ -155,8 +158,10 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     from . import notebook
+    from .project import output_group
     try:
-        out = mod.run(adata, project=project, **params)
+        with output_group(dataset):
+            out = mod.run(adata, project=project, **params)
     except Exception as e:
         notebook.record_method_run(project, card, dataset, "failed", f"{type(e).__name__}: {e}"[:160])
         raise

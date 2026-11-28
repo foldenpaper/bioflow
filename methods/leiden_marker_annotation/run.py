@@ -1,6 +1,6 @@
 """Leiden clustering, cluster markers and marker-score annotation.
 
-markers: {cell_type: [genes]}. Matching is case-insensitive so the same dict works for
+markers: {cell_type: [genes]} or a named set ("liver", "liver_immune"). Matching is case-insensitive so the same dict works for
 human (ALB) and mouse (Alb). Clusters whose best score is below min_score are 'Unassigned'.
 """
 from __future__ import annotations
@@ -19,6 +19,26 @@ LIVER_MARKERS = {
     "Cholangiocyte": ["KRT19", "EPCAM", "SOX9"],
     "Neutrophil": ["S100A8", "S100A9", "CSF3R", "RETNLG"],
 }
+# CD45+ immune cells of mouse/human liver (canonical markers; tune per dataset)
+LIVER_IMMUNE_MARKERS = {
+    "Kupffer": ["CLEC4F", "VSIG4", "CD5L", "TIMD4", "MARCO"],
+    "Mono/Macrophage": ["LY6C2", "CCR2", "CHIL3", "PLAC8", "F13A1"],
+    "Neutrophil": ["S100A8", "S100A9", "RETNLG", "CSF3R", "LY6G"],
+    "cDC": ["XCR1", "CLEC9A", "CD209A", "FLT3", "H2-AB1"],
+    "pDC": ["SIGLECH", "CCR9", "BST2", "CLEC12A"],
+    "B": ["CD79A", "CD79B", "MS4A1", "CD19", "EBF1"],
+    "Plasma": ["JCHAIN", "MZB1", "XBP1", "IGKC"],
+    "CD4 T": ["CD3E", "CD4", "IL7R", "CD40LG"],
+    "CD8 T": ["CD3E", "CD8A", "CD8B1", "CD8B"],
+    "NK/ILC1": ["NKG7", "KLRB1C", "NCR1", "GZMA", "PRF1"],
+    "Basophil/Mast": ["CPA3", "FCER1A", "MCPT8", "CD200R3"],
+    # non-immune cells that leak into CD45+ sorts; labelled so they can be excluded
+    "LSEC": ["KDR", "PTPRB", "DNASE1L3", "CLEC4G", "STAB2", "EHD3"],
+    "Stellate/Fibroblast": ["DCN", "COL1A2", "COL3A1", "RELN", "LRAT"],
+    "Hepatocyte": ["ALB", "APOA2", "SERPINA1C", "FABP1", "TTR"],
+}
+NON_IMMUNE = ("LSEC", "Stellate/Fibroblast", "Hepatocyte")
+MARKER_SETS = {"liver": LIVER_MARKERS, "liver_immune": LIVER_IMMUNE_MARKERS}
 DEFAULTS = dict(resolution=0.5, n_neighbors=15, use_rep="X_pca", markers=None, min_score=0.5,
                 seed=0, key="cell_type")
 
@@ -43,6 +63,8 @@ def _dotplot_data(adata, markers, upper, key, per_type=3):
 def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
     markers = p["markers"] or LIVER_MARKERS
+    if isinstance(markers, str):
+        markers = MARKER_SETS[markers]
     sc.pp.neighbors(adata, n_neighbors=p["n_neighbors"], use_rep=p["use_rep"], random_state=p["seed"])
     sc.tl.leiden(adata, resolution=p["resolution"], flavor="igraph", n_iterations=2,
                  key_added="leiden", random_state=p["seed"])

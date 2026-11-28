@@ -47,6 +47,62 @@ def _legend_right(ax, **kw):
               **kw)
 
 
+def _place_labels(ax, items, fontsize, pad_px=2.0, leader=True, center_first=False):
+    """Place text labels near their points without overlapping each other, the legend or
+    the axes edge.
+
+    items: [(x, y, text)] in data coordinates, most important first. Greedy search over
+    offsets around each point; a thin leader line is drawn when a label had to move away.
+    Placement runs at save time (figures.save_figure), after the layout is final, because
+    constrained layout still resizes panels while other panels are added.
+    """
+    fig = ax.figure
+    jobs = fig.__dict__.setdefault("_bioflow_deferred", [])
+    jobs.append(lambda: _place_labels_now(ax, items, fontsize, pad_px, leader, center_first))
+
+
+def _place_labels_now(ax, items, fontsize, pad_px, leader, center_first):
+    fig = ax.figure
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    box = ax.get_window_extent(r)
+    placed = []
+    leg = ax.get_legend()
+    if leg is not None:
+        b = leg.get_window_extent(r)
+        placed.append((b.x0, b.y0, b.x1, b.y1))
+    dirs = ((0, 1), (1, 0), (-1, 0), (1, 1), (-1, 1), (0, -1), (1, -1), (-1, -1))
+    steps = ([(0, 0)] if center_first or not leader else []) + [
+        (dx * k, dy * k) for k in (0.6, 1, 1.5, 2, 3, 4, 6, 8) for dx, dy in dirs]
+    for x, y, text in items:
+        px, py = ax.transData.transform((x, y))
+        t = ax.text(x, y, text, fontsize=fontsize, ha="center", va="center", zorder=5,
+                    path_effects=[pe.withStroke(linewidth=1.6, foreground="white")])
+        w, h = (lambda b: (b.width, b.height))(t.get_window_extent(r))
+        best = None
+        for dx, dy in steps:  # nearest free spot wins, so labels stay close to their points
+            cx = min(max(px + dx * (w * 0.55 + 3), box.x0 + w / 2 + pad_px), box.x1 - w / 2 - pad_px)
+            cy = min(max(py + dy * (h + 1), box.y0 + h / 2 + pad_px), box.y1 - h / 2 - pad_px)
+            ox, oy = cx - px, cy - py  # shifted back inside the panel near its edges
+            b = (cx - w / 2 - pad_px, cy - h / 2 - pad_px, cx + w / 2 + pad_px, cy + h / 2 + pad_px)
+            inside = b[0] >= box.x0 and b[2] <= box.x1 and b[1] >= box.y0 and b[3] <= box.y1
+            free = all(b[2] < o[0] or b[0] > o[2] or b[3] < o[1] or b[1] > o[3] for o in placed)
+            d = (ox ** 2 + oy ** 2) ** 0.5
+            if inside and free and (best is None or d < best[4] - 1e-6):
+                best = (cx, cy, b, d > 1.6 * h, d)
+        if best is None:
+            t.remove()
+            continue
+        cx, cy, b, moved, _ = best
+        t.set_position(ax.transData.inverted().transform((cx, cy)))
+        placed.append(b)
+        if moved and leader:
+            ax.annotate("", (x, y), xytext=ax.transData.inverted().transform((cx, cy)),
+                        arrowprops=dict(arrowstyle="-", lw=lock()["lines"]["reference_line_pt"],
+                                        color=lock()["lines"]["reference_line_color"], shrinkA=4, shrinkB=1))
+    return placed
+
+
 def embedding(project, data="umap", color="cell_type", x="UMAP1", y="UMAP2", ax=None,
               name=None, legend="right", title=None):
     """UMAP/tSNE colored by a category. legend: 'right', 'on_data' (labels at centroids) or None."""
@@ -64,10 +120,10 @@ def embedding(project, data="umap", color="cell_type", x="UMAP1", y="UMAP2", ax=
     ax.set_ylabel(y)
     ax.set_aspect("equal", adjustable="datalim")
     if legend == "on_data":
-        for c in cats:
-            cx, cy = df.loc[df[color].astype(str) == c, [x, y]].median()
-            ax.text(cx, cy, c, ha="center", va="center", fontsize=lock()["fonts"]["size_pt"]["annotation"],
-                    path_effects=[pe.withStroke(linewidth=1.6, foreground="white")])
+        counts = df[color].astype(str).value_counts()
+        items = [(*df.loc[df[color].astype(str) == c, [x, y]].median(), c) for c in counts.index]
+        _place_labels(ax, items, lock()["fonts"]["size_pt"]["annotation"], center_first=True)
+        ax._bioflow_direct_labels = True
     elif legend == "right":
         for c in cats:
             ax.scatter([], [], s=12, color=pal[c], label=c, linewidths=0)
@@ -150,16 +206,15 @@ def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, 
         ax.scatter(df.loc[mask, "log2FoldChange"], df.loc[mask, "nlp"], s=s, linewidths=0,
                    color=pal[lab], label=f"{lab} ({int(mask.sum())})")
     lim = max(abs(df.log2FoldChange).max(), lfc) * 1.15
-    for _, r in df[up | down].nlargest(label_top, "nlp").iterrows():
-        right = r["log2FoldChange"] > 0.5 * lim  # labels point inward so they stay inside the panel
-        ax.annotate(gene_label(r["gene"]), (r["log2FoldChange"], r["nlp"]),
-                    fontsize=lock()["fonts"]["size_pt"]["annotation"], xytext=(-3 if right else 3, 0),
-                    textcoords="offset points", va="center", ha="right" if right else "left")
     _ref_line(ax, "v", lfc)
     _ref_line(ax, "v", -lfc)
     _ref_line(ax, "h", -np.log10(padj))
     ax.set_xlim(-lim, lim)
-    ax.set_ylim(bottom=0)
+    ax.set_ylim(0, df["nlp"].max() * 1.08 + 0.1)
+    top = pd.concat([df[up].nlargest(label_top - label_top // 2, "nlp"),
+                     df[down].nlargest(label_top // 2, "nlp")]).sort_values("nlp", ascending=False)
+    _place_labels(ax, [(r["log2FoldChange"], r["nlp"], gene_label(r["gene"])) for _, r in top.iterrows()],
+                  lock()["fonts"]["size_pt"]["annotation"])
     ax.set_xlabel(r"log$_2$ fold change")
     ax.set_ylabel(r"$-$log$_{10}$ adjusted $P$")
     ax.legend(loc="upper left", markerscale=1.5, handletextpad=0.1)
@@ -169,7 +224,7 @@ def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, 
 
 
 def sample_expression(project, data, genes=None, condition="condition", ax=None, name=None,
-                      value="log_cpm", ylabel=r"log$_2$ CPM (pseudobulk)"):
+                      value="log_cpm", ylabel=r"log$_2$ CPM (pseudobulk)", italic=True):
     """Per-sample pseudobulk expression: box + one dot per biological replicate.
 
     Shows the statistical unit honestly (n = samples, not cells)."""
@@ -195,7 +250,7 @@ def sample_expression(project, data, genes=None, condition="condition", ax=None,
             ax.scatter(x + rng.uniform(-width * 0.18, width * 0.18, len(v)), v,
                        s=lock()["markers"]["strip_size"], color=pal[c], linewidths=0, zorder=3,
                        label=c if gi == 0 else None)
-    ax.set_xticks(range(len(genes)), [gene_label(g) for g in genes])
+    ax.set_xticks(range(len(genes)), [gene_label(g) if italic else g for g in genes])
     ax.set_xlim(-0.6, len(genes) - 0.4)
     ax.set_ylabel(ylabel)
     n = df.groupby(condition)["sample"].nunique() if "sample" in df else None
@@ -207,12 +262,13 @@ def sample_expression(project, data, genes=None, condition="condition", ax=None,
 
 
 def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None, title=None,
-            spot="auto"):
+            spot="auto", where=None, legend=True, palette_key=None):
     """Spatial map colored by a category.
 
     spot='auto': spot-based data (<= 20,000 spots, e.g. Visium) is drawn as hexagons sized in
     data units from the spot spacing, so spots tile correctly at any panel size; cell-level
-    data is drawn as small points."""
+    data is drawn as small points. where={"sample": "S1"} draws one section of a multi-section
+    table; colors stay locked across sections."""
     from matplotlib.collections import PatchCollection
     from matplotlib.patches import RegularPolygon
     from scipy.spatial import cKDTree
@@ -220,7 +276,9 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
     df = load_plot_data(project, data)
     fig, ax, own = _start(ax, "single", 65)
     cats = sorted(df[color].astype(str).unique())
-    pal = palette_lock(project, color, cats)
+    pal = palette_lock(project, palette_key or color, cats)
+    for k, v in (where or {}).items():
+        df = df[df[k].astype(str) == str(v)]
     xy = df[["x", "y"]].to_numpy(float)
     colors = [pal[str(v)] for v in df[color]]
     if spot == "hex" or (spot == "auto" and len(df) <= 20000):
@@ -237,12 +295,13 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
     ax.set_aspect("equal")
     ax.invert_yaxis()
     ax.axis("off")
-    for c in cats:
-        ax.scatter([], [], s=14, color=pal[c], label=c, marker=marker, linewidths=0)
-    _legend_right(ax, markerscale=1)
+    if legend:
+        for c in cats:
+            ax.scatter([], [], s=14, color=pal[c], label=c, marker=marker, linewidths=0)
+        _legend_right(ax, markerscale=1)
     if title:
         ax.set_title(title)
-    return _finish(fig, ax, own, project, name or f"{data}_{color}")
+    return _finish(fig, ax, own, project, name or f"{data}_{color}".replace("/", "_"))
 
 
 def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", annotate=False):
