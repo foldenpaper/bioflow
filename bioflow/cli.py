@@ -169,7 +169,93 @@ def main(argv=None):
     b = tsub.add_parser("list", help="the topics of a big project and the shared processed data")
     b.add_argument("program")
 
+    a = sub.add_parser("baidu", help="pull files from Baidu Netdisk to Google Drive via Colab CPU (zero local traffic)")
+    bsub = a.add_subparsers(dest="bcmd", required=True)
+    b = bsub.add_parser("check", help="check colab CLI, Baidu credentials, and rclone.conf")
+    b.add_argument("--remote", default=None)
+    b = bsub.add_parser("setup", help="save Baidu Netdisk BDUSS/STOKEN or cookies to ~/.config/bioflow/baidu.json")
+    b.add_argument("--bduss")
+    b.add_argument("--stoken")
+    b.add_argument("--cookies")
+    b.add_argument("--svip", action=argparse.BooleanOptionalAction, default=None)
+    b.add_argument("--remote")
+    b.add_argument("--dest-root")
+    b = bsub.add_parser("ls", help="list a Baidu Netdisk folder via Colab CPU")
+    b.add_argument("path", nargs="?", default="/")
+    b.add_argument("--session", default="bf_baidu")
+    b.add_argument("--keep", action="store_true")
+    b = bsub.add_parser("pull", help="pull Baidu Netdisk file/folder to Google Drive via Colab CPU")
+    b.add_argument("src", help="Baidu Netdisk path, e.g. /小鼠肝损伤bulk/result_全样本")
+    b.add_argument("dst", nargs="?", default=None, help="Google Drive folder/path (default: bioflow_baidu/<src>)")
+    b.add_argument("--remote", default=None)
+    b.add_argument("--session", default="bf_baidu")
+    b.add_argument("--svip", action=argparse.BooleanOptionalAction, default=None)
+    b.add_argument("--parallel", type=int, default=None)
+    b.add_argument("--max-load", type=int, default=None)
+    b.add_argument("--batch-gb", type=float, default=15.0)
+    b.add_argument("--include", action="append", default=[])
+    b.add_argument("--exclude", action="append", default=[])
+    b.add_argument("--dry-run", action="store_true")
+    b.add_argument("--overwrite", action="store_true")
+    b.add_argument("--keep", action="store_true")
+    b.add_argument("--log", default=None)
+
     args = ap.parse_args(argv)
+    if args.cmd == "baidu":
+        from . import baidu_sync as bs
+        if args.bcmd == "check":
+            st = bs.check_setup(args.remote)
+            print(f"colab CLI:  {st['colab_bin'] or '缺失'}")
+            print(f"baidu 配置: {st['baidu_cfg_path']} "
+                  + (f"(已配置 {st['baidu_cfg']['bduss_preview'] or 'cookies'}, svip={st['baidu_cfg']['svip']})"
+                     if st["baidu_cfg"]["has_auth"] else "(未配置)"))
+            print(f"rclone:     {st['rclone_bin'] or '未在 PATH 找到（仅提示，实际在 Colab 运行）'}")
+            print(f"rclone.conf:{st['rclone_conf'] or '未找到'} "
+                  + (f"(remotes: {', '.join(st['remotes']) or '无'}; 目标 {st['remote']}: "
+                     f"{'OK' if st['remote_ok'] else '缺失'})" if st["rclone_conf"] else ""))
+            if st["ok"]:
+                print("状态: 已就绪，可运行 `python -m bioflow baidu pull <网盘路径> --dry-run`。")
+            else:
+                print("待完成:")
+                for m in st["missing"]:
+                    print("  -", m)
+                sys.exit(1)
+        elif args.bcmd == "setup":
+            bduss, stoken, cookies = args.bduss, args.stoken, args.cookies
+            existing = bs.load_baidu_config()
+            has_existing = bool(existing.get("cookies") or existing.get("bduss"))
+            has_opts = args.svip is not None or args.remote is not None or args.dest_root is not None
+            if not bduss and not cookies and not (has_existing and has_opts):
+                import getpass
+                bduss = getpass.getpass("请输入百度网盘 BDUSS (直接回车取消): ").strip()
+                if not bduss:
+                    print("已取消。", file=sys.stderr)
+                    sys.exit(1)
+                if stoken is None:
+                    stoken = getpass.getpass("请输入百度网盘 STOKEN (可选，直接回车跳过): ").strip() or None
+            p = bs.save_baidu_config(bduss=bduss, stoken=stoken, cookies=cookies,
+                                     svip=args.svip, remote=args.remote, dest_root=args.dest_root)
+            cfg = bs.load_baidu_config(p)
+            print(f"已保存至 {p} ({bs.mask_secret(cfg.get('bduss') or cfg.get('cookies'))}, svip={cfg.get('svip', False)})")
+        elif args.bcmd == "ls":
+            try:
+                sys.exit(bs.ls_baidu(args.path, session=args.session, keep=args.keep))
+            except RuntimeError as e:
+                print(e, file=sys.stderr)
+                sys.exit(1)
+        elif args.bcmd == "pull":
+            try:
+                rc = bs.pull_to_gdrive(
+                    args.src, args.dst, remote=args.remote, session=args.session, svip=args.svip,
+                    parallel=args.parallel, max_load=args.max_load, batch_gb=args.batch_gb,
+                    include=args.include, exclude=args.exclude, dry_run=args.dry_run,
+                    overwrite=args.overwrite, keep=args.keep, log=args.log,
+                )
+                sys.exit(rc)
+            except RuntimeError as e:
+                print(e, file=sys.stderr)
+                sys.exit(1)
+        return
     if args.cmd == "topic":
         from . import notebook as nb, shared
         from .project import new_topic, program_of
