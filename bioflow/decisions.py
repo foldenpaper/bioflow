@@ -149,6 +149,18 @@ def resolve(project, key: str, chosen: str, by: str = "user", note: str = "") ->
     return d
 
 
+def reopen(project, key: str) -> dict:
+    """Ask again: the user said they fixed it, but the check still finds the problem."""
+    f = _file_for(project, key)
+    items = _read(f)
+    d = next((x for x in reversed(items) if x.get("key") == key), None)
+    if d is None:
+        raise KeyError(key)
+    d.update(status="pending", chosen=None, by=None, reopened=_now())
+    _write(f, items)
+    return d
+
+
 def pending(project) -> list[dict]:
     return [d for d in load(project) if d.get("level") == "ask" and d.get("status") == "pending"]
 

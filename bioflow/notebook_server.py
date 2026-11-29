@@ -124,6 +124,14 @@ def make_handler(base: Path):
                     from urllib.parse import parse_qs
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                     return self._send(200, nb.step_detail(self._project(q["project"]), q["dataset"], q["step"]))
+                if path in ("/api/run", "/api/trace"):
+                    from urllib.parse import parse_qs
+                    from . import provenance as pv
+                    q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    proj = self._project(q["project"])
+                    if path == "/api/trace":
+                        return self._send(200, pv.trace(proj, q["file"]))
+                    return self._send(200, pv.run_page(proj, q["id"]))
                 if path == "/api/paper":
                     from urllib.parse import parse_qs
                     from . import paper

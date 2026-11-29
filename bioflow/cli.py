@@ -106,6 +106,11 @@ def main(argv=None):
     a.add_argument("--seen", action="store_true", help="mark notices as told to the user")
     a.add_argument("--all", action="store_true", help="print the whole log")
 
+    a = sub.add_parser("gate", help="result checks (replicates, batch, multiple testing, pseudoreplication); re-check from files")
+    a.add_argument("project")
+    a.add_argument("--dataset", default=None)
+    a.add_argument("--json", action="store_true")
+
     a = sub.add_parser("edits", help="what the user changed in the notebook page since you last read (改前/改后)")
     a.add_argument("project", nargs="?", help="big project or <program>/<slug>; omit for every project")
     a.add_argument("--all", action="store_true", help="the whole log, not only unread entries")
@@ -230,7 +235,29 @@ def main(argv=None):
     b.add_argument("--keep", action="store_true")
     b.add_argument("--log", default=None)
 
+    a = sub.add_parser("trace", help="where a figure or table came from: plot data, step, parameters, inputs, run")
+    a.add_argument("project"); a.add_argument("file", help="path inside the project, e.g. results/figures/Figure_X.png")
+    a.add_argument("--json", action="store_true")
+    a = sub.add_parser("repro", help="reproducibility: runs, environment check, compare two runs, rerun")
+    rsub = a.add_subparsers(dest="rcmd", required=True)
+    b = rsub.add_parser("runs", help="recorded runs, newest first"); b.add_argument("project")
+    b = rsub.add_parser("show", help="one run: environment, steps, inputs, outputs")
+    b.add_argument("project"); b.add_argument("run", nargs="?")
+    b = rsub.add_parser("env", help="environment now versus the one a run used (default: latest)")
+    b.add_argument("project"); b.add_argument("run", nargs="?")
+    b = rsub.add_parser("compare", help="do two runs give the same results?")
+    b.add_argument("project"); b.add_argument("a"); b.add_argument("b", nargs="?", help="default: the newest other run")
+    b = rsub.add_parser("rerun", help="run a recorded plan again with its seed and settings, then compare")
+    b.add_argument("project"); b.add_argument("run", nargs="?"); b.add_argument("--data")
+
     args = ap.parse_args(argv)
+    if args.cmd == "trace":
+        from . import provenance as pv
+        node = pv.trace(args.project, args.file)
+        print(json.dumps(node, indent=2, ensure_ascii=False, default=str) if args.json else pv.trace_text(node))
+        return
+    if args.cmd == "repro":
+        return _repro(args)
     if args.cmd == "baidu":
         from . import baidu_sync as bs
         if args.bcmd == "check":
@@ -477,6 +504,18 @@ def main(argv=None):
             if not args.peek:
                 ed.mark_read(t, args.agent)
         return
+    if args.cmd == "gate":
+        from . import gate
+        res = gate.recheck(args.project, args.dataset)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        for g in [] if args.json else res:
+            print(f"[{g['dataset']}] {g['status']}")
+            for i in g["issues"]:
+                print(f"  {i['level']:5s} {i['id']}: {i['zh']}" + (f" → {i['fix']}" if i.get("fix") else ""))
+        if not res:
+            print("nothing to check yet (no results/summary or results/gate for this project)")
+        sys.exit(1 if any(g["status"] == "block" for g in res) else 0)
     if args.cmd == "method":
         from . import plan as pl
         print(pl.set_step_card(args.project, args.dataset, args.step, None if args.card == "none" else args.card))
@@ -586,3 +625,72 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+def _repro(args) -> None:
+    from . import provenance as pv
+    runs = pv.list_runs(args.project)
+    if args.rcmd == "runs":
+        if not runs:
+            print("no runs recorded yet (bioflow run, or provenance.start_run in a script)")
+        for r in runs:
+            c, acc = r.get("code") or {}, r.get("accelerator") or {}
+            print(f"{r['id']}  {r.get('status'):8} {r.get('kind'):6} seed={r.get('seed')}  "
+                  f"bioflow {c.get('bioflow')} {str(c.get('commit') or '?')[:8]}{'*' if c.get('dirty') else ''}  "
+                  f"py {r.get('python')}  {acc.get('gpu') or acc.get('tpu') or 'cpu'}  "
+                  f"{r.get('n_outputs') or 0} outputs")
+        return
+    if not runs:
+        sys.exit("no runs recorded yet")
+    rid = getattr(args, "run", None) or runs[0]["id"]
+    if args.rcmd == "show":
+        r = pv.load_run(args.project, rid)
+        print(json.dumps({k: r[k] for k in r if k not in ("outputs",)}, indent=2, ensure_ascii=False, default=str))
+        print(f"{len(r['outputs'])} outputs (results/runs/{rid}/outputs.jsonl)")
+    elif args.rcmd == "env":
+        e = pv.env_check(args.project, rid)
+        print(f"run {e['run']}: " + ("same environment" if not e["diff"] else "differences (recorded -> now):"))
+        for k, v in e["diff"].items():
+            if k == "packages":
+                for p, (o, n) in v.items():
+                    print(f"  {p}: {o} -> {n}")
+            else:
+                print(f"  {k}: {v[0]} -> {v[1]}")
+        if e["diff"]:
+            print(f"rebuild: pip install -r {e['requirements']}")
+    elif args.rcmd == "compare":
+        b = args.b or next((r["id"] for r in runs if r["id"] != args.a), None)
+        if not b:
+            sys.exit("need a second run")
+        _print_compare(pv.compare(args.project, args.a, b))
+    elif args.rcmd == "rerun":
+        from . import recipes
+        r = pv.load_run(args.project, rid)
+        f = pv.Path(args.project) / pv.RUNS / rid / "plan.yaml"
+        if not f.exists():
+            sys.exit(f"run {rid} has no plan snapshot (only `bioflow run` runs can be rerun)")
+        e = pv.env_check(args.project, rid)
+        if e["diff"]:
+            print("note: environment differs from the recorded run:", json.dumps(e["diff"], ensure_ascii=False))
+        import yaml
+        plan = yaml.safe_load(f.read_text(encoding="utf-8"))
+        recipes.run_plan(args.project, plan, args.data or r.get("data_dir"), r.get("only"),
+                         bool(r.get("quick")), bool(r.get("force")))
+        new = pv.list_runs(args.project)[0]["id"]
+        _print_compare(pv.compare(args.project, rid, new))
+
+
+def _print_compare(c: dict) -> None:
+    zh = {"identical": "完全相同", "same_numbers": "数值相同（文件字节不同）", "same_data": "图的数据相同",
+          "differs": "不同", "only_a": f"只在 {c['a']}", "only_b": f"只在 {c['b']}"}
+    print(f"{c['a']} vs {c['b']}: " + ("结果可复现" if c["reproduced"] else "结果有差异")
+          + " · " + ", ".join(f"{zh.get(k, k)} {v}" for k, v in c["count"].items()))
+    if c["seed"][0] != c["seed"][1]:
+        print(f"  seed differs: {c['seed']}")
+    if not c["plan_same"]:
+        print("  plan differs")
+    for k, v in c["env"].items():
+        print(f"  env {k}: {v}")
+    for f in c["files"]:
+        if f["result"] not in ("identical", "same_numbers", "same_data"):
+            print(f"  {zh.get(f['result'], f['result'])}: {f['path']}")

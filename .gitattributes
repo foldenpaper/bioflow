@@ -4,3 +4,6 @@
 *.ps1     text eol=crlf
 *.command text eol=lf
 *.sh      text eol=lf
+# `git archive` (how code reaches Colab) writes the commit hash into this file, so a run on the
+# VM still records which commit it used (bioflow.provenance.code_version).
+bioflow/_commit.txt export-subst

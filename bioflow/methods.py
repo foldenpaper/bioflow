@@ -162,17 +162,23 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
     spec = importlib.util.spec_from_file_location(f"bioflow_method_{card_id}", card["_dir"] / "run.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    from . import notebook
+    from . import notebook, provenance
     from .project import output_group
+    used = {**getattr(mod, "DEFAULTS", {}), **params}  # exact thresholds, for the notebook detail page
+    sid = provenance.begin_step(project, card, dataset, used) if project is not None else None
     try:
-        with output_group(dataset):
+        with output_group(dataset), provenance.dataset(dataset):
             out = mod.run(adata, project=project, **params)
     except Exception as e:
         notebook.record_method_run(project, card, dataset, "failed", f"{type(e).__name__}: {e}"[:160])
+        if project is not None:
+            provenance.end_step(project, sid, "failed", f"{type(e).__name__}: {e}"[:300])
         raise
     auto = note is None
     if auto and hasattr(out, "n_obs"):
         note = f"{out.n_obs:,} × {out.n_vars:,}"
-    used = {**getattr(mod, "DEFAULTS", {}), **params}  # exact thresholds, for the notebook detail page
     notebook.record_method_run(project, card, dataset, "done", note or "", auto_note=auto, params=used)
+    if project is not None:  # every table and plot-data file this step wrote, with its checksum
+        provenance.end_step(project, sid, "done", note or "",
+                            shape=[int(out.n_obs), int(out.n_vars)] if hasattr(out, "n_obs") else None)
     return out

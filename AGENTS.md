@@ -45,7 +45,7 @@ Every agent and machine works in its own clone; nobody passes zips or replaces f
 | 1 Intake | Literature + public datasets -> `plan.md`; profile datasets; draft `plan.yaml`. **Stop for user approval.** | `skills/intake.md` | `python -m bioflow intake`, `profile`, `plan` |
 | 2 Methods | `plan` picks one card per step by the rules in `bioflow/rules.py` (replicates, batches, GPU, cell count) and writes card, why and alternatives into `plan.yaml`. Change a step only to an offered alternative (`bioflow method`, or the notebook select). New cards: `when_to_use` fits, `when_not_to_use` does not, prefer `verified` over `contract`. | `methods/<id>/card.yaml` | `python -m bioflow methods --modality <m>`, `method <project> <dataset> <step> <card>` |
 | 3 Analysis | Approved `plan.yaml`: `python -m bioflow run <project> --report` runs every dataset through its recipe (cards, figures, report draft). Outside the recipes, run cards with `bioflow.methods.run(id, adata, project, **params)`; it checks `requires` first. Compute writes `results/tables/` and the exact figure data to `results/figures/plot_data/`. | `methods/<id>/run.py` | |
-| 4 Figures | Plan the story, draw only from plot_data (`bioflow.plots`), compose with `layout()`, fix every issue in `<fig>.check.json`, then look at the PNG. | `skills/figures.md`, `style.json` | |
+| 4 Figures | Result checks run first (`bioflow.gate`: replicates, batch vs condition, multiple-testing correction, pseudoreplication); a block pauses the dataset as an `ask` decision, a warning goes into the caption and report. Then plan the story, draw only from plot_data (`bioflow.plots`), compose with `layout()`, fix every issue in `<fig>.check.json`, then look at the PNG. | `skills/figures.md`, `style.json` | `python -m bioflow gate <project>` |
 | 5 Report | `draft` fills data, methods, results and captions from the run; you finish every `<!-- AGENT -->` item; numbers, up/down directions and statistical units must all pass. | `skills/report.md` | `python -m bioflow draft`, `report <project> --check`, `export --to docx` |
 | 5b Paper | After the report, `paper draft` builds v001 of a manuscript in `<topic>/paper/`; you fill its AGENT items. The user comments in the notebook (selected text or a paragraph) and asks for a revision; any agent then revises: read `paper comments`, save a new version that closes and answers each comment. Versions are never overwritten. | `skills/paper.md` | `python -m bioflow paper draft`, `comments`, `save`, `check`, `export` |
 | 5c Citations | Every citation is a `[@key]` from the big project's `literature/library.json`, added only by a PMID/DOI that PubMed or Crossref resolves; `refs check` must be clean and each citing sentence judged against the abstract (`refs support`, `refs judge`). BibTeX/RIS export, optional Zotero sync. | `skills/paper.md` (Citations) | `python -m bioflow refs add`, `check`, `support`, `judge`, `export`; `paper cite` |
@@ -96,6 +96,25 @@ and tick a todo (`- [x]`) when you finish it. Edit these files with the `note` c
 run, bring results back with `python -m bioflow note sync <unpacked> <projects>` (see `skills/colab.md`),
 which merges progress instead of overwriting it.
 
+## Reproducibility and provenance (automatic)
+
+Every run is recorded in `<topic>/results/runs/<run_id>/` (`bioflow.provenance`): seed, code version
+(bioflow + git commit; on Colab the commit `git archive` writes into `bioflow/_commit.txt`), Python, OS,
+GPU/TPU, pinned packages (`requirements.txt`, full `freeze.txt`), the plan as it ran, every input file
+with its sha256, every method-card step (card checksum and parameters) and every table, plot-data file
+and figure (checksum, the step that wrote it, the plot data a figure read). `bioflow run`, `methods.run`,
+`io.download`, `save_plot_data`, `load_plot_data` and `save_figure` record by themselves; a hand-written
+script calls `provenance.start_run(project, seed=…)` first so its run has a seed. One folder per run, so
+Colab and local runs never overwrite each other on `note sync`.
+
+- `python -m bioflow trace <project> <file>`: figure → plot data → step, card version, changed parameters
+  → earlier steps → raw inputs → run environment. A file edited after its run is flagged.
+- `python -m bioflow repro runs|show|env|compare|rerun <project> …`: list runs, compare the environment
+  now with a run's, check that two runs gave the same results (checksums, then numbers; figures by their
+  plot data), or rerun a recorded plan with its seed and settings and compare.
+- The notebook shows the runs on each topic page, a run page (environment, comparison with the previous
+  run, inputs, steps, outputs) and a 溯源 link on every figure and on each step's outputs.
+
 ## Decisions: automatic by default, ask only for exceptions
 
 Every judgement the pipeline makes goes into the project's `decisions.yaml` (`bioflow.decisions`):
@@ -127,7 +146,7 @@ run again: answered decisions are not asked twice. The report appends the decisi
   pseudobulk for condition-level DE. Never claim a condition effect from cell-level p-values.
 - Cell-cell communication (slot 05) and spatial domains (slot 06) stay separate analyses.
 - Never hard-code colors or fonts; everything visual comes from `style.json`.
-- Record versions and seed with `bioflow.project.write_manifest`.
+- Record versions and seed: `bioflow run` does it (`bioflow.provenance`); scripts call `provenance.start_run(project, seed=…)`.
 - Projects live outside this repository (`$BIOFLOW_PROJECTS`, `MyDrive/bioflow_projects`
   on Colab or Google Drive for Desktop on Mac/Windows, else `~/bioflow_projects`). Raw data and results never go into git.
 - Colors for a category (cell type, condition, cluster) come from the project's
@@ -148,7 +167,7 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | `learn/` | Literature watch: `watch.yaml` (topics, priorities, search asks), `seen.json` (every screened paper), `state.json` (last run), `inbox/` (proposals waiting for review), `digests/`, `review_log.jsonl` |
 | `style.json` | Fonts, sizes, palettes, export settings |
 | `docs/baseline.md` | Which standard workflows (plugin skills, scverse) each step follows, and what BioFlow adds |
-| `bioflow/` | `shared` (processed objects reused across sub-topics) · `decisions` (auto/notify/ask log, `decisions.yaml`) · `learn` (literature watch, proposals, review) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `recipes_bulk` (`bulk_condition`) · `recipes_omics` (`omics_condition`: proteomics, metabolomics) · `omics` (sample QC, limma moderated t, DE outputs shared by protein/metabolite layers) · `repos` (PRIDE and Metabolomics Workbench profiles) · `enrich` (gene-set networks, BH) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial, bulk count tables incl. GEO NCBI-generated counts, MaxQuant/DIA-NN protein tables, MWB matrices → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap, PCA, enrichment bars) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
+| `bioflow/` | `gate` (result checks before figures and report: replicates, batch, multiple testing, pseudoreplication; `results/gate/`) · `provenance` (run records, environment lock, lineage, `trace`, `repro`) · `shared` (processed objects reused across sub-topics) · `decisions` (auto/notify/ask log, `decisions.yaml`) · `learn` (literature watch, proposals, review) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `recipes_bulk` (`bulk_condition`) · `recipes_omics` (`omics_condition`: proteomics, metabolomics) · `omics` (sample QC, limma moderated t, DE outputs shared by protein/metabolite layers) · `repos` (PRIDE and Metabolomics Workbench profiles) · `enrich` (gene-set networks, BH) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial, bulk count tables incl. GEO NCBI-generated counts, MaxQuant/DIA-NN protein tables, MWB matrices → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap, PCA, enrichment bars) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
 | `notebooks/` | Colab entry notebooks; `run_plan.py` runs any approved plan (Colab one-command entry); `02_ir_liver_gse315482.py` is the hand-written example the recipes were generalized from |
 | `bioflow/notebook.py`, `notebook_server.py`, `templates/notebook.html` | Project notebook files and their local web view |
 | `bioflow/refs.py` | Reference library (`literature/library.json`, `support.json`), PubMed/Crossref verification, `[@key]` citations, numbering, BibTeX/RIS, Zotero (`python -m bioflow refs`) |

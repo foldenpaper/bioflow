@@ -374,6 +374,12 @@ def draft_report(project, title: str | None = None) -> Path:
         pk = m.get("packages") or {}
         if pk:
             L.append("- Software: " + ", ".join(f"{k} {v}" for k, v in pk.items()) + f"; seed {m.get('seed')}.")
+        code = m.get("code") or {}
+        if m.get("run_id"):  # bioflow.provenance: exact environment and lineage of this run
+            L.append(f"- Reproducibility: run `{m['run_id']}` (BioFlow {code.get('bioflow', '')}"
+                     + (f", commit {str(code['commit'])[:8]}" if code.get("commit") else "")
+                     + f"); pinned packages in `results/runs/{m['run_id']}/requirements.txt`, inputs with "
+                     "sha256 checksums and per-file lineage in the same folder.")
     L.append("- Statistical unit: the biological sample (animal, donor or section); cell-level P values "
              "are not used for condition claims.")
     L += ["", "## 4. Results", ""]
@@ -419,6 +425,8 @@ def draft_report(project, title: str | None = None) -> Path:
                     L.append(f"- {d['id']}: sample {r.sample} {r.flag.removeprefix('check: ')} "
                              f"(median mt {r.median_pct_mt}%, cap {r.max_pct_mt_used}%, "
                              f"{r.n_cells_before} → {r.n_cells_after} cells).")
+    from . import gate
+    L += gate.limitations(project)  # warnings from the result checks before each figure
     if any(d["recipe"] in ("sc_condition", "spatial_condition") for d in blocks):
         L.append("- Cell types are named from marker scores; check `cluster_annotation.csv` before strong claims.")
     L += [
