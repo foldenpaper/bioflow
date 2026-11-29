@@ -141,7 +141,7 @@ def test_bulk_profile_plan_run_report(tmp_path):
     assert "IR_RESPONSE" in s["gsea"]["up"] and "TF_IR" in s["tf"]["up"]
     assert (proj / "results/figures/Figure_GSE9_bulk.png").exists()
     rep = draft.draft_report(proj)
-    text = rep.read_text()
+    text = rep.read_text(encoding="utf-8")
     assert "PyDESeq2" in text and "IR_RESPONSE" in text
     assert report.check_all(proj, rep) == {k: [] for k in report.check_all(proj, rep)}
 

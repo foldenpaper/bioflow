@@ -9,7 +9,7 @@ from bioflow import notebook as nb
 def _proj(tmp_path, name="p"):
     p = tmp_path / name
     p.mkdir()
-    (p / "project.json").write_text(json.dumps({"topic": "Liver IR", "status": "analysis"}))
+    (p / "project.json").write_text(json.dumps({"topic": "Liver IR", "status": "analysis"}), encoding="utf-8")
     nb.init_notebook(p, [{"id": "GSE1", "modality": "scRNA-seq", "role": "主数据集", "status": "downloaded"},
                          {"id": "GSE2", "modality": "spatial", "status": "candidate"}])
     return p
@@ -62,11 +62,11 @@ def test_sync_from_colab_merges(tmp_path):
     b = vm / "p"
     b.mkdir()
     (b / "results").mkdir()
-    (b / "results" / "t.csv").write_text("x\n1\n")
+    (b / "results" / "t.csv").write_text("x\n1\n", encoding="utf-8")
     nb.write_progress(b, {"datasets": {"GSE1": [{"step": "03_annotation", "label": "聚类注释", "status": "done",
                                                  "method": "leiden", "updated": "2099-01-01 00:00", "note": ""}]},
                           "log": ["2099-01-01 00:00 · GSE1 · 03 聚类注释 → done"]})
-    (b / "todo.md").write_text("# 待办\n- [ ] vm todo\n")
+    (b / "todo.md").write_text("# 待办\n- [ ] vm todo\n", encoding="utf-8")
     assert nb.sync_projects(vm, local) == ["p"]
     rows = {r["step"]: r for r in nb.read_progress(a)["datasets"]["GSE1"]}
     assert rows["00_data"]["note"] == "local" and rows["03_annotation"]["status"] == "done"
@@ -127,7 +127,7 @@ def test_colab_monitor_parsing(tmp_path, monkeypatch):
     monkeypatch.setattr(cm, "_run", lambda *a, **k: out[a[0]])
     monkeypatch.setattr(cm, "CFG", tmp_path)
     log = tmp_path / "run.log"
-    log.write_text("step 1\n\x1b[34mINFO\x1b[0m step 2\n")
+    log.write_text("step 1\n\x1b[34mINFO\x1b[0m step 2\n", encoding="utf-8")
     cm.register(tmp_path, "bf", "dss", "notebooks/run_plan.py", str(log))
     s = cm.status(tmp_path, 0)
     assert s["balance"] == 712.07 and s["rate"] == 3.26
@@ -193,5 +193,5 @@ def test_colab_run_params(tmp_path, monkeypatch):
     log = tmp_path / "run.log"
     assert cm.run_script(tmp_path, "bf", "notebooks/run_plan.py", env, "dss", str(log)) == 0
     assert "BIOFLOW_QUICK" in sent[0][1] and sent[1][0][-4:] == ["-f", "notebooks/run_plan.py", "--timeout", "0"]
-    reg = json.loads((tmp_path / "_runs" / "bf.json").read_text())
+    reg = json.loads((tmp_path / "_runs" / "bf.json").read_text(encoding="utf-8"))
     assert reg["env"]["BIOFLOW_QUICK"] == "1" and reg["project"] == "dss"

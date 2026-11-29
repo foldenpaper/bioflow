@@ -6,8 +6,10 @@ open page within a few seconds (it polls /api/version). Binds to 127.0.0.1 only.
 """
 from __future__ import annotations
 
+import errno
 import json
 import mimetypes
+import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -295,9 +297,15 @@ def serve(base=None, port: int = 8765, open_browser: bool = True) -> None:
     try:
         srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(base))
     except OSError as e:
-        if e.errno in (48, 98):  # address in use (macOS, Linux)
+        if e.errno in (errno.EADDRINUSE, 48, 98, 10048):  # address in use (macOS, Linux, Windows)
+            kill_hint = (
+                f"Get-NetTCPConnection -LocalPort {port} -State Listen | "
+                f"ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force }}"
+                if sys.platform == "win32"
+                else f"lsof -ti tcp:{port} | xargs kill"
+            )
             raise SystemExit(f"端口 {port} 已被占用：多半是旧的笔记本服务还开着。\n"
-                             f"关掉它：lsof -ti tcp:{port} | xargs kill  然后重新打开；"
+                             f"关掉它：{kill_hint}  然后重新打开；"
                              f"或者换个端口：python -m bioflow notebook --port {port + 1}")
         raise
     url = f"http://127.0.0.1:{port}/"

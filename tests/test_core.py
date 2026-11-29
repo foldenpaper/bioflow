@@ -68,7 +68,7 @@ def test_clean_figure_passes(styled, tmp_path):
     ax.set_ylabel("Score")
     out = figures.save_figure(fig, root / "results" / "figures" / "ok")
     assert all(p.exists() for p in out)
-    chk = json.loads((root / "results" / "figures" / "ok.check.json").read_text())
+    chk = json.loads((root / "results" / "figures" / "ok.check.json").read_text(encoding="utf-8"))
     assert chk["ok"], chk["issues"]
 
 
@@ -91,7 +91,7 @@ def test_report_number_check(tmp_path):
     rep.write_text("## Results\nCxcl2 rose (log2FC 2.41, padj 3.2e-6); Hmox1 log2FC 1.1.\n"
                    "A made-up value 7.77 appears. Published in 2024 (PMID 12345678).\n"
                    "Rounded 3.20 x 10^-6 is fine and so is 0.4%.\n"
-                   "## References\n1. Something 99.9\n")
+                   "## References\n1. Something 99.9\n", encoding="utf-8")
     bad = report.check_numbers(root)
     assert len(bad) == 1 and "7.77" in bad[0]
 
@@ -109,7 +109,7 @@ def test_direction_check(tmp_path):
     root = _de_project(tmp_path)
     rep = report.new_report(root, "t")
     rep.write_text("## Results\nIn Kupffer cells Cxcl2 was upregulated after IR.\n"
-                   "Cyp7a1 was increased in IR.\nCxcl2 被下调。\n")
+                   "Cyp7a1 was increased in IR.\nCxcl2 被下调。\n", encoding="utf-8")
     bad = report.check_directions(root)
     assert len(bad) == 2
     assert "Cyp7a1" in bad[0] and "Cxcl2" in bad[1]
@@ -120,14 +120,14 @@ def test_unit_check(tmp_path):
     rep = report.new_report(root, "t")
     rep.write_text("## Results\nIR vs Sham was significant (p < 0.001, n = 1,520 cells).\n"
                    "Pseudobulk DE was significant (padj < 0.05, n = 3 mice per group).\n"
-                   "Kupffer fraction rose (P = 0.01, n = 1200).\n")
+                   "Kupffer fraction rose (P = 0.01, n = 1200).\n", encoding="utf-8")
     bad = report.check_units(root)
     assert len(bad) == 2 and bad[0].startswith("line 2") and bad[1].startswith("line 4")
 
 
 def test_manifest(tmp_path):
     root = init_project("x", tmp_path)
-    assert json.loads(write_manifest(root, seed=0).read_text())["seed"] == 0
+    assert json.loads(write_manifest(root, seed=0).read_text(encoding="utf-8"))["seed"] == 0
 
 
 def test_layout_checks_width_and_letters(styled):

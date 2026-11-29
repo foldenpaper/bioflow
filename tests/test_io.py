@@ -18,9 +18,9 @@ def _write_10x(folder, n_cells=5, genes=("Alb", "mt-Co1", "Cd74")):
     m.data = np.ceil(m.data * 10)
     with gzip.open(folder / "matrix.mtx.gz", "wb") as f:
         sio.mmwrite(f, m.astype(int))
-    with gzip.open(folder / "features.tsv.gz", "wt") as f:
+    with gzip.open(folder / "features.tsv.gz", "wt", encoding="utf-8") as f:
         f.writelines(f"ENSG{i}\t{g}\tGene Expression\n" for i, g in enumerate(genes))
-    with gzip.open(folder / "barcodes.tsv.gz", "wt") as f:
+    with gzip.open(folder / "barcodes.tsv.gz", "wt", encoding="utf-8") as f:
         f.writelines(f"BC{i}-1\n" for i in range(n_cells))
     return m
 
@@ -43,7 +43,7 @@ def test_read_10x_tar(tmp_path):
 
 def test_unsafe_tar_rejected(tmp_path):
     evil = tmp_path / "x.txt"
-    evil.write_text("x")
+    evil.write_text("x", encoding="utf-8")
     tar = tmp_path / "bad.tar.gz"
     with tarfile.open(tar, "w:gz") as t:
         t.add(evil, arcname="../escape.txt")

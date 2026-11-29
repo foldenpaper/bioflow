@@ -12,14 +12,14 @@ from bioflow.project import new_topic
 def _program(tmp_path, name="ir"):
     p = tmp_path / name
     p.mkdir()
-    (p / "project.json").write_text(json.dumps({"topic": "IR liver injury"}))
+    (p / "project.json").write_text(json.dumps({"topic": "IR liver injury"}), encoding="utf-8")
     nb.init_notebook(p, [{"id": "GSE1", "modality": "scRNA-seq", "role": "主数据集", "status": "downloaded"}])
     plan = {"topic": "IR", "status": "draft", "seed": 0, "hypothesis": [],
             "datasets": [{"id": "GSE1", "recipe": "sc_condition", "modality": "scRNA-seq", "samples": [],
                           "steps": [{"step": "integration", "card": "harmony_integration",
                                      "alternatives": [{"card": "scvi_integration", "when": "many batches"}]}],
                           "params": {}}]}
-    (p / "plan.yaml").write_text(yaml.safe_dump(plan, allow_unicode=True))
+    (p / "plan.yaml").write_text(yaml.safe_dump(plan, allow_unicode=True), encoding="utf-8")
     return p
 
 

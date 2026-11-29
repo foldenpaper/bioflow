@@ -1,4 +1,4 @@
-"""Colab runtime monitor for the project notebook (Mac side, needs the `colab` CLI).
+"""Colab runtime monitor for the project notebook (Mac/Windows local side, needs the `colab` CLI).
 
 Sources, all local:
 - `colab sessions` / `colab usage`: live runtimes on the account and the compute-unit balance.
@@ -57,7 +57,10 @@ TPU_WAIT = 900   # v5e1 took 4-8 min on 2026-11-28; cap only so a hung request c
 
 
 def colab_bin() -> str | None:
-    return shutil.which("colab") or next((str(p) for p in [Path.home() / ".local/bin/colab"] if p.exists()), None)
+    cands = [Path.home() / ".local/bin/colab.exe", Path.home() / ".local/bin/colab"] if sys.platform == "win32" else [
+        Path.home() / ".local/bin/colab"
+    ]
+    return shutil.which("colab") or next((str(p) for p in cands if p.exists()), None)
 
 
 def _run(*args, timeout=40) -> str:
@@ -65,22 +68,30 @@ def _run(*args, timeout=40) -> str:
     if not exe:
         raise FileNotFoundError("colab CLI not found")
     r = subprocess.run([exe, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                       timeout=timeout)
+                       encoding="utf-8", errors="replace", timeout=timeout)
     return (r.stdout or "") + (r.stderr or "")
 
 
 def _cli_python() -> str | None:
-    """The interpreter the colab CLI was installed with (its shebang)."""
+    """The interpreter the colab CLI was installed with (Unix shebang or Windows .exe launcher)."""
     exe = colab_bin()
     if not exe:
         return None
-    first = Path(exe).read_text(errors="ignore").splitlines()[0]
-    return first[2:].strip() if first.startswith("#!") else None
+    data = Path(exe).read_bytes()
+    if data.startswith(b"#!"):
+        first = data.splitlines()[0].decode("utf-8", "ignore")
+        return first[2:].strip() or None
+    for m in reversed(list(re.finditer(rb"#!([^\r\n\x00]{1,512})", data))):
+        cand = m.group(1).decode("utf-8", "ignore").strip().strip('"')
+        if cand and Path(cand).exists():
+            return cand
+    sib = Path(exe).with_name("python.exe")
+    return str(sib) if sib.exists() else None
 
 
 def _named_sessions() -> dict:
     try:
-        return json.loads((CFG / "sessions.json").read_text())
+        return json.loads((CFG / "sessions.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
@@ -91,7 +102,7 @@ def _history(name: str, n: int = 6) -> dict:
     if not f.exists():
         return out
     events = []
-    for line in f.read_text(errors="ignore").splitlines():
+    for line in f.read_text(encoding="utf-8", errors="ignore").splitlines():
         try:
             events.append(json.loads(line))
         except ValueError:
@@ -157,7 +168,7 @@ def status(base, max_age: float = 10.0) -> dict:
     runs = {}
     for f in _runs_dir(base).glob("*.json") if _runs_dir(base).exists() else []:
         try:
-            runs[f.stem] = json.loads(f.read_text())
+            runs[f.stem] = json.loads(f.read_text(encoding="utf-8"))
         except ValueError:
             pass
     for s in listed:
@@ -200,14 +211,14 @@ def orphans(release: bool = False) -> list[str]:
         raise FileNotFoundError("colab CLI not found")
     code = ("import json,os,sys\nfrom colab_cli.common import state\n"
             "p=os.path.expanduser('~/.config/colab-cli/sessions.json')\n"
-            "try: known={v.get('endpoint') for v in json.load(open(p)).values()}\n"
+            "try: known={v.get('endpoint') for v in json.load(open(p, encoding='utf-8')).values()}\n"
             "except Exception: known=set()\n"
             "for a in state.client.list_assignments():\n"
             "    if a.endpoint in known: continue\n"
             "    if sys.argv[1]=='1': state.client.unassign(a.endpoint)\n"
             "    print(a.endpoint)\n")
     r = subprocess.run([py, "-c", code, "1" if release else "0"], capture_output=True, text=True,
-                       timeout=120, stdin=subprocess.DEVNULL)
+                       encoding="utf-8", errors="replace", timeout=120, stdin=subprocess.DEVNULL)
     _CACHE["t"] = 0
     if r.returncode:
         raise RuntimeError(r.stderr.strip()[-300:])
@@ -263,7 +274,7 @@ def _request(session: str, flag: str, accel: str, wait: int, base) -> bool:
         if not exe:
             raise FileNotFoundError("colab CLI not found")
         r = subprocess.run([exe, "new", "-s", session, flag, accel], stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, timeout=wait)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=wait)
         if r.returncode == 0:
             record_allocation(base, accel, time.time() - t0, "ok", session)
             return True
@@ -324,7 +335,7 @@ def run_script(base, session: str, script: str, env: dict, project: str | None, 
     if not exe:
         raise FileNotFoundError("colab CLI not found")
     r = subprocess.run([exe, "exec", "-s", session], input=env_cell(env), capture_output=True, text=True,
-                       timeout=120)
+                       encoding="utf-8", errors="replace", timeout=120)
     if r.returncode:
         raise RuntimeError((r.stdout + r.stderr)[-300:])
     register(base, session, project, script, log, env)
@@ -350,7 +361,7 @@ def register(base, session: str, project: str | None, script: str | None, log: s
 def finish(base, session: str) -> None:
     f = _runs_dir(base) / f"{session}.json"
     if f.exists():
-        d = json.loads(f.read_text())
+        d = json.loads(f.read_text(encoding="utf-8"))
         d["ended"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         f.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
 

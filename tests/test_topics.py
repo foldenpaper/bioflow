@@ -14,16 +14,16 @@ from bioflow.project import is_subtopic, new_topic, program_of, resolve_topic, t
 def _program(tmp_path, name="ir"):
     p = tmp_path / name
     p.mkdir()
-    (p / "project.json").write_text(json.dumps({"topic": "IR liver injury"}))
+    (p / "project.json").write_text(json.dumps({"topic": "IR liver injury"}), encoding="utf-8")
     nb.init_notebook(p, [{"id": "GSE1_scRNA", "modality": "scRNA-seq", "role": "主数据集", "status": "downloaded"}])
     plan = {"topic": "IR liver injury", "status": "approved", "seed": 0,
             "hypothesis": [{"cell_type": "Neutrophil", "measure": "fraction", "direction": "up"}],
             "datasets": [{"id": "GSE1_scRNA", "recipe": "sc_condition", "modality": "scRNA-seq", "samples": [],
                           "steps": [{"step": "qc", "card": "qc_mad_filtering"}], "params": {"qc": {"nmads": 5}}},
                          {"id": "GSE2_spatial", "recipe": "spatial_condition", "modality": "spatial", "samples": []}]}
-    (p / "plan.yaml").write_text(yaml.safe_dump(plan, allow_unicode=True))
+    (p / "plan.yaml").write_text(yaml.safe_dump(plan, allow_unicode=True), encoding="utf-8")
     (p / "results" / "tables" / "GSE1_scRNA").mkdir(parents=True)
-    (p / "results" / "tables" / "GSE1_scRNA" / "de_Neutrophil.csv").write_text("gene,padj\nThbs1,0.001\n")
+    (p / "results" / "tables" / "GSE1_scRNA" / "de_Neutrophil.csv").write_text("gene,padj\nThbs1,0.001\n", encoding="utf-8")
     return p
 
 
@@ -36,15 +36,15 @@ def test_new_topic_layout_plan_and_origin(tmp_path):
     assert resolve_topic(tmp_path, "ir/topics/neutrophil_thbs1") == t and resolve_topic(tmp_path, "ir") == p
     with pytest.raises(ValueError):
         resolve_topic(tmp_path, "ir/../x")
-    meta = json.loads((t / "project.json").read_text())
+    meta = json.loads((t / "project.json").read_text(encoding="utf-8"))
     assert meta["parent"] == "ir" and meta["derived_from"]["result"].endswith("de_Neutrophil.csv")
-    plan = yaml.safe_load((t / "plan.yaml").read_text())
+    plan = yaml.safe_load((t / "plan.yaml").read_text(encoding="utf-8"))
     assert plan["status"] == "draft" and plan["hypothesis"] == [] and [d["id"] for d in plan["datasets"]] == ["GSE1_scRNA"]
     assert plan["inherits"] == {"from": "ir", "datasets": ["GSE1_scRNA"]}
     # changing the topic's plan leaves the program's alone
     plan["datasets"][0]["params"]["qc"]["nmads"] = 3
-    (t / "plan.yaml").write_text(yaml.safe_dump(plan))
-    assert yaml.safe_load((p / "plan.yaml").read_text())["datasets"][0]["params"]["qc"]["nmads"] == 5
+    (t / "plan.yaml").write_text(yaml.safe_dump(plan), encoding="utf-8")
+    assert yaml.safe_load((p / "plan.yaml").read_text(encoding="utf-8"))["datasets"][0]["params"]["qc"]["nmads"] == 5
     with pytest.raises(FileExistsError):
         new_topic(p, "again", slug="neutrophil_thbs1")
     with pytest.raises(FileNotFoundError):
@@ -53,7 +53,7 @@ def test_new_topic_layout_plan_and_origin(tmp_path):
         new_topic(p, "bad dataset", datasets=["GSE9"])
     # a sub-topic of a sub-topic: derived from the first one, still in the same program
     t2 = new_topic(t, "THBS1 receptor on endothelium", derived_from="neutrophil_thbs1")
-    assert t2.parent == p / "topics" and json.loads((t2 / "project.json").read_text())["derived_from"]["topic"] == "ir/neutrophil_thbs1"
+    assert t2.parent == p / "topics" and json.loads((t2 / "project.json").read_text(encoding="utf-8"))["derived_from"]["topic"] == "ir/neutrophil_thbs1"
     assert "新建小课题" in nb.read_progress(p)["log"][0]
 
 
@@ -82,7 +82,7 @@ def test_snapshot_groups_topics(tmp_path):
     p = _program(tmp_path)
     legacy = tmp_path / "dss"
     legacy.mkdir()
-    (legacy / "project.json").write_text(json.dumps({"topic": "DSS colitis"}))
+    (legacy / "project.json").write_text(json.dumps({"topic": "DSS colitis"}), encoding="utf-8")
     nb.init_notebook(legacy)
     new_topic(p, "Neutrophil THBS1", slug="thbs1")
     snap = nb.snapshot(tmp_path)
@@ -95,7 +95,7 @@ def test_snapshot_groups_topics(tmp_path):
     # a program without work of its own lists only its sub-topics
     empty = tmp_path / "liver_atlas"
     empty.mkdir()
-    (empty / "project.json").write_text(json.dumps({"topic": "Liver atlas"}))
+    (empty / "project.json").write_text(json.dumps({"topic": "Liver atlas"}), encoding="utf-8")
     new_topic(empty, "Zonation", slug="zonation")
     assert nb.program_topics(empty) == [empty / "topics" / "zonation"]
 
@@ -112,7 +112,7 @@ def test_shared_object_reused_until_settings_change(tmp_path):
     nb.set_step(a, "GSE1_scRNA", "01", "done", method="qc_mad_filtering", note="kept 5")
     tdir = a / "results" / "tables" / "GSE1_scRNA"
     tdir.mkdir(parents=True)
-    (tdir / "qc_summary.csv").write_text("sample,n\nS1,5\n")
+    (tdir / "qc_summary.csv").write_text("sample,n\nS1,5\n", encoding="utf-8")
     assert shared.store(a, "GSE1_scRNA", "annotated", sig, x, settings)
     assert (p / "data" / "processed" / "GSE1_scRNA" / f"annotated_{sig}.h5ad").exists()
     y = shared.restore(b, "GSE1_scRNA", "annotated", sig)
@@ -131,7 +131,7 @@ def test_shared_object_reused_until_settings_change(tmp_path):
 def test_prefix_settings_follow_the_plan(tmp_path):
     from bioflow import recipes
     p = _program(tmp_path)
-    d = yaml.safe_load((p / "plan.yaml").read_text())["datasets"][0]
+    d = yaml.safe_load((p / "plan.yaml").read_text(encoding="utf-8"))["datasets"][0]
     s1 = shared.signature(recipes.prefix_settings(p, d, {"seed": 0}))
     d["params"]["de"] = {"min_reps": 3}  # downstream settings do not change the shared object
     assert shared.signature(recipes.prefix_settings(p, d, {"seed": 0})) == s1
@@ -147,7 +147,7 @@ def test_sync_brings_topics_back(tmp_path):
     nb.add_todo(t, "local todo")
     vt = vm / "ir" / "topics" / "a"
     (vt / "results").mkdir(parents=True)
-    (vt / "results" / "r.csv").write_text("x\n")
+    (vt / "results" / "r.csv").write_text("x\n", encoding="utf-8")
     nb.write_progress(vt, {"datasets": {"GSE1_scRNA": [{"step": "04_differential", "label": "差异分析", "status": "done",
                                                         "method": "pseudobulk_deseq2", "updated": "2099-01-01 00:00", "note": ""}]},
                            "log": []})

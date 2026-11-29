@@ -110,7 +110,7 @@ def test_pride_profile_plan_run_report(tmp_path):
     s = out["PXD999_prot"]
     assert s["n_features"] < 1200 and s["de"]["up"] >= 18 and "PLANTED" in s["gsea"]["up"]
     rep = draft.draft_report(proj)
-    assert "moderated t" in rep.read_text()
+    assert "moderated t" in rep.read_text(encoding="utf-8")
     assert all(v == [] for v in report.check_all(proj, rep).values()), report.check_all(proj, rep)
 
 
