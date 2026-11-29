@@ -480,8 +480,8 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
         if only and d["id"] not in only:
             continue
         nb.upsert_dataset(project, d["id"], title=d.get("title", ""), modality=d["modality"],
-                          organism=d.get("organism", ""), samples=len(d["samples"]), source="GEO",
-                          url=f"https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={d['gse']}",
+                          organism=d.get("organism", ""), samples=len(d["samples"]), source=source_name(d["gse"]),
+                          url=source_url(d["gse"]),
                           design=f"{d['contrast']['treated']} vs {d['contrast']['reference']}")
         np.random.seed(ctx["seed"])
         try:
@@ -511,6 +511,20 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
 
 
 STEP_OF = {"design": "00", "report": "10"}
+
+
+def source_name(acc: str) -> str:
+    a = str(acc).upper()
+    return "Metabolomics Workbench" if a.startswith("ST") else "PRIDE" if a.startswith("PXD") else "GEO"
+
+
+def source_url(acc: str) -> str:
+    a = str(acc).upper()
+    if a.startswith("ST"):
+        return f"https://www.metabolomicsworkbench.org/data/DRCCMetadata.php?Mode=Study&StudyID={a}"
+    if a.startswith("PXD"):
+        return f"https://www.ebi.ac.uk/pride/archive/projects/{a}"
+    return f"https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={a}"
 
 
 def _paused(project, ds: str, q: dict) -> None:
@@ -573,3 +587,11 @@ def _bulk_condition(project, d, ctx):
 
 
 RECIPES["bulk_condition"] = _bulk_condition
+
+
+def _omics_condition(project, d, ctx):
+    from . import recipes_omics
+    return recipes_omics.omics_condition(project, d, ctx)
+
+
+RECIPES["omics_condition"] = _omics_condition

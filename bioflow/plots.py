@@ -72,6 +72,10 @@ def _place_labels_now(ax, items, fontsize, pad_px, leader, center_first):
     if leg is not None:
         b = leg.get_window_extent(r)
         placed.append((b.x0, b.y0, b.x1, b.y1))
+    dot = 4.0 * fig.dpi / 72  # labelled points stay visible: no label may cover one
+    for x, y, _ in items:
+        qx, qy = ax.transData.transform((x, y))
+        placed.append((qx - dot, qy - dot, qx + dot, qy + dot))
     dirs = ((0, 1), (1, 0), (-1, 0), (1, 1), (-1, 1), (0, -1), (1, -1), (-1, -1))
     steps = ([(0, 0)] if center_first or not leader else []) + [
         (dx * k, dy * k) for k in (0.6, 1, 1.5, 2, 3, 4, 6, 8) for dx, dy in dirs]
@@ -220,7 +224,7 @@ def composition(project, data="umap", group="sample", color="cell_type", by="con
     return _finish(fig, ax, own, project, name or f"composition_{color}")
 
 
-def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, title=None):
+def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, title=None, italic=True):
     df = load_plot_data(project, data).dropna(subset=["log2FoldChange", "padj"])
     fig, ax, own = _start(ax, "single", 60)
     df["nlp"] = -np.log10(df["padj"].clip(lower=1e-300))
@@ -245,7 +249,8 @@ def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, 
         t = top[(top.log2FoldChange > 0) == (lab == "Up")]
         ax.scatter(t["log2FoldChange"], t["nlp"], s=s * 2.5, color=pal[lab], edgecolors="black",
                    linewidths=lock()["lines"]["min_width_pt"] + 0.05, zorder=4)
-    _place_labels(ax, [(r["log2FoldChange"], r["nlp"], gene_label(r["gene"])) for _, r in top.iterrows()],
+    _place_labels(ax, [(r["log2FoldChange"], r["nlp"], gene_label(r["gene"]) if italic else str(r["gene"]))
+                       for _, r in top.iterrows()],
                   lock()["fonts"]["size_pt"]["annotation"])
     ax.set_xlabel(r"log$_2$ fold change")
     ax.set_ylabel(r"$-$log$_{10}$ adjusted $P$")

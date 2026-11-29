@@ -74,6 +74,8 @@ def choose(f: dict, recipe: str) -> list[dict]:
         steps.append(_de(f, "sections", "cluster or gradient tertile"))
     elif recipe == "bulk_condition":
         steps += _bulk_steps(f)
+    elif recipe == "omics_condition":
+        steps += _omics_steps(f)
     return steps
 
 
@@ -114,6 +116,33 @@ def _bulk_steps(f: dict) -> list[dict]:
     else:
         steps.append(_step("deconvolution", None, "no matched single-cell reference in the plan",
                            [("bulk_deconvolution_nnls", "after adding an annotated sc dataset of the same tissue")]))
+    return steps
+
+
+def _omics_steps(f: dict) -> list[dict]:
+    prot = f["modality"] == "proteomics"
+    steps = [_step("qc", "prot_qc_normalize" if prot else "metab_qc_normalize",
+                   "log2, valid values in >= 70 % of a group, median centering" if prot else
+                   "pooled-QC RSD <= 30 %, 80 % rule, PQN, log2"),
+             _step("impute", "impute_left_censored",
+                   ("MinProb" if prot else "half-minimum") + ": missing values are mostly below detection",
+                   [(None, "no imputation: features with gaps are fit on observed samples")])]
+    if f["min_reps"] >= 2:
+        why = f"{f['min_reps']}+ samples per group: limma moderated t (variance shared across features)"
+        if f["min_reps"] == 2:
+            why += "; 2 per group is exploratory"
+        steps.append(_step("de", "limma_moderated_t", why,
+                           [("bulk_wilcoxon", f"human cohort with >= {LARGE_COHORT} per group")]))
+    else:
+        steps.append(_step("de", None, "one sample in a group: descriptive fold changes only"))
+    if prot:
+        steps.append(_step("enrichment", "gsea_prerank", "pre-ranked GSEA of the moderated t on MSigDB Hallmark",
+                           [("ora_hypergeom", "hits only, with plan gene sets"), (None, "skip")]))
+    else:
+        steps.append(_step("enrichment", "ora_hypergeom" if f.get("has_sets") else None,
+                           "pathway over-representation against the measured metabolites" if f.get("has_sets")
+                           else "no metabolite pathway sets in the plan yet (enrichment.sets)",
+                           [("ora_hypergeom", "after adding pathway sets mapped to the metabolite ids")]))
     return steps
 
 

@@ -30,7 +30,10 @@ def new_report(project: str | Path, title: str) -> Path:
 
 
 def _to_float(tok: str) -> tuple[float, int] | None:
-    t = tok.replace("−", "-").replace(",", ".").replace(" ", "").rstrip("%")
+    t = tok.replace("−", "-").replace(" ", "").rstrip("%")
+    if re.fullmatch(r"-?\d{1,3}(,\d{3})+(\.\d+)?", t):  # thousands separators (15,996)
+        t = t.replace(",", "")
+    t = t.replace(",", ".")
     m = re.match(r"^(-?\d+(?:\.\d+)?)(?:[eE×x](?:10\^?)?(-?\d+))?$", t)
     if not m:
         return None
@@ -58,6 +61,7 @@ def check_numbers(project: str | Path, report: str | Path | None = None) -> list
     project = Path(project)
     text = Path(report or project / "report" / "report.md").read_text(encoding="utf-8")
     text = re.split(r"^##\s*References", text, flags=re.M | re.I)[0]
+    text = re.sub(r"^##\s*\d*\.?\s*Methods.*?(?=^## )", "", text, flags=re.M | re.S)  # parameters, not results
     text = re.sub(r"`[^`]*`", "", text)  # code and file names
     text = re.sub(r"\]\([^)]*\)", "]", text)  # link targets
     text = re.sub(r"^#.*$", "", text, flags=re.M)  # headings

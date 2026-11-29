@@ -1,0 +1,37 @@
+id: metab_qc_normalize
+title: Metabolomics QC (pooled-QC RSD, 80 % rule), PQN normalization and log2
+slot: 01_qc_preprocessing
+modalities:
+- metabolomics
+status: verified
+default: true
+language: python
+when_to_use: "Untargeted or targeted LC-MS / GC-MS / NMR peak tables (samples x metabolites, linear peak
+  areas or heights), with or without pooled QC injections (obs sample_type = QC)."
+when_not_to_use: "Concentrations already normalized to tissue weight or creatinine by the lab (skip PQN:
+  normalize=null); isotope-tracing data (fractions, not abundances)."
+requires:
+  obs:
+  - sample
+  - condition
+  packages:
+  - scipy>=1.10
+inputs:
+- AnnData samples x metabolites; optional obs['sample_type'] with QC for pooled QC injections
+outputs:
+- .X and layers['log2'] (PQN-normalized log2, NaN = not detected); QC injections removed
+- results/tables/qc_summary.csv, plot data pca, sample_correlation
+pitfalls:
+- "Features with RSD > 30 % across pooled QC injections are dropped (needs >= 3 QC injections)."
+- "80 % rule per group (Bijlsma et al. 2006); PQN reference = median of the QC injections, else of all samples."
+- "Batch / injection-order drift correction (LOESS on QC) is not done here; use the lab's corrected table
+  if runs span several batches."
+source:
+  citation: "Dieterle et al., Anal Chem, 2006 (PQN); Bijlsma et al., Anal Chem, 2006 (80 % rule, QC RSD)"
+  doi: 10.1021/ac051632c
+  pmid: ''
+  repo: ''
+receipts:
+  test: tests/test_omics.py::test_metabolomics_pipeline_recovers_planted
+  verified_on: "2026-11-29: Python 3.13, toy LC-MS table with dilution, unstable features and pooled QC"
+  versions: {}

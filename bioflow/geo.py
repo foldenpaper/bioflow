@@ -314,6 +314,8 @@ def samplesheet(prof: Profile, modality: str, only_ready: bool = True) -> pd.Dat
         df = df[df["reader"] != ""]
     out = df[["gsm", "sample", "condition", "batch", "reader"]].copy()
     out["files"] = df["files"].map(";".join)
+    if "column" in df:  # proteomics: the table column of each sample
+        out["column"] = df["column"].values
     return out.reset_index(drop=True)
 
 
@@ -334,7 +336,7 @@ def report(prof: Profile) -> str:
 
 
 REFERENCE_PAT = (r"\b(sham|controls?|ctrl|wt|wild[- ]?type|healthy|normal|vehicle|untreated|naive|"
-                 r"baseline|pbs|mock|saline|unstimulated|day ?0|0 ?h|steady[- ]state)\b")
+                 r"baseline|pbs|mock|saline|unstimulated|day ?0|0 ?h|steady[- ]state|before|pre-?treatment)\b")
 
 
 def short_label(value: str, max_len: int = 12) -> str:
