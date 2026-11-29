@@ -151,6 +151,43 @@ def rclone_remotes(conf: Path) -> list[str]:
     return cp.sections()
 
 
+def remote_section(conf: Path, remote: str) -> str:
+    """Return an rclone.conf holding only `remote`, so other remotes' tokens never reach the VM."""
+    cp = configparser.ConfigParser(interpolation=None)
+    cp.read(conf, encoding="utf-8")
+    if remote not in cp:
+        raise RuntimeError(f"rclone.conf 中未找到 remote `{remote}`")
+    lines = [f"[{remote}]"] + [f"{k} = {v}" for k, v in cp[remote].items()]
+    return "\n".join(lines) + "\n"
+
+
+def _new_runtime(session: str) -> None:
+    """Start a CPU runtime; on failure, timeout or Ctrl-C release it (a `colab new` killed
+    mid-assignment can leave a billed runtime without a session name, see skills/colab.md)."""
+    try:
+        created = _colab_run("new", "-s", session, timeout=300)
+        if created.returncode == 0:
+            return
+        msg = ((created.stdout or "") + (created.stderr or "")).strip()[-400:]
+    except (subprocess.SubprocessError, KeyboardInterrupt) as e:
+        msg = f"colab new 未完成：{type(e).__name__}"
+        _release(session)
+        if isinstance(e, KeyboardInterrupt):
+            raise
+        raise RuntimeError(msg) from None
+    _release(session)
+    raise RuntimeError(msg)
+
+
+def _release(session: str) -> None:
+    for step in (lambda: _colab_run("stop", "-s", session, timeout=120),
+                 lambda: cm.orphans(release=True)):
+        try:
+            step()
+        except Exception:  # noqa: BLE001  (best-effort cleanup)
+            pass
+
+
 def check_setup(
     remote: str | None = None,
     *,
@@ -282,10 +319,16 @@ def should_skip_existing(
     norm = rel_path.replace("\\", "/").lstrip("/")
     if norm not in gdrive_files:
         return False
-    gsize = gdrive_files[norm]
-    if baidu_size_bytes == 0:
+    return _same_size(baidu_size_bytes, gdrive_files[norm])
+
+
+def _same_size(baidu_size: int, gsize: int) -> bool:
+    """Baidu shows rounded sizes ('186.44MB'), so sizes within 1 % (or 1 KB) count as the same file."""
+    if baidu_size < 0:  # size unknown: trust that the file on Drive is complete
+        return gsize > 0
+    if baidu_size == 0:
         return gsize == 0
-    return gsize > 0
+    return abs(gsize - baidu_size) <= max(1024, baidu_size // 100)
 
 
 def plan_batches(files: list[dict], batch_gb: float = 15.0) -> list[list[dict]]:
@@ -493,7 +536,11 @@ def should_skip_existing(rel_path: str, baidu_size: int, gdrive_files: dict[str,
     if overwrite or rel_path not in gdrive_files:
         return False
     gsize = gdrive_files[rel_path]
-    return gsize == 0 if baidu_size == 0 else gsize > 0
+    if baidu_size < 0:
+        return gsize > 0
+    if baidu_size == 0:
+        return gsize == 0
+    return abs(gsize - baidu_size) <= max(1024, baidu_size // 100)
 
 
 def plan_batches(files: list[dict], batch_gb: float) -> list[list[dict]]:
@@ -705,9 +752,7 @@ def ls_baidu(path: str = "/", session: str = "bf_baidu", keep: bool = False) -> 
         script_file = tmp_dir / "ls_baidu.py"
         script_file.write_text(render_remote_ls_script(path), encoding="utf-8")
 
-        created = _colab_run("new", "-s", session, timeout=300)
-        if created.returncode != 0:
-            raise RuntimeError(((created.stdout or "") + (created.stderr or "")).strip()[-400:])
+        _new_runtime(session)
         try:
             up = _colab_run("upload", "-s", session, str(cred_file), "/tmp/.bioflow_baidu.json", timeout=120)
             if up.returncode != 0:
@@ -774,10 +819,10 @@ def pull_to_gdrive(
         cred_file.write_text(json.dumps(sanitized, ensure_ascii=False), encoding="utf-8")
         script_file = tmp_dir / "pull_baidu.py"
         script_file.write_text(remote_script, encoding="utf-8")
+        rclone_file = tmp_dir / "rclone.conf"
+        rclone_file.write_text(remote_section(Path(status["rclone_conf"]), status["remote"]), encoding="utf-8")
 
-        created = _colab_run("new", "-s", session, timeout=300)
-        if created.returncode != 0:
-            raise RuntimeError(((created.stdout or "") + (created.stderr or "")).strip()[-400:])
+        _new_runtime(session)
         try:
             if base is not None:
                 cm.register(base, session, f"baidu:{norm_src}", "bioflow.baidu_sync", log,
@@ -786,7 +831,7 @@ def pull_to_gdrive(
             up1 = _colab_run("upload", "-s", session, str(cred_file), "/tmp/.bioflow_baidu.json", timeout=120)
             if up1.returncode != 0:
                 raise RuntimeError(((up1.stdout or "") + (up1.stderr or "")).strip()[-400:])
-            up2 = _colab_run("upload", "-s", session, status["rclone_conf"], "/tmp/.bioflow_rclone.conf", timeout=120)
+            up2 = _colab_run("upload", "-s", session, str(rclone_file), "/tmp/.bioflow_rclone.conf", timeout=120)
             if up2.returncode != 0:
                 raise RuntimeError(((up2.stdout or "") + (up2.stderr or "")).strip()[-400:])
             return _exec_streaming(

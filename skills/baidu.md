@@ -46,3 +46,6 @@ python -m bioflow baidu pull /小鼠肝损伤bulk/result_全样本 "bioflow_proj
 
 - **默认保守并发**：普通账号默认 `max_parallel=1`、`max_download_load=1`，避免触发百度封控；仅在传入 `--svip` 或 `setup --svip` 时才提速到 `10 / 2`。
 - **绝不泄露凭证**：`BDUSS` / `STOKEN` / `rclone.conf` 仅在执行时临时传至 VM 的 `/tmp`，脚本 `finally` 块与本地 `finally` 块分别负责擦除凭证并 `colab stop` 释放实例。
+- **只传目标 remote**：上传到 VM 的 rclone.conf 只含 `--remote` 那一段，其他网盘的 token 不离开本机。
+- **已传判断**：Drive 上同名文件大小与百度显示大小相差 1% 以内视为已传（百度显示的大小是四舍五入的）；百度上改过的文件会重新拉取。
+- **`colab new` 失败或超时**：会自动 `colab stop` 并释放无名实例，不留计费实例。
