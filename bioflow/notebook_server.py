@@ -84,6 +84,9 @@ def make_handler(base: Path):
                 if path == "/api/kb":
                     from . import knowledge
                     return self._send(200, knowledge.index(base))
+                if path == "/api/learn":
+                    from . import learn
+                    return self._send(200, learn.inbox())
                 if path == "/api/method":
                     from urllib.parse import parse_qs
                     from . import knowledge
@@ -124,6 +127,17 @@ def make_handler(base: Path):
                         return self._send(404, {"error": "not found"})
                     return self._send(200, {"ok": True, "output": out[-500:],
                                             "colab": colab_monitor.status(base, 0)})
+                if path == "/api/learn":
+                    from . import knowledge, learn
+                    kind, iid = str(req["kind"]), str(req["id"])
+                    if req["action"] == "accept":
+                        out = learn.accept(kind, iid, note=str(req.get("note", "")))
+                    elif req["action"] == "reject":
+                        out = learn.reject(kind, iid, str(req.get("reason", "")))
+                    else:
+                        return self._send(400, {"error": "action must be accept or reject"})
+                    return self._send(200, {"ok": True, "written": out, "inbox": learn.inbox(),
+                                            "kb": knowledge.index(base)})
                 proj = self._project(req["project"])
                 if path == "/api/todo":
                     act = req["action"]
@@ -170,7 +184,7 @@ def make_handler(base: Path):
                 else:
                     return self._send(404, {"error": "not found"})
                 return self._send(200 if ok else 409, {"ok": ok, "state": _state(base)})
-            except (KeyError, ValueError, json.JSONDecodeError) as e:
+            except (KeyError, ValueError, FileNotFoundError, json.JSONDecodeError) as e:
                 return self._send(400, {"error": str(e)})
             except Exception as e:  # noqa: BLE001  (colab CLI failures)
                 return self._send(502, {"error": str(e)[-300:]})

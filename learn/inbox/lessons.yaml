@@ -1,0 +1,22 @@
+- id: foundation_model_needs_linear_baseline
+  text: Before using a single-cell foundation-model embedding (scGPT, Geneformer, TranscriptFormer) for
+    annotation or prediction, compare it against a normalized PCA / linear baseline and keep the foundation
+    model only if it wins
+  why: simple normalization plus linear methods matched or beat foundation models on their own benchmarks,
+    including out-of-distribution cell types (preprint)
+  applies_to: slot 03 annotation and any new card that proposes a foundation model
+  source: doi:10.64898/2026.02.11.705358
+  found_by: bioRxiv MCP (get_preprint)
+  state: pending
+  proposed: '2026-11-29'
+  proposed_by: agent
+- id: composition_test_per_sample
+  text: Cell-type composition is reported as descriptive unless it is tested per sample with a compositional
+    method (LOCOM, ANCOM-BC or CLR + linear regression); never test proportions on pooled cells
+  why: a benchmark of 12 methods found low agreement and excess false discoveries for most methods (preprint)
+  applies_to: recipes composition step and report wording for composition changes
+  source: doi:10.64898/2026.11.04.764099
+  found_by: bioRxiv MCP (get_preprint)
+  state: pending
+  proposed: '2026-11-29'
+  proposed_by: agent

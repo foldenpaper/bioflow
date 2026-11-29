@@ -1,0 +1,55 @@
+requires:
+  raw_counts: false
+  layers: []
+  obs:
+  - sample
+  - condition
+  - cell_type
+  obsm: []
+  min_reps_per_group: 3
+  gpu: false
+  packages:
+  - LOCOM (R)
+receipts:
+  test: ''
+  verified_on: ''
+  versions: {}
+id: locom_differential_composition
+title: LOCOM differential cell-type composition
+slot: 04_differential
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: draft
+language: r
+when_to_use: Testing whether cell-type proportions differ between conditions with samples (animals, donors)
+  as the unit, especially with many samples and covariates.
+when_not_to_use: Fewer than 3 samples per group (report composition descriptively); cell-level chi-square
+  or Fisher tests on pooled cells, which treat cells as replicates.
+inputs:
+- sample x cell type count table built from obs
+outputs:
+- 'per cell type: effect, p and FDR (results/tables/composition_test.csv)'
+pitfalls:
+- 'Compositional data: one expanding population makes others look depleted; say which reference the method
+  uses.'
+- The benchmark is a preprint (not peer reviewed); ANCOM-BC and CLR + linear regression ranked next and
+  are acceptable alternatives.
+- R-only; the R runner is reserved and not implemented yet.
+source:
+  citation: Wu W, He M, Hu Y, Su C. bioRxiv, 2026 (benchmark of 12 differential composition methods)
+  doi: 10.64898/2026.11.04.764099
+  pmid: ''
+  repo: ''
+default: false
+review:
+  state: pending
+  proposed: '2026-11-29'
+  proposed_by: agent
+  found_by: bioRxiv MCP (get_preprint) after bioflow learn watch
+  evidence:
+  - 10.64898/2026.11.04.764099
+  why_new: The recipes compute composition but never test it. A benchmark of 12 methods on three population-scale
+    datasets found most methods give excess false discoveries; LOCOM controlled FDR with good power, followed
+    by ANCOM-BC and CLR + linear regression.
+  kind: new

@@ -18,7 +18,8 @@ def _summary(c: dict) -> dict:
     src = c.get("source") or {}
     return {"id": c["id"], "title": c.get("title"), "slot": c.get("slot"), "modalities": c.get("modalities") or [],
             "status": c.get("status"), "default": bool(c.get("default")), "language": c.get("language"),
-            "when_to_use": c.get("when_to_use"), "citation": src.get("citation"), "doi": src.get("doi")}
+            "when_to_use": c.get("when_to_use"), "citation": src.get("citation"), "doi": src.get("doi"),
+            "from_literature": (c.get("review") or {}).get("state") == "accepted"}
 
 
 def usage(base, card_id: str) -> list[dict]:
@@ -66,7 +67,9 @@ def index(base) -> dict:
         skills.append({"name": f.stem, "title": title, "md": text})
     style = json.loads((ROOT / "style.json").read_text(encoding="utf-8"))
     read = lambda n: (ROOT / n).read_text(encoding="utf-8") if (ROOT / n).exists() else ""
-    return {"cards": items, "slots": M.SLOTS, "statuses": M.STATUSES, "lessons": read("LESSONS.md"),
+    from . import learn
+    ib = learn.inbox()
+    return {"cards": items, "slots": M.SLOTS, "inbox_count": len(ib["cards"]) + len(ib["lessons"]), "statuses": M.STATUSES, "lessons": read("LESSONS.md"),
             "agents": read("AGENTS.md"), "skills": skills, "style": style}
 
 
@@ -78,7 +81,7 @@ def method(base, card_id: str) -> dict:
     d = _summary(c)
     d.update({"when_not_to_use": c.get("when_not_to_use"), "pitfalls": c.get("pitfalls") or [],
               "requires": c.get("requires") or {}, "inputs": c.get("inputs") or [], "outputs": c.get("outputs") or [],
-              "source": c.get("source") or {}, "receipts": c.get("receipts") or {}, "defaults": defaults,
+              "source": c.get("source") or {}, "review": c.get("review") or {}, "receipts": c.get("receipts") or {}, "defaults": defaults,
               "default_notes": notes, "code": code,
               "code_path": str(code_f.relative_to(ROOT)) if code_f.exists() else "",
               "card_yaml": (c["_dir"] / "card.yaml").read_text(encoding="utf-8"),

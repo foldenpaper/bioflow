@@ -107,7 +107,61 @@ def main(argv=None):
     a = sub.add_parser("method", help="switch a plan step to another card: method <project> <dataset> <step> <card|none>")
     a.add_argument("project"); a.add_argument("dataset"); a.add_argument("step"); a.add_argument("card")
 
+    a = sub.add_parser("learn", help="literature watch: screen new papers, review proposed cards and lessons")
+    lsub = a.add_subparsers(dest="what")
+    b = lsub.add_parser("watch", help="screen PubMed + bioRxiv -> learn/digests/<date>.md")
+    b.add_argument("--days", type=int); b.add_argument("--top", type=int, default=25)
+    b.add_argument("--source", nargs="*", default=["pubmed", "biorxiv"], choices=["pubmed", "biorxiv"])
+    lsub.add_parser("inbox", help="list proposals waiting for review (default)")
+    b = lsub.add_parser("accept", help="accept: learn accept card|lesson <id>")
+    b.add_argument("kind", choices=["card", "lesson"]); b.add_argument("id"); b.add_argument("--note", default="")
+    b = lsub.add_parser("reject", help="reject: learn reject card|lesson <id> --reason ...")
+    b.add_argument("kind", choices=["card", "lesson"]); b.add_argument("id"); b.add_argument("--reason", default="")
+    lsub.add_parser("check", help="validate the inbox")
+    lsub.add_parser("window", help="date window the next search must cover (since last run, 3-day overlap)")
+    b = lsub.add_parser("seen", help="which DOIs / PMIDs / titles were already screened")
+    b.add_argument("items", nargs="+")
+    b = lsub.add_parser("ingest", help="record an agent's search results (JSON list), dedupe, cross-check for misses")
+    b.add_argument("file"); b.add_argument("--found-by", required=True, help="e.g. 'Antigravity (Gemini + Google Search)'")
+    b.add_argument("--no-crosscheck", action="store_true")
+
     args = ap.parse_args(argv)
+    if args.cmd == "learn":
+        from . import learn
+        w = args.what or "inbox"
+        if w == "watch":
+            d = learn.watch(args.days, top=args.top, sources=tuple(args.source))
+            print(learn.digest_md(d))
+        elif w == "accept":
+            print("written:", learn.accept(args.kind, args.id, note=args.note))
+        elif w == "reject":
+            print(learn.reject(args.kind, args.id, args.reason))
+        elif w == "window":
+            start, days = learn.window()
+            print(f"search from {start} to today ({days} days)")
+        elif w == "seen":
+            for x, k in learn.check_seen(args.items):
+                print(f"{'SEEN ' + k if k else 'NEW'}\t{x}")
+        elif w == "ingest":
+            from pathlib import Path
+            found = json.loads(Path(args.file).read_text(encoding="utf-8"))
+            d = learn.ingest(found, args.found_by, crosscheck=not args.no_crosscheck)
+            print(learn.ingest_md(d))
+        elif w == "check":
+            bad = learn.check()
+            print(json.dumps(bad or {"ok": True}, indent=2, ensure_ascii=False))
+            sys.exit(1 if bad else 0)
+        else:
+            ib = learn.inbox()
+            for c in ib["cards"]:
+                rv = c.get("review", {})
+                print(f"card\t{c['id']}\t{c['slot']}\t{c['status']}\t{rv.get('kind')}\t{c['title']}"
+                      + (f"\tPROBLEMS: {'; '.join(c['problems'])}" if c["problems"] else ""))
+            for x in ib["lessons"]:
+                print(f"lesson\t{x['id']}\t{x['text'][:90]}")
+            if not ib["cards"] and not ib["lessons"]:
+                print("inbox empty")
+        return
     if args.cmd == "decisions":
         from . import decisions as dc
         if args.resolve:
