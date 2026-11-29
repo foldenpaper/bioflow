@@ -1,0 +1,828 @@
+"""Reproducibility and provenance: every run is recorded, every result traces back to its inputs.
+
+Each run (``bioflow run``, or any script that calls ``methods.run`` / ``save_plot_data`` /
+``save_figure``) gets its own folder, so runs on Colab and on the Mac never overwrite each
+other when results are synced back:
+
+    <topic>/results/runs/<run_id>/
+        run.json          when, seed, code version (bioflow + git commit), Python, OS, GPU/TPU,
+                          thread settings, command, plan checksum, status, runtime
+        requirements.txt  pinned analysis packages (pip install -r ... to rebuild the environment)
+        freeze.txt        every installed package (pip freeze format)
+        plan.yaml         the plan exactly as it ran (+ decisions.yaml when there is one)
+        inputs.jsonl      every input file: dataset, url, size, sha256
+        steps.jsonl       every method-card step: card, card status and code checksum, parameters,
+                          the step it ran after
+        outputs.jsonl     every table, plot-data file and figure: sha256, a numeric fingerprint
+                          (tables), the step that wrote it, the plot data a figure was drawn from
+
+``trace(project, path)`` follows a figure back to its plot data, the step and parameters that
+computed it, the steps before that, the raw input files and the environment. ``compare(project,
+a, b)`` checks whether two runs gave the same results; ``env_diff`` compares the environment
+now with the one a run used. Recording never raises: the analysis matters more than the log.
+"""
+from __future__ import annotations
+
+import contextlib
+import contextvars
+import hashlib
+import json
+import os
+import platform
+import random
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from importlib import metadata
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RUNS = Path("results") / "runs"
+# analysis packages pinned in requirements.txt (the full list is in freeze.txt)
+CORE = ["scanpy", "anndata", "numpy", "scipy", "pandas", "scikit-learn", "statsmodels", "matplotlib",
+        "umap-learn", "pynndescent", "numba", "llvmlite", "igraph", "leidenalg", "scikit-misc", "h5py",
+        "decoupler", "pydeseq2", "squidpy", "liana", "celltypist", "harmonypy", "scvi-tools", "torch",
+        "jax", "cell2location", "pyyaml", "requests", "python-docx"]
+THREAD_VARS = ["OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMBA_NUM_THREADS",
+               "CUBLAS_WORKSPACE_CONFIG", "PYTHONHASHSEED"]
+WATCH = ["results/tables", "results/figures", "results/summary"]  # folders swept for outputs
+
+_ACTIVE: dict[str, dict] = {}  # resolved project path -> active run
+_DATASET = contextvars.ContextVar("bioflow_prov_dataset", default="")
+_STEP = contextvars.ContextVar("bioflow_prov_step", default="")
+_READS: list[tuple[str, str, str]] = []  # (project, rel path, sha) of plot data read since the last figure
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _warn(e) -> None:
+    print(f"[bioflow.provenance] not recorded: {type(e).__name__}: {e}")
+
+
+def _key(project) -> str:
+    return str(Path(project).resolve())
+
+
+def _rel(project, path) -> str:
+    p, root = Path(path).resolve(), Path(project).resolve()
+    try:
+        return p.relative_to(root).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def _append(f: Path, rec: dict) -> None:
+    f.parent.mkdir(parents=True, exist_ok=True)
+    with f.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+
+
+def _jsonl(f: Path) -> list[dict]:
+    if not f.exists():
+        return []
+    out = []
+    for line in f.read_text(encoding="utf-8").splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+    return out
+
+
+# ---------------------------------------------------------------- checksums
+_DIGESTS: dict[str, str] = {}
+
+
+def _cache_file() -> Path:
+    return Path(os.environ.get("BIOFLOW_CACHE", Path.home() / ".cache" / "bioflow")) / "digests.json"
+
+
+def sha256(path) -> str:
+    """sha256 of a file; large inputs are cached by path, size and mtime (also across sessions)."""
+    p = Path(path)
+    st = p.stat()
+    k = f"{p.resolve()}|{st.st_size}|{st.st_mtime_ns}"
+    if k in _DIGESTS:
+        return _DIGESTS[k]
+    big = st.st_size > 50_000_000
+    if big and not _DIGESTS:
+        try:
+            _DIGESTS.update(json.loads(_cache_file().read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            pass
+        if k in _DIGESTS:
+            return _DIGESTS[k]
+    h = hashlib.sha256()
+    with p.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    _DIGESTS[k] = h.hexdigest()
+    if big:
+        try:
+            f = _cache_file()
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(json.dumps(_DIGESTS), encoding="utf-8")
+        except OSError:
+            pass
+    return _DIGESTS[k]
+
+
+def fingerprint(path) -> dict | None:
+    """Shape, columns and rounded column sums of a CSV table: two files with the same fingerprint
+    hold the same numbers even if their bytes differ (float formatting, row order)."""
+    p = Path(path)
+    if p.suffix.lower() not in (".csv", ".tsv") or p.stat().st_size > 200_000_000:
+        return None
+    try:
+        import pandas as pd
+        df = pd.read_csv(p, sep="\t" if p.suffix.lower() == ".tsv" else ",")
+    except Exception:  # noqa: BLE001
+        return None
+    sums = {}
+    for c in df.columns:
+        s = df[c]
+        if s.dtype.kind in "biuf":
+            v = float(s.astype(float).sum(skipna=True))
+            sums[str(c)] = float(f"{v:.6g}")
+        else:
+            sums[str(c)] = hashlib.sha1("\n".join(sorted(map(str, s.tolist()))).encode()).hexdigest()[:12]
+    return {"rows": int(df.shape[0]), "cols": [str(c) for c in df.columns], "sums": sums}
+
+
+def same_numbers(a: dict | None, b: dict | None, rtol: float = 1e-6) -> bool:
+    if not a or not b or a["rows"] != b["rows"] or a["cols"] != b["cols"]:
+        return False
+    for c, x in a["sums"].items():
+        y = b["sums"].get(c)
+        if isinstance(x, float) and isinstance(y, float):
+            if abs(x - y) > rtol * max(abs(x), abs(y), 1e-12):
+                return False
+        elif x != y:
+            return False
+    return True
+
+
+# ---------------------------------------------------------------- environment
+def code_version() -> dict:
+    """bioflow version and the git commit it came from: the clone's HEAD (and whether tracked files
+    were edited), or on Colab the commit `git archive` wrote into bioflow/_commit.txt."""
+    from . import __version__
+    out = {"bioflow": __version__, "commit": None, "dirty": None, "source": "unknown"}
+    if (ROOT / ".git").exists() and shutil.which("git"):
+        try:
+            run = lambda *a: subprocess.run(["git", "-C", str(ROOT), *a], capture_output=True,  # noqa: E731
+                                            text=True, timeout=10).stdout.strip()
+            out["commit"] = run("rev-parse", "HEAD") or None
+            out["dirty"] = bool(run("status", "--porcelain", "--untracked-files=no"))
+            out["source"] = "git"
+            return out
+        except (OSError, subprocess.SubprocessError):
+            pass
+    f = Path(__file__).with_name("_commit.txt")
+    if f.exists():
+        c = f.read_text(encoding="utf-8").strip()
+        if c and not c.startswith("$Format"):
+            out.update(commit=c, dirty=False, source="archive")
+    return out
+
+
+def _accelerator() -> dict:
+    acc = {}
+    if "torch" in sys.modules:
+        try:
+            t = sys.modules["torch"]
+            if t.cuda.is_available():
+                acc["gpu"] = t.cuda.get_device_name(0)
+                acc["cuda"] = t.version.cuda
+        except Exception:  # noqa: BLE001
+            pass
+    if "gpu" not in acc and shutil.which("nvidia-smi"):
+        try:
+            r = subprocess.run(["nvidia-smi", "--query-gpu=name,driver_version", "--format=csv,noheader"],
+                               capture_output=True, text=True, timeout=10)
+            if r.returncode == 0 and r.stdout.strip():
+                name, _, drv = r.stdout.strip().splitlines()[0].partition(",")
+                acc.update(gpu=name.strip(), driver=drv.strip())
+        except (OSError, subprocess.SubprocessError):
+            pass
+    if os.environ.get("COLAB_TPU_ADDR") or os.environ.get("TPU_NAME") or os.environ.get("TPU_ACCELERATOR_TYPE"):
+        acc["tpu"] = os.environ.get("TPU_ACCELERATOR_TYPE") or "TPU"
+    return acc
+
+
+def packages() -> dict[str, str]:
+    out = {}
+    for d in metadata.distributions():
+        name = (d.metadata["Name"] or "").strip()
+        if name:
+            out[name.lower().replace("_", "-")] = d.version
+    return dict(sorted(out.items()))
+
+
+def environment() -> dict:
+    allp = packages()
+    return {
+        "python": sys.version.split()[0],
+        "implementation": platform.python_implementation(),
+        "os": platform.platform(),
+        "machine": platform.machine(),
+        "cpus": os.cpu_count(),
+        "colab": os.environ.get("COLAB_RELEASE_TAG") or (True if Path("/content").exists() and
+                                                          "google.colab" in allp else None),
+        "accelerator": _accelerator(),
+        "threads": {k: os.environ[k] for k in THREAD_VARS if k in os.environ},
+        "core": {k: allp[k] for k in CORE if k in allp},
+        "n_packages": len(allp),
+        "code": code_version(),
+    }
+
+
+def set_seeds(seed) -> list[str]:
+    """Seed every random generator BioFlow and its cards use; returns what was seeded."""
+    if seed is None:
+        return []
+    seed = int(seed)
+    random.seed(seed)
+    done = ["random"]
+    try:
+        import numpy as np
+        np.random.seed(seed)
+        done.append("numpy")
+    except ImportError:
+        pass
+    if "torch" in sys.modules:  # cards that train models (scVI, cell2location) also pass seed= themselves
+        try:
+            sys.modules["torch"].manual_seed(seed)
+            done.append("torch")
+        except Exception:  # noqa: BLE001
+            pass
+    if "scvi" in sys.modules:
+        try:
+            sys.modules["scvi"].settings.seed = seed
+            done.append("scvi")
+        except Exception:  # noqa: BLE001
+            pass
+    return done
+
+
+# ---------------------------------------------------------------- runs
+def _new_id() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(2)
+
+
+def start_run(project, seed=None, kind: str = "script", plan: dict | None = None, extra: dict | None = None,
+              argv=None) -> str:
+    """Open a run for this project: seed the generators, write the environment and its lock files.
+    Hand-written scripts call this at the top (with their seed) so their results are traceable too;
+    without it the first recorded result opens a run marked 'script' with no seed."""
+    project = Path(project)
+    rid = _new_id()
+    d = project / RUNS / rid
+    d.mkdir(parents=True, exist_ok=True)
+    seeded = set_seeds(seed)
+    env = environment()
+    allp = packages()
+    core = env["core"]
+    (d / "requirements.txt").write_text(
+        f"# BioFlow run {rid}: Python {env['python']}; pip install -r requirements.txt\n"
+        + "".join(f"{k}=={v}\n" for k, v in core.items()), encoding="utf-8")
+    (d / "freeze.txt").write_text("".join(f"{k}=={v}\n" for k, v in allp.items()), encoding="utf-8")
+    plan_sha = None
+    if plan is not None:
+        import yaml
+        txt = yaml.safe_dump(plan, allow_unicode=True, sort_keys=False)
+        (d / "plan.yaml").write_text(txt, encoding="utf-8")
+        plan_sha = hashlib.sha256(txt.encode("utf-8")).hexdigest()
+    for f in ("decisions.yaml",):
+        if (project / f).exists():
+            shutil.copy2(project / f, d / f)
+    rec = {"id": rid, "kind": kind, "status": "running", "started": now(), "ended": None,
+           "seed": seed, "seeded": seeded, "argv": list(argv if argv is not None else sys.argv),
+           "cwd": os.getcwd(), "plan_sha256": plan_sha,
+           "bioflow_env": {k: v for k, v in os.environ.items() if k.startswith("BIOFLOW_") and "TOKEN" not in k},
+           "env": env, **(extra or {})}
+    (d / "run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    _ACTIVE[_key(project)] = {"id": rid, "dir": d, "project": project, "t0": time.time(),
+                              "recorded": set(), "last_step": {}, "n": 0}
+    return rid
+
+
+def finish_run(project, status: str = "done", extra: dict | None = None) -> str | None:
+    run = _ACTIVE.pop(_key(project), None)
+    if run is None:
+        return None
+    try:
+        f = run["dir"] / "run.json"
+        rec = json.loads(f.read_text(encoding="utf-8"))
+        rec.update(status=status, ended=now(), runtime_min=round((time.time() - run["t0"]) / 60, 2),
+                   n_outputs=len(_jsonl(run["dir"] / "outputs.jsonl")), **(extra or {}))
+        f.write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    except Exception as e:  # noqa: BLE001
+        _warn(e)
+    return run["id"]
+
+
+def _finish_all() -> None:
+    for k in list(_ACTIVE):
+        finish_run(_ACTIVE[k]["project"], "done")
+
+
+import atexit  # noqa: E402
+atexit.register(_finish_all)
+
+
+def active(project, start: bool = True) -> dict | None:
+    """The open run of this project; opens a 'script' run when none is open."""
+    k = _key(project)
+    if k not in _ACTIVE and start:
+        start_run(project, seed=None, kind="script")
+    return _ACTIVE.get(k)
+
+
+def active_id(project) -> str | None:
+    r = _ACTIVE.get(_key(project))
+    return r["id"] if r else None
+
+
+@contextlib.contextmanager
+def dataset(name: str | None):
+    """Attribute the enclosed inputs and outputs to one dataset."""
+    tok = _DATASET.set(str(name or ""))
+    try:
+        yield
+    finally:
+        _DATASET.reset(tok)
+
+
+# ---------------------------------------------------------------- recording
+def note_input(path, url: str | None = None, project=None, dataset_id: str | None = None, **extra) -> None:
+    """An input file (raw counts, a downloaded table). Called by bioflow.io.download for every
+    project with an open run, so recipes need no extra code."""
+    try:
+        targets = [_ACTIVE[_key(project)]] if project is not None and _key(project) in _ACTIVE else \
+            ([active(project)] if project is not None else list(_ACTIVE.values()))
+        p = Path(path)
+        if not targets or not p.exists() or not p.is_file():
+            return
+        rec = {"time": now(), "dataset": dataset_id or _DATASET.get(), "file": p.name, "path": str(p),
+               "url": url if url and url != str(path) else None, "bytes": p.stat().st_size,
+               "sha256": sha256(p), **extra}
+        for run in targets:
+            key = ("input", rec["dataset"], rec["sha256"])
+            if key in run["recorded"]:
+                continue
+            run["recorded"].add(key)
+            _append(run["dir"] / "inputs.jsonl", rec)
+    except Exception as e:  # noqa: BLE001
+        _warn(e)
+
+
+def card_version(card: dict) -> dict:
+    """Status, optional version field and a checksum of card.yaml + its code."""
+    h = hashlib.sha256()
+    d = card.get("_dir")
+    for name in ("card.yaml", "run.py", "run.R"):
+        f = Path(d) / name if d else None
+        if f is not None and f.exists():
+            h.update(f.read_bytes())
+    return {"status": card.get("status"), "version": card.get("version"), "code": h.hexdigest()[:12]}
+
+
+def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str | None:
+    """Called by methods.run before the card runs; returns the step id (also the context step)."""
+    try:
+        run = active(project)
+        run["n"] += 1
+        ds = dataset_id or _DATASET.get()
+        sid = f"s{run['n']:03d}"
+        run.setdefault("pending", {})[sid] = {
+            "id": sid, "dataset": ds, "card": card["id"], "slot": card.get("slot"),
+            "card_version": card_version(card), "params": params, "after": run["last_step"].get(ds),
+            "started": now(), "t0": time.time()}
+        _STEP.set(sid)
+        return sid
+    except Exception as e:  # noqa: BLE001
+        _warn(e)
+        return None
+
+
+def end_step(project, sid: str | None, status: str, note: str = "", shape=None) -> None:
+    """Close a step: sweep the files it wrote, write it to steps.jsonl."""
+    if not sid:
+        return
+    try:
+        run = active(project, start=False)
+        st = run["pending"].pop(sid)
+        t0 = st.pop("t0")
+        _STEP.set("")
+        st.update(status=status, ended=now(), seconds=round(time.time() - t0, 1), note=note, shape=shape)
+        _append(run["dir"] / "steps.jsonl", st)
+        if status == "done":
+            run["last_step"][st["dataset"]] = sid
+            sweep(project, since=t0, dataset_id=st["dataset"], step=sid)
+    except Exception as e:  # noqa: BLE001
+        _warn(e)
+
+
+def _kind(rel: str) -> str:
+    r = rel.lower()
+    if "/plot_data/" in r:
+        return "plot_data"
+    if r.startswith("results/tables/"):
+        return "table"
+    if r.startswith("results/summary/"):
+        return "summary"
+    if r.endswith(".caption.md"):
+        return "caption"
+    if r.startswith("results/figures/") and r.rsplit(".", 1)[-1] in ("png", "pdf", "svg", "tif", "tiff"):
+        return "figure"
+    return "file"
+
+
+def record_output(project, path, kind: str | None = None, dataset_id: str | None = None,
+                  step: str | None = None, derived_from=None, **extra) -> dict | None:
+    """One result file: checksum, fingerprint, the step that wrote it (default: the running
+    step, else the dataset's latest step) and, for a figure, the plot data it was drawn from."""
+    try:
+        run = active(project)
+        p = Path(path)
+        if not p.exists():
+            return None
+        rel = _rel(project, p)
+        ds = dataset_id if dataset_id is not None else _DATASET.get()
+        if not ds and rel.count("/") >= 3 and rel.split("/")[1] in ("tables", "figures"):
+            parts = rel.split("/")  # results/tables/<ds>/x.csv, results/figures/plot_data/<ds>/x.csv
+            ds = parts[3] if parts[2] == "plot_data" and len(parts) > 4 else parts[2] if parts[1] == "tables" \
+                and len(parts) > 3 else ""
+        sha = sha256(p)
+        if ("out", rel, sha) in run["recorded"]:
+            return None
+        run["recorded"].add(("out", rel, sha))
+        sid = step or _STEP.get() or run["last_step"].get(ds)
+        rec = {"time": now(), "path": rel, "kind": kind or _kind(rel), "dataset": ds, "step": sid,
+               "bytes": p.stat().st_size, "sha256": sha, "fingerprint": fingerprint(p)}
+        if derived_from:
+            rec["derived_from"] = derived_from
+        rec.update({k: v for k, v in extra.items() if v is not None})
+        _append(run["dir"] / "outputs.jsonl", rec)
+        return rec
+    except Exception as e:  # noqa: BLE001
+        _warn(e)
+        return None
+
+
+def sweep(project, since: float, dataset_id: str | None = None, step: str | None = None) -> int:
+    """Record every result file written at or after `since` that is not recorded yet."""
+    project, n = Path(project), 0
+    for w in WATCH:
+        root = project / w
+        if not root.exists():
+            continue
+        for p in sorted(root.rglob("*")):
+            if not p.is_file() or p.name.endswith(".check.json") or p.stat().st_mtime < since:
+                continue
+            if record_output(project, p, dataset_id=dataset_id, step=step) is not None:
+                n += 1
+    return n
+
+
+def note_read(project, path) -> None:
+    """figures.load_plot_data calls this; the next saved figure lists what was read."""
+    try:
+        p = Path(path)
+        _READS.append((_key(project), _rel(project, p), sha256(p)))
+    except Exception as e:  # noqa: BLE001
+        _warn(e)
+
+
+def record_figure(files) -> None:
+    """figures.save_figure calls this with the files it wrote."""
+    global _READS
+    try:
+        reads, _READS = _READS, []
+        files = [Path(f) for f in files]
+        if not files:
+            return
+        by_project: dict[str, list] = {}
+        for k, rel, sha in reads:
+            by_project.setdefault(k, []).append({"path": rel, "sha256": sha})
+        stem = files[0].with_suffix("")
+        project = None
+        for k in by_project:  # the project whose plot data this figure read
+            if str(stem.resolve()).startswith(k + os.sep):
+                project = Path(k)
+        if project is None:  # results/figures/<name> -> the project is three levels up
+            project = stem.parent.parent.parent if stem.parent.name == "figures" else None
+        if project is None:
+            return
+        src = []
+        seen = set()
+        for r in by_project.get(_key(project), []):
+            if (r["path"], r["sha256"]) not in seen:
+                seen.add((r["path"], r["sha256"]))
+                src.append(r)
+        for f in files:
+            record_output(project, f, kind="figure", derived_from=src,
+                          formats=[x.suffix.lstrip(".") for x in files])
+    except Exception as e:  # noqa: BLE001
+        _warn(e)
+
+
+# ---------------------------------------------------------------- shared processed objects
+def export_dataset(project, ds: str) -> dict:
+    """What shared.store keeps so a topic that reuses the object can still trace its tables."""
+    run = _ACTIVE.get(_key(project))
+    if not run:
+        return {}
+    steps = [s for s in _jsonl(run["dir"] / "steps.jsonl") if s.get("dataset") == ds]
+    inputs = [i for i in _jsonl(run["dir"] / "inputs.jsonl") if i.get("dataset") == ds]
+    outs = {o["path"]: o for o in _jsonl(run["dir"] / "outputs.jsonl") if o.get("dataset") == ds}
+    return {"run": run["id"], "steps": steps, "inputs": inputs, "outputs": outs}
+
+
+def import_dataset(project, ds: str, prov: dict, producer: str, sig: str) -> None:
+    """shared.restore: register the producer's steps and inputs in this run, record the copied files."""
+    try:
+        if not prov:
+            return
+        run = active(project)
+        via = {"producer": producer, "sig": sig, "run": prov.get("run")}
+        idmap, last = {}, run["last_step"].get(ds)
+        for s in prov.get("steps", []):
+            run["n"] += 1
+            sid = f"s{run['n']:03d}"
+            idmap[s["id"]] = sid
+            _append(run["dir"] / "steps.jsonl", {**s, "id": sid, "after": idmap.get(s.get("after"), last),
+                                                 "reused_from": via})
+            if s.get("status") == "done":
+                last = sid
+        if last:
+            run["last_step"][ds] = last
+        for i in prov.get("inputs", []):
+            key = ("input", ds, i.get("sha256"))
+            if key not in run["recorded"]:
+                run["recorded"].add(key)
+                _append(run["dir"] / "inputs.jsonl", {**i, "reused_from": via})
+        for rel, o in (prov.get("outputs") or {}).items():
+            p = Path(project) / rel
+            if p.exists():
+                record_output(project, p, kind=o.get("kind"), dataset_id=ds,
+                              step=idmap.get(o.get("step"), last), reused_from=via)
+    except Exception as e:  # noqa: BLE001
+        _warn(e)
+
+
+# ---------------------------------------------------------------- reading
+def list_runs(project, limit: int | None = None) -> list[dict]:
+    """Runs of a project, newest first (summary fields only)."""
+    root = Path(project) / RUNS
+    if not root.exists():
+        return []
+    out = []
+    for f in sorted(root.glob("*/run.json"), reverse=True):
+        try:
+            r = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        env = r.get("env") or {}
+        out.append({"id": r.get("id", f.parent.name), "kind": r.get("kind"), "status": r.get("status"),
+                    "started": r.get("started"), "ended": r.get("ended"), "runtime_min": r.get("runtime_min"),
+                    "seed": r.get("seed"), "quick": r.get("quick"), "datasets": r.get("datasets"),
+                    "python": env.get("python"), "os": env.get("os"), "colab": env.get("colab"),
+                    "accelerator": env.get("accelerator") or {}, "code": env.get("code") or {},
+                    "n_outputs": r.get("n_outputs"), "plan_sha256": r.get("plan_sha256")})
+        if limit and len(out) >= limit:
+            break
+    return out
+
+
+def load_run(project, rid: str) -> dict:
+    d = Path(project) / RUNS / Path(rid).name
+    if not (d / "run.json").exists():
+        raise KeyError(rid)
+    r = json.loads((d / "run.json").read_text(encoding="utf-8"))
+    r["inputs"] = _jsonl(d / "inputs.jsonl")
+    r["steps"] = _jsonl(d / "steps.jsonl")
+    r["outputs"] = _jsonl(d / "outputs.jsonl")
+    r["files"] = sorted(p.name for p in d.iterdir() if p.is_file())
+    return r
+
+
+def _index(project) -> list[tuple[dict, dict]]:
+    """(run summary, output record), oldest run first."""
+    out = []
+    for r in reversed(list_runs(project)):
+        for o in _jsonl(Path(project) / RUNS / r["id"] / "outputs.jsonl"):
+            out.append((r, o))
+    return out
+
+
+def _steps(project, rid: str) -> dict:
+    return {s["id"]: s for s in _jsonl(Path(project) / RUNS / rid / "steps.jsonl")}
+
+
+def _chain(steps: dict, sid: str | None) -> list[dict]:
+    out, seen = [], set()
+    while sid and sid in steps and sid not in seen:
+        seen.add(sid)
+        out.append(steps[sid])
+        sid = steps[sid].get("after")
+    return out
+
+
+def _defaults(card_id: str) -> dict:
+    try:
+        from . import methods, notebook
+        c = methods.get(card_id)
+        f = c["_dir"] / "run.py"
+        return notebook._read_defaults(f.read_text(encoding="utf-8"))[0] if f.exists() else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def trace(project, path, depth: int = 4, _index_cache=None) -> dict:
+    """Lineage of one result file (path relative to the project, or absolute)."""
+    project = Path(project)
+    p = Path(path)
+    rel = _rel(project, p if p.is_absolute() else project / p)
+    idx = _index_cache if _index_cache is not None else _index(project)
+    return _trace(project, rel, None, depth, idx)
+
+
+def _trace(project: Path, rel: str, want_sha: str | None, depth: int, idx) -> dict:
+    f = project / rel
+    cur = sha256(f) if f.exists() else None
+    hits = [(r, o) for r, o in idx if o["path"] == rel]
+    match = [(r, o) for r, o in hits if o["sha256"] == (want_sha or cur)] if (want_sha or cur) else []
+    pick = (match or hits)[-1] if (match or hits) else None
+    node = {"path": rel, "exists": f.exists(), "sha256": cur, "recorded": pick is not None}
+    if pick is None:
+        node["note"] = "没有运行记录（这个文件是在开始记录溯源之前生成的，或是手动放进来的）"
+        return node
+    run, o = pick
+    node.update(kind=o.get("kind"), dataset=o.get("dataset"), time=o.get("time"), run=run,
+                recorded_sha256=o["sha256"], fingerprint=o.get("fingerprint"),
+                reused_from=o.get("reused_from"))
+    if want_sha and not match:
+        node["note"] = "画这张图时读到的版本和现有记录不一致：数据之后被改写过，图需要重画"
+    elif cur and cur != o["sha256"]:
+        node["note"] = "文件在记录之后被改动过（例如手动编辑），内容与这次运行的产出不同"
+    if o.get("kind") == "figure" or o.get("derived_from"):
+        node["from"] = [_trace(project, d["path"], d.get("sha256"), depth - 1, idx) if depth > 0 else d
+                        for d in o.get("derived_from") or []]
+    steps = _steps(project, run["id"])
+    chain = _chain(steps, o.get("step"))
+    for s in chain:
+        dflt = _defaults(s["card"])
+        s["changed"] = {k: v for k, v in (s.get("params") or {}).items()
+                        if k in dflt and json.dumps(dflt[k], default=str) != json.dumps(v, default=str)}
+    node["steps"] = chain
+    ds = o.get("dataset")
+    node["inputs"] = [i for i in _jsonl(project / RUNS / run["id"] / "inputs.jsonl")
+                      if not ds or i.get("dataset") in (ds, "")]
+    return node
+
+
+def compare(project, a: str, b: str) -> dict:
+    """Do two runs give the same results? Tables compare by checksum, then by numbers; figures by
+    the plot data they were drawn from (PDF/PNG bytes carry timestamps and renderer details)."""
+    def last(rid):
+        out = {}
+        for o in _jsonl(Path(project) / RUNS / rid / "outputs.jsonl"):
+            out[o["path"]] = o
+        return out
+    A, B = last(a), last(b)
+    rows = []
+    for path in sorted(set(A) | set(B)):
+        x, y = A.get(path), B.get(path)
+        if x is None or y is None:
+            rows.append({"path": path, "result": "only_" + ("b" if x is None else "a")})
+            continue
+        if x["sha256"] == y["sha256"]:
+            res = "identical"
+        elif x.get("kind") == "figure":
+            fx = sorted(d.get("sha256", "") for d in x.get("derived_from") or [])
+            fy = sorted(d.get("sha256", "") for d in y.get("derived_from") or [])
+            res = "same_data" if fx and fx == fy else "differs"
+        elif same_numbers(x.get("fingerprint"), y.get("fingerprint")):
+            res = "same_numbers"
+        else:
+            res = "differs"
+        rows.append({"path": path, "kind": x.get("kind"), "result": res})
+    count = {}
+    for r in rows:
+        count[r["result"]] = count.get(r["result"], 0) + 1
+    ra, rb = load_run(project, a), load_run(project, b)
+    return {"a": a, "b": b, "files": rows, "count": count,
+            "reproduced": bool(rows) and all(r["result"] in ("identical", "same_numbers", "same_data") for r in rows),
+            "env": env_diff(ra.get("env") or {}, rb.get("env") or {}),
+            "seed": [ra.get("seed"), rb.get("seed")],
+            "plan_same": ra.get("plan_sha256") == rb.get("plan_sha256")}
+
+
+def env_diff(old: dict, new: dict) -> dict:
+    """Differences that can change results: Python, analysis packages, code version, accelerator."""
+    out = {}
+    if old.get("python") != new.get("python"):
+        out["python"] = [old.get("python"), new.get("python")]
+    oc, nc = old.get("core") or {}, new.get("core") or {}
+    pk = {k: [oc.get(k), nc.get(k)] for k in sorted(set(oc) | set(nc)) if oc.get(k) != nc.get(k)}
+    if pk:
+        out["packages"] = pk
+    o, n = old.get("code") or {}, new.get("code") or {}
+    if (o.get("bioflow"), o.get("commit")) != (n.get("bioflow"), n.get("commit")):
+        out["code"] = [f"{o.get('bioflow')} {str(o.get('commit') or '')[:8]}".strip(),
+                       f"{n.get('bioflow')} {str(n.get('commit') or '')[:8]}".strip()]
+    if (old.get("accelerator") or {}) != (new.get("accelerator") or {}):
+        out["accelerator"] = [old.get("accelerator") or {}, new.get("accelerator") or {}]
+    return out
+
+
+def env_check(project, rid: str | None = None) -> dict:
+    """Environment now versus the one a run (default: the latest) used."""
+    runs = list_runs(project)
+    if not runs:
+        raise KeyError("no runs recorded")
+    rid = rid or runs[0]["id"]
+    r = load_run(project, rid)
+    return {"run": rid, "diff": env_diff(r.get("env") or {}, environment()),
+            "requirements": str(Path(project) / RUNS / rid / "requirements.txt")}
+
+
+def previous_run(project, rid: str) -> str | None:
+    """The run before this one (same kind first), for 'compare with the previous run'."""
+    runs = list_runs(project)
+    ids = [r["id"] for r in runs]
+    if rid not in ids:
+        return None
+    me = runs[ids.index(rid)]
+    older = runs[ids.index(rid) + 1:]
+    same = [r for r in older if r.get("kind") == me.get("kind") and r.get("status") == "done"]
+    return (same or older or [{}])[0].get("id")
+
+
+def run_page(project, rid: str) -> dict:
+    """Everything the notebook's run page shows: the run, its environment versus now, and the
+    comparison with the previous run."""
+    r = load_run(project, rid)
+    prev = previous_run(project, rid)
+    r["previous"] = prev
+    r["compare"] = compare(project, prev, rid) if prev else None
+    r["env_now"] = env_diff(r.get("env") or {}, environment())
+    r["path"] = (RUNS / rid).as_posix()
+    return r
+
+
+def step_outputs(project, dataset: str, slot: str) -> list[dict]:
+    """Files the latest run of this step wrote (for the notebook's step page)."""
+    for r in list_runs(project):
+        d = Path(project) / RUNS / r["id"]
+        sids = {s["id"]: s for s in _jsonl(d / "steps.jsonl")
+                if s.get("dataset") == dataset and s.get("slot") == slot}
+        if sids:
+            outs = [{"path": o["path"], "kind": o.get("kind"), "sha256": o["sha256"], "card": sids[o["step"]]["card"]}
+                    for o in _jsonl(d / "outputs.jsonl") if o.get("step") in sids]
+            return [dict(o, run=r["id"]) for o in outs]
+    return []
+
+
+# ---------------------------------------------------------------- text output for the CLI
+def _short(v, n: int = 60) -> str:
+    t = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
+    return t if len(t) <= n else t[:n - 1] + "…"
+
+
+def trace_text(node: dict, indent: int = 0) -> str:
+    pad = "  " * indent
+    kind = {"figure": "图", "plot_data": "绘图数据", "table": "结果表", "summary": "汇总",
+            "caption": "图注"}.get(node.get("kind"), "文件")
+    L = [f"{pad}{kind} {node['path']}" + ("" if node.get("exists", True) else "（文件已不存在）")]
+    if not node.get("recorded"):
+        L.append(f"{pad}  {node.get('note')}")
+        return "\n".join(L)
+    run = node["run"]
+    code = run.get("code") or {}
+    L.append(f"{pad}  运行 {run['id']} · 种子 {run.get('seed')} · bioflow {code.get('bioflow')} "
+             f"{str(code.get('commit') or '')[:8]}{' (有未提交改动)' if code.get('dirty') else ''} · "
+             f"Python {run.get('python')}" + (f" · {run['accelerator'].get('gpu') or run['accelerator'].get('tpu')}"
+                                               if run.get("accelerator") else ""))
+    L.append(f"{pad}  sha256 {node['recorded_sha256'][:16]}…" + (f"  ⚠ {node['note']}" if node.get("note") else ""))
+    if node.get("reused_from"):
+        rf = node["reused_from"]
+        L.append(f"{pad}  复用共用数据：{rf.get('producer')} · {rf.get('sig')}")
+    for s in [] if node.get("from") else node.get("steps") or []:  # a figure: see its plot data
+        cv = s.get("card_version") or {}
+        ch = ", ".join(f"{k}={_short(v)}" for k, v in (s.get("changed") or {}).items())
+        L.append(f"{pad}  ← {s.get('slot', '')[:2]} {s['card']} [{cv.get('status')} · {cv.get('code')}]"
+                 + (f" 改过默认值: {ch}" if ch else " 全部默认值"))
+    for i in [] if node.get("from") else node.get("inputs") or []:
+        L.append(f"{pad}  ⇐ 输入 {i.get('dataset') or ''} {i['file']} sha256 {i['sha256'][:12]}…"
+                 + (f" {i['url']}" if i.get("url") else ""))
+    for c in node.get("from") or []:
+        L.append(trace_text(c, indent + 1))
+    return "\n".join(L)

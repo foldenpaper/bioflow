@@ -342,6 +342,8 @@ def summarize(project) -> dict:
     mtimes = [(project / f).stat().st_mtime for f in FILES + ("project.json",)
               if (project / f).exists()]
     mtimes += [(project / f).stat().st_mtime for f in ("decisions.yaml", "plan.yaml", "paper/paper.json", "paper/comments.json") if (project / f).exists()]
+    if (project / "results" / "runs").exists():  # a new run appears in the page
+        mtimes.append((project / "results" / "runs").stat().st_mtime)
     if ledger_path(project).exists():
         mtimes.append(ledger_path(project).stat().st_mtime)
     from . import edits as _ed
@@ -381,6 +383,7 @@ def summarize(project) -> dict:
         "gate": gates,
         "plan": plan,
         "has_report": (project / "report" / "report.md").exists(),
+        "runs": _runs(project),
         "edits": _ed.recent(project),
         "paper": _paper_summary(project),
         "stats": {
@@ -399,6 +402,14 @@ def summarize(project) -> dict:
         "updated": datetime.fromtimestamp(max(mtimes)).strftime("%Y-%m-%d %H:%M") if mtimes else "",
         "mtime": max(mtimes) if mtimes else 0,
     }
+
+
+def _runs(project):
+    from . import provenance
+    try:
+        return provenance.list_runs(project, limit=8)
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _paper_summary(project):
@@ -634,5 +645,12 @@ def step_detail(project, dataset: str, step: str) -> dict:
             "tables": tables,
         })
     others = [n for n in names if n not in cards]
+    from . import provenance
+    try:
+        outputs = provenance.step_outputs(project, dataset, step)
+    except Exception:  # noqa: BLE001  never break the page over the provenance log
+        outputs = []
+    for c in out_cards:
+        c["outputs_written"] = [o for o in outputs if o["card"] == c["id"]]
     return {"project": project.name, "dataset": dataset, "row": row, "cards": out_cards,
             "other_methods": others, "runs": runs[-10:]}

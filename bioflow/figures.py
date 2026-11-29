@@ -388,6 +388,8 @@ def save_figure(fig, path_stem: str | Path, check: bool = True) -> list[Path]:
         fig.savefig(p, dpi=L["dpi"], bbox_inches=None if exact else "tight",
                     transparent=L["transparent"])
         out.append(p)
+    from . import provenance
+    provenance.record_figure(out)  # checksum + the plot data read for it (bioflow.provenance)
     return out
 
 
@@ -406,6 +408,8 @@ def save_plot_data(df, project, name: str) -> Path:
     p.parent.mkdir(parents=True, exist_ok=True)
     keep_index = not isinstance(df.index, pd.RangeIndex)
     df.to_csv(p, index=keep_index)
+    from . import provenance
+    provenance.record_output(project, p, kind="plot_data")
     return p
 
 
@@ -413,6 +417,8 @@ def load_plot_data(project, name: str):
     import pandas as pd
     p = Path(project) / "results" / "figures" / "plot_data" / f"{name}.csv"
     df = pd.read_csv(p)
+    from . import provenance
+    provenance.note_read(project, p)  # the next saved figure lists this file and its checksum
     first = df.columns[0]
     if first.startswith("Unnamed") or first == "":
         df = df.set_index(first).rename_axis(None)

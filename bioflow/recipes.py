@@ -459,6 +459,7 @@ RECIPES = {"sc_condition": sc_condition, "spatial_condition": spatial_condition}
 
 def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=False) -> dict:
     """Execute every dataset block of an approved plan; sc blocks first (spatial may use them)."""
+    from . import provenance
     from .plan import check
     from .project import write_manifest
 
@@ -472,24 +473,54 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     ctx = {"seed": plan.get("seed", 0), "data_dir": data_dir, "quick": quick,
            "share": plan.get("share", True)}  # share: false = never store or reuse processed objects
     t0 = time.time()
-    out = {}
     blocks = sorted(plan["datasets"], key=lambda d: d["recipe"] != "sc_condition")
+    rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,
+                               extra={"quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
+    try:
+        out = _run_blocks(project, plan, blocks, ctx, only)
+    except BaseException:
+        provenance.finish_run(project, "failed")
+        raise
+    provenance.finish_run(project, "done", {"datasets": list(out)})
+    write_manifest(project, seed=ctx["seed"], extra={"datasets": list(out), "quick": quick, "run_id": rid,
+                                                     "runtime_min": round((time.time() - t0) / 60, 1)})
+    nb.log(project, f"bioflow run {rid}: {', '.join(out)} in {(time.time() - t0) / 60:.1f} min")
+    msg = decisions.summary_text(project)
+    if msg:  # agents relay this to the user; the notebook shows the same items
+        print("\n=== decisions for the user ===\n" + msg)
+    return out
+
+
+def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only) -> dict:
+    from . import provenance
+    out = {}
     for d in blocks:
         if only and d["id"] not in only:
             continue
+        with provenance.dataset(d["id"]):
+            res = _run_block(project, plan, d, ctx)
+        if res is not None:
+            out[d["id"]] = res
+    return out
+
+
+def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
+    """One dataset: its recipe, summary and hypothesis check; every file it wrote is recorded."""
+    from . import provenance
+    tb = time.time()
+    try:
         nb.upsert_dataset(project, d["id"], title=d.get("title", ""), modality=d["modality"],
                           organism=d.get("organism", ""), samples=len(d["samples"]), source=source_name(d["gse"]),
                           url=source_url(d["gse"]),
                           design=f"{d['contrast']['treated']} vs {d['contrast']['reference']}")
-        np.random.seed(ctx["seed"])
+        provenance.set_seeds(ctx["seed"])  # per dataset, so --only gives the same numbers as a full run
         try:
             res = RECIPES[d["recipe"]](project, d, ctx)
         except DecisionPending as e:
             _paused(project, d["id"], e.decision)
-            continue
+            return None
         if res.get("dropped"):
-            continue
-        out[d["id"]] = res
+            return None
         nb.upsert_dataset(project, d["id"], status="analyzing")
         sdir = project / "results" / "summary"
         sdir.mkdir(parents=True, exist_ok=True)
@@ -499,13 +530,9 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
             check_hypotheses(project, plan, d, res)
         except DecisionPending as e:
             _paused(project, d["id"], e.decision)
-    write_manifest(project, seed=ctx["seed"], extra={"datasets": list(out), "quick": quick,
-                                                     "runtime_min": round((time.time() - t0) / 60, 1)})
-    nb.log(project, f"bioflow run: {', '.join(out)} in {(time.time() - t0) / 60:.1f} min")
-    msg = decisions.summary_text(project)
-    if msg:  # agents relay this to the user; the notebook shows the same items
-        print("\n=== decisions for the user ===\n" + msg)
-    return out
+        return res
+    finally:
+        provenance.sweep(project, since=tb, dataset_id=d["id"])
 
 
 STEP_OF = {"design": "00", "report": "10"}
