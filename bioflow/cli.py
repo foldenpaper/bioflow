@@ -112,6 +112,29 @@ def main(argv=None):
     a.add_argument("--peek", action="store_true", help="show without marking read")
     a.add_argument("--agent", default="agent", help="read marker name (default: agent, shared by all agents)")
     a.add_argument("--json", action="store_true")
+    a = sub.add_parser("paper", help="manuscript: draft from the report, read the user's comments, save revisions")
+    psub = a.add_subparsers(dest="pcmd", required=True)
+    b = psub.add_parser("draft", help="version 1 from report/report.md"); b.add_argument("project")
+    b.add_argument("--title"); b.add_argument("--force", action="store_true")
+    b = psub.add_parser("comments", help="open comments with the paragraph each sits on"); b.add_argument("project")
+    b.add_argument("--all", action="store_true")
+    b = psub.add_parser("path", help="file of the current (or --v) version"); b.add_argument("project")
+    b.add_argument("--v", type=int)
+    b = psub.add_parser("save", help="save a revised file as the next version and close comments")
+    b.add_argument("project"); b.add_argument("file")
+    b.add_argument("--done", default="", help="comment ids the revision addresses: c1,c2")
+    b.add_argument("--wontfix", default="", help="comment ids not followed (give a --reply why)")
+    b.add_argument("--reply", action="append", default=[], help='c3="what was changed or why not" (repeatable)')
+    b.add_argument("--note", default=""); b.add_argument("--by", default="agent")
+    b = psub.add_parser("reply", help="answer one comment"); b.add_argument("project"); b.add_argument("id")
+    b.add_argument("text"); b.add_argument("--status", choices=["open", "done", "wontfix"])
+    b = psub.add_parser("diff", help="line diff between versions (default: previous vs current)")
+    b.add_argument("project"); b.add_argument("a", nargs="?", type=int); b.add_argument("b", nargs="?", type=int)
+    b = psub.add_parser("history", help="versions and the comments each addressed"); b.add_argument("project")
+    b = psub.add_parser("check", help="numbers, directions, units, open AGENT items, open comments")
+    b.add_argument("project")
+    b = psub.add_parser("export", help="current version -> docx/pdf/html (pandoc)"); b.add_argument("project")
+    b.add_argument("--to", default="docx")
     a = sub.add_parser("method", help="switch a plan step to another card: method <project> <dataset> <step> <card|none>")
     a.add_argument("project"); a.add_argument("dataset"); a.add_argument("step"); a.add_argument("card")
 
@@ -210,6 +233,44 @@ def main(argv=None):
             print(dc.report_section(args.project))
         else:
             print(dc.summary_text(args.project) or "nothing waiting")
+        return
+    if args.cmd == "paper":
+        from pathlib import Path
+        from . import paper
+        from .project import default_base, resolve_topic
+        proj = Path(args.project)
+        proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
+        ids = lambda s: [x.strip() for x in s.split(",") if x.strip()]  # noqa: E731
+        if args.pcmd == "draft":
+            print(paper.draft(proj, args.title, args.force))
+        elif args.pcmd == "comments":
+            print(paper.comments_text(proj, args.all))
+        elif args.pcmd == "path":
+            print(paper.version_path(proj, args.v))
+        elif args.pcmd == "save":
+            replies = dict(r.split("=", 1) for r in args.reply)
+            v = paper.save_version(proj, Path(args.file).read_text(encoding="utf-8"), by=args.by, note=args.note,
+                                   done=ids(args.done), wontfix=ids(args.wontfix), replies=replies)
+            left = paper.open_comments(proj)
+            print(f"saved v{v['v']:03d}: {paper.version_path(proj)}")
+            if left:
+                print(f"{len(left)} comment(s) still open: " + ", ".join(c["id"] for c in left))
+        elif args.pcmd == "reply":
+            print(paper.set_comment(proj, args.id, status=args.status, reply=args.text, by="agent"))
+        elif args.pcmd == "diff":
+            print("\n".join(paper.diff(proj, args.a, args.b)))
+        elif args.pcmd == "history":
+            for v in paper.meta(proj)["versions"]:
+                print(f"v{v['v']:03d} · {v['at'][:16]} · {v['by']} · {v.get('note', '')}"
+                      + (f" · closed {', '.join(v['addressed'])}" if v.get("addressed") else ""))
+        elif args.pcmd == "check":
+            res = paper.check(proj)
+            for k, v in res.items():
+                print(f"{k}: {len(v)}")
+                for x in v:
+                    print("  -", x)
+        elif args.pcmd == "export":
+            print(paper.export(proj, args.to))
         return
     if args.cmd == "edits":
         import json as _json

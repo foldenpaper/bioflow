@@ -341,7 +341,7 @@ def summarize(project) -> dict:
     done = sum(r["status"] == "done" for r in rows)
     mtimes = [(project / f).stat().st_mtime for f in FILES + ("project.json",)
               if (project / f).exists()]
-    mtimes += [(project / f).stat().st_mtime for f in ("decisions.yaml", "plan.yaml") if (project / f).exists()]
+    mtimes += [(project / f).stat().st_mtime for f in ("decisions.yaml", "plan.yaml", "paper/paper.json", "paper/comments.json") if (project / f).exists()]
     if ledger_path(project).exists():
         mtimes.append(ledger_path(project).stat().st_mtime)
     from . import edits as _ed
@@ -379,6 +379,7 @@ def summarize(project) -> dict:
         "plan": plan,
         "has_report": (project / "report" / "report.md").exists(),
         "edits": _ed.recent(project),
+        "paper": _paper_summary(project),
         "stats": {
             "n_datasets": len([d for d in datasets if d.get("status") != "excluded"]),
             "steps_done": done, "steps_total": len(rows),
@@ -393,6 +394,14 @@ def summarize(project) -> dict:
         "updated": datetime.fromtimestamp(max(mtimes)).strftime("%Y-%m-%d %H:%M") if mtimes else "",
         "mtime": max(mtimes) if mtimes else 0,
     }
+
+
+def _paper_summary(project):
+    from . import paper
+    try:
+        return paper.summary(project)
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def list_projects(base) -> list[Path]:
