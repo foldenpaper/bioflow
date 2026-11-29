@@ -258,6 +258,7 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 .figs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 .fig{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:white;text-decoration:none}
 .fig img{width:100%;height:120px;object-fit:contain;display:block;padding:6px}
+.fig a{text-decoration:none}
 .fig div{font-size:11.5px;color:var(--muted);padding:6px 9px;border-top:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--card)}
 
 .menu{position:absolute;z-index:20;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:6px;
@@ -620,8 +621,10 @@ function project(p){
   h += `<div class="cols"><div>`;
   if (p.figures.length) h += `<section class="card sec"><div class="hd"><h2>最新图表 <small>results/figures · ${p.figures.length} 张</small></h2></div>
     <div class="figs">${p.figures.slice(0,12).map(f=>{const u = STATIC ? "" : `/fig/${encodeURIComponent(p.name)}/${encodeURIComponent(f)}`;
-      return `<a class="fig" ${u?`href="${u}" target="_blank"`:""}>${u?`<img loading="lazy" src="${u}">`:`<div style="height:60px;display:grid;place-items:center">PNG</div>`}<div>${esc(f.replace(/\.png$/,""))}</div></a>`}).join("")}</div></section>`;
+      const tr = `#/p/${encodeURIComponent(p.name)}/trace/${encodeURIComponent("results/figures/"+f)}`;
+      return `<div class="fig"><a ${u?`href="${u}" target="_blank"`:""}>${u?`<img loading="lazy" src="${u}">`:`<div style="height:60px;display:grid;place-items:center">PNG</div>`}</a><div>${esc(f.replace(/\.png$/,""))}${STATIC?"":` · <a href="${tr}" title="这张图用了哪些数据、方法和参数">溯源</a>`}</div></div>`}).join("")}</div></section>`;
   else h += `<section class="card sec"><div class="hd"><h2>最新图表</h2></div><div class="empty">results/figures 里还没有 PNG</div></section>`;
+  h += runsSection(p);
   h += `</div><div>`;
   h += logSection(p);
   h += editsSection(p);
@@ -754,8 +757,9 @@ function logSection(p){
 
 /* ---------------- render + events ---------------- */
 function route(){ const g = location.hash.match(/^#\/g\/([^/]+)$/); if (g) return {prog: decodeURIComponent(g[1])};
-  const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+)|\/(paper))?$/);
-  return m ? {name: decodeURIComponent(m[1]), ds: m[2] && decodeURIComponent(m[2]), step: m[3], paper: !!m[4]} : {}; }
+  const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+)|\/(paper)|\/run\/([^/]+)|\/trace\/([^/]+))?$/);
+  return m ? {name: decodeURIComponent(m[1]), ds: m[2] && decodeURIComponent(m[2]), step: m[3], paper: !!m[4],
+              run: m[5] && decodeURIComponent(m[5]), trace: m[6] && decodeURIComponent(m[6])} : {}; }
 function current(){ if (!S) return null; const r = route(); return r.name ? S.projects.find(p=>p.name===r.name) : null; }
 function render(){
   if (!S) return;
@@ -765,6 +769,8 @@ function render(){
   const rt = route();
   if (p && rt.step){ stepPage(p, rt.ds, rt.step); return; }
   if (p && rt.paper){ paperPage(p); return; }
+  if (p && rt.run){ runPage(p, rt.run); return; }
+  if (p && rt.trace){ tracePage(p, rt.trace); return; }
   const g = rt.prog ? prog(rt.prog) : null;
   $("#app").innerHTML = (p ? project(p) : g ? programPage(g) : overview()) + `<div class="foot">数据来自 ${esc(S.base)} 下各项目和 topics/ 里各小课题的 datasets.yaml · progress.md · todo.md，任何 agent 或手动修改都会在几秒内显示。</div>`;
   if (focus !== null){ const el = $("#todoText"); el.value = focus; el.focus(); }
@@ -1071,7 +1077,7 @@ async function loadColab(){
   if (STATIC) return;
   try{ const r = await fetch("/api/colab"); C = await r.json(); }catch(e){ C = {ok:false,error:"服务未连接",sessions:[],orphans:[],finished:[]}; }
   colabChip();
-  if (/^#\/kb/.test(location.hash) || route().step) return;
+  if (/^#\/kb/.test(location.hash) || route().step || route().run || route().trace) return;
   const box = $("#colab");
   if (box && box.contains(document.activeElement) && document.activeElement.matches("input,select")) return;
   const want = colabPanel(current()?.name || null);
@@ -1136,6 +1142,7 @@ async function stepPage(p, ds, step){
     catch(e){ $("#app").innerHTML += `<div class="card sec empty">读取失败</div>`; return; }
   }
   const d = DETAIL.data; if (!d) return;
+  DETAIL.pname = p.name;
   const row = (p.progress.datasets[ds]||[]).find(r=>r.step===d.row.step) || d.row;
   $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / <a href="#/g/${encodeURIComponent(p.program)}">${esc(p.program)}</a> / <a href="#/p/${encodeURIComponent(p.name)}">${esc(p.kind==="main"?"主课题":p.folder)}</a> / ${esc(ds)} / ${esc(row.label)}`;
   document.title = `${row.label} · ${ds} · BioFlow`;
@@ -1151,6 +1158,110 @@ async function stepPage(p, ds, step){
 }
 document.addEventListener("click", e => { const t = e.target.closest("[data-tab]"); if (!t) return;
   DETAIL.tab[t.dataset.card] = t.dataset.tab; render(); });
+
+/* ---------------- reproducibility: runs and lineage ---------------- */
+const KIND_ZH = {figure:"图", plot_data:"绘图数据", table:"结果表", summary:"汇总", caption:"图注", file:"文件"};
+const CMP_ZH = {identical:"完全相同", same_numbers:"数值相同", same_data:"图的数据相同", differs:"不同", only_a:"只在上一次", only_b:"只在这一次"};
+const shortSha = c => c && c.commit ? c.commit.slice(0,8) + (c.dirty ? "*" : "") : "未知";
+const accel = a => a && (a.gpu || a.tpu) ? (a.gpu || a.tpu) : "CPU";
+const tstr = t => { const d = t ? new Date(t) : null; if (!d || isNaN(d)) return t||"";  // UTC in the files, local time on the page
+  const z = n => String(n).padStart(2,"0"); return `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; };
+const fsize = b => b >= 1e9 ? (b/1e9).toFixed(1)+" GB" : b >= 1e6 ? (b/1e6).toFixed(1)+" MB" : (b/1e3).toFixed(1)+" KB";
+const shortV = (v, n=60) => { const t = fmtV(v); return t.length > n ? t.slice(0, n-1) + "…" : t; };
+function runsSection(p){
+  const R = p.runs || [];
+  return `<section class="card sec"><div class="hd"><h2>运行记录 <small>可复现 · results/runs</small></h2></div>${R.length ? `<div style="overflow-x:auto"><table class="ptab"><thead><tr><th>运行</th><th>状态</th><th>种子</th><th>代码版本</th><th>环境</th><th>产出</th></tr></thead><tbody>
+    ${R.map(r=>`<tr><td><a href="#/p/${encodeURIComponent(p.name)}/run/${encodeURIComponent(r.id)}">${esc(tstr(r.started).slice(0,16))}</a><div class="sub" style="font-size:11.5px">${esc(r.kind==="plan"?"bioflow run":"脚本")}${r.quick?" · 轻量":""}</div></td>
+      <td>${esc({done:"完成",running:"进行中",failed:"失败"}[r.status]||r.status)}</td><td class="v">${esc(r.seed ?? "未设")}</td>
+      <td class="v">${esc((r.code||{}).bioflow||"")} ${esc(shortSha(r.code))}</td><td class="sub" style="font-size:12px">Python ${esc(r.python)} · ${esc(accel(r.accelerator))}${r.colab?" · Colab":""}</td>
+      <td class="v">${r.n_outputs ?? "—"}</td></tr>`).join("")}</tbody></table></div>
+    <div class="sub" style="font-size:12px;margin-top:8px">每次运行都记下种子、代码版本（git 提交）、Python 和全部软件包版本、输入文件校验值。点开一次运行可以和上一次比对结果；* 表示运行时代码有未提交的改动。</div>`
+    : `<div class="empty">还没有运行记录。用 bioflow run 跑方案（或脚本里先调用 provenance.start_run）后，这里会出现每次运行的环境和产出。</div>`}</section>`;
+}
+let PROV = {key:null, data:null};
+async function provFetch(key, url){
+  if (PROV.key !== key){ PROV = {key, data:null};
+    try{ PROV.data = await (await fetch(url)).json(); }catch(e){ PROV.data = {error:"读取失败"}; } }
+  return PROV.data;
+}
+function provHead(p, title, eyebrow){
+  $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / <a href="#/g/${encodeURIComponent(p.program)}">${esc(p.program)}</a> / <a href="#/p/${encodeURIComponent(p.name)}">${esc(p.kind==="main"?"主课题":p.folder)}</a> / ${esc(title)}`;
+  document.title = `${title} · BioFlow`;
+  return `<section class="phead"><div style="flex:1;min-width:300px"><a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a>
+    <div class="eyebrow" style="margin-top:14px">${esc(eyebrow)}</div><h1>${esc(title)}</h1></div></section>`;
+}
+async function runPage(p, rid){
+  if (STATIC){ $("#app").innerHTML = `<div class="card sec empty">只读快照没有运行详情，请用 python -m bioflow notebook 打开。</div>`; return; }
+  if (PROV.key !== "run|"+p.name+"|"+rid) $("#app").innerHTML = `<section class="phead"><h1>加载中…</h1></section>`;
+  const r = await provFetch("run|"+p.name+"|"+rid, `/api/run?project=${encodeURIComponent(p.name)}&id=${encodeURIComponent(rid)}`);
+  if (!r || r.error){ $("#app").innerHTML = `<div class="card sec empty">没有找到这次运行</div>`; return; }
+  const e = r.env||{}, c = e.code||{}, link = f => `#/p/${encodeURIComponent(p.name)}/trace/${encodeURIComponent(f)}`;
+  let h = provHead(p, `运行 ${tstr(r.started).slice(0,16)}`, `${r.id} · ${r.kind==="plan"?"bioflow run":"脚本"}`);
+  const kv = [["状态", {done:"完成",running:"进行中",failed:"失败"}[r.status]||r.status], ["随机种子", r.seed ?? "未设定（脚本没有调用 provenance.start_run）"],
+    ["已设种子", (r.seeded||[]).join("、")||"—"], ["耗时", r.runtime_min!=null?`${r.runtime_min} 分钟`:"—"], ["轻量运行", r.quick?"是（抽样）":"否"],
+    ["BioFlow", `${c.bioflow||"?"} · 提交 ${shortSha(c)}${c.dirty?"（运行时有未提交的改动，按提交号不能完全重现）":""}`],
+    ["Python", `${e.python||"?"} · ${e.os||""}`], ["算力", `${accel(e.accelerator)}${e.colab?" · Colab "+(e.colab===true?"":e.colab):""} · ${e.cpus||"?"} 核`],
+    ["线程设置", Object.entries(e.threads||{}).map(([k,v])=>`${k}=${v}`).join(" ")||"默认"], ["方案校验值", r.plan_sha256?r.plan_sha256.slice(0,16)+"…":"—"],
+    ["命令", (r.argv||[]).join(" ")]];
+  h += `<section class="card sec"><div class="hd"><h2>环境</h2></div><table class="ptab"><tbody>${kv.map(([k,v])=>`<tr><td style="width:120px;color:var(--muted)">${k}</td><td class="v">${esc(v)}</td></tr>`).join("")}</tbody></table>
+    <div class="sub" style="font-size:12px;margin-top:10px">锁定文件在 ${esc(r.path)}/：requirements.txt（分析用包，pip install -r 可重建环境）、freeze.txt（全部 ${e.n_packages||"?"} 个包）、plan.yaml（当时的方案）。
+    重跑并自动比对：<code>python -m bioflow repro rerun ${esc(p.name)} ${esc(r.id)}</code></div></section>`;
+  const en = r.env_now||{};
+  h += `<section class="card sec"><div class="hd"><h2>和现在的环境比 <small>本机正在运行笔记本的 Python</small></h2></div>${Object.keys(en).length ? `<table class="ptab"><thead><tr><th>项目</th><th>当时</th><th>现在</th></tr></thead><tbody>
+    ${en.python?`<tr><td>Python</td><td class="v">${esc(en.python[0])}</td><td class="v">${esc(en.python[1])}</td></tr>`:""}
+    ${en.code?`<tr><td>BioFlow</td><td class="v">${esc(en.code[0])}</td><td class="v">${esc(en.code[1])}</td></tr>`:""}
+    ${Object.entries(en.packages||{}).map(([k,[o,n]])=>`<tr><td class="k">${esc(k)}</td><td class="v">${esc(o||"没装")}</td><td class="v">${esc(n||"没装")}</td></tr>`).join("")}</tbody></table>
+    <div class="sub" style="font-size:12px;margin-top:8px">在 Colab 上跑的运行和本机环境本来就不同，这里只是提示；要重现，按 requirements.txt 装包。</div>` : `<div class="empty">和现在的环境一致。</div>`}</section>`;
+  const cm = r.compare;
+  if (cm) h += `<section class="card sec"><div class="hd"><h2>和上一次运行比对 <small><a href="#/p/${encodeURIComponent(p.name)}/run/${encodeURIComponent(cm.a)}">${esc(cm.a)}</a></small></h2></div>
+    <p style="margin:0 0 8px"><b style="color:${cm.reproduced?"var(--ok)":"var(--bad)"}">${cm.reproduced?"结果一致，可复现":"结果有差异"}</b> · ${Object.entries(cm.count).map(([k,v])=>`${CMP_ZH[k]||k} ${v}`).join(" · ")}
+    ${cm.seed[0]!==cm.seed[1]?` · 种子不同（${esc(cm.seed[0])} → ${esc(cm.seed[1])}）`:""}${cm.plan_same?"":" · 方案改过"}</p>
+    ${Object.keys(cm.env||{}).length?`<div class="sub" style="font-size:12.5px">环境变化：${esc(Object.entries(cm.env).map(([k,v])=>k==="packages"?Object.entries(v).map(([a,[o,n]])=>`${a} ${o}→${n}`).join("，"):`${k} ${JSON.stringify(v[0])}→${JSON.stringify(v[1])}`).join("；"))}</div>`:""}
+    ${cm.files.filter(f=>!["identical","same_numbers","same_data"].includes(f.result)).slice(0,30).map(f=>`<div class="sub" style="font-size:12.5px">${esc(CMP_ZH[f.result]||f.result)}：<a href="${link(f.path)}">${esc(f.path)}</a></div>`).join("")}</section>`;
+  h += `<section class="card sec"><div class="hd"><h2>输入文件 <small>${(r.inputs||[]).length} 个</small></h2></div>${(r.inputs||[]).length?`<table class="ptab"><thead><tr><th>数据集</th><th>文件</th><th>大小</th><th>sha256</th></tr></thead><tbody>
+    ${r.inputs.map(i=>`<tr><td>${esc(i.dataset)}</td><td>${i.url?`<a href="${esc(i.url)}" target="_blank">${esc(i.file)}</a>`:esc(i.file)}${i.reused_from?`<div class="sub" style="font-size:11.5px">经共用数据 ${esc(i.reused_from.producer)}</div>`:""}</td><td class="v">${fsize(i.bytes)}</td><td class="v">${esc(i.sha256.slice(0,16))}…</td></tr>`).join("")}</tbody></table>`:`<div class="empty">这次运行没有下载或读入文件。</div>`}</section>`;
+  h += `<section class="card sec"><div class="hd"><h2>计算步骤 <small>${(r.steps||[]).length} 步</small></h2></div>${(r.steps||[]).length?`<table class="ptab"><thead><tr><th>数据集</th><th style="white-space:nowrap">步骤</th><th>方法卡</th><th>卡片版本</th><th style="white-space:nowrap">状态</th><th>参数</th></tr></thead><tbody>
+    ${r.steps.map(s=>`<tr><td>${esc(s.dataset)}</td><td>${esc((s.slot||"").slice(0,2))}</td><td><a href="#/kb/m/${encodeURIComponent(s.card)}">${esc(s.card)}</a>${s.reused_from?`<div class="sub" style="font-size:11.5px">复用 ${esc(s.reused_from.producer)}</div>`:""}</td>
+      <td class="v">${esc((s.card_version||{}).status||"")} · ${esc((s.card_version||{}).code||"")}</td><td style="white-space:nowrap">${esc({done:"完成",failed:"失败"}[s.status]||s.status)}</td>
+      <td class="v" style="font-size:11.5px">${esc(Object.entries(s.params||{}).map(([k,v])=>`${k}=${shortV(v)}`).join(" "))}</td></tr>`).join("")}</tbody></table>`:`<div class="empty">没有方法卡步骤。</div>`}</section>`;
+  const outs = r.outputs||[];
+  h += `<section class="card sec"><div class="hd"><h2>产出 <small>${outs.length} 个文件</small></h2></div>${outs.length?`<table class="ptab"><thead><tr><th>文件</th><th>类型</th><th>数据集</th><th>sha256</th></tr></thead><tbody>
+    ${outs.map(o=>`<tr><td class="k"><a href="${link(o.path)}">${esc(o.path.replace(/^results\//,""))}</a></td><td>${esc(KIND_ZH[o.kind]||o.kind)}</td><td>${esc(o.dataset)}</td><td class="v">${esc(o.sha256.slice(0,12))}…</td></tr>`).join("")}</tbody></table>`:`<div class="empty">没有记录到产出。</div>`}</section>`;
+  $("#app").innerHTML = h;
+}
+function traceNode(p, n, top){
+  const link = f => `#/p/${encodeURIComponent(p.name)}/trace/${encodeURIComponent(f)}`;
+  const kind = KIND_ZH[n.kind] || "文件";
+  const isImg = /\.png$/i.test(n.path) && n.path.startsWith("results/figures/") && !n.path.includes("/plot_data/");
+  let h = `<section class="card sec" style="${top?"":"margin-left:0"}"><div class="hd"><h2>${esc(kind)} <small>${top?esc(n.path):`<a href="${link(n.path)}">${esc(n.path)}</a>`}</small></h2></div>`;
+  if (isImg && top) h += `<img src="/fig/${encodeURIComponent(p.name)}/${encodeURIComponent(n.path.split("/").pop())}" style="max-width:100%;max-height:340px;border:1px solid var(--line);border-radius:10px;margin-bottom:12px">`;
+  if (!n.recorded){ return h + `<div class="empty">${esc(n.note||"没有记录")}</div></section>`; }
+  const r = n.run||{};
+  if (n.note) h += `<div class="box no" style="margin-bottom:10px">⚠ ${esc(n.note)}</div>`;
+  h += `<div class="meta"><span>运行 <a href="#/p/${encodeURIComponent(p.name)}/run/${encodeURIComponent(r.id)}"><b>${esc(tstr(r.started).slice(0,16))}</b></a></span><span>种子 <b>${esc(r.seed ?? "未设")}</b></span>
+    <span>BioFlow <b>${esc((r.code||{}).bioflow||"")} ${esc(shortSha(r.code))}</b></span><span>Python <b>${esc(r.python)}</b> · ${esc(accel(r.accelerator))}</span>
+    ${n.dataset?`<span>数据集 <b>${esc(n.dataset)}</b></span>`:""}<span>sha256 <b>${esc((n.recorded_sha256||"").slice(0,12))}…</b></span></div>`;
+  if (n.reused_from) h += `<div class="sub" style="font-size:12.5px;margin-top:6px">复用共用数据：由 ${esc(n.reused_from.producer)} 算出（设置签名 ${esc(n.reused_from.sig)}）</div>`;
+  if (n.fingerprint) h += `<div class="sub" style="font-size:12.5px;margin-top:6px">${n.fingerprint.rows} 行 × ${n.fingerprint.cols.length} 列</div>`;
+  const leaf = !(n.from||[]).length;  // a figure: its steps and inputs are listed under each plot-data file
+  if (leaf && (n.steps||[]).length) h += `<h4 style="margin:14px 0 6px">算出它的步骤（写出它的一步在最上，往下是这个数据集在它之前依次运行的步骤）</h4><table class="ptab"><thead><tr><th>步骤</th><th>方法卡</th><th>卡片版本</th><th>改过默认值的参数</th></tr></thead><tbody>
+    ${n.steps.map(s=>`<tr><td>${esc((s.slot||"").slice(0,2))} ${esc(slotLabel(s.slot))}</td><td><a href="#/kb/m/${encodeURIComponent(s.card)}">${esc(s.card)}</a></td>
+      <td class="v">${esc((s.card_version||{}).status||"")} · ${esc((s.card_version||{}).code||"")}</td>
+      <td class="v" style="font-size:12px">${Object.keys(s.changed||{}).length?esc(Object.entries(s.changed).map(([k,v])=>`${k}=${shortV(v)}`).join(" ")):'<span class="sub">全部默认</span>'}
+      <details><summary class="sub" style="font-size:11.5px;cursor:pointer">全部参数</summary>${esc(Object.entries(s.params||{}).map(([k,v])=>`${k}=${shortV(v, 120)}`).join(" "))}</details></td></tr>`).join("")}</tbody></table>`;
+  if (leaf && (n.inputs||[]).length) h += `<h4 style="margin:14px 0 6px">原始输入</h4><table class="ptab"><tbody>${n.inputs.map(i=>`<tr><td>${esc(i.dataset)}</td><td>${i.url?`<a href="${esc(i.url)}" target="_blank">${esc(i.file)}</a>`:esc(i.file)}</td><td class="v">${fsize(i.bytes)}</td><td class="v">sha256 ${esc(i.sha256.slice(0,16))}…</td></tr>`).join("")}</tbody></table>`;
+  h += `</section>`;
+  if ((n.from||[]).length) h += `<div style="margin:-4px 0 8px 18px;color:var(--muted);font-size:13px">↑ 画这张图读取的绘图数据（${n.from.length} 个）</div>` + n.from.map(c=>traceNode(p, c, false)).join("");
+  return h;
+}
+async function tracePage(p, file){
+  if (STATIC){ $("#app").innerHTML = `<div class="card sec empty">只读快照没有溯源页，请用 python -m bioflow notebook 打开。</div>`; return; }
+  if (PROV.key !== "trace|"+p.name+"|"+file) $("#app").innerHTML = `<section class="phead"><h1>加载中…</h1></section>`;
+  const n = await provFetch("trace|"+p.name+"|"+file, `/api/trace?project=${encodeURIComponent(p.name)}&file=${encodeURIComponent(file)}`);
+  if (!n || n.error){ $("#app").innerHTML = `<div class="card sec empty">读取失败</div>`; return; }
+  $("#app").innerHTML = provHead(p, file.split("/").pop(), "溯源：数据 → 方法 → 参数 → 运行环境") + traceNode(p, n, true)
+    + `<div class="sub" style="font-size:12px">命令行同样能看：<code>python -m bioflow trace ${esc(p.name)} ${esc(file)}</code></div>`;
+}
 
 /* ---------------- shared method-card block (step page + knowledge base) ---------------- */
 function cardBlock(c, mode){
@@ -1182,9 +1293,14 @@ function cardBlock(c, mode){
     : `<div class="empty">还没有课题用过这张卡片。</div>`;
   const code = `<div class="sub" style="font-size:12px;margin-bottom:8px">${esc(c.code_path)} · 由 bioflow.methods.run("${esc(c.id)}", …) 调用</div><div class="code">${hl(c.code)}</div>`
     + (c.card_yaml ? `<div class="sub" style="font-size:12px;margin:16px 0 8px">methods/${esc(c.id)}/card.yaml</div><div class="code">${hl(c.card_yaml)}</div>` : "");
-  const tabs = step ? [["params","阈值与参数"],["info","技术说明"],["tables","结果表"],["code","代码"]]
+  const written = (c.outputs_written||[]).length ? `<table class="ptab"><thead><tr><th>文件</th><th>类型</th><th>sha256</th><th></th></tr></thead><tbody>
+    ${c.outputs_written.map(o=>`<tr><td class="k">${esc(o.path.replace(/^results\//,""))}</td><td>${esc(KIND_ZH[o.kind]||o.kind)}</td><td class="v">${esc(o.sha256.slice(0,12))}…</td>
+      <td><a href="#/p/${encodeURIComponent(DETAIL.pname||"")}/trace/${encodeURIComponent(o.path)}">溯源</a></td></tr>`).join("")}</tbody></table>
+    <div class="sub" style="font-size:12px;margin-top:8px">来自运行 <a href="#/p/${encodeURIComponent(DETAIL.pname||"")}/run/${encodeURIComponent(c.outputs_written[0].run)}">${esc(c.outputs_written[0].run)}</a>。每个文件都记了校验值，之后被改动会在溯源页提示。</div>`
+    : `<div class="empty">还没有这一步的产出记录（v0.14 之前跑的步骤没有溯源记录，重跑一次即可）。</div>`;
+  const tabs = step ? [["params","阈值与参数"],["info","技术说明"],["tables","结果表"],["written",`产出与溯源 · ${(c.outputs_written||[]).length}`],["code","代码"]]
                     : [["params","参数与默认值"],["info","技术说明"],["usage",`用过的课题 · ${(c.usage||[]).length}`],["code","代码与卡片"]];
-  const body = {params, info, tables, usage, code}[tab] || params;
+  const body = {params, info, tables, usage, code, written}[tab] || params;
   return `<section class="card mcard">${step?`<h2>${esc(c.title)}<span class="badge ${esc(c.status)}">${esc(c.status)}</span>${c.default?`<span class="badge" style="background:var(--ink)">默认</span>`:""}</h2>
     <div class="idl"><a href="#/kb/m/${encodeURIComponent(c.id)}" style="color:inherit">${esc(c.id)} · 在方法库中查看 →</a></div>`:""}
     <div class="tabs" style="${step?"":"margin-top:0"}">${tabs.map(([k,l])=>`<button data-tab="${k}" data-card="${esc(c.id)}" class="${k===tab?"on":""}">${l}</button>`).join("")}</div>${body}</section>`;

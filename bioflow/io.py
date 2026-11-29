@@ -26,7 +26,15 @@ import pandas as pd
 
 
 def download(url: str, dest: str | Path, retries: int = 3, timeout: int = 600) -> Path:
-    """Download url into folder dest (kept if the size already matches)."""
+    """Download url into folder dest (kept if the size already matches). Every open run
+    (bioflow.provenance) records the file with its sha256 as an input of the current dataset."""
+    out = _download(url, dest, retries, timeout)
+    from . import provenance
+    provenance.note_input(out, url=str(url))
+    return out
+
+
+def _download(url: str, dest: str | Path, retries: int = 3, timeout: int = 600) -> Path:
     import requests
 
     import re
