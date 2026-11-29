@@ -53,9 +53,13 @@ printf '%s\n' '%%bash' 'cd /content && rm -rf bioflow && tar -xzf bioflow.tgz &&
 # 3. projects go to local VM disk, copied back in step 5
 echo 'import os; os.environ["BIOFLOW_PROJECTS"]="/content/bioflow_projects"' | colab exec -s $S
 # 3b. for an existing project, carry its notebook so methods.run(..., dataset=...) on the VM
-#     appends to the same ledger and progress (P = project folder name)
-P=<project>; (cd "$DRIVE/bioflow_projects" && COPYFILE_DISABLE=1 tar -czf $W/nb.tgz \
-  $(ls -d $P/project.json $P/plan.yaml $P/datasets.yaml $P/progress.md 2>/dev/null))
+#     appends to the same ledger and progress. P = project folder name, or <project>/topics/<slug>
+#     for a sub-topic: then the big project's ledger and shared decisions go along (PROG). To reuse
+#     the big project's processed objects instead of recomputing, also add $PROG/data/processed/<dataset>
+#     (`bioflow topic list $PROG` shows them with size and settings signature).
+P=<project>; PROG=${P%%/*}; (cd "$DRIVE/bioflow_projects" && COPYFILE_DISABLE=1 tar -czf $W/nb.tgz \
+  $(ls -d $PROG/project.json $PROG/plan.yaml $PROG/datasets.yaml $PROG/progress.md $PROG/decisions.yaml \
+          $P/project.json $P/plan.yaml $P/datasets.yaml $P/progress.md $P/decisions.yaml 2>/dev/null | sort -u))
 colab upload -s $S $W/nb.tgz /content/nb.tgz
 printf '%s\n' '%%bash' 'mkdir -p /content/bioflow_projects && tar -xzf /content/nb.tgz -C /content/bioflow_projects' | colab exec -s $S
 

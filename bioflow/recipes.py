@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import decisions, io, methods, notebook as nb, rules
+from . import decisions, io, methods, notebook as nb, rules, shared
 from .decisions import DecisionPending
 from .figures import layout, save_figure, save_plot_data
 from .project import output_group
@@ -117,6 +117,31 @@ def qc_decisions(project, ds: str, max_loss: float = 0.3) -> None:
                          recommended="keep")
 
 
+def prefix_settings(project, d: dict, ctx: dict, design=None) -> dict:
+    """Everything the shared first steps (download to annotation) depend on; its hash names the
+    program's shared processed object (bioflow.shared). Changing any of it gives a new object."""
+    p = d.get("params", {})
+    keys = ("qc", "doublets", "normalize", "integrate", "annotation", "domains")
+    return {"recipe": d.get("recipe"), "gse": d.get("gse"),
+            "samples": [{k: s.get(k) for k in ("gsm", "sample", "condition", "batch", "reader", "files")}
+                        for s in d.get("samples", [])],
+            "excluded_by_user": sorted(user_excluded(project, d["id"])),
+            "steps": {st["step"]: st.get("card") for st in d.get("steps", [])
+                      if st["step"] in ("doublets", "integration", "annotation", "qc", "normalize")},
+            "params": {k: p.get(k) for k in keys if k in p},
+            "design": design, "seed": ctx.get("seed", 0),
+            "quick": bool(ctx.get("quick")) and d.get("recipe") == "sc_condition"}  # spatial never subsamples
+
+
+def _shared_start(project, d: dict, ctx: dict, design=None):
+    """(adata or None, sig, settings): the shared object for this block's settings, if stored."""
+    if ctx.get("share") is False or (d.get("params") or {}).get("share") is False:
+        return None, None, None
+    settings = prefix_settings(project, d, ctx, design)
+    sig = shared.signature(settings)
+    return shared.restore(project, d["id"], "annotated", sig), sig, settings
+
+
 def _design_choice(project, ds: str) -> str | None:
     d = decisions.find(project, f"{ds}:batch_confounded")
     return d.get("chosen") if d and d.get("status") == "resolved" else None
@@ -129,12 +154,25 @@ def _de_counts(de: dict, padj=0.05, lfc=1.0) -> dict:
 
 
 def sc_condition(project, d: dict, ctx: dict) -> dict:
-    ds, p, c = d["id"], d["params"], d["contrast"]
-    seed = ctx.get("seed", 0)
+    ds, p = d["id"], d["params"]
     design = _design_choice(project, ds)
     if design == "drop":
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user: batch = condition")
         return {"id": ds, "dropped": True}
+    ann = dict(p.get("annotation") or {})
+    adata, sig, settings = _shared_start(project, d, ctx, design)
+    if adata is None:
+        t0 = time.time() - 1
+        adata = _sc_prefix(project, d, ctx, design, ann)
+        if sig:
+            shared.store(project, ds, "annotated", sig, adata, settings, since=t0)
+    return _sc_rest(project, d, ctx, adata)
+
+
+def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
+    """Download -> QC -> doublets -> normalize -> [integration] -> annotation (shared by topics)."""
+    ds, p = d["id"], d["params"]
+    seed = ctx.get("seed", 0)
     adata = load_dataset(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
     adata = methods.run("qc_mad_filtering", adata, project, dataset=ds, **(p.get("qc") or {}))
     qc_decisions(project, ds)
@@ -146,7 +184,6 @@ def sc_condition(project, d: dict, ctx: dict) -> dict:
             decisions.notify(project, f"{ds}:doublets:failed", "Doublet detection failed, run went on",
                              str(e)[:200], dataset=ds, step="01")
     adata = methods.run("normalize_hvg_pca", adata, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
-    ann = dict(p.get("annotation") or {})
     integ = _card(d, "integration", "harmony_integration" if p.get("integrate") == "harmony" else None)
     if design == "integrate":
         integ = integ or "harmony_integration"
@@ -155,8 +192,12 @@ def sc_condition(project, d: dict, ctx: dict) -> dict:
         ann.setdefault("use_rep", "X_pca_harmony" if integ == "harmony_integration" else "X_scVI")
     else:
         _step(project, ds, "02", "skip", "", "no integration (see plan steps)")
-    adata = methods.run("leiden_marker_annotation", adata, project, dataset=ds, seed=seed, **ann)
+    return methods.run("leiden_marker_annotation", adata, project, dataset=ds, seed=seed, **ann)
 
+
+def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
+    """Composition -> pseudobulk DE -> figure: the topic's own part."""
+    ds, p, c = d["id"], d["params"], d["contrast"]
     with output_group(ds):
         comp = (adata.obs.groupby(["sample", "condition", "cell_type"], observed=True).size()
                 .rename("n_cells").reset_index())
@@ -255,13 +296,18 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
     if _design_choice(project, ds) == "drop":
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
         return {"id": ds, "dropped": True}
-    st = load_dataset(project, d, ctx["data_dir"], False, seed)
-    st = methods.run("qc_mad_filtering", st, project, dataset=ds, **(p.get("qc") or {}))
-    qc_decisions(project, ds)
-    st = methods.run("normalize_hvg_pca", st, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
     dom = dict(p.get("domains") or {})
     markers = dom.get("markers")
-    st = methods.run("leiden_marker_annotation", st, project, dataset=ds, key="domain", seed=seed, **dom)
+    st, sig, settings = _shared_start(project, d, ctx)
+    if st is None:
+        t0 = time.time() - 1
+        st = load_dataset(project, d, ctx["data_dir"], False, seed)
+        st = methods.run("qc_mad_filtering", st, project, dataset=ds, **(p.get("qc") or {}))
+        qc_decisions(project, ds)
+        st = methods.run("normalize_hvg_pca", st, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
+        st = methods.run("leiden_marker_annotation", st, project, dataset=ds, key="domain", seed=seed, **dom)
+        if sig:
+            shared.store(project, ds, "annotated", sig, st, settings, since=t0)
     n_perms = (p.get("stats") or {}).get("n_perms", 100)
     st = methods.run("squidpy_spatial_stats", st, project, dataset=ds, cluster_key="domain",
                      library_key="library_id", n_perms=20 if ctx.get("quick") else n_perms, seed=seed)
@@ -425,7 +471,8 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     nb.init_notebook(project)
     data_dir = Path(data_dir or (Path("/content/data") if Path("/content").exists()
                                  else Path.home() / "bioflow_data"))
-    ctx = {"seed": plan.get("seed", 0), "data_dir": data_dir, "quick": quick}
+    ctx = {"seed": plan.get("seed", 0), "data_dir": data_dir, "quick": quick,
+           "share": plan.get("share", True)}  # share: false = never store or reuse processed objects
     t0 = time.time()
     out = {}
     blocks = sorted(plan["datasets"], key=lambda d: d["recipe"] != "sc_condition")

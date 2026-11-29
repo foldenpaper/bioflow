@@ -66,9 +66,14 @@ def make_handler(base: Path):
             self.wfile.write(body)
 
         def _project(self, name) -> Path:
-            for p in nb.list_projects(base):
-                if p.name == name:
+            """A topic by id: '<program>' (main topic) or '<program>/<slug>' (sub-topic)."""
+            from .project import resolve_topic
+            p = resolve_topic(base, name)
+            if p.parent.name == "topics":
+                if p in nb.program_topics(p.parent.parent):
                     return p
+            elif p in nb.list_projects(base):
+                return p
             raise KeyError(name)
 
         def do_GET(self):
@@ -99,7 +104,7 @@ def make_handler(base: Path):
                 if path == "/api/version":
                     return self._send(200, {"version": nb.snapshot(base)["version"]})
                 if path.startswith("/fig/"):
-                    _, _, name, fname = path.split("/", 3)
+                    name, fname = path[len("/fig/"):].rsplit("/", 1)  # topic ids may hold a '/'
                     p = self._project(name) / "results" / "figures" / Path(fname).name
                     if p.suffix.lower() != ".png" or not p.exists():
                         return self._send(404, {"error": "not found"})
@@ -138,6 +143,14 @@ def make_handler(base: Path):
                         return self._send(400, {"error": "action must be accept or reject"})
                     return self._send(200, {"ok": True, "written": out, "inbox": learn.inbox(),
                                             "kb": knowledge.index(base)})
+                if path == "/api/topic":
+                    from .project import new_topic
+                    prog = self._project(req["program"])
+                    t = new_topic(prog, str(req["question"]).strip(), slug=req.get("slug") or None,
+                                  datasets=req.get("datasets") or None, derived_from=req.get("from") or None,
+                                  result=req.get("result") or None, note=str(req.get("note", "")))
+                    from .project import topic_id
+                    return self._send(200, {"ok": True, "id": topic_id(t), "state": _state(base)})
                 proj = self._project(req["project"])
                 if path == "/api/todo":
                     act = req["action"]
@@ -184,7 +197,7 @@ def make_handler(base: Path):
                 else:
                     return self._send(404, {"error": "not found"})
                 return self._send(200 if ok else 409, {"ok": ok, "state": _state(base)})
-            except (KeyError, ValueError, FileNotFoundError, json.JSONDecodeError) as e:
+            except (KeyError, ValueError, FileNotFoundError, FileExistsError, json.JSONDecodeError) as e:
                 return self._send(400, {"error": str(e)})
             except Exception as e:  # noqa: BLE001  (colab CLI failures)
                 return self._send(502, {"error": str(e)[-300:]})

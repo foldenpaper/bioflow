@@ -80,8 +80,15 @@ def _steps_for(modality: str | None) -> list[str]:
 
 
 # ---------------------------------------------------------------- datasets.yaml
+def ledger_path(project) -> Path:
+    """datasets.yaml of a project; a sub-topic shares its program's ledger."""
+    from .project import program_of
+    own = Path(project) / "datasets.yaml"
+    return own if own.exists() else program_of(project) / "datasets.yaml"
+
+
 def read_datasets(project) -> list[dict]:
-    f = Path(project) / "datasets.yaml"
+    f = ledger_path(project)
     if not f.exists():
         return []
     data = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
@@ -90,7 +97,7 @@ def read_datasets(project) -> list[dict]:
 
 
 def write_datasets(project, items: list[dict]) -> Path:
-    f = Path(project) / "datasets.yaml"
+    f = ledger_path(project)
     body = yaml.safe_dump({"datasets": items}, allow_unicode=True, sort_keys=False, width=100)
     f.write_text(DATASETS_HEADER + "\n" + body, encoding="utf-8")
     return f
@@ -306,7 +313,7 @@ def edit_todo(project, line: int, expect: str, done=None, delete=False, text=Non
 def init_notebook(project, datasets: list[dict] | None = None) -> None:
     """Create the three files if missing. `datasets`: optional list of ledger entries."""
     project = Path(project)
-    if not (project / "datasets.yaml").exists():
+    if not ledger_path(project).exists():
         write_datasets(project, datasets or [])
     if not (project / "progress.md").exists():
         prog = {"datasets": {}, "log": [f"{now()} · 建立项目笔记本"]}
@@ -319,10 +326,9 @@ def init_notebook(project, datasets: list[dict] | None = None) -> None:
 
 
 def summarize(project) -> dict:
+    from .project import is_subtopic, program_of, read_meta, topic_id
     project = Path(project)
-    meta = {}
-    if (project / "project.json").exists():
-        meta = json.loads((project / "project.json").read_text(encoding="utf-8"))
+    meta = read_meta(project)
     datasets = read_datasets(project)
     prog = read_progress(project)
     todos = read_todos(project)
@@ -331,6 +337,8 @@ def summarize(project) -> dict:
     mtimes = [(project / f).stat().st_mtime for f in FILES + ("project.json",)
               if (project / f).exists()]
     mtimes += [(project / f).stat().st_mtime for f in ("decisions.yaml", "plan.yaml") if (project / f).exists()]
+    if ledger_path(project).exists():
+        mtimes.append(ledger_path(project).stat().st_mtime)
     from . import decisions as _dc
     dec = _dc.load(project)
     plan = {}
@@ -338,21 +346,27 @@ def summarize(project) -> dict:
         import yaml as _y
         raw = _y.safe_load((project / "plan.yaml").read_text(encoding="utf-8")) or {}
         plan = {"status": raw.get("status"), "hypothesis": raw.get("hypothesis") or [],
+                "inherits": raw.get("inherits"),
                 "datasets": [{"id": d.get("id"), "modality": d.get("modality"), "contrast": d.get("contrast"),
                               "features": d.get("features"), "steps": d.get("steps") or []}
                              for d in raw.get("datasets", [])]}
     figs = sorted(p.name for p in (project / "results" / "figures").glob("*.png")) \
         if (project / "results" / "figures").exists() else []
+    sub = is_subtopic(project)
     return {
-        "name": project.name,
+        "name": topic_id(project),
+        "program": program_of(project).name,
+        "kind": "topic" if sub else "main",
+        "folder": project.name,
         "topic": meta.get("topic", project.name),
+        "derived_from": meta.get("derived_from"),
         "status": meta.get("status", ""),
         "created": meta.get("created", ""),
         "datasets": datasets,
         "progress": prog,
         "todos": todos,
         "figures": figs,
-        "has_plan": (project / "plan.md").exists(),
+        "has_plan": (project / "plan.md").exists() or (project / "plan.yaml").exists(),
         "decisions": dec,
         "plan": plan,
         "has_report": (project / "report" / "report.md").exists(),
@@ -373,6 +387,7 @@ def summarize(project) -> dict:
 
 
 def list_projects(base) -> list[Path]:
+    """Top-level project folders (programs; a plain project is a program with one topic)."""
     base = Path(base)
     if not base.exists():
         return []
@@ -380,10 +395,61 @@ def list_projects(base) -> list[Path]:
                   and ((p / "project.json").exists() or any((p / f).exists() for f in FILES)))
 
 
+def _main_has_work(program: Path, s: dict) -> bool:
+    return bool(s["plan"] or s["progress"]["datasets"] or s["has_report"] or s["figures"])
+
+
+def program_topics(program) -> list[Path]:
+    """The topic folders of a program: its own folder when it holds work of its own (every
+    project made before sub-topics existed), then each topics/<slug>."""
+    from .project import list_subtopics
+    program = Path(program)
+    subs = list_subtopics(program)
+    return ([program] if not subs or _main_has_work(program, summarize(program)) else []) + subs
+
+
+def all_topics(base) -> list[Path]:
+    return [t for p in list_projects(base) for t in program_topics(p)]
+
+
+def summarize_program(program, topics: list[dict] | None = None) -> dict:
+    """The program page: shared question, ledger, processed objects and decisions, its topics."""
+    from . import decisions as _dc, shared
+    from .project import read_meta
+    program = Path(program)
+    meta = read_meta(program)
+    if topics is None:
+        topics = [summarize(t) for t in program_topics(program)]
+    datasets = read_datasets(program)
+    dec = [d for d in _dc.load(program) if _dc.is_shared(d.get("key", ""))]
+    st = [t["stats"] for t in topics]
+    done, total = sum(s["steps_done"] for s in st), sum(s["steps_total"] for s in st)
+    return {
+        "name": program.name, "topic": meta.get("topic", program.name), "status": meta.get("status", ""),
+        "created": meta.get("created", ""), "topics": [t["name"] for t in topics],
+        "datasets": datasets, "shared": shared.index(program), "decisions": dec,
+        "stats": {"n_topics": len(topics),
+                  "n_datasets": len([d for d in datasets if d.get("status") != "excluded"]),
+                  "steps_done": done, "steps_total": total, "pct": round(100 * done / total) if total else 0,
+                  "todo_open": sum(s["todo_open"] for s in st), "failed": sum(s["failed"] for s in st),
+                  "running": sum(s["running"] for s in st),
+                  "waiting": sum(s["waiting"] for s in st)},
+        "updated": max((t["updated"] for t in topics), default=""),
+        "mtime": max((t["mtime"] for t in topics), default=0),
+    }
+
+
 def snapshot(base) -> dict:
-    projects = [summarize(p) for p in list_projects(base)]
+    """`projects`: every topic (main topics and sub-topics, id = topic_id); `programs`: the
+    big projects grouping them."""
+    projects, programs = [], []
+    for p in list_projects(base):
+        ts = [summarize(t) for t in program_topics(p)]
+        projects += ts
+        programs.append(summarize_program(p, ts))
     projects.sort(key=lambda p: -p["mtime"])
-    return {"base": str(base), "projects": projects,
+    programs.sort(key=lambda p: -p["mtime"])
+    return {"base": str(base), "projects": projects, "programs": programs,
             "version": max((p["mtime"] for p in projects), default=0),
             "generated": now()}
 
@@ -426,31 +492,40 @@ def merge_datasets(src, dst) -> None:
 
 
 def sync_projects(src_base, dst_base) -> list[str]:
-    """Copy projects from src_base (e.g. results unpacked from a Colab VM) into dst_base.
-    Everything is copied, except the notebook files, which are merged; todo.md stays local."""
-    import shutil
+    """Copy projects (and their sub-topics) from src_base (e.g. results unpacked from a Colab VM)
+    into dst_base. Everything is copied, except the notebook files, which are merged; todo.md
+    stays local."""
     src_base, dst_base = Path(src_base), Path(dst_base)
     done = []
     for src in sorted(p for p in src_base.iterdir() if p.is_dir()):
-        dst = dst_base / src.name
-        dst.mkdir(parents=True, exist_ok=True)
-        for item in src.iterdir():
-            if item.name in FILES:
-                continue
-            if item.is_dir():
-                shutil.copytree(item, dst / item.name, dirs_exist_ok=True)
-            elif not (item.name == "project.json" and (dst / item.name).exists()):
-                shutil.copy2(item, dst / item.name)
-        if (src / "datasets.yaml").exists():
-            merge_datasets(src, dst) if (dst / "datasets.yaml").exists() else \
-                shutil.copy2(src / "datasets.yaml", dst / "datasets.yaml")
-        if (src / "progress.md").exists():
-            merge_progress(src, dst) if (dst / "progress.md").exists() else \
-                shutil.copy2(src / "progress.md", dst / "progress.md")
-        if (src / "todo.md").exists() and not (dst / "todo.md").exists():
-            shutil.copy2(src / "todo.md", dst / "todo.md")
+        _sync_one(src, dst_base / src.name)
         done.append(src.name)
+        for t in sorted((src / "topics").iterdir()) if (src / "topics").is_dir() else []:
+            if t.is_dir():
+                _sync_one(t, dst_base / src.name / "topics" / t.name)
+                done.append(f"{src.name}/{t.name}")
     return done
+
+
+def _sync_one(src: Path, dst: Path) -> None:
+    """One project or topic folder: copy everything, merge the notebook files, keep todo.md."""
+    import shutil
+    dst.mkdir(parents=True, exist_ok=True)
+    for item in src.iterdir():
+        if item.name in FILES or (item.name == "topics" and item.is_dir()):
+            continue
+        if item.is_dir():
+            shutil.copytree(item, dst / item.name, dirs_exist_ok=True)
+        elif not (item.name == "project.json" and (dst / item.name).exists()):
+            shutil.copy2(item, dst / item.name)
+    if (src / "datasets.yaml").exists():
+        merge_datasets(src, dst) if (dst / "datasets.yaml").exists() else \
+            shutil.copy2(src / "datasets.yaml", dst / "datasets.yaml")
+    if (src / "progress.md").exists():
+        merge_progress(src, dst) if (dst / "progress.md").exists() else \
+            shutil.copy2(src / "progress.md", dst / "progress.md")
+    if (src / "todo.md").exists() and not (dst / "todo.md").exists():
+        shutil.copy2(src / "todo.md", dst / "todo.md")
 
 
 # ---------------------------------------------------------------- step detail page

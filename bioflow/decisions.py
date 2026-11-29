@@ -35,20 +35,44 @@ class DecisionPending(Exception):
         self.decision = decision
 
 
+# Decisions about the data itself (a sample that cannot be read, QC of a sample, batch and
+# condition confounded, doublets) are shared by every topic of a program, so a sub-topic writes
+# them into the program's decisions.yaml and sees the program's answers; everything else (method
+# choices, hypotheses) stays in the topic's own file.
+SHARED_KINDS = ("sample", "qc", "batch_confounded", "doublets")
+
+
+def is_shared(key: str) -> bool:
+    parts = str(key).split(":")
+    return len(parts) > 1 and parts[1] in SHARED_KINDS
+
+
 def _path(project) -> Path:
     return Path(project) / FILE
 
 
+def _file_for(project, key: str) -> Path:
+    from .project import program_of
+    return _path(program_of(project) if is_shared(key) else project)
+
+
+def _read(f: Path) -> list[dict]:
+    return (yaml.safe_load(f.read_text(encoding="utf-8")) or []) if f.exists() else []
+
+
+def _write(f: Path, items: list[dict]) -> None:
+    f.write_text(yaml.safe_dump(items, sort_keys=False, allow_unicode=True, width=100), encoding="utf-8")
+
+
 def load(project) -> list[dict]:
-    p = _path(project)
-    if not p.exists():
-        return []
-    return yaml.safe_load(p.read_text(encoding="utf-8")) or []
-
-
-def _save(project, items: list[dict]) -> None:
-    _path(project).write_text(yaml.safe_dump(items, sort_keys=False, allow_unicode=True, width=100),
-                              encoding="utf-8")
+    """The topic's decisions plus, for a sub-topic, the program's shared ones."""
+    from .project import program_of
+    own = _read(_path(project))
+    prog = program_of(project)
+    if prog == Path(project):
+        return own
+    shared = [d for d in _read(_path(prog)) if is_shared(d.get("key", ""))]
+    return sorted(shared + [d for d in own if not is_shared(d.get("key", ""))], key=lambda d: d.get("time") or "")
 
 
 def _now() -> str:
@@ -70,7 +94,8 @@ def record(project, key: str, level: str, title: str, detail: str = "", dataset:
     """
     if level not in LEVELS:
         raise ValueError(f"level must be one of {LEVELS}")
-    items = load(project)
+    f = _file_for(project, key)
+    items = _read(f)
     old = next((d for d in reversed(items) if d.get("key") == key), None)
     if old is not None and old.get("status") == "resolved":
         return old  # the user already answered; their answer stands
@@ -85,7 +110,7 @@ def record(project, key: str, level: str, title: str, detail: str = "", dataset:
         items[i] = d = {**old, **d}
     else:
         items.append(d)
-    _save(project, items)
+    _write(f, items)
     return d
 
 
@@ -109,7 +134,8 @@ def auto(project, key: str, title: str, detail: str = "", dataset=None, step=Non
 
 def resolve(project, key: str, chosen: str, by: str = "user", note: str = "") -> dict:
     """The user's answer (notebook click or relayed reply). Also re-decides a notify item."""
-    items = load(project)
+    f = _file_for(project, key)
+    items = _read(f)
     d = next((x for x in reversed(items) if x.get("key") == key), None)
     if d is None:
         raise KeyError(key)
@@ -119,7 +145,7 @@ def resolve(project, key: str, chosen: str, by: str = "user", note: str = "") ->
     d.update(status="resolved", chosen=chosen, by=by, resolved_at=_now())
     if note:
         d["note"] = note
-    _save(project, items)
+    _write(f, items)
     return d
 
 
@@ -133,11 +159,17 @@ def unseen_notices(project) -> list[dict]:
 
 
 def mark_seen(project, keys=None) -> None:
-    items = load(project)
-    for d in items:
-        if d.get("level") == "notify" and (keys is None or d["key"] in keys):
-            d["seen"] = True
-    _save(project, items)
+    from .project import program_of
+    files = {_path(project)} | ({_path(program_of(project))} if program_of(project) != Path(project) else set())
+    for f in files:
+        items = _read(f)
+        if not items:
+            continue
+        own = f == _path(project)
+        for d in items:
+            if d.get("level") == "notify" and (keys is None or d["key"] in keys) and (own or is_shared(d["key"])):
+                d["seen"] = True
+        _write(f, items)
 
 
 def summary_text(project) -> str:
