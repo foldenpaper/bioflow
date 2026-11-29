@@ -140,7 +140,7 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | Path | Purpose |
 | --- | --- |
 | `LESSONS.md` | User-confirmed lessons, read first |
-| `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `paper.md`, `learn.md`; `colab.md` for running on Colab via the CLI |
+| `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `paper.md`, `learn.md`; `colab.md` for running on Colab via the CLI; `baidu.md` for Baidu Netdisk -> Drive cloud sync |
 | `methods/<id>/` | `card.yaml` (metadata, status, requires) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
 | `learn/` | Literature watch: `watch.yaml` (topics, priorities, search asks), `seen.json` (every screened paper), `state.json` (last run), `inbox/` (proposals waiting for review), `digests/`, `review_log.jsonl` |
 | `style.json` | Fonts, sizes, palettes, export settings |
@@ -150,3 +150,4 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | `bioflow/notebook.py`, `notebook_server.py`, `templates/notebook.html` | Project notebook files and their local web view |
 | `bioflow/paper.py` | Manuscript versions, the user's comments, revisions (`<topic>/paper/`, `python -m bioflow paper`) |
 | `bioflow/edits.py` | Edit log of the user's saves in the page (`edits.jsonl`, `python -m bioflow edits`) |
+| `bioflow/baidu_sync.py` | Zero-local-traffic Baidu Netdisk -> Google Drive cloud pull via Colab CPU (`python -m bioflow baidu`) |

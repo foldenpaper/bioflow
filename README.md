@@ -77,6 +77,8 @@ Colab 跑完后用 `python -m bioflow note sync <解压目录>` 取回结果：�
 
 若要在本地直接操控或监控 Colab，需另装 `google-colab-cli`（如 `uv tool install google-colab-cli`）并执行一次 `colab sessions` 完成 Google 账号授权。
 
+若需把百度网盘的旧数据或大文件 **0 本地流量**直拉到 Google Drive（经由 Colab CPU 中转），可使用 `python -m bioflow baidu check|setup|ls|pull`，详见 `skills/baidu.md`。
+
 R 方法预留了 `run.R` 位置，运行器暂未实现。
 
 设计借鉴 Cortex（跨 agent 路由、方法卡片、审美锁、出图审计），针对 Colab 和课题驱动的用法做了精简。
