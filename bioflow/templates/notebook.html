@@ -327,6 +327,15 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 .sw b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.sw code{background:none;padding:0;color:var(--muted)}
 .ramp{height:14px;border-radius:7px;margin-top:10px;max-width:560px;border:1px solid var(--line)}
 @media (max-width:900px){.kbcols{grid-template-columns:1fr}}
+.rv{padding:18px 22px;margin-bottom:16px}
+.rv .rvh{display:flex;gap:10px;align-items:flex-start}
+.rv h3{font:600 17px/1.35 var(--serif);margin:0}
+.rv .why{margin:8px 0 10px;font-size:13.5px;line-height:1.65}
+.rv .acts{display:flex;gap:8px;align-items:center;margin-top:12px;flex-wrap:wrap}
+.rv .acts input{flex:1;min-width:200px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;font-size:13px;background:var(--card)}
+.rv .acts .btn{height:32px}.btn.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}.btn.ghost:hover{background:var(--soft)}
+.rv details{margin-top:8px;font-size:12.5px}.rv details summary{cursor:pointer;color:var(--muted)}
+.badge.lit{background:var(--lav);color:var(--ink-deep)}.badge.pend{background:var(--accent)}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink-deep);color:var(--paper);
   padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;transition:all .25s;pointer-events:none}
 .toast.on{opacity:1;transform:translateX(-50%)}
@@ -923,11 +932,12 @@ async function kbPage(){
   if (!KB){ $("#app").innerHTML = `<section class="hero"><h1>知识库</h1><p>加载中…</p></section>`; await loadKB(); }
   const r = kbRoute();
   if (r.method) return kbMethod(r.method);
-  const tabs = [["methods",`方法库 · ${KB.cards.length}`],["lessons","经验"],["skills","操作规程"],["style","配色与字体"]];
+  const tabs = [["methods",`方法库 · ${KB.cards.length}`],["review",`待审核 · ${KB.inbox_count||0}`],["lessons","经验"],["skills","操作规程"],["style","配色与字体"]];
   let h = `<section class="hero"><div class="eyebrow">Knowledge Base</div><h1>知识库</h1>
-    <p>方法卡片、经验和规程都直接读自 MyDrive/bioflow，和 agent 用的是同一份。</p></section>
+    <p>方法卡片、经验和规程都读自本机的 BioFlow 仓库，和 agent 用的是同一份。文献追踪提出的新卡片和经验先进“待审核”，你采纳后才进入方法库，默认方法不会因此改变。</p></section>
     <div class="tabs" style="margin-top:0">${tabs.map(([k,l])=>`<a href="#/kb/${k}" class="kbt ${k===r.tab?"on":""}">${l}</a>`).join("")}</div>`;
   if (r.tab === "methods") h += kbMethods();
+  else if (r.tab === "review"){ if (!LR) LR = await (await fetch("/api/learn")).json(); h += kbReview(); }
   else if (r.tab === "lessons") h += `<section class="card sec">${md(KB.lessons)}</section>`;
   else if (r.tab === "skills") h += kbSkills();
   else if (r.tab === "style") h += kbStyle();
@@ -944,7 +954,7 @@ function kbMethods(){
   return h + slots.map(s=>`<div class="slothd"><span class="num">${s.slice(0,2)}</span><b>${esc(slotLabel(s))}</b><span class="sub">${esc(KB.slots[s])}</span></div>
     <div class="mgrid">${cards.filter(c=>c.slot===s).sort((a,b)=>(b.default-a.default)||a.id.localeCompare(b.id)).map(c=>`
       <a class="card mtile" href="#/kb/m/${encodeURIComponent(c.id)}">
-        <div class="row" style="gap:6px;flex-wrap:wrap"><span class="badge ${esc(c.status)}" style="margin:0">${STATUS_ZH[c.status]||c.status}</span>${c.default?`<span class="badge" style="margin:0;background:var(--ink)">默认</span>`:""}
+        <div class="row" style="gap:6px;flex-wrap:wrap"><span class="badge ${esc(c.status)}" style="margin:0">${STATUS_ZH[c.status]||c.status}</span>${c.default?`<span class="badge" style="margin:0;background:var(--ink)">默认</span>`:""}${c.from_literature?`<span class="badge lit" style="margin:0">文献新增</span>`:""}
           ${c.language==="r"?`<span class="badge" style="margin:0;background:var(--lav);color:var(--ink-deep)">R</span>`:""}</div>
         <h3>${esc(c.title)}</h3><div class="idl">${esc(c.id)}</div>
         <p>${esc(c.when_to_use||"")}</p>
@@ -959,6 +969,52 @@ function kbSkills(){
       <b>${esc(d.name==="AGENTS"?"AGENTS.md":"skills/"+d.name+".md")}</b><span>${esc(d.title)}</span></button>`).join("")}</div>
     <section class="card sec">${md(sel.md)}</section></div>`;
 }
+let LR = null;
+const MOD_ZH = {"scRNA-seq":"单细胞","snRNA-seq":"单细胞核","spatial":"空转","bulk":"bulk","proteomics":"蛋白组","metabolomics":"代谢组","multiomics":"多组学","docking":"分子对接"};
+function evLink(e){ e = String(e); const d = e.replace(/^doi:/i,""); if (/^pmid:/i.test(e) || /^\d+$/.test(e)){ const p = e.replace(/^pmid:/i,""); return `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p)}/" target="_blank">PMID ${esc(p)}</a>`; }
+  return `<a href="https://doi.org/${esc(d)}" target="_blank">doi ${esc(d)}</a>`; }
+function kbReview(){
+  const ib = LR, L = ib.last_digest || {};
+  let h = `<section class="card sec"><div class="hd"><h2>文献追踪 <small>${L.date?`上次 ${esc(L.date)} · 近 ${L.window_days} 天 · 筛了 ${L.n_screened} 篇 · ${L.n_candidates} 篇候选`:"还没有运行过"}</small></h2></div>
+    <div class="sub" style="font-size:12.5px;line-height:1.7">agent 用 PubMed 和 bioRxiv 找新方法（<code>python -m bioflow learn watch</code>），只把“现有卡片做不到的”提炼成草稿放在这里。
+    采纳：卡片进入方法库（仅想法 / 已写代码未验证，不会设为默认），经验写进 LESSONS.md。不采纳：删掉草稿，以后不再提这篇。改动会出现在仓库的未提交文件里，下次 agent 会提交。</div>
+    ${(L.top||[]).length?`<details style="margin-top:10px"><summary>本次候选论文（${L.top.length}，未提炼的只供浏览）</summary><table class="ptab">${L.top.map(c=>`<tr><td>${esc(c.score)}</td><td>${esc(MOD_ZH[c.modality]||c.modality)}</td><td><a href="${esc(c.url)}" target="_blank">${esc(c.title)}</a><div class="sub">${esc(c.journal)}${(c.related_cards||[]).length?` · 相关卡片 ${esc(c.related_cards.join(", "))}`:""}</div></td></tr>`).join("")}</table></details>`:""}</section>`;
+  if (!ib.cards.length && !ib.lessons.length) h += `<div class="card sec empty">没有待审核的内容</div>`;
+  for (const c of ib.cards){ const rv = c.review||{}, src = c.source||{};
+    h += `<section class="card rv"><div class="rvh"><div style="flex:1">
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px"><span class="badge pend" style="margin:0">${rv.kind==="update"?`修订 ${esc(rv.updates||"")}`:"新卡片"}</span><span class="badge ${esc(c.status)}" style="margin:0">${STATUS_ZH[c.status]||c.status}</span>
+        ${(c.modalities||[]).map(m=>`<span class="mod ${modClass(m)}">${esc(m)}</span>`).join("")}<span class="chip">${esc(c.slot)} · ${esc(slotLabel(c.slot))}</span></div>
+      <h3>${esc(c.title)}</h3><div class="idl" style="color:var(--muted);font:12px ui-monospace,Menlo,monospace">${esc(c.id)}</div></div></div>
+      <div class="why"><b>为什么值得加：</b>${esc(rv.why_new||"")}</div>
+      <div class="two" style="margin:8px 0"><div class="box ok"><h4>适合</h4>${esc(c.when_to_use||"")}</div><div class="box no"><h4>不适合</h4>${esc(c.when_not_to_use||"")}</div></div>
+      ${(c.pitfalls||[]).length?`<div class="box" style="margin-bottom:8px"><h4>审稿人会问</h4><ul class="mdl" style="margin:0">${c.pitfalls.map(p=>`<li>${esc(p)}</li>`).join("")}</ul></div>`:""}
+      <div class="sub" style="font-size:12.5px">来源：${esc(src.citation||"")} · ${(rv.evidence||[]).map(evLink).join(" · ")}${src.repo?` · <a href="${esc(src.repo)}" target="_blank">代码仓库</a>`:""} · 由 ${esc(rv.found_by||"")} 发现，${esc(rv.proposed||"")} 提出</div>
+      ${c.problems.length?`<div class="box no" style="margin-top:8px"><h4>格式问题（修好才能采纳）</h4>${esc(c.problems.join("；"))}</div>`:""}
+      <details><summary>card.yaml${c.has_code?" 和 run.py":""}</summary><div class="code" style="max-height:360px">${hl(c.card_yaml)}</div>${c.has_code?`<div class="code" style="max-height:360px;margin-top:8px">${hl(c.code)}</div>`:""}</details>
+      <div class="acts"><input placeholder="备注或不采纳的理由（可选）" data-lnote="card:${esc(c.id)}">
+        <button class="btn" data-learn="accept" data-kind="card" data-id="${esc(c.id)}" ${c.problems.length?"disabled":""}>采纳进方法库</button>
+        <button class="btn ghost" data-learn="reject" data-kind="card" data-id="${esc(c.id)}">不采纳</button></div></section>`; }
+  for (const x of ib.lessons){
+    h += `<section class="card rv"><div class="row" style="gap:6px;margin-bottom:6px"><span class="badge pend" style="margin:0">新经验</span><span class="chip">适用：${esc(x.applies_to)}</span></div>
+      <h3>${esc(x.text)}</h3><div class="why"><b>依据：</b>${esc(x.why)}</div>
+      <div class="sub" style="font-size:12.5px">来源：${evLink(x.source)} · 由 ${esc(x.found_by)} 发现，${esc(x.proposed||"")} 提出</div>
+      <div class="acts"><input placeholder="备注或不采纳的理由（可选）" data-lnote="lesson:${esc(x.id)}">
+        <button class="btn" data-learn="accept" data-kind="lesson" data-id="${esc(x.id)}">写进经验</button>
+        <button class="btn ghost" data-learn="reject" data-kind="lesson" data-id="${esc(x.id)}">不采纳</button></div></section>`; }
+  if ((ib.log||[]).length) h += `<section class="card sec"><div class="hd"><h2>审核记录</h2></div><table class="ptab">${ib.log.map(l=>`<tr><td>${esc((l.at||"").slice(0,10))}</td><td>${l.action==="accept"?"采纳":"不采纳"}</td><td>${l.kind==="card"?"卡片":"经验"}</td><td>${esc(l.id)}</td><td>${esc(l.note||"")}</td></tr>`).join("")}</table></section>`;
+  return h;
+}
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-learn]"); if (!b || b.disabled) return;
+  const key = `${b.dataset.kind}:${b.dataset.id}`, inp = document.querySelector(`[data-lnote="${CSS.escape(key)}"]`), note = inp ? inp.value : "";
+  b.disabled = true;
+  const r = await fetch("/api/learn", {method:"POST", headers:{"Content-Type":"application/json"},
+    body: JSON.stringify({action:b.dataset.learn, kind:b.dataset.kind, id:b.dataset.id, note, reason:note})});
+  const j = await r.json();
+  if (!r.ok){ b.disabled = false; toast("没成功：" + (j.error||r.status)); return; }
+  LR = j.inbox; KB = j.kb; KBM = {};
+  toast(b.dataset.learn==="accept" ? `已写入 ${j.written}` : "已标记不采纳"); render();
+});
 function kbStyle(){
   const st = KB.style, pal = st.palettes||{};
   const sw = (hex, label) => `<div class="sw"><i style="background:${esc(hex)}"></i><b>${esc(label||"")}</b><code>${esc(hex)}</code></div>`;

@@ -1,0 +1,57 @@
+requires:
+  raw_counts: true
+  layers: []
+  obs:
+  - sample
+  obsm:
+  - spatial
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - 'UNVERIFIED: spotGLM package name and API not checked yet'
+receipts:
+  test: ''
+  verified_on: ''
+  versions: {}
+id: spotglm_spatial_ct_de
+title: spotGLM cell-type-specific spatial differential testing
+slot: 04_differential
+modalities:
+- spatial
+status: draft
+language: python
+when_to_use: Spot-based spatial data (Visium, Visium HD bins) where you ask which genes change with the
+  surrounding niche within one cell type, and spots mix several cell types (deconvolution proportions
+  are available).
+when_not_to_use: Condition effects across animals or donors (that is pseudobulk per sample, pseudobulk_deseq2);
+  single-cell resolution data with clean segmentation where cell-level models are simpler; before deconvolution
+  is done.
+inputs:
+- spatial AnnData with raw counts
+- per-spot cell-type proportions from slot 07 (e.g. cell2location)
+outputs:
+- table of cell-type x niche effects per gene with FDR (results/tables/spotglm_effects.csv)
+pitfalls:
+- Niche effects are within-section associations; claims about a condition still need biological replicates
+  as the unit.
+- Results inherit errors from the deconvolution proportions it conditions on.
+- The package and its API were not verified when this draft was written; check the official repository
+  before writing run.py.
+source:
+  citation: Mason K, Jiang Y, Klötzer KA, Huang S, Zhang NR. Nature Biotechnology, 2026
+  doi: 10.1038/s41587-026-03284-0
+  pmid: '43073517'
+  repo: ''
+default: false
+review:
+  state: pending
+  proposed: '2026-11-29'
+  proposed_by: agent
+  found_by: PubMed MCP (get_article_metadata) after bioflow learn watch
+  evidence:
+  - '43073517'
+  - 10.1038/s41587-026-03284-0
+  why_new: No current card tests genes within a cell type across spatial niches on mixed spots; squidpy_spatial_stats
+    finds domains and SVGs but not cell-type-specific niche effects. Peer reviewed (Nat Biotechnol) and
+    also covers isoform and ATAC spatial data.
+  kind: new

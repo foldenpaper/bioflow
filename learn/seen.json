@@ -1,0 +1,211 @@
+{
+ "doi:10.1038/s41587-026-03284-0": {
+  "as": "spotglm_spatial_ct_de",
+  "date": "2026-11-29",
+  "state": "drafted",
+  "title": "A unified framework for scalable differential testing for spatial omics"
+ },
+ "doi:10.1093/gpbjnl/qzag113": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "MF-PENS: An Efficient and Versatile Nuclear Extraction Method for Plant Single-cell Sequencing"
+ },
+ "doi:10.64898/2026.02.11.705358": {
+  "as": "lesson:foundation_model_needs_linear_baseline",
+  "date": "2026-11-29",
+  "state": "drafted",
+  "title": "Simple models outperform single-cell foundation models on downstream benchmarks"
+ },
+ "doi:10.64898/2026.03.26.714643": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "CCIDeconv: Hierarchical model for deconvolution of subcellular cell-cell interactions in single-cell data"
+ },
+ "doi:10.64898/2026.04.16.718468": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "diagFDR: assessing False Discovery Rate claims in proteomics with scope, calibration and stability diagnostics"
+ },
+ "doi:10.64898/2026.05.01.722142": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "Revealing the Hidden Landscape of Public Metabolomics Data Reuse in MetaboLights"
+ },
+ "doi:10.64898/2026.05.07.720061": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "StabCell: Stability selection for clustering and marker detection in single-cell RNA sequencing"
+ },
+ "doi:10.64898/2026.05.27.727615": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "An agent-built, verified atlas of public spatial transcriptomics shows that breadth across studies drives transfer and reproducibility"
+ },
+ "doi:10.64898/2026.07.07.736532": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "SPARC Reveals Distinct Osteoclastogenesis-Associated Malignant States in Metastatic Osteosarcoma"
+ },
+ "doi:10.64898/2026.09.20.752837": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "MCseg: AI agent-guided workflow search for no-code cell segmentation and transcript attribution in spatial transcriptomics"
+ },
+ "doi:10.64898/2026.10.09.757882": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "STARgrid - an open end-to-end pipeline for Visium HD"
+ },
+ "doi:10.64898/2026.10.16.759546": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "SpacePath enables pathway and molecular-family analysis beyond annotation ambiguity in spatial metabolomics and lipidomics"
+ },
+ "doi:10.64898/2026.10.24.761590": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "scRM: A single-cell foundation model trained on scRNA-seq reads"
+ },
+ "doi:10.64898/2026.10.26.759336": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "PatHoST: weakly supervised reconstruction of pathogen spatial distributions from host transcriptomes"
+ },
+ "doi:10.64898/2026.10.26.761813": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "Kontext: Kernel-based method bridging spatial domain identification and cell-cell communication"
+ },
+ "doi:10.64898/2026.10.26.761912": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "smoothclust: Spatial smoothing and boundary-density summaries for spatial transcriptomics"
+ },
+ "doi:10.64898/2026.10.26.762100": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "Bioactivity foundation model for hit identification and hit-to-lead optimization from sequence data"
+ },
+ "doi:10.64898/2026.10.28.762359": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "LOTUS: lineage-aware optimal transport reconstructs continuous clonal fate dynamics"
+ },
+ "doi:10.64898/2026.10.28.762659": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "Improving Molecular Docking Pose Recovery through Targeted Side-Chain Monte Carlo Sampling of an Apo Structure"
+ },
+ "doi:10.64898/2026.10.28.762703": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "ARCADE disentangles cell abundance from continuous transcriptional state in spatial transcriptomics"
+ },
+ "doi:10.64898/2026.10.29.762851": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "TileScope quantifies spatial gene expression relationships beyond colocalization"
+ },
+ "doi:10.64898/2026.10.30.763085": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "CMVAE: Contrastive Supervision Improves Single-Omic Latent Manifold for Breast Cancer Survival Prognosis"
+ },
+ "doi:10.64898/2026.10.30.763100": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "SpaceBlocks: an expert-supervised workflow for cohort-level spatial transcriptomics analysis"
+ },
+ "doi:10.64898/2026.11.01.763453": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "irAEGIS: Pathway-guided interpretable prediction of immune-related adverse events"
+ },
+ "doi:10.64898/2026.11.01.763494": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "Layer-Specific Source-Anchored Transfer Learning for Multi-Omics Survival Prediction in Younger Breast Cancer Patients"
+ },
+ "doi:10.64898/2026.11.01.763496": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "OncoSpot enables benchmarking of cancer spatial transcriptomics methods across tumor evolutionary modes"
+ },
+ "doi:10.64898/2026.11.02.763789": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "Disentangling Context-Specific Alzheimer's Disease Progression Signatures through an Explainable AI Framework"
+ },
+ "doi:10.64898/2026.11.03.764034": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "gcat, its_a_scam: modular tools for single cell data processing and per-cellquality control"
+ },
+ "doi:10.64898/2026.11.03.764126": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "Unified cell segmentation for spatial transcriptomics via transcript reassignment"
+ },
+ "doi:10.64898/2026.11.04.764099": {
+  "as": "lesson:composition_test_per_sample",
+  "date": "2026-11-29",
+  "state": "drafted",
+  "title": "Benchmarking Statistical Methods for Differential Composition Analysis in Population-Scale Single-Cell Data"
+ },
+ "doi:10.64898/2026.11.04.764165": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "FeatureMAP enables network-guided interpretation of untargeted metabolomics"
+ },
+ "doi:10.64898/2026.11.05.764737": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "Integrative Multiomics Analysis of the Angiogenesis-EMT Interface in Head and Neck Squamous Cell Carcinoma"
+ },
+ "doi:10.64898/2026.11.06.764812": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "π-SPECFormer: A Mass Spectrometry-based Foundation Model for Decoding the Dark Proteome"
+ },
+ "doi:10.64898/2026.11.08.764985": {
+  "as": "proclust_cluster_significance",
+  "date": "2026-11-29",
+  "state": "drafted",
+  "title": "ProClust provides reliable statistical significance of clusters for single-cell transcriptomic data"
+ },
+ "doi:10.64898/2026.11.09.765522": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "DE-Rigor-Agent: An Agentic Workflow for Assumption-Aware Differential Expression Analysis of Bulk RNA-seq Data"
+ },
+ "doi:10.64898/2026.11.11.765961": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "Phylospatial optimal transport for single-cell and spatial transcriptomics data integration"
+ },
+ "doi:10.64898/2026.11.12.765996": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "PlantTV: a versatile user-friendly software to explore RNA-seq data across plant species"
+ },
+ "doi:10.64898/2026.11.13.766356": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "A conserved matrix-centred core links fibrosis across human organs and mouse models"
+ },
+ "doi:10.64898/2026.11.13.766418": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "One Stop MS Shop (OSMSS): statistical analysis and interpretation of quantitative proteomics data for non-coders"
+ },
+ "doi:10.64898/2026.11.16.763092": {
+  "date": "2026-11-29",
+  "state": "candidate",
+  "title": "SpaceMACE: Spatially-Aware Tumour Cell Annotation for Spatial Transcriptomics"
+ },
+ "pmid:43073517": {
+  "as": "spotglm_spatial_ct_de",
+  "date": "2026-11-29",
+  "state": "drafted"
+ }
+}

@@ -23,6 +23,12 @@ SLOTS = {
     "06_spatial_domain": "Spatial domains, niches, spatially variable genes",
     "07_spatial_deconvolution": "Mapping cell types onto spots",
     "08_trajectory": "Trajectory, pseudotime, RNA velocity",
+    # beyond single cell / spatial (cards may be draft only until a recipe uses them)
+    "20_bulk": "Bulk RNA-seq: normalization, differential expression, deconvolution",
+    "21_proteomics": "Proteomics: quantification, imputation, differential abundance",
+    "22_metabolomics": "Metabolomics and lipidomics: annotation, normalization, testing",
+    "23_multiomics": "Multi-omics and multimodal integration",
+    "24_docking": "Molecular docking and structure-based screening",
 }
 STATUSES = {
     "draft": "idea only, no code",

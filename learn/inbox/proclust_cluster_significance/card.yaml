@@ -1,0 +1,52 @@
+requires:
+  raw_counts: false
+  layers: []
+  obs:
+  - leiden
+  obsm:
+  - X_pca
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - ProClust (R)
+receipts:
+  test: ''
+  verified_on: ''
+  versions: {}
+id: proclust_cluster_significance
+title: ProClust cluster significance and merging
+slot: 03_annotation
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: draft
+language: r
+when_to_use: After Leiden at a high resolution, to merge clusters that are not statistically separable
+  before naming subpopulations, so a 'new subtype' claim has a p-value behind it.
+when_not_to_use: Coarse annotation of well known cell types; very large atlases before checking runtime;
+  as a substitute for marker-based biological review.
+inputs:
+- AnnData after clustering (PCA embedding and initial cluster labels)
+outputs:
+- merged cluster labels in obs, pairwise p-values (results/tables/proclust_pvalues.csv)
+pitfalls:
+- Preprint, not peer reviewed; the repository is listed under an anonymous account (github.com/Anonym027/ProClust),
+  check it before relying on it.
+- Clusters that are statistically separable are not automatically distinct cell types.
+- R-only; the R runner is reserved and not implemented yet.
+source:
+  citation: Qian H, Wu H, Dai Y, Yan G, Liu Y. bioRxiv, 2026
+  doi: 10.64898/2026.11.08.764985
+  pmid: ''
+  repo: https://github.com/Anonym027/ProClust
+default: false
+review:
+  state: pending
+  proposed: '2026-11-29'
+  proposed_by: agent
+  found_by: bioRxiv MCP (get_preprint) after bioflow learn watch
+  evidence:
+  - 10.64898/2026.11.08.764985
+  why_new: leiden_marker_annotation picks a resolution but has no test against over-clustering; reviewers
+    often ask whether a reported subcluster is real.
+  kind: new

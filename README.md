@@ -52,7 +52,8 @@ Colab 跑完后用 `python -m bioflow note sync <解压目录>` 取回结果：�
 | --- | --- |
 | `AGENTS.md` | 所有 agent 的唯一规则；`CLAUDE.md`、`GEMINI.md` 只指向它 |
 | `LESSONS.md` | 你确认过的经验，agent 开工先读 |
-| `skills/` | 四份操作规程：`intake.md`、`figures.md`、`report.md`、`learn.md` |
+| `skills/` | 操作规程：`intake.md`、`figures.md`、`report.md`、`learn.md`（含文献追踪）、`colab.md` |
+| `learn/` | 文献追踪：`watch.yaml` 追踪主题，`inbox/` 待审核的卡片和经验，`digests/` 每次筛选记录 |
 | `methods/<方法>/` | `card.yaml` 元信息 + `run.py` 代码 |
 | `style.json` | 唯一定义字体、字号、线宽、配色、版式、导出格式的地方（当前 1.0 版，改动记在 changelog） |
 | `bioflow/` | `search` · `project` · `methods` · `figures` · `plots`（7 种标准图）· `report` · `toydata` · `cli` |

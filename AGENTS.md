@@ -45,7 +45,7 @@ Every agent and machine works in its own clone; nobody passes zips or replaces f
 | 3 Analysis | Approved `plan.yaml`: `python -m bioflow run <project> --report` runs every dataset through its recipe (cards, figures, report draft). Outside the recipes, run cards with `bioflow.methods.run(id, adata, project, **params)`; it checks `requires` first. Compute writes `results/tables/` and the exact figure data to `results/figures/plot_data/`. | `methods/<id>/run.py` | |
 | 4 Figures | Plan the story, draw only from plot_data (`bioflow.plots`), compose with `layout()`, fix every issue in `<fig>.check.json`, then look at the PNG. | `skills/figures.md`, `style.json` | |
 | 5 Report | `draft` fills data, methods, results and captions from the run; you finish every `<!-- AGENT -->` item; numbers, up/down directions and statistical units must all pass. | `skills/report.md` | `python -m bioflow draft`, `report <project> --check`, `export --to docx` |
-| 6 Learn | New paper or method -> new or updated card. After a project, propose lessons; append only those the user confirms. | `skills/learn.md` | `python -m bioflow methods --check` |
+| 6 Learn | Literature watch: screen PubMed + bioRxiv, write proposals to `learn/inbox/` (draft cards, lessons); the user accepts or rejects them in the notebook. Never edit `methods/`, `LESSONS.md` or `rules.py` from a watch. After a project, propose lessons; append only those the user confirms. | `skills/learn.md` | `python -m bioflow learn watch`, `learn`, `learn check`, `methods --check` |
 
 ## Project notebook (keep it current)
 
@@ -105,7 +105,8 @@ run again: answered decisions are not asked twice. The report appends the decisi
   `palette_lock.json`, so the same cell type has the same color in every figure.
 - A `contract` card that you run successfully on real data is not `verified`: only a
   toy-data test in `tests/` with known answers promotes a card.
-- Ask the user only at: plan approval, `ask` decisions, adding a method card, confirming lessons,
+- Ask the user only at: plan approval, `ask` decisions, adding a method card, confirming lessons
+  (for literature proposals the notebook review is that question; do not ask again in chat),
   and pushing to a shared remote. Do not ask during routine coding or plotting.
 
 ## Map
@@ -115,8 +116,9 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | `LESSONS.md` | User-confirmed lessons, read first |
 | `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `learn.md`; `colab.md` for running on Colab via the CLI |
 | `methods/<id>/` | `card.yaml` (metadata, status, requires) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
+| `learn/` | Literature watch: `watch.yaml` (topics, priorities), `inbox/` (proposals waiting for review), `digests/`, `seen.json`, `review_log.jsonl` |
 | `style.json` | Fonts, sizes, palettes, export settings |
 | `docs/baseline.md` | Which standard workflows (plugin skills, scverse) each step follows, and what BioFlow adds |
-| `bioflow/` | `decisions` (auto/notify/ask log, `decisions.yaml`) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
+| `bioflow/` | `decisions` (auto/notify/ask log, `decisions.yaml`) · `learn` (literature watch, proposals, review) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
 | `notebooks/` | Colab entry notebooks; `run_plan.py` runs any approved plan (Colab one-command entry); `02_ir_liver_gse315482.py` is the hand-written example the recipes were generalized from |
 | `bioflow/notebook.py`, `notebook_server.py`, `templates/notebook.html` | Project notebook files and their local web view |

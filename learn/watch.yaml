@@ -1,0 +1,41 @@
+# Literature watch: what `python -m bioflow learn watch` tracks (see skills/learn.md).
+# Priority 1 = single cell and spatial (the user's first focus), 2 = bulk / proteomics /
+# metabolomics / multi-omics, 3 = docking. Edit by pull request; keywords are lower case.
+window_days: 30
+biorxiv_categories: [bioinformatics, genomics, systems biology]
+topics:
+  - id: single_cell
+    modality: scRNA-seq
+    priority: 1
+    pubmed: '("single-cell RNA"[tiab] OR scRNA-seq[tiab] OR "single-nucleus"[tiab] OR snRNA-seq[tiab]) AND (method*[ti] OR tool[ti] OR benchmark*[ti] OR framework[ti] OR package[ti] OR algorithm[ti] OR software[ti] OR "deep learning"[ti] OR model[ti])'
+    keywords: [single-cell, single cell, scrna, snrna, single-nucleus, single nucleus]
+  - id: spatial
+    modality: spatial
+    priority: 1
+    pubmed: '("spatial transcriptomics"[tiab] OR "spatial omics"[tiab] OR Visium[tiab] OR Xenium[tiab] OR "Stereo-seq"[tiab] OR MERFISH[tiab] OR CosMx[tiab]) AND (method*[ti] OR tool[ti] OR benchmark*[ti] OR framework[ti] OR package[ti] OR algorithm[ti] OR software[ti] OR "deep learning"[ti] OR model[ti])'
+    keywords: [spatial transcriptom, spatial omics, spatially resolved, visium, xenium, stereo-seq, merfish, cosmx, slide-seq, spatial domain, deconvolution]
+  - id: bulk_rnaseq
+    modality: bulk
+    priority: 2
+    pubmed: '("RNA-seq"[tiab] OR "differential expression"[tiab]) AND bulk[tiab] AND (method*[ti] OR benchmark*[ti] OR tool[ti] OR package[ti] OR software[ti])'
+    keywords: [bulk rna, differential expression, rna-seq]
+  - id: proteomics
+    modality: proteomics
+    priority: 2
+    pubmed: '(proteomics[tiab] OR "mass spectrometry"[tiab] OR DIA[tiab]) AND (method*[ti] OR benchmark*[ti] OR tool[ti] OR software[ti] OR package[ti] OR pipeline[ti])'
+    keywords: [proteomic, mass spectrometry, data-independent acquisition, dia-nn, label-free quantification]
+  - id: metabolomics
+    modality: metabolomics
+    priority: 2
+    pubmed: '(metabolomics[tiab] OR lipidomics[tiab]) AND (method*[ti] OR benchmark*[ti] OR tool[ti] OR software[ti] OR package[ti] OR pipeline[ti])'
+    keywords: [metabolomic, lipidomic, metabolite annotation, lc-ms]
+  - id: multiomics
+    modality: multiomics
+    priority: 2
+    pubmed: '("multi-omics"[tiab] OR multiomics[tiab] OR "multi-modal"[tiab] OR multimodal[tiab]) AND integration[tiab] AND (method*[ti] OR benchmark*[ti] OR tool[ti] OR framework[ti])'
+    keywords: [multi-omics, multiomics, multi-modal integration, multimodal integration, cite-seq, multiome]
+  - id: docking
+    modality: docking
+    priority: 3
+    pubmed: '("molecular docking"[tiab] OR "protein-ligand"[tiab] OR "structure-based virtual screening"[tiab]) AND (method*[ti] OR benchmark*[ti] OR tool[ti] OR "deep learning"[ti])'
+    keywords: [molecular docking, protein-ligand, virtual screening, binding pose, co-folding]
