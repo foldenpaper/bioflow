@@ -165,7 +165,7 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | Path | Purpose |
 | --- | --- |
 | `LESSONS.md` | User-confirmed lessons, read first |
-| `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `paper.md`, `learn.md`; `colab.md` for running on Colab via the CLI; `baidu.md` for Baidu Netdisk -> Drive cloud sync |
+| `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `paper.md`, `learn.md`; `colab.md` for running on Colab via the CLI; `baidu.md` for Baidu Netdisk -> Drive cloud sync; `import.md` for adopting irregular legacy projects |
 | `methods/<id>/` | `card.yaml` (metadata, status, requires, benchmark) + `scores.json` (latest benchmark result, `bioflow bench`) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
 | `learn/` | Literature watch: `watch.yaml` (topics, priorities, search asks), `seen.json` (every screened paper), `state.json` (last run), `inbox/` (proposals waiting for review), `digests/`, `review_log.jsonl` |
 | `style.json` | Fonts, sizes, palettes, export settings |

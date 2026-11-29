@@ -45,8 +45,14 @@ def _to_float(tok: str) -> tuple[float, int] | None:
 
 def _table_values(tables_dir: Path) -> list[float]:
     vals: list[float] = []
+    if not tables_dir.exists():
+        return vals
     for p in list(tables_dir.rglob("*.csv")) + list(tables_dir.rglob("*.tsv")):
-        df = pd.read_csv(p, sep="\t" if p.suffix == ".tsv" else ",")
+        try:
+            df = pd.read_csv(p, sep="\t" if p.suffix == ".tsv" else ",", encoding="utf-8-sig",
+                             encoding_errors="replace")
+        except Exception:  # noqa: BLE001
+            continue
         vals.extend(pd.to_numeric(df.select_dtypes("number").to_numpy().ravel(), errors="coerce"))
         vals.append(len(df))  # row counts ("312 DE genes") are legitimate numbers
     return [v for v in vals if v == v]
@@ -106,12 +112,60 @@ def _body(project, report) -> str:
     return re.split(r"^##\s*References", text, flags=re.M | re.I)[0]
 
 
+def _normalize_de_df(df: pd.DataFrame, gene_col: str | None = None, lfc_col: str | None = None,
+                     padj_col: str | None = None) -> pd.DataFrame | None:
+    cols = {c.lower(): c for c in df.columns}
+    g = gene_col or next((cols[k] for k in ("gene", "gene_symbol", "symbol", "external_gene_name", "gene_name")
+                          if k in cols), None)
+    lfc = lfc_col or next((cols[k] for k in ("log2foldchange", "log2fc", "avg_log2fc", "logfc", "lfc")
+                           if k in cols), None)
+    if not g or not lfc or g not in df.columns or lfc not in df.columns:
+        return None
+    padj = padj_col or next((cols[k] for k in ("padj", "p_val_adj", "adj.p.val", "fdr", "qvalue") if k in cols), None)
+    out = pd.DataFrame({
+        "gene": df[g].astype(str),
+        "log2FoldChange": pd.to_numeric(df[lfc], errors="coerce"),
+    })
+    if padj and padj in df.columns:
+        out["padj"] = pd.to_numeric(df[padj], errors="coerce")
+    return out.dropna(subset=["log2FoldChange"])
+
+
 def _de_tables(project) -> dict[str, pd.DataFrame]:
+    project = Path(project)
     out = {}
-    for p in sorted((Path(project) / "results" / "tables").rglob("de_*.csv")):
-        df = pd.read_csv(p)
-        if {"gene", "log2FoldChange"} <= set(df.columns):
-            out[p.stem.removeprefix("de_")] = df
+    tdir = project / "results" / "tables"
+    if tdir.exists():
+        for p in sorted(list(tdir.rglob("de_*.csv")) + list(tdir.rglob("de_*.tsv"))):
+            try:
+                df = pd.read_csv(p, sep="\t" if p.suffix == ".tsv" else ",", encoding="utf-8-sig",
+                                 encoding_errors="replace")
+            except Exception:  # noqa: BLE001
+                continue
+            norm = _normalize_de_df(df)
+            if norm is not None and not norm.empty:
+                out[p.stem.removeprefix("de_")] = norm
+    man_f = project / "import_manifest.json"
+    if man_f.exists():
+        try:
+            man = json.loads(man_f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            man = {}
+        for item in man.get("de_tables") or []:
+            trel = item.get("target_rel")
+            if not trel:
+                continue
+            fp = project / trel
+            if not fp.is_file():
+                continue
+            try:
+                df = pd.read_csv(fp, sep="\t" if fp.suffix == ".tsv" else ",", encoding="utf-8-sig",
+                                 encoding_errors="replace")
+            except Exception:  # noqa: BLE001
+                continue
+            norm = _normalize_de_df(df, item.get("gene_col"), item.get("lfc_col"), item.get("padj_col"))
+            if norm is not None and not norm.empty:
+                out[item.get("name") or fp.stem] = norm
     return out
 
 
