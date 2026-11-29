@@ -125,7 +125,37 @@ def main(argv=None):
     b.add_argument("file"); b.add_argument("--found-by", required=True, help="e.g. 'Antigravity (Gemini + Google Search)'")
     b.add_argument("--no-crosscheck", action="store_true")
 
+    a = sub.add_parser("topic", help="sub-topics of a big project: topic new <program> <question> | topic list <program>")
+    tsub = a.add_subparsers(dest="what", required=True)
+    b = tsub.add_parser("new", help="start a sub-topic; its plan starts as a copy of the source plan")
+    b.add_argument("program", help="the big project's folder")
+    b.add_argument("question", help="the sub-topic's own question")
+    b.add_argument("--slug", default=None, help="folder name (default: from the question)")
+    b.add_argument("--datasets", nargs="*", default=None, help="dataset blocks to take over (default: all)")
+    b.add_argument("--from", dest="source", default=None, help="topic it is derived from (slug or <program>/<slug>)")
+    b.add_argument("--result", default=None, help="result file in that topic it starts from, e.g. results/tables/GSE1/de_Neutrophil.csv")
+    b.add_argument("--note", default="", help="why this topic follows from that result")
+    b = tsub.add_parser("list", help="the topics of a big project and the shared processed data")
+    b.add_argument("program")
+
     args = ap.parse_args(argv)
+    if args.cmd == "topic":
+        from . import notebook as nb, shared
+        from .project import new_topic, program_of
+        if args.what == "new":
+            t = new_topic(args.program, args.question, args.slug, args.datasets, args.source, args.result, args.note)
+            print(f"{t}\nnext: edit {t / 'plan.yaml'} (hypothesis, steps), approve it, then: python -m bioflow run {t}")
+        else:
+            prog = program_of(args.program)
+            for t in nb.program_topics(prog):
+                s = nb.summarize(t)
+                src = s["derived_from"] or {}
+                print(f"{s['name']}\t{s['stats']['pct']}%\t{(s['plan'] or {}).get('status') or '-'}\t{s['topic']}"
+                      + (f"\t<- {src.get('topic')} {src.get('result') or ''}".rstrip() if src else ""))
+            for m in shared.index(prog):
+                print(f"shared\t{m['dataset']}\t{m['stage']}_{m['sig']}\t{m['n_obs']} obs\t{m['size_mb']} MB"
+                      f"\tmade by {m['producer']}\tused by {', '.join(m['used_by'] or [])}")
+        return
     if args.cmd == "learn":
         from . import learn
         w = args.what or "inbox"

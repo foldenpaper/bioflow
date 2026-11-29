@@ -47,6 +47,26 @@ Every agent and machine works in its own clone; nobody passes zips or replaces f
 | 5 Report | `draft` fills data, methods, results and captions from the run; you finish every `<!-- AGENT -->` item; numbers, up/down directions and statistical units must all pass. | `skills/report.md` | `python -m bioflow draft`, `report <project> --check`, `export --to docx` |
 | 6 Learn | Weekly literature watch (Antigravity searches; `learn ingest` drops repeats and cross-checks for misses), write proposals to `learn/inbox/` (draft cards, lessons); the user accepts or rejects them in the notebook. Never edit `methods/`, `LESSONS.md` or `rules.py` from a watch. After a project, propose lessons; append only those the user confirms. | `skills/learn.md` | `python -m bioflow learn window`, `learn seen`, `learn ingest`, `learn check`, `methods --check` |
 
+## Big projects and sub-topics
+
+A project can hold many sub-topics. The project folder ("big project") keeps what they share:
+the research question, `datasets.yaml`, `data/processed/` (processed objects) and the data
+decisions (sample, QC, design). Each sub-topic lives in `<project>/topics/<slug>/` with its own
+question, `plan.yaml`, `progress.md`, `todo.md`, `decisions.yaml`, `results/` and `report/`.
+Every older project is a big project whose own plan is its main topic; nothing is migrated.
+
+- New sub-topic: `python -m bioflow topic new <project> "<question>" [--datasets ID …]
+  [--from <topic> --result results/tables/… --note …]`. Its plan starts as a draft copy of the
+  source plan; write its own `hypothesis` and get it approved like any plan. `topic list <project>`
+  shows topics, where each came from, and the shared processed objects.
+- Run a sub-topic like any project: `bioflow run <project>/topics/<slug>` (on Colab
+  `BIOFLOW_PROJECT=<project>/<slug>`). Download → annotation are stored once per settings in
+  `<project>/data/processed/` (`bioflow.shared`); a topic with the same samples, cards and
+  parameters reuses them (its progress notes say "复用共用数据"), a topic that changes one of
+  them computes its own version and affects no other topic.
+- Sample, QC and design decisions are answered once for the big project; method and hypothesis
+  decisions stay in the topic.
+
 ## Project notebook (keep it current)
 
 Every project folder holds three plain-text files that the user reads in a local web view
@@ -119,6 +139,6 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | `learn/` | Literature watch: `watch.yaml` (topics, priorities, search asks), `seen.json` (every screened paper), `state.json` (last run), `inbox/` (proposals waiting for review), `digests/`, `review_log.jsonl` |
 | `style.json` | Fonts, sizes, palettes, export settings |
 | `docs/baseline.md` | Which standard workflows (plugin skills, scverse) each step follows, and what BioFlow adds |
-| `bioflow/` | `decisions` (auto/notify/ask log, `decisions.yaml`) · `learn` (literature watch, proposals, review) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
+| `bioflow/` | `shared` (processed objects reused across sub-topics) · `decisions` (auto/notify/ask log, `decisions.yaml`) · `learn` (literature watch, proposals, review) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
 | `notebooks/` | Colab entry notebooks; `run_plan.py` runs any approved plan (Colab one-command entry); `02_ir_liver_gse315482.py` is the hand-written example the recipes were generalized from |
 | `bioflow/notebook.py`, `notebook_server.py`, `templates/notebook.html` | Project notebook files and their local web view |

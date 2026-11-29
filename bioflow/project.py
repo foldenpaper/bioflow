@@ -191,3 +191,123 @@ def _seed_notebook(root: Path, df: pd.DataFrame) -> None:
     notebook.log(root, f"课题拆解完成：{len(items)} 个候选数据集写入 datasets.yaml")
     if first:
         notebook.add_todo(root, "审阅 plan.md，确定主数据集和验证集（在台账里填 role）", important=True)
+
+
+# ---------------------------------------------------------------- programs and sub-topics
+# A big project ("program") can hold many small topics. The program folder keeps what they
+# share: the research question, datasets.yaml, data/processed (the shared processed objects,
+# see bioflow.shared) and the shared decisions (sample, QC and design choices). Each topic lives
+# in <program>/topics/<slug>/ with its own question, plan.yaml, progress.md, todo.md,
+# decisions.yaml, results/ and report/. Every existing project is a program whose own
+# plan/progress is its main topic, so nothing has to be migrated.
+TOPICS = "topics"
+TOPIC_LAYOUT = ["results/tables", "results/figures", "results/figures/plot_data",
+                "results/figures/scripts", "literature", "report"]
+
+
+def _is_project_dir(p: Path) -> bool:
+    return p.is_dir() and ((p / "project.json").exists()
+                           or any((p / f).exists() for f in ("datasets.yaml", "progress.md", "todo.md")))
+
+
+def program_of(path) -> Path:
+    """The program folder a topic belongs to; a program (or a plain project) is its own."""
+    p = Path(path)
+    if p.parent.name == TOPICS and _is_project_dir(p.parent.parent):
+        return p.parent.parent
+    return p
+
+
+def is_subtopic(path) -> bool:
+    return program_of(path) != Path(path)
+
+
+def topic_id(path) -> str:
+    """'<program>' for a program's main topic, '<program>/<slug>' for a sub-topic."""
+    p = Path(path)
+    return f"{p.parent.parent.name}/{p.name}" if is_subtopic(p) else p.name
+
+
+def resolve_topic(base, tid: str) -> Path:
+    """Folder of a topic id from topic_id() (also what BIOFLOW_PROJECT names on Colab).
+    '<program>/topics/<slug>' (the relative folder) is accepted too."""
+    parts = [x for x in str(tid).strip("/").split("/") if x]
+    if len(parts) == 3 and parts[1] == TOPICS:  # the folder path form <program>/topics/<slug>
+        parts = [parts[0], parts[2]]
+    if not parts or len(parts) > 2 or any(x in (".", "..") for x in parts):
+        raise ValueError(f"bad topic id {tid!r}")
+    base = Path(base)
+    return base / parts[0] if len(parts) == 1 else base / parts[0] / TOPICS / parts[1]
+
+
+def read_meta(path) -> dict:
+    f = Path(path) / "project.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+
+
+def list_subtopics(program) -> list[Path]:
+    d = Path(program) / TOPICS
+    if not d.exists():
+        return []
+    return sorted(p for p in d.iterdir() if not p.name.startswith((".", "_")) and _is_project_dir(p))
+
+
+def new_topic(program, question: str, slug: str | None = None, datasets=None,
+              derived_from: str | None = None, result: str | None = None, note: str = "") -> Path:
+    """Start a sub-topic under a program.
+
+    The topic's plan.yaml starts as a copy of the source plan (the topic it is derived from, else
+    the program's own plan.yaml), limited to `datasets` when given, with status draft. Changing a
+    method there only affects this topic; steps whose settings stay the same reuse the program's
+    processed data instead of recomputing (bioflow.shared). `derived_from` (a topic id inside the
+    same program) and `result` (a file under that topic, e.g. results/tables/GSE1/de_Neutrophil.csv)
+    record where the question came from.
+    """
+    import yaml
+    from . import notebook as nb
+
+    program = program_of(program)
+    if not _is_project_dir(program):
+        raise FileNotFoundError(f"no project at {program}")
+    root = program / TOPICS / slugify(slug or question)
+    if root.exists():
+        raise FileExistsError(f"topic {topic_id(root)} exists")
+    src = program
+    if derived_from:
+        src = resolve_topic(program.parent, derived_from if "/" in derived_from or derived_from == program.name
+                            else f"{program.name}/{derived_from}")
+        if program_of(src) != program or not src.exists():
+            raise ValueError(f"{derived_from!r} is not a topic of {program.name}")
+    origin = None
+    if derived_from or result:
+        origin = {"topic": topic_id(src), "result": result or "", "note": note}
+        if result and not (src / result).exists():
+            raise FileNotFoundError(f"{result} not found in {topic_id(src)}")
+    for d in TOPIC_LAYOUT:
+        (root / d).mkdir(parents=True, exist_ok=True)
+    meta = {"topic": question, "kind": "topic", "parent": program.name,
+            "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "status": "planning"}
+    if origin:
+        meta["derived_from"] = origin
+    (root / "project.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    plan_f = src / "plan.yaml"
+    if plan_f.exists():
+        plan = yaml.safe_load(plan_f.read_text(encoding="utf-8")) or {}
+        blocks = plan.get("datasets", [])
+        if datasets:
+            want = set(datasets)
+            missing = want - {b.get("id") for b in blocks}
+            if missing:
+                raise ValueError(f"not in {topic_id(src)}'s plan: {sorted(missing)}")
+            blocks = [b for b in blocks if b.get("id") in want]
+        plan.update(topic=question, status="draft", hypothesis=[], datasets=blocks,
+                    inherits={"from": topic_id(src), "datasets": [b.get("id") for b in blocks]})
+        (root / "plan.yaml").write_text(yaml.safe_dump(plan, sort_keys=False, allow_unicode=True, width=100),
+                                        encoding="utf-8")
+    nb.init_notebook(root)
+    nb.log(root, "建立小课题" + (f"，派生自 {origin['topic']}" + (f" 的 {origin['result']}" if origin["result"] else "")
+                               if origin else ""))
+    nb.add_todo(root, "审阅 plan.yaml：写下本课题的假设（hypothesis），确认后开跑", important=True)
+    nb.log(program, f"新建小课题 {topic_id(root)}：{question}")
+    return root

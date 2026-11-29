@@ -25,7 +25,7 @@ def _summary(c: dict) -> dict:
 def usage(base, card_id: str) -> list[dict]:
     """Where a card was used: one entry per project × dataset, newest first."""
     out = []
-    for p in nb.list_projects(base):
+    for p in nb.all_topics(base):
         meta = nb.summarize(p)
         params = {}
         f = p / "results" / "run_params.jsonl"
@@ -41,7 +41,7 @@ def usage(base, card_id: str) -> list[dict]:
             for r in rows:
                 if card_id in [m.strip() for m in r["method"].split(",")]:
                     run = params.get(ds) or {}
-                    out.append({"project": p.name, "topic": meta["topic"], "dataset": ds, "step": r["step"],
+                    out.append({"project": meta["name"], "topic": meta["topic"], "dataset": ds, "step": r["step"],
                                 "label": r["label"], "status": r["status"], "updated": r["updated"],
                                 "note": r["note"], "params": run.get("params")})
     return sorted(out, key=lambda x: x["updated"] or "", reverse=True)
@@ -50,11 +50,12 @@ def usage(base, card_id: str) -> list[dict]:
 def index(base) -> dict:
     cards = [c for c in M.load_cards()]
     counts = {}
-    for p in nb.list_projects(base):
+    from .project import topic_id
+    for p in nb.all_topics(base):
         for rows in nb.read_progress(p)["datasets"].values():
             for r in rows:
                 for m in r["method"].split(","):
-                    counts.setdefault(m.strip(), set()).add(p.name)
+                    counts.setdefault(m.strip(), set()).add(topic_id(p))
     items = []
     for c in cards:
         s = _summary(c)

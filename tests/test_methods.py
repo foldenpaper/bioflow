@@ -98,3 +98,20 @@ def test_composite_figure_passes_checks(sc_result):
     letters = sorted(t.get_text() for t in fig.texts if t.get_gid() == "panel_letter")
     assert letters == list("abcde")
     assert abs(fig.get_figwidth() * 25.4 - 183) < 0.5
+
+
+def test_annotated_object_survives_shared_roundtrip(tmp_path):
+    """The object a sub-topic reuses (bioflow.shared) must still feed the topic's own DE."""
+    from bioflow import shared
+    from bioflow.project import new_topic
+    prog = init_project("prog", tmp_path)
+    a = toydata.make_sc()
+    a = methods.run("qc_mad_filtering", a, prog, dataset="D")
+    a = methods.run("normalize_hvg_pca", a, prog, dataset="D")
+    a = methods.run("leiden_marker_annotation", a, prog, dataset="D")
+    assert shared.store(prog, "D", "annotated", "s1", a, {"x": 1})
+    t = new_topic(prog, "sub", slug="sub")
+    b = shared.restore(t, "D", "annotated", "s1")
+    assert list(b.obs["cell_type"]) == list(a.obs["cell_type"])
+    b = methods.run("pseudobulk_deseq2", b, t, dataset="D")
+    assert b.uns["pseudobulk_de"]

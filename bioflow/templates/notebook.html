@@ -84,6 +84,22 @@ button,input,select{font:inherit;color:inherit}
 .ds-candidate{color:var(--muted)}.ds-downloaded{color:var(--info)}.ds-analyzing{color:var(--accent)}
 .ds-done{color:var(--ok)}.ds-excluded{color:var(--na)}
 
+/* big project: topic list */
+.tlist{display:flex;flex-direction:column;gap:6px}
+.tline{display:grid;grid-template-columns:1fr 74px;gap:10px;align-items:center;font-size:12.5px}
+.tline span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tline .tb{height:6px;border-radius:3px;background:var(--soft);border:1px solid var(--line);overflow:hidden}
+.tline .tb i{display:block;height:100%;background:var(--ok)}
+.tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px}
+.tcard{padding:16px 18px;text-decoration:none;display:flex;flex-direction:column;gap:8px;border-left:3px solid var(--line)}
+.tcard.main{border-left-color:var(--ink)}.tcard.topic{border-left-color:var(--accent)}
+.tcard h4{font:600 16px/1.35 var(--serif);margin:0}
+.tcard .from{font-size:12px;color:var(--muted);background:var(--soft);border-radius:8px;padding:4px 8px}
+.newtopic{display:grid;grid-template-columns:2fr 1fr 1.4fr auto;gap:8px;margin-top:14px}
+.newtopic input,.newtopic select{border:1px solid var(--line);background:var(--soft);border-radius:10px;padding:7px 10px;min-width:0}
+.mx tr.tfirst td{border-top:1px dashed var(--line);padding-top:8px}
+.mx td.n a{text-decoration:none}
+
 /* project page */
 .phead{padding:34px 0 22px;display:flex;align-items:flex-end;gap:24px;flex-wrap:wrap}
 .phead h1{font:600 32px/1.25 var(--serif);margin:0 0 10px}
@@ -345,7 +361,7 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 <body>
 <header class="top"><div class="wrap">
   <a class="brand" href="#/"><b>BioFlow</b><span>项目笔记本</span></a>
-  <a class="navlink" href="#/">课题</a><a class="navlink" href="#/kb">知识库</a>
+  <a class="navlink" href="#/">项目</a><a class="navlink" href="#/kb">知识库</a>
   <div class="crumb" id="crumb"></div>
   <a class="cchip" id="colabChip" href="#/" title="Colab 运行状态" style="margin-left:auto"><i></i><span>Colab …</span></a>
   <div class="sync" style="margin-left:14px"><i class="dot" id="dot"></i><span id="syncText">连接中…</span></div>
@@ -414,43 +430,123 @@ function ring(pct, size=64, stroke=6, label=true){
 const modClass = m => /spatial|visium/i.test(m||"") ? "spatial" : /bulk/i.test(m||"") ? "bulk" : "";
 const dsName = (p, id) => id;
 
-/* ---------------- overview ---------------- */
+/* ---------------- overview: big projects ---------------- */
+const byId = id => S.projects.find(p=>p.name===id);
+const prog = name => (S.programs||[]).find(g=>g.name===name);
+const tLabel = p => p.kind === "main" ? "主课题" : "小课题";
 function overview(){
   $("#crumb").innerHTML = "";
-  const P = S.projects;
-  const nd = P.reduce((a,p)=>a+p.stats.n_datasets,0), nt = P.reduce((a,p)=>a+p.stats.todo_open,0);
+  const G = S.programs || [];
+  const nt = G.reduce((a,g)=>a+g.stats.n_topics,0), nd = G.reduce((a,g)=>a+g.stats.n_datasets,0), no = G.reduce((a,g)=>a+g.stats.todo_open,0);
   let h = `<section class="hero"><div class="eyebrow">Research Notebook</div>
-    <h1>全部课题</h1><p>${P.length} 个课题 · ${nd} 个数据集 · ${nt} 条待办未完成</p></section>`;
+    <h1>全部项目</h1><p>${G.length} 个大项目 · ${nt} 个课题 · ${nd} 个数据集 · ${no} 条待办未完成</p></section>`;
   h += colabPanel(null);
-  if (!P.length) return h + `<div class="card sec empty">还没有课题。运行 <code>python -m bioflow intake …</code> 或 <code>python -m bioflow note init &lt;课题目录&gt;</code> 新建。</div>`;
-  h += `<div class="grid">` + P.map(p => {
-    const dsRows = Object.entries(p.progress.datasets);
-    const strip = dsRows.slice(0,4).map(([id, rows]) => `<div class="ds"><span title="${esc(id)}">${esc(id)}</span>
-      <div class="seg">${rows.map(r=>`<i class="s-${r.status}" title="${esc(r.label)} · ${STEP_STATUS_ZH[r.status]}"></i>`).join("")}</div></div>`).join("")
-      + (dsRows.length > 4 ? `<div class="sub">还有 ${dsRows.length-4} 个数据集…</div>` : "");
-    const next = p.todos.find(t=>!t.done);
-    return `<a class="card pcard" href="#/p/${encodeURIComponent(p.name)}">
+  if (!G.length) return h + `<div class="card sec empty">还没有项目。运行 <code>python -m bioflow intake …</code> 新建，再用 <code>python -m bioflow topic new &lt;项目&gt; "小课题问题"</code> 派生小课题。</div>`;
+  h += `<div class="grid">` + G.map(g => {
+    const T = g.topics.map(byId).filter(Boolean);
+    const lines = T.slice(0,5).map(t => `<div class="tline"><span title="${esc(t.topic)}">${t.kind==="topic"?"↳ ":"● "}${esc(t.topic)}</span>
+      <div class="pbar" style="justify-content:flex-start">${t.stats.pct}%<span class="tb" style="width:40px"><i style="width:${t.stats.pct}%"></i></span></div></div>`).join("")
+      + (T.length > 5 ? `<div class="sub">还有 ${T.length-5} 个课题…</div>` : "");
+    return `<a class="card pcard" href="#/g/${encodeURIComponent(g.name)}">
       <div class="row" style="align-items:flex-start">
-        <div style="flex:1;min-width:0"><h3>${esc(p.topic)}</h3>
-          <div class="sub" style="margin-top:4px">${esc(p.name)} · 更新于 ${esc(p.updated)}</div></div>
-        ${ring(p.stats.pct, 62, 6)}</div>
-      <div class="strip">${strip || `<div class="sub">还没有登记分析步骤</div>`}</div>
-      <div class="meta"><span><b>${p.stats.n_datasets}</b> 数据集</span><span><b>${p.stats.steps_done}</b>/${p.stats.steps_total} 步</span>
-        <span><b>${p.stats.todo_open}</b> 待办</span>${p.stats.failed?`<span style="color:var(--bad)"><b style="color:inherit">${p.stats.failed}</b> 失败</span>`:""}
-        ${p.stats.waiting?`<span style="color:var(--accent)"><b style="color:inherit">${p.stats.waiting}</b> 待决策</span>`:""}
-        ${p.status?`<span class="chip" style="margin-left:auto">${esc(PROJ_ZH[p.status]||p.status)}</span>`:""}</div>
-      ${next?`<div class="sub" style="border-top:1px dashed var(--line);padding-top:10px">下一件事：<span style="color:var(--ink-deep)">${esc(next.text)}</span></div>`:""}
+        <div style="flex:1;min-width:0"><h3>${esc(g.topic)}</h3>
+          <div class="sub" style="margin-top:4px">${esc(g.name)} · 更新于 ${esc(g.updated)}</div></div>
+        ${ring(g.stats.pct, 62, 6)}</div>
+      <div class="tlist">${lines || `<div class="sub">还没有课题</div>`}</div>
+      <div class="meta"><span><b>${g.stats.n_topics}</b> 课题</span><span><b>${g.stats.n_datasets}</b> 数据集</span>
+        <span><b>${g.shared.length}</b> 份共用数据</span><span><b>${g.stats.todo_open}</b> 待办</span>
+        ${g.stats.failed?`<span style="color:var(--bad)"><b style="color:inherit">${g.stats.failed}</b> 失败</span>`:""}
+        ${g.stats.waiting?`<span style="color:var(--accent)"><b style="color:inherit">${g.stats.waiting}</b> 待决策</span>`:""}</div>
     </a>`;}).join("") + `</div>`;
   return h;
 }
 
+/* ---------------- big project page ---------------- */
+function topicTree(T){  // derived topics sit under the topic they came from
+  const ids = new Set(T.map(t=>t.name)), kids = {}, roots = [];
+  T.forEach(t => { const f = (t.derived_from||{}).topic; (f && ids.has(f) && f !== t.name ? (kids[f] = kids[f]||[]) : roots).push(t); });
+  const out = [], walk = (t, d) => { out.push([t, d]); (kids[t.name]||[]).forEach(k => walk(k, d+1)); };
+  roots.forEach(t => walk(t, 0));
+  return out;
+}
+function programPage(g){
+  $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / ${esc(g.name)}`;
+  const T = g.topics.map(byId).filter(Boolean), st = g.stats;
+  let h = `<section class="phead"><div style="flex:1;min-width:280px"><div class="eyebrow">大项目</div>
+    <h1>${esc(g.topic)}</h1><div class="links">
+      <span class="chip" title="项目目录">📁 ${esc(g.name)}</span>
+      <span class="chip">${st.n_topics} 个课题</span>
+      ${g.created?`<span class="chip">创建 ${esc(g.created.slice(0,10))}</span>`:""}</div></div></section>`;
+  h += `<div data-tid="${esc(g.name)}">` + decisionPanel({decisions: g.decisions}) + `</div>`;
+  h += `<div class="kpis">
+    <div class="card kpi">${ring(st.pct, 76, 7)}<div><div class="v">${st.steps_done}<span style="font-size:16px;color:var(--muted)"> / ${st.steps_total}</span></div>
+      <div class="k">全部课题的分析步骤${st.running?` · <span style="color:var(--accent)">${st.running} 进行中</span>`:""}${st.failed?` · <span style="color:var(--bad)">${st.failed} 失败</span>`:""}</div></div></div>
+    <div class="card kpi"><div><div class="v">${st.n_topics}</div><div class="k">课题 · ${T.filter(t=>t.kind==="topic").length} 个小课题</div></div></div>
+    <div class="card kpi"><div><div class="v">${st.n_datasets}</div><div class="k">共用数据集（一本台账）</div></div></div>
+    <div class="card kpi"><div><div class="v">${g.shared.length}</div><div class="k">份处理好的共用数据</div></div></div>
+  </div>`;
+  // topics
+  h += `<section class="card sec"><div class="hd"><h2>课题 <small>每个课题有自己的问题、方案、结果和报告；处理好的数据从大项目里拿</small></h2></div>
+    <div class="tgrid">${topicTree(T).map(([t, d]) => { const f = t.derived_from, pl = t.plan||{};
+      const ps = !pl.status ? "未建方案" : pl.status === "approved" ? "方案已确认" : "方案草稿";
+      return `<a class="card tcard ${t.kind}" href="#/p/${encodeURIComponent(t.name)}" style="${d?`margin-left:${Math.min(d,3)*18}px`:""}">
+        <div class="row" style="align-items:flex-start"><div style="flex:1;min-width:0">
+          <div class="sub" style="font-size:11.5px">${tLabel(t)} · ${esc(t.kind==="main"?t.name:t.folder)}</div><h4>${esc(t.topic)}</h4></div>${ring(t.stats.pct, 44, 5, false)}</div>
+        ${f?`<div class="from">↳ 派生自 <b>${esc((byId(f.topic)||{}).topic||f.topic)}</b>${f.result?` · ${esc(f.result.split("/").pop())}`:""}${f.note?`<br>${esc(f.note)}`:""}</div>`:""}
+        <div class="meta"><span class="chip">${ps}</span><span><b>${t.stats.steps_done}</b>/${t.stats.steps_total} 步</span><span><b>${t.stats.todo_open}</b> 待办</span>
+          ${t.stats.waiting?`<span style="color:var(--accent)"><b style="color:inherit">${t.stats.waiting}</b> 待决策</span>`:""}</div></a>`;}).join("")}</div>
+    ${STATIC?"":`<form class="newtopic" id="newTopic" data-prog="${esc(g.name)}">
+      <input id="ntQ" placeholder="新小课题的问题，例如：中性粒细胞 THBS1 通讯" autocomplete="off">
+      <select id="ntFrom"><option value="">从大项目方案开始</option>${T.map(t=>`<option value="${esc(t.name)}">派生自：${esc(t.topic)}</option>`).join("")}</select>
+      <input id="ntNote" placeholder="为什么做（可选）" autocomplete="off"><button class="btn">新建小课题</button></form>`}
+  </section>`;
+  h += programMatrix(T);
+  h += sharedSection(g);
+  h += `<div data-tid="${esc(g.name)}">` + ledgerSection({datasets: g.datasets}) + decisionLog({decisions: g.decisions}) + `</div>`;
+  return h;
+}
+function cellTd(tid, id, r){
+  if (!r) return `<td><div class="cell none"></div></td>`;
+  const tip = `${r.label} · ${STEP_STATUS_ZH[r.status]}${r.method?"\n方法："+r.method:""}${r.updated?"\n更新："+r.updated:""}${r.note?"\n"+r.note:""}\n（点击看阈值、说明和代码；按住 Option 点击可直接改状态）`;
+  return `<td><div class="cell s-${r.status}" title="${esc(tip)}" data-tid="${esc(tid)}" data-ds="${esc(id)}" data-step="${r.step}" data-st="${r.status}">${ICON[r.status]||""}</div></td>`;
+}
+function programMatrix(T){
+  const ent = T.flatMap(t => Object.entries(t.progress.datasets).map(([id, rows], i) => ({t, id, rows, first: i===0})));
+  if (!ent.length) return `<section class="card sec"><div class="hd"><h2>进度 <small>按课题分行</small></h2></div><div class="empty">课题还没有登记分析步骤</div></section>`;
+  const used = S.steps.filter(([k]) => ent.some(e => e.rows.some(r => r.step === k)));
+  return `<section class="card sec"><div class="hd"><h2>进度 <small>按课题分行 · 每行一个数据集</small></h2></div><div style="overflow-x:auto"><table class="mx"><thead><tr><th class="n" style="width:220px">课题 / 数据集</th>
+    ${used.map(([k,l])=>`<th title="${esc(l)}"><span style="font-variant-numeric:tabular-nums;opacity:.6">${k.slice(0,2)}</span><br>${esc(SHORT[k]||l)}</th>`).join("")}<th class="p">完成度</th></tr></thead><tbody>
+    ${ent.map(({t, id, rows, first}) => { const by = Object.fromEntries(rows.map(r=>[r.step, r]));
+      const act = rows.filter(r=>r.status!=="skip"), d = act.filter(r=>r.status==="done").length, pct = act.length?Math.round(100*d/act.length):0;
+      return `<tr class="${first?"tfirst":""}"><td class="n" title="${esc(t.topic)} · ${esc(id)}">${first?`<a href="#/p/${encodeURIComponent(t.name)}">${t.kind==="topic"?"↳ ":""}${esc(t.topic)}</a>`:`<span style="opacity:0">·</span>`}<small>${esc(id)}</small></td>
+        ${used.map(([k])=>cellTd(t.name, id, by[k])).join("")}
+        <td><div class="pbar">${d}/${act.length}<span><i style="width:${pct}%"></i></span></div></td></tr>`;}).join("")}
+    </tbody></table></div>
+    <div class="legend">${["done","running","waiting","todo","failed","skip"].map(s=>`<span><i class="cell s-${s}" style="display:inline-block;height:11px;width:11px;border-radius:3px;cursor:default"></i>${STEP_STATUS_ZH[s]}</span>`).join("")}<span style="margin-left:auto">备注里写“复用共用数据”的步骤没有重算</span></div></section>`;
+}
+function sharedSection(g){
+  const M = g.shared||[];
+  const body = !M.length ? `<div class="empty">还没有共用数据。任一课题跑完质控到注释，就会存一份在 <code>data/processed/</code>，设置相同的课题直接拿来用。</div>` :
+    `<div style="overflow-x:auto"><table class="tbl"><thead><tr><th>数据集</th><th>版本</th><th>规模</th><th>包含的步骤</th><th>谁算的</th><th>谁在用</th><th>时间</th></tr></thead><tbody>
+    ${M.map(m=>`<tr><td><b>${esc(m.dataset)}</b></td><td><code>${esc(m.stage)}_${esc(m.sig)}</code>${m.size_mb!=null?`<div class="ttl">${m.size_mb} MB</div>`:""}</td>
+      <td style="font-variant-numeric:tabular-nums;white-space:nowrap">${(m.n_obs||0).toLocaleString()} × ${(m.n_vars||0).toLocaleString()}</td>
+      <td class="ttl" style="font-size:12px">${esc((m.steps||[]).join(" · "))}</td>
+      <td>${esc((byId(m.producer)||{}).topic||m.producer)}</td><td class="ttl" style="font-size:12px">${(m.used_by||[]).map(u=>esc((byId(u)||{}).topic||u)).join("、")}</td>
+      <td class="sub" style="white-space:nowrap">${esc(m.last_used||m.time||"")}</td></tr>`).join("")}</tbody></table></div>
+    <div class="sub" style="font-size:12px;margin-top:8px">同一数据集有几个版本，是因为有课题改了前面步骤的方法或参数；它只用自己的版本，不影响别的课题。</div>`;
+  return `<section class="card sec"><div class="hd"><h2>共用数据 <small>data/processed · 质控到注释只算一次</small></h2></div>${body}</section>`;
+}
+
 /* ---------------- project ---------------- */
 function project(p){
-  $("#crumb").innerHTML = `/ <a href="#/">全部课题</a> / ${esc(p.name)}`;
+  const g = prog(p.program), f = p.derived_from, inh = (p.plan||{}).inherits;
+  $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / <a href="#/g/${encodeURIComponent(p.program)}">${esc(p.program)}</a> / ${esc(p.kind==="main"?"主课题":p.folder)}`;
   const st = p.stats, dsCount = p.datasets.length;
   const last = p.progress.log[0] ? p.progress.log[0].split(" · ")[0] : p.updated;
-  let h = `<section class="phead"><div style="flex:1;min-width:280px"><div class="eyebrow">课题</div>
+  let h = `<section class="phead"><div style="flex:1;min-width:280px"><div class="eyebrow">${tLabel(p)} · <a href="#/g/${encodeURIComponent(p.program)}" style="text-decoration:none">${esc(g?g.topic:p.program)}</a></div>
     <h1>${esc(p.topic)}</h1><div class="links">
+      ${f?`<span class="chip" title="${esc(f.note||"")}">↳ 派生自 ${esc((byId(f.topic)||{}).topic||f.topic)}${f.result?" · "+esc(f.result.split("/").pop()):""}</span>`:""}
+      ${inh?`<span class="chip" title="方案起点">方案起点：${esc((byId(inh.from)||{}).topic||inh.from)}</span>`:""}
       ${p.status?`<span class="chip">${esc(PROJ_ZH[p.status]||p.status)}</span>`:""}
       <span class="chip" title="课题目录">📁 ${esc(p.name)}</span>
       <span class="chip" style="${p.has_plan?"":"opacity:.45"}">plan.md ${p.has_plan?"✓":"未生成"}</span>
@@ -598,7 +694,8 @@ function logSection(p){
 }
 
 /* ---------------- render + events ---------------- */
-function route(){ const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+))?$/);
+function route(){ const g = location.hash.match(/^#\/g\/([^/]+)$/); if (g) return {prog: decodeURIComponent(g[1])};
+  const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+))?$/);
   return m ? {name: decodeURIComponent(m[1]), ds: m[2] && decodeURIComponent(m[2]), step: m[3]} : {}; }
 function current(){ if (!S) return null; const r = route(); return r.name ? S.projects.find(p=>p.name===r.name) : null; }
 function render(){
@@ -608,33 +705,35 @@ function render(){
   if (/^#\/kb/.test(location.hash)){ kbPage(); return; }
   const rt = route();
   if (p && rt.step){ stepPage(p, rt.ds, rt.step); return; }
-  $("#app").innerHTML = (p ? project(p) : overview()) + `<div class="foot">数据来自 ${esc(S.base)} 下各课题的 datasets.yaml · progress.md · todo.md，任何 agent 或手动修改都会在几秒内显示。</div>`;
+  const g = rt.prog ? prog(rt.prog) : null;
+  $("#app").innerHTML = (p ? project(p) : g ? programPage(g) : overview()) + `<div class="foot">数据来自 ${esc(S.base)} 下各项目和 topics/ 里各小课题的 datasets.yaml · progress.md · todo.md，任何 agent 或手动修改都会在几秒内显示。</div>`;
   if (focus !== null){ const el = $("#todoText"); el.value = focus; el.focus(); }
-  document.title = p ? `${p.topic} · BioFlow 笔记本` : "BioFlow · 项目笔记本";
+  document.title = p ? `${p.topic} · BioFlow 笔记本` : g ? `${g.topic} · BioFlow 笔记本` : "BioFlow · 项目笔记本";
 }
+const tidOf = (el, p) => (el && el.closest("[data-tid]") || {}).dataset?.tid || (p && p.name);
 document.addEventListener("click", e => {
   const p = current();
   const v = e.target.closest("[data-view]");
   if (v){ view = v.dataset.view; localStorage.setItem("bf.view", view); return render(); }
   const mi = e.target.closest(".menu button");
-  if (mi && p){ const m = mi.closest(".menu"); m.remove();
-    if (mi.dataset.s !== m.dataset.st) post("/api/step", {project:p.name, dataset:m.dataset.ds, step:m.dataset.step, status:mi.dataset.s});
+  if (mi){ const m = mi.closest(".menu"); m.remove();
+    if (mi.dataset.s !== m.dataset.st) post("/api/step", {project:m.dataset.tid, dataset:m.dataset.ds, step:m.dataset.step, status:mi.dataset.s});
     return; }
   document.querySelectorAll(".menu").forEach(m=>m.remove());
   const c = e.target.closest(".cell[data-step]");
-  if (c && p && !e.altKey && !c.closest(".legend")){ location.hash = `#/p/${encodeURIComponent(p.name)}/s/${encodeURIComponent(c.dataset.ds)}/${c.dataset.step}`; return; }
+  if (c && tidOf(c, p) && !e.altKey && !c.closest(".legend")){ location.hash = `#/p/${encodeURIComponent(tidOf(c, p))}/s/${encodeURIComponent(c.dataset.ds)}/${c.dataset.step}`; return; }
   const ki = e.target.closest(".kitem[data-step]");
   if (ki && p){ location.hash = `#/p/${encodeURIComponent(p.name)}/s/${encodeURIComponent(ki.dataset.ds)}/${ki.dataset.step}`; return; }
   const db = e.target.closest("[data-dec]");
-  if (db && p){ post("/api/decision", {project:p.name, key:db.dataset.dec, chosen:db.dataset.opt}).then(()=>toast("已记录你的选择")); return; }
+  if (db && tidOf(db, p)){ post("/api/decision", {project:tidOf(db, p), key:db.dataset.dec, chosen:db.dataset.opt}).then(()=>toast("已记录你的选择")); return; }
   const sn = e.target.closest("[data-seen]");
-  if (sn && p){ post("/api/decision", {project:p.name, key:sn.dataset.seen, seen:true}); return; }
+  if (sn && tidOf(sn, p)){ post("/api/decision", {project:tidOf(sn, p), key:sn.dataset.seen, seen:true}); return; }
   const ap = e.target.closest("[data-approve]");
   if (ap && p){ post("/api/plan/approve", {project:p.name}).then(()=>toast("方案已确认")); return; }
   const sb = e.target.closest("[data-setstatus]");
   if (sb && p){ post("/api/step", {project:p.name, dataset:sb.dataset.ds, step:sb.dataset.step, status:sb.dataset.setstatus}).then(()=>render()); return; }
-  if (c && p){ const r = c.getBoundingClientRect(), m = document.createElement("div");
-    m.className = "menu"; Object.assign(m.dataset, {ds:c.dataset.ds, step:c.dataset.step, st:c.dataset.st});
+  if (c && tidOf(c, p)){ const r = c.getBoundingClientRect(), m = document.createElement("div");
+    m.className = "menu"; Object.assign(m.dataset, {tid:tidOf(c, p), ds:c.dataset.ds, step:c.dataset.step, st:c.dataset.st});
     m.style.left = (r.left + scrollX) + "px"; m.style.top = (r.bottom + scrollY + 6) + "px";
     m.innerHTML = `<div class="mt">${esc(c.dataset.ds)} · ${esc(SHORT[c.dataset.step])}</div>` + ["done","running","waiting","todo","failed","skip"].map(s=>
       `<button data-s="${s}" class="${s===c.dataset.st?"cur":""}"><i class="cell s-${s}" style="height:12px;width:12px;border-radius:4px"></i>${STEP_STATUS_ZH[s]}${s===c.dataset.st?" ✓":""}</button>`).join("");
@@ -650,11 +749,17 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", e => {
   const p = current();
-  if (e.target.matches("select.st") && p) post("/api/dataset", {project:p.name, id:e.target.dataset.id, status:e.target.value});
+  if (e.target.matches("select.st") && tidOf(e.target, p)) post("/api/dataset", {project:tidOf(e.target, p), id:e.target.dataset.id, status:e.target.value});
   if (e.target.matches("select[data-plan-step]") && p) post("/api/plan/step", {project:p.name, dataset:e.target.dataset.planDs, step:e.target.dataset.planStep, card:e.target.value||null}).then(()=>toast("方法已改，下次运行生效"));
   if (e.target.id === "todoDue") e.target.classList.toggle("set", !!e.target.value);
 });
-document.addEventListener("submit", e => {
+document.addEventListener("submit", async e => {
+  if (e.target.id === "newTopic"){ e.preventDefault();
+    const q = $("#ntQ").value.trim(); if (!q) return toast("先写下小课题的问题");
+    const r = await fetch("/api/topic", {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({program: e.target.dataset.prog, question: q, from: $("#ntFrom").value, note: $("#ntNote").value})});
+    const j = await r.json(); if (!r.ok) return toast("没建成：" + (j.error || r.status));
+    S = j.state; location.hash = `#/p/${encodeURIComponent(j.id)}`; toast("小课题已建好，方案是草稿"); return; }
   if (e.target.id !== "addTodo") return; e.preventDefault();
   const p = current(), text = $("#todoText").value.trim(); if (!text || !p) return;
   $("#todoText").value = ""; post("/api/todo", {project:p.name, action:"add", text, due:$("#todoDue").value});
@@ -837,7 +942,7 @@ async function stepPage(p, ds, step){
   }
   const d = DETAIL.data; if (!d) return;
   const row = (p.progress.datasets[ds]||[]).find(r=>r.step===d.row.step) || d.row;
-  $("#crumb").innerHTML = `/ <a href="#/">全部课题</a> / <a href="#/p/${encodeURIComponent(p.name)}">${esc(p.name)}</a> / ${esc(ds)} / ${esc(row.label)}`;
+  $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / <a href="#/g/${encodeURIComponent(p.program)}">${esc(p.program)}</a> / <a href="#/p/${encodeURIComponent(p.name)}">${esc(p.kind==="main"?"主课题":p.folder)}</a> / ${esc(ds)} / ${esc(row.label)}`;
   document.title = `${row.label} · ${ds} · BioFlow`;
   let h = `<section class="phead"><div style="flex:1;min-width:300px"><a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a>
     <div class="eyebrow" style="margin-top:14px">${esc(ds)} · 步骤 ${row.step.slice(0,2)}</div><h1>${esc(row.label)}</h1>
