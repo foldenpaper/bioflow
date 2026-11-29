@@ -9,6 +9,7 @@ from __future__ import annotations
 import errno
 import json
 import mimetypes
+import re
 import sys
 import threading
 import webbrowser
@@ -176,6 +177,16 @@ def make_handler(base: Path):
                 v = paper.edit_paragraph(proj, i, str(req["expect"]), str(req["text"]))
                 edits.record(proj, "论文正文", str(req["expect"]), str(req["text"]),
                              where=f"paper v{v['v'] - 1:03d} → v{v['v']:03d} 第 {i + 1} 段")
+            elif act == "cite":
+                i = int(req["para"])
+                ids = [x for x in re.split(r"[\s,;]+", str(req.get("ids", ""))) if x]
+                v = paper.cite(proj, i, ids, str(req.get("after", "")), by="user", expect=str(req["expect"]))
+                edits.record(proj, "论文引用", "", v["note"], "插入引用",
+                             f"paper v{v['v'] - 1:03d} → v{v['v']:03d} 第 {i + 1} 段")
+            elif act == "verify":
+                from . import refs
+                keys = refs.order(paper.text(proj))
+                refs.verify(proj, keys, only_unchecked=True)
             else:
                 raise KeyError(act)
             return dict(paper.state(proj), exists=True, ok=True)

@@ -46,6 +46,14 @@
 .cm:first-of-type{border-top:0}.cm.done,.cm.wontfix{opacity:.7}
 .cm .q,.cform .q{color:var(--muted);font-size:12.5px;border-left:2px solid var(--gold);padding-left:8px;margin:4px 0;font-family:var(--serif)}
 .cm .reply{margin-top:6px;background:var(--soft);border-radius:8px;padding:6px 8px;font-size:12.5px}
+.cite{font:600 11px/1 var(--sans);color:var(--accent);vertical-align:super;cursor:help;padding:0 1px}
+.cite.bad{color:var(--bad)}
+.reflist{font-family:var(--sans);font-size:12.5px;line-height:1.55;margin:0;padding-left:22px}
+.reflist li{margin:0 0 7px}.reflist .st{font-size:11px;border-radius:999px;padding:0 7px;margin-left:4px;white-space:nowrap}
+.st.verified{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.st.unchecked,.st.judge{background:color-mix(in srgb,var(--gold) 28%,transparent);color:var(--ink)}
+.st.mismatch,.st.not_found,.st.missing,.st.no{background:color-mix(in srgb,var(--bad) 14%,transparent);color:var(--bad)}
+.cform input{width:100%;font:13px var(--sans);border:1px solid var(--line);border-radius:8px;padding:6px 9px;background:var(--card)}
 .selbtn{position:absolute;z-index:20;border:0;background:var(--accent);color:#fff;border-radius:8px;padding:4px 10px;font-size:12.5px;cursor:pointer;box-shadow:0 6px 16px -6px rgba(0,0,0,.35)}
 @media (max-width:1000px){.paper{grid-template-columns:1fr}.pside{position:static;max-height:none}.ms{padding:20px}}
 /* edit log */
@@ -878,18 +886,40 @@ async function paperPost(p, act, body){
   PAPER = j; PV.v = null; return true;
 }
 const V3 = v => "v" + String(v).padStart(3, "0");
+const ST = {verified:"已核实", unchecked:"未核实", mismatch:"信息不符", not_found:"查无此文", missing:"不在文献库"};
+function citeHtml(h){
+  const R = (PAPER && PAPER.refs && PAPER.refs.cited) || [], by = {}; R.forEach(r => by[r.key] = r);
+  return h.replace(/\[(@[^\[\]]+?)\]/g, (m, g) => {
+    const ks = [...g.matchAll(/@([A-Za-z0-9_:\-.]+[A-Za-z0-9_])/g)].map(x => x[1]); if (!ks.length) return m;
+    const rs = ks.map(k => by[k]).filter(Boolean), bad = rs.some(r => r.status !== "verified") || rs.length < ks.length;
+    const tip = ks.map(k => by[k] ? `[${by[k].n}] ${by[k].text}` : `@${k}`).join("\n");
+    return `<span class="cite ${bad?"bad":""}" title="${tip.replace(/"/g,"&quot;")}">[${ks.map(k => by[k] ? by[k].n : "?").join(",")}]</span>`; });
+}
+function supportChip(r){
+  const s = r.support || {}, n = Object.values(s).reduce((a,b)=>a+b,0);
+  if (s.no) return `<span class="st no">${s.no} 处不支持</span>`;
+  if (s.partial) return `<span class="st judge">${s.partial} 处部分支持</span>`;
+  if (s.unjudged) return `<span class="st judge" title="AI 还没读摘要判断这篇是否支持引用它的句子">${s.unjudged}/${n} 处待判断</span>`;
+  return n ? `<span class="st verified">支持原句</span>` : "";
+}
+function refListHtml(){
+  const R = (PAPER && PAPER.refs && PAPER.refs.cited) || [];
+  if (!R.length) return `<div class="agent">参考文献按正文里的 [@key] 引用自动编号。还没有引用：选中一句话点“＋ 引用”。</div>`;
+  return `<ol class="reflist">${R.map(r => `<li>${esc(r.text.replace(/ UNVERIFIED.*$/,""))}<span class="st ${r.status}" title="${esc(r.notes||"")}">${ST[r.status]||r.status}</span>${supportChip(r)}</li>`).join("")}</ol>`;
+}
 function paraHtml(p, t, marks){
   const ag = t.match(/^<!-- AGENT: ([\s\S]*?) -->$/);
   if (ag) return `<div class="agent">待 AI 补写：${esc(ag[1])}</div>`;
   const img = t.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
   if (img){ const f = img[2].split("/").pop(); return `<img class="pfig" alt="${esc(img[1])}" src="/fig/${encodeURIComponent(p.name)}/${encodeURIComponent(f)}">`; }
+  if (/^<!-- refs:/.test(t)) return refListHtml();
   let h = md(t.replace(/<!-- AGENT: ([\s\S]*?) -->/g, "［待补：$1］"));
   for (const q of marks){ const e = esc(q); if (e && h.includes(e)) h = h.replace(e, `<mark>${e}</mark>`); }
-  return h;
+  return citeHtml(h);
 }
 async function paperPage(p){
   const key = p.name;
-  if (PV.key !== key){ PV = {key, v:null, cmp:null, sel:null, edit:null, closed:false}; PAPER = null; }
+  if (PV.key !== key){ PV = {key, v:null, cmp:null, sel:null, edit:null, cite:null, closed:false}; PAPER = null; }
   $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / <a href="#/g/${encodeURIComponent(p.program)}">${esc(p.program)}</a> / <a href="#/p/${encodeURIComponent(p.name)}">${esc(p.kind==="main"?"主课题":p.folder)}</a> / 论文`;
   if (STATIC){ $("#app").innerHTML = `<div class="card sec empty">只读快照没有论文页，请用 python -m bioflow notebook 打开。</div>`; return; }
   if (!PAPER) $("#app").innerHTML = `<section class="phead"><h1>加载中…</h1></section>`;
@@ -915,7 +945,7 @@ async function paperPage(p){
       <div class="row" style="gap:8px;margin-top:6px"><button class="btn" style="height:30px" data-paper="savepara" data-i="${i}">保存为新一版</button><button class="btn ghost" style="height:30px" data-paper="canceledit">取消</button></div></div>`;
     const cs = byPara[i] || [];
     return `<div class="pp ${cs.length?"has":""}" data-para="${i}">${cs.length?`<span class="pin" data-cid="${cs[0].id}">${cs.length}</span>`:""}
-      ${cur?`<span class="ptools"><button data-paper="cpara" data-i="${i}" title="批注整段">批注</button><button data-paper="edit" data-i="${i}" title="直接改这一段">改写</button></span>`:""}
+      ${cur?`<span class="ptools"><button data-paper="cpara" data-i="${i}" title="批注整段">批注</button><button data-paper="edit" data-i="${i}" title="直接改这一段">改写</button><button data-paper="cite" data-i="${i}" title="在段末插入引用">引用</button></span>`:""}
       ${paraHtml(p, t, cs.map(c=>c.quote).filter(Boolean))}</div>`; }).join("");
   const vopts = M.versions.slice().reverse().map(v=>`<option value="${v.v}" ${v.v===P.v?"selected":""}>${V3(v.v)} · ${v.by==="user"?"你":esc(v.by)} · ${esc((v.at||"").slice(5,16))}</option>`).join("");
   const cmt = c => `<div class="cm ${c.status}" data-cid="${c.id}"><div class="row" style="gap:6px"><b>${c.id}</b><span class="sub">${esc((c.at||"").slice(5,16))} · 批在 ${V3(c.v)}</span>
@@ -923,6 +953,13 @@ async function paperPage(p){
     ${c.quote?`<div class="q">“${esc(c.quote)}”</div>`:""}<div>${esc(c.text)}</div>
     ${c.reply?`<div class="reply"><b>AI：</b>${esc(c.reply)}</div>`:""}
     <div class="row" style="gap:6px;margin-top:6px">${c.status==="open"?`<button class="mini" data-cst="done" data-cid="${c.id}">标为已处理</button><button class="mini" data-cst="wontfix" data-cid="${c.id}">不改了</button>`:`<button class="mini" data-cst="open" data-cid="${c.id}">重新打开</button>`}</div></div>`;
+  const lib = (P.refs && P.refs.entries) || [];
+  const citeForm = PV.cite ? `<div class="card cform"><div class="sub" style="margin-bottom:6px">在第 ${PV.cite.para+1} 段${PV.cite.after?"这句后面":"末尾"}插入引用</div>
+      ${PV.cite.after?`<div class="q">“${esc(PV.cite.after.slice(0,200))}”</div>`:""}
+      <input id="citeIds" list="citeLib" placeholder="PMID、DOI，或文献库里的 key；多个用空格隔开">
+      <datalist id="citeLib">${lib.map(e=>`<option value="${esc(e.key)}">${esc(((e.authors||[])[0]||"")+" "+e.year+" · "+(e.title||"").slice(0,80))}</option>`).join("")}</datalist>
+      <div class="sub" style="font-size:12px;margin-top:6px">新的 PMID/DOI 会先到 PubMed 或 Crossref 查到原文再加进文献库，查不到就不插入。</div>
+      <div class="row" style="gap:8px;margin-top:8px"><button class="btn" style="height:30px" data-paper="addcite">插入并存为新一版</button><button class="btn ghost" style="height:30px" data-paper="cancelcite">取消</button></div></div>` : "";
   const form = PV.sel ? `<div class="card cform"><div class="sub" style="margin-bottom:6px">批注第 ${PV.sel.para+1} 段${PV.sel.quote?"：":""}</div>
       ${PV.sel.quote?`<div class="q">“${esc(PV.sel.quote.slice(0,200))}”</div>`:""}
       <textarea id="cText" rows="3" placeholder="写下你的意见，例如：这里改成被动语态 / 补一句和某文献的比较 / 这个结论太强"></textarea>
@@ -937,16 +974,21 @@ async function paperPage(p){
     ${M.request?`<div class="card sec" style="padding:12px 18px;margin-bottom:16px;font-size:13px">已记下修改请求。对 Claude、Antigravity 等任意 agent 说“按批注改论文 ${esc(p.name)}”即可（规程见 skills/paper.md，它会运行 <code>python -m bioflow paper comments ${esc(p.name)}</code>）。改好的新版本会自动出现在这里，每条批注会标为已处理并附上 AI 的说明。</div>`:""}
     ${!cur?`<div class="card sec" style="padding:10px 18px;margin-bottom:16px;font-size:13px">正在看历史版本 ${V3(P.v)}${PV.cmp?`（与 ${V3(P.compare)} 对比）`:""}，只能看不能批注。<a href="#" data-paper="latest">回到最新版</a></div>`:PV.cmp?`<div class="card sec" style="padding:10px 18px;margin-bottom:16px;font-size:13px">${V3(P.compare)} → ${V3(P.v)} 的改动：<del>删掉的</del> · <ins>新加的</ins></div>`:""}
     <div class="paper"><article class="card ms" id="ms">${body}</article>
-      <aside class="pside">${form}
+      <aside class="pside">${citeForm}${form}
         <section class="card sec"><div class="hd"><h2>批注 <small>${cur?"选中正文里的文字即可批注":""}</small></h2></div>
           ${open.length?open.sort((a,b)=>(a.anchor??1e9)-(b.anchor??1e9)).map(cmt).join(""):`<div class="empty">没有待处理的批注</div>`}
           ${closed.length?`<div class="fold" data-paper="closed">${PV.closed?"▾":"▸"} 已处理 ${closed.length} 条</div>${PV.closed?closed.map(cmt).join(""):""}`:""}</section>
+        <section class="card sec"><div class="hd"><h2>参考文献 <small>文献库 ${(P.refs&&P.refs.n)||0} 篇</small></h2></div>
+          ${refListHtml()}
+          <div class="row" style="gap:8px;margin-top:8px">${((P.refs&&P.refs.cited)||[]).some(r=>r.status==="unchecked")?`<button class="mini" data-paper="verify">到 PubMed/Crossref 核对未核实的</button>`:""}</div>
+          <div class="sub" style="font-size:12px;margin-top:8px">导出 BibTeX/RIS（可导入 Zotero）：<code>python -m bioflow refs export ${esc(p.name)} --cited --to bib</code></div></section>
         <section class="card sec"><div class="hd"><h2>版本历史</h2></div><ul class="ed">${M.versions.slice().reverse().map(v=>`<li><div class="h"><a href="#" data-pv="${v.v}"><b>${V3(v.v)}</b></a><time>${esc((v.at||"").slice(5,16))}</time><span>${v.by==="user"?"你":esc(v.by)}</span></div>
           ${v.note?`<div class="w">${esc(v.note)}</div>`:""}${(v.addressed||[]).length?`<div class="w">处理了 ${v.addressed.map(esc).join("、")}</div>`:""}</li>`).join("")}</ul>
           <div class="sub" style="font-size:12px;margin-top:8px">导出 Word：<code>python -m bioflow paper export ${esc(p.name)}</code></div></section></aside></div>`;
   document.title = `论文 · ${p.topic}`;
   if (PV.edit != null){ const t = $("#paraEdit"); if (t) t.focus(); }
   if (PV.sel){ const t = $("#cText"); if (t) t.focus(); }
+  if (PV.cite){ const t = $("#citeIds"); if (t) t.focus(); }
 }
 let selBtn = null;
 document.addEventListener("mouseup", e => {
@@ -960,7 +1002,9 @@ document.addEventListener("mouseup", e => {
   const r = s.getRangeAt(0).getBoundingClientRect();
   selBtn = document.createElement("button"); selBtn.className = "selbtn"; selBtn.textContent = "＋ 批注";
   selBtn.style.left = (r.right + scrollX - 40) + "px"; selBtn.style.top = (r.top + scrollY - 38) + "px";
-  selBtn.onclick = () => { PV.sel = {para:i, quote:q}; selBtn.remove(); selBtn = null; paperPage(current()); };
+  selBtn.onclick = e2 => { const c = e2.target.dataset.act === "cite"; if (c) PV.cite = {para:i, after:q}; else PV.sel = {para:i, quote:q};
+    selBtn.remove(); selBtn = null; paperPage(current()); };
+  selBtn.innerHTML = `<span data-act="comment">＋ 批注</span> · <span data-act="cite">＋ 引用</span>`;
   document.body.appendChild(selBtn);
 });
 document.addEventListener("change", e => { if (e.target.id === "pVer"){ const v = +e.target.value; PV.v = v === PAPER.meta.current ? null : v; PV.cmp = null; paperPage(current()); } });
@@ -978,6 +1022,13 @@ document.addEventListener("click", async e => {
   const a = b.dataset.paper; e.preventDefault();
   if (a === "draft"){ b.disabled = true; b.textContent = "起草中…"; if (await paperPost(p, "draft", {})){ toast("初稿 v001 已生成"); paperPage(p); } else b.disabled = false; }
   else if (a === "cpara"){ PV.sel = {para:+b.dataset.i, quote:""}; paperPage(p); }
+  else if (a === "cite"){ PV.cite = {para:+b.dataset.i, after:""}; paperPage(p); }
+  else if (a === "cancelcite"){ PV.cite = null; paperPage(p); }
+  else if (a === "addcite"){ const ids = $("#citeIds").value.trim(); if (!ids) return toast("填 PMID、DOI 或 key");
+    b.disabled = true; b.textContent = "查找并插入…";
+    if (await paperPost(p, "cite", {para:PV.cite.para, after:PV.cite.after, ids, expect:PAPER.paragraphs[PV.cite.para]})){ PV.cite = null; toast("引用已插入，存为新一版"); paperPage(p); }
+    else { b.disabled = false; b.textContent = "插入并存为新一版"; } }
+  else if (a === "verify"){ b.disabled = true; b.textContent = "核对中…"; if (await paperPost(p, "verify", {})){ toast("核对完成"); paperPage(p); } }
   else if (a === "cancelc"){ PV.sel = null; paperPage(p); }
   else if (a === "addc"){ const t = $("#cText").value.trim(); if (!t) return toast("先写批注");
     if (await paperPost(p, "comment", {para:PV.sel.para, quote:PV.sel.quote, text:t})){ PV.sel = null; toast("批注已保存"); paperPage(p); } }
