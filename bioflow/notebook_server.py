@@ -14,7 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
-from . import notebook as nb
+from . import edits, notebook as nb
 from .project import ROOT, default_base
 
 PAGE = Path(__file__).resolve().parent / "templates" / "notebook.html"
@@ -55,6 +55,17 @@ def export_html(base, out) -> Path:
     out = Path(out)
     out.write_text(html, encoding="utf-8")
     return out
+
+
+def _todo_text(proj, line: int) -> str:
+    f = Path(proj) / "todo.md"
+    lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    return lines[line].strip() if 0 <= line < len(lines) else ""
+
+
+def _step_status(proj, dataset: str, step: str) -> str:
+    rows = nb.read_progress(proj)["datasets"].get(dataset, [])
+    return next((r["status"] for r in rows if r["step"][:2] == str(step)[:2]), "")
 
 
 def make_handler(base: Path):
@@ -159,31 +170,52 @@ def make_handler(base: Path):
                                   datasets=req.get("datasets") or None, derived_from=req.get("from") or None,
                                   result=req.get("result") or None, note=str(req.get("note", "")))
                     from .project import topic_id
+                    edits.record(t, "小课题", "", str(req["question"]).strip(), "新建",
+                                 where=f"topics/{t.name}", note=str(req.get("note", "")))
                     return self._send(200, {"ok": True, "id": topic_id(t), "state": _state(base)})
                 proj = self._project(req["project"])
                 if path == "/api/todo":
                     act = req["action"]
                     if act == "add":
                         nb.add_todo(proj, req["text"], req.get("due", ""), bool(req.get("important")))
+                        edits.record(proj, "待办", "", nb._todo_line(req["text"], False, req.get("due", ""),
+                                                                  bool(req.get("important"))), "新增", "todo.md")
                         ok = True
                     else:
+                        before = _todo_text(proj, int(req["line"]))
                         ok = nb.edit_todo(proj, int(req["line"]), req["expect"],
                                           done=req.get("done"), delete=act == "delete",
                                           text=req.get("text"), due=req.get("due"),
                                           important=req.get("important"))
+                        if ok:
+                            after = "" if act == "delete" else _todo_text(proj, int(req["line"]))
+                            edits.record(proj, "待办", before, after, "删除" if act == "delete" else "修改",
+                                         f"todo.md 第 {int(req['line']) + 1} 行")
                 elif path == "/api/step":
+                    before = _step_status(proj, req["dataset"], req["step"])
                     nb.set_step(proj, req["dataset"], req["step"], req["status"])
+                    edits.record(proj, "步骤状态", before, req["status"],
+                                 where=f"progress.md {req['dataset']} · {req['step']}")
                     ok = True
                 elif path == "/api/decision":
                     from . import decisions
+                    d = decisions.find(proj, req["key"]) or {}
                     if req.get("seen"):
                         decisions.mark_seen(proj, [req["key"]])
+                        edits.record(proj, "决策", "", d.get("title", req["key"]), "知道了",
+                                     f"decisions.yaml {req['key']}")
                     else:
                         decisions.resolve(proj, req["key"], str(req["chosen"]), by="user")
+                        edits.record(proj, "决策", d.get("chosen") or "（未定）", str(req["chosen"]),
+                                     where=f"decisions.yaml {req['key']}", note=d.get("title", ""))
                     ok = True
                 elif path == "/api/plan/step":
                     from . import plan as pl
+                    d = next(x for x in pl.load(proj)["datasets"] if x["id"] == req["dataset"])
+                    before = next((st.get("card") for st in d.get("steps", []) if st["step"] == req["step"]), None)
                     pl.set_step_card(proj, req["dataset"], req["step"], req.get("card") or None)
+                    edits.record(proj, "方案方法", before or "skip", req.get("card") or "skip",
+                                 where=f"plan.yaml {req['dataset']} · {req['step']}")
                     ok = True
                 elif path == "/api/plan/approve":
                     from . import decisions, plan as pl
@@ -192,6 +224,7 @@ def make_handler(base: Path):
                     if bad:
                         return self._send(409, {"ok": False, "error": "；".join(bad)})
                     raw = pl.load(proj)
+                    edits.record(proj, "方案", raw.get("status") or "draft", "approved", "确认方案", "plan.yaml status")
                     raw["status"] = "approved"
                     pl.plan_path(proj).write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True,
                                                                  width=100), encoding="utf-8")
@@ -201,7 +234,11 @@ def make_handler(base: Path):
                     ok = True
                 elif path == "/api/dataset":
                     allowed = {"status", "role", "notes"}
-                    nb.upsert_dataset(proj, req["id"], **{k: v for k, v in req.items() if k in allowed})
+                    cur = next((d for d in nb.read_datasets(proj) if str(d.get("id")) == str(req["id"])), {})
+                    new = {k: v for k, v in req.items() if k in allowed}
+                    nb.upsert_dataset(proj, req["id"], **new)
+                    for k, v in new.items():
+                        edits.record(proj, "数据集", cur.get(k, ""), v, where=f"datasets.yaml {req['id']} · {k}")
                     ok = True
                 else:
                     return self._send(404, {"error": "not found"})

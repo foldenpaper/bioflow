@@ -44,6 +44,8 @@ python -m bioflow note todo <课题目录> "下载 GSE216189 原始矩阵" --due
 python -m bioflow note step <课题目录> GSE216189 00 done --note "8 个样本"
 ```
 
+你在页面上的每次保存（待办、步骤状态、数据集、方案方法、决策、新建小课题）都记进大项目的 `edits.jsonl`：时间、课题、哪一项、改前、改后。页面上“修改记录”能看到，agent 开工前运行 `python -m bioflow edits <项目>` 读上次以来的修改。
+
 Colab 跑完后用 `python -m bioflow note sync <解压目录>` 取回结果：进度按时间合并，你本地的待办不会被覆盖。
 
 ## 目录
