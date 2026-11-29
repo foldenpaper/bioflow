@@ -179,6 +179,14 @@ button,input,select{font:inherit;color:inherit}
 .cell.s-waiting{background:color-mix(in srgb,var(--accent) 28%,var(--card));border-color:var(--accent);color:var(--ink-deep)}
 .dec{border:1px solid color-mix(in srgb,var(--accent) 45%,var(--line));background:color-mix(in srgb,var(--accent) 7%,var(--card));border-radius:14px;padding:14px 16px;margin-top:10px}
 .dec.n{border-color:var(--line);background:var(--card)}
+.gate{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:8px}
+.gate .g{border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--card)}
+.gate .g.block{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 6%,var(--card))}
+.gate .g.warn{border-color:var(--gold)}
+.gate .lt{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:0}
+.gate ul{margin:6px 0 0;padding-left:0;list-style:none;font-size:13px}
+.gate li{padding:5px 0;border-top:1px dashed var(--line)}.gate li:first-child{border-top:0}
+.gate .lv{font-size:11px;border-radius:6px;padding:0 6px;margin-right:6px;color:#fff}
 .dec h4{margin:0 0 4px;font-size:14.5px}.dec .opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .dec .opts button{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:6px 12px;cursor:pointer;font-size:13px;text-align:left;max-width:320px}
 .dec .opts button.rec{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink) inset}
@@ -541,7 +549,8 @@ function programPage(g){
           <div class="sub" style="font-size:11.5px">${tLabel(t)} · ${esc(t.kind==="main"?t.name:t.folder)}</div><h4>${esc(t.topic)}</h4></div>${ring(t.stats.pct, 44, 5, false)}</div>
         ${f?`<div class="from">↳ 派生自 <b>${esc((byId(f.topic)||{}).topic||f.topic)}</b>${f.result?` · ${esc(f.result.split("/").pop())}`:""}${f.note?`<br>${esc(f.note)}`:""}</div>`:""}
         <div class="meta"><span class="chip">${ps}</span><span><b>${t.stats.steps_done}</b>/${t.stats.steps_total} 步</span><span><b>${t.stats.todo_open}</b> 待办</span>
-          ${t.stats.waiting?`<span style="color:var(--accent)"><b style="color:inherit">${t.stats.waiting}</b> 待决策</span>`:""}</div></a>`;}).join("")}</div>
+          ${t.stats.waiting?`<span style="color:var(--accent)"><b style="color:inherit">${t.stats.waiting}</b> 待决策</span>`:""}
+          ${t.stats.gate_block?`<span style="color:var(--bad)"><b style="color:inherit">${t.stats.gate_block}</b> 结果被拦下</span>`:""}</div></a>`;}).join("")}</div>
     ${STATIC?"":`<form class="newtopic" id="newTopic" data-prog="${esc(g.name)}">
       <input id="ntQ" placeholder="新小课题的问题，例如：中性粒细胞 THBS1 通讯" autocomplete="off">
       <select id="ntFrom"><option value="">从大项目方案开始</option>${T.map(t=>`<option value="${esc(t.name)}">派生自：${esc(t.topic)}</option>`).join("")}</select>
@@ -602,6 +611,7 @@ function project(p){
       ${p.created?`<span class="chip">创建 ${esc(p.created.slice(0,10))}</span>`:""}</div></div></section>`;
   h += colabPanel(p.name);
   h += decisionPanel(p);
+  h += gateSection(p);
 
   h += `<div class="kpis">
     <div class="card kpi">${ring(st.pct, 76, 7)}<div><div class="v">${st.steps_done}<span style="font-size:16px;color:var(--muted)"> / ${st.steps_total}</span></div>
@@ -660,6 +670,20 @@ function planSection(p){
         ${opts.map((o,i)=>`<option value="${esc(o||"")}" ${i===0?"selected":""}>${esc(o||"不做")}${i?" · "+esc((st.alternatives[i-1]||{}).when||""):""}</option>`).join("")}</select>`:esc(st.card||"不做")}</td>
         <td class="sub">${esc(st.why)}</td></tr>`;}).join("")}</tbody></table></div>`;}).join("");
   return h + `</section>`;
+}
+function gateSection(p){
+  const G = p.gate||[]; if (!G.length) return "";
+  const col = {block:"var(--bad)", warn:"var(--gold)", pass:"var(--ok)", info:"var(--info)"};
+  const zh = {block:"拦下", warn:"提醒", pass:"通过", info:"说明"};
+  const nb = G.filter(g=>g.status==="block").length, nw = G.filter(g=>g.status==="warn").length;
+  let h = `<section class="card sec"><div class="hd"><h2>结果把关 <small>出图前的统计检查 · ${nb} 个拦下 · ${nw} 个有提醒 · ${G.length-nb-nw} 个通过</small></h2></div>
+    <div class="sub">每个数据集出图前自动检查：样本量、批次与处理是否混杂、是否做了多重检验校正、是否把细胞当成重复（伪重复）等。拦下的数据集不出图，要你在上面“待决策”里选；提醒会写进图注和报告。</div><div class="gate">`;
+  h += G.map(g=>{ const I = (g.issues||[]);
+    return `<div class="g ${esc(g.status)}"><div><span class="lt" style="background:${col[g.status]||"var(--na)"}"></span><b>${esc(g.dataset)}</b>
+      <span class="sub"> · ${esc(zh[g.status]||g.status)} · ${esc((g.time||"").slice(5,16).replace("T"," "))}</span></div>
+      ${I.length?`<ul>${I.map(i=>`<li><span class="lv" style="background:${col[i.level]}">${esc(zh[i.level]||i.level)}${i.accepted?" · 已同意":""}</span>${esc(i.zh)}
+        ${i.fix?`<div class="sub" style="margin-top:2px">怎么办：${esc(i.fix)}</div>`:""}</li>`).join("")}</ul>`:`<div class="sub" style="margin-top:6px">全部检查通过</div>`}</div>`;}).join("");
+  return h + `</div></section>`;
 }
 function decisionLog(p){
   const D = p.decisions||[]; if (!D.length) return "";

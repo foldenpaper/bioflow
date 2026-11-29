@@ -106,6 +106,11 @@ def main(argv=None):
     a.add_argument("--seen", action="store_true", help="mark notices as told to the user")
     a.add_argument("--all", action="store_true", help="print the whole log")
 
+    a = sub.add_parser("gate", help="result checks (replicates, batch, multiple testing, pseudoreplication); re-check from files")
+    a.add_argument("project")
+    a.add_argument("--dataset", default=None)
+    a.add_argument("--json", action="store_true")
+
     a = sub.add_parser("edits", help="what the user changed in the notebook page since you last read (改前/改后)")
     a.add_argument("project", nargs="?", help="big project or <program>/<slug>; omit for every project")
     a.add_argument("--all", action="store_true", help="the whole log, not only unread entries")
@@ -381,6 +386,18 @@ def main(argv=None):
             if not args.peek:
                 ed.mark_read(t, args.agent)
         return
+    if args.cmd == "gate":
+        from . import gate
+        res = gate.recheck(args.project, args.dataset)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        for g in [] if args.json else res:
+            print(f"[{g['dataset']}] {g['status']}")
+            for i in g["issues"]:
+                print(f"  {i['level']:5s} {i['id']}: {i['zh']}" + (f" → {i['fix']}" if i.get("fix") else ""))
+        if not res:
+            print("nothing to check yet (no results/summary or results/gate for this project)")
+        sys.exit(1 if any(g["status"] == "block" for g in res) else 0)
     if args.cmd == "method":
         from . import plan as pl
         print(pl.set_step_card(args.project, args.dataset, args.step, None if args.card == "none" else args.card))

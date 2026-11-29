@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import decisions, io, methods, notebook as nb, rules
+from . import decisions, gate, io, methods, notebook as nb, rules
 from .decisions import DecisionPending
 from .figures import layout, save_figure
 from .recipes import _de_counts, _design_choice, _step, _tables, user_excluded
@@ -117,8 +117,7 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
     ctx.setdefault("adata", {})[ds] = a
     ctx.setdefault("de", {})[ds] = {"all": de} if de is not None else {}
     ctx.setdefault("contrast", {})[ds] = c
-    bulk_figure(project, d, summary)
-    return summary
+    return gate.guard(project, d, summary, bulk_figure)  # result checks first (bioflow.gate)
 
 
 def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Path:

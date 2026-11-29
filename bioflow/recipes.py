@@ -20,7 +20,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import decisions, io, methods, notebook as nb, rules, shared
+from . import decisions, gate, io, methods, notebook as nb, rules, shared
 from .decisions import DecisionPending
 from .figures import layout, save_figure, save_plot_data
 from .project import output_group
@@ -225,8 +225,7 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
     ctx.setdefault("adata", {})[ds] = adata
     ctx.setdefault("de", {})[ds] = de
     ctx.setdefault("contrast", {})[ds] = c
-    sc_figure(project, d, summary)
-    return summary
+    return gate.guard(project, d, summary, sc_figure)  # result checks first (bioflow.gate)
 
 
 def sc_figure(project, d: dict, summary: dict, name: str | None = None) -> Path:
@@ -377,8 +376,7 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
                                         "by_condition": per.groupby("condition")["mean_score"].mean()
                                         .round(4).to_dict()}
     ctx.setdefault("adata", {})[ds] = st
-    spatial_figure(project, d, summary)
-    return summary
+    return gate.guard(project, d, summary, spatial_figure)  # result checks first (bioflow.gate)
 
 
 def spatial_figure(project, d: dict, summary: dict, name: str | None = None) -> Path:

@@ -347,8 +347,10 @@ def summarize(project) -> dict:
     from . import edits as _ed
     mtimes += [(program_of(project) / f).stat().st_mtime for f in (_ed.FILE, _ed.READ)
                if (program_of(project) / f).exists()]
-    from . import decisions as _dc
+    from . import decisions as _dc, gate as _gate
     dec = _dc.load(project)
+    gates = _gate.load_all(project)
+    mtimes += [f.stat().st_mtime for f in (project / "results" / _gate.DIR).glob("*.json")]
     plan = {}
     if (project / "plan.yaml").exists():
         import yaml as _y
@@ -376,6 +378,7 @@ def summarize(project) -> dict:
         "figures": figs,
         "has_plan": (project / "plan.md").exists() or (project / "plan.yaml").exists(),
         "decisions": dec,
+        "gate": gates,
         "plan": plan,
         "has_report": (project / "report" / "report.md").exists(),
         "edits": _ed.recent(project),
@@ -390,6 +393,8 @@ def summarize(project) -> dict:
             "failed": sum(r["status"] == "failed" for r in rows),
             "waiting": sum(d.get("level") == "ask" and d.get("status") == "pending" for d in dec),
             "notices": sum(d.get("level") == "notify" and not d.get("seen") for d in dec),
+            "gate_block": sum(g.get("status") == "block" for g in gates),
+            "gate_warn": sum(g.get("status") == "warn" for g in gates),
         },
         "updated": datetime.fromtimestamp(max(mtimes)).strftime("%Y-%m-%d %H:%M") if mtimes else "",
         "mtime": max(mtimes) if mtimes else 0,
