@@ -51,7 +51,7 @@ def test_confounded_plan_waits_and_method_switch(tmp_path):
         "features": {"batch_confounded": True}, "params": {"annotation": {"markers": "liver"}, "de": {}},
         "steps": rules.choose(rules.features([{"condition": c, "batch": b} for c, b in zip("AABB", "1122")],
                                              "scRNA-seq"), "sc_condition")}]}
-    (tmp_path / "plan.yaml").write_text(yaml.safe_dump(p))
+    (tmp_path / "plan.yaml").write_text(yaml.safe_dump(p), encoding="utf-8")
     plan._plan_decisions(tmp_path, p["datasets"][0])
     assert any("waiting for your decision" in b for b in plan.check(plan.load(tmp_path), tmp_path))
     dc.resolve(tmp_path, "D:batch_confounded", "proceed")

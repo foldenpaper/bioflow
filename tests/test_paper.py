@@ -53,17 +53,17 @@ Neutrophils rose from 2.1% to 9.8% of cells.
 def _topic(tmp_path):
     p = tmp_path / "dss"
     p.mkdir()
-    (p / "project.json").write_text(json.dumps({"topic": "DSS colitis"}))
+    (p / "project.json").write_text(json.dumps({"topic": "DSS colitis"}), encoding="utf-8")
     nb.init_notebook(p, [])
     (p / "report").mkdir()
-    (p / "report" / "report.md").write_text(REPORT)
+    (p / "report" / "report.md").write_text(REPORT, encoding="utf-8")
     return p
 
 
 def test_draft_comment_revise(tmp_path):
     p = _topic(tmp_path)
     f = paper.draft(p)
-    md = f.read_text()
+    md = f.read_text(encoding="utf-8")
     heads = [x for x in paper.paragraphs(md) if x.startswith("## ")]
     assert heads == ["## " + s for s in paper.SECTIONS]
     assert "Neutrophils rose from 2.1% to 9.8% of cells." in md and "Colitis is common." in md
@@ -87,7 +87,7 @@ def test_draft_comment_revise(tmp_path):
     paras[0] = "# DSS colitis neutrophils"
     v = paper.save_version(p, paper.join(paras), note="per comments", done=["c2"], replies={"c1": "added n"})
     assert v["v"] == 2 and v["addressed"] == ["c2"] and paper.meta(p)["current"] == 2
-    assert paper.version_path(p, 1).read_text() == md  # old version kept
+    assert paper.version_path(p, 1).read_text(encoding="utf-8") == md  # old version kept
     st = paper.state(p)
     a = {c["id"]: c for c in st["comments"]}
     assert a["c1"]["anchor"] == i and a["c1"]["status"] == "open" and a["c1"]["reply"] == "added n"
@@ -156,7 +156,7 @@ def test_paper_web_and_cli(tmp_path, monkeypatch, capsys):
     cli.main(["paper", "comments", "dss"])
     assert "[c1] open" in capsys.readouterr().out
     work = tmp_path / "work.md"
-    work.write_text(paper.text(p).replace("Neutrophils rose to 9.8%.", "Neutrophils rose to 9.8% (Table 1)."))
+    work.write_text(paper.text(p).replace("Neutrophils rose to 9.8%.", "Neutrophils rose to 9.8% (Table 1)."), encoding="utf-8")
     cli.main(["paper", "save", "dss", str(work), "--done", "c1", "--reply", "c1=checked against the table"])
     assert "saved v003" in capsys.readouterr().out
     assert paper.comments(p)[0]["reply"] == "checked against the table" and paper.meta(p)["request"] is None

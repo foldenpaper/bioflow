@@ -120,7 +120,7 @@ def read_visium(h5: str | Path, spatial: str | Path, sample: str, condition: str
         pos = pd.read_csv(pos_file, header=0 if has_header else None)
         pos.columns = cols
         pos = pos.set_index("barcode")
-        sf = json.loads(_find(root, "scalefactors_json.json").read_text())
+        sf = json.loads(_find(root, "scalefactors_json.json").read_text(encoding="utf-8"))
         images = {}
         if load_images:
             from matplotlib.image import imread
@@ -383,7 +383,7 @@ def uniprot_genes(accessions, cache: Path | None = None, batch: int = 400) -> di
     """UniProt accession -> primary gene name via rest.uniprot.org (cached as json; {} when offline)."""
     import requests
     acc = sorted({a.split("-")[0] for a in accessions if UNIPROT_ACC.match(str(a))})
-    known = json.loads(cache.read_text()) if cache and cache.exists() else {}
+    known = json.loads(cache.read_text(encoding="utf-8")) if cache and cache.exists() else {}
     todo = [a for a in acc if a not in known]
     try:
         for i in range(0, len(todo), batch):
@@ -397,7 +397,7 @@ def uniprot_genes(accessions, cache: Path | None = None, batch: int = 400) -> di
     except Exception:
         pass
     if cache and known:
-        cache.write_text(json.dumps(known))
+        cache.write_text(json.dumps(known), encoding="utf-8")
     return known
 
 

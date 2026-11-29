@@ -94,7 +94,7 @@ def test_plan_draft_and_check(tmp_path):
     next(st for st in sc_["steps"] if st["step"] == "de")["card"] = "pseudobulk_deseq2"  # flagged
     p["datasets"][1]["params"]["domains"]["markers"] = {"A": ["X", "Y"]}
     p["status"] = "approved"
-    (tmp_path / "plan.yaml").write_text(yaml.safe_dump(p))
+    (tmp_path / "plan.yaml").write_text(yaml.safe_dump(p), encoding="utf-8")
     left = plan.check(plan.load(tmp_path))
     assert any(b.startswith("GSE1_scRNA: only 1 replicate") for b in left)
     assert all("replicate" in b or b.startswith("GSE1_spatial: contrast") for b in left)

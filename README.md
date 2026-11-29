@@ -35,7 +35,7 @@ python -m bioflow report projects/<课题> --check  # 核对报告数字
 | `progress.md` | 每个数据集一张步骤表（00 数据 … 10 报告）和运行日志；`methods.run(..., dataset="GSE…")` 跑完一步自动打勾 |
 | `todo.md` | 待办，`- [ ] 内容  @截止日期  !重要` |
 
-打开可视化界面（课题总览、进度矩阵/看板、数据集台账、待办、最新图表）：双击 `打开项目笔记本.command`，或
+打开可视化界面（课题总览、进度矩阵/看板、数据集台账、待办、最新图表）：macOS 双击 `打开项目笔记本.command`，Windows 双击 `打开项目笔记本.bat`，或运行：
 
 ```bash
 python -m bioflow notebook            # http://127.0.0.1:8765 ，文件一变页面几秒内自动刷新
@@ -67,6 +67,15 @@ Colab 跑完后用 `python -m bioflow note sync <解压目录>` 取回结果：�
 方法卡片状态：`draft` 只有想法；`contract` 已按官方 API 写好 run.py 但未实跑；`verified` 已在合成数据上跑通并找回预设答案（见 `tests/test_methods.py`）。目前 5 张 verified：QC、标准化降维、聚类注释、伪批量差异分析、空间统计。
 
 课题目录放在工具仓外面：`$BIOFLOW_PROJECTS`，Colab 上默认是 `MyDrive/bioflow_projects`。
+
+## 本地安装（macOS / Windows）
+
+| 系统 | 初始化环境 | 打开项目笔记本 | Drive 课题目录 |
+| --- | --- | --- | --- |
+| **macOS** | `git clone https://github.com/foldenpaper/bioflow.git && cd bioflow && python3 -m venv .venv && .venv/bin/pip install -e .` | 双击 `打开项目笔记本.command` | 自动识别 `~/Library/CloudStorage/GoogleDrive-*/.../bioflow_projects` |
+| **Windows** | 装好 Git、Python 3.12 与 Google Drive 桌面版后，在 PowerShell 运行：`git clone https://github.com/foldenpaper/bioflow.git; cd bioflow; python -m venv .venv; .venv\Scripts\pip install -e .` | 双击 `打开项目笔记本.bat`（或 `.venv\Scripts\python -m bioflow notebook`） | 自动扫描盘符下的 `My Drive\bioflow_projects` / `我的云端硬盘\bioflow_projects`（也可加 `--base` 或设 `$BIOFLOW_PROJECTS`） |
+
+若要在本地直接操控或监控 Colab，需另装 `google-colab-cli`（如 `uv tool install google-colab-cli`）并执行一次 `colab sessions` 完成 Google 账号授权。
 
 R 方法预留了 `run.R` 位置，运行器暂未实现。
 

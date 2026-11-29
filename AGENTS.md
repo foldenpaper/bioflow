@@ -126,7 +126,7 @@ run again: answered decisions are not asked twice. The report appends the decisi
 - Never hard-code colors or fonts; everything visual comes from `style.json`.
 - Record versions and seed with `bioflow.project.write_manifest`.
 - Projects live outside this repository (`$BIOFLOW_PROJECTS`, `MyDrive/bioflow_projects`
-  on Colab, else `~/bioflow_projects`). Raw data and results never go into git.
+  on Colab or Google Drive for Desktop on Mac/Windows, else `~/bioflow_projects`). Raw data and results never go into git.
 - Colors for a category (cell type, condition, cluster) come from the project's
   `palette_lock.json`, so the same cell type has the same color in every figure.
 - A `contract` card that you run successfully on real data is not `verified`: only a

@@ -22,9 +22,45 @@ LAYOUT = ["data/raw", "data/processed", "results/tables", "results/figures",
 ROOT = Path(__file__).resolve().parent.parent  # the tool repository
 
 
+_WIN_DRIVE_NAMES = ("My Drive", "我的云端硬盘")
+
+
+def _windows_drive_projects(drives: list[str] | None = None) -> Path | None:
+    """Locate <Drive>\\(My Drive|我的云端硬盘|<localized>)\\bioflow_projects on Windows."""
+    if drives is None:
+        if sys.platform != "win32":
+            return None
+        drives = os.listdrives() if hasattr(os, "listdrives") else [
+            f"{c}:\\" for c in "DEFGHIJKLMNOPQRSTUVWXYZ" if Path(f"{c}:\\").exists()
+        ]
+    for root in drives:
+        for name in _WIN_DRIVE_NAMES:
+            cand = Path(root) / name / "bioflow_projects"
+            try:
+                if cand.is_dir():
+                    return cand
+            except OSError:
+                continue
+    for root in drives:
+        p = Path(root)
+        if p.parent == p and str(p).upper().startswith("C:"):
+            continue
+        try:
+            subdirs = sorted(p.iterdir())
+        except OSError:
+            continue
+        for sub in subdirs:
+            try:
+                if sub.is_dir() and (sub / "bioflow_projects").is_dir():
+                    return sub / "bioflow_projects"
+            except OSError:
+                continue
+    return None
+
+
 def default_base() -> Path:
     """Projects live OUTSIDE the tool repo: $BIOFLOW_PROJECTS, else Drive on Colab, else the
-    Google Drive for Desktop mirror on a Mac (MyDrive/bioflow_projects), else ~/bioflow_projects."""
+    Google Drive for Desktop mirror on Mac or Windows (MyDrive/bioflow_projects), else ~/bioflow_projects."""
     if os.environ.get("BIOFLOW_PROJECTS"):
         return Path(os.environ["BIOFLOW_PROJECTS"])
     drive = Path("/content/drive/MyDrive")
@@ -33,6 +69,9 @@ def default_base() -> Path:
     mirror = sorted(Path.home().glob("Library/CloudStorage/GoogleDrive-*/*/bioflow_projects"))
     if mirror:
         return mirror[0]
+    win_drive = _windows_drive_projects()
+    if win_drive:
+        return win_drive
     return Path.home() / "bioflow_projects"
 
 

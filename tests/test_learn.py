@@ -38,7 +38,7 @@ PAPERS = {
 
 
 def _card(cid="scfoo_integration"):
-    c = yaml.safe_load((ROOT / "methods" / "_template.yaml").read_text())
+    c = yaml.safe_load((ROOT / "methods" / "_template.yaml").read_text(encoding="utf-8"))
     c.update(id=cid, title="scFoo integration", slot="02_integration", modalities=["scRNA-seq"],
              when_to_use="many batches", when_not_to_use="one batch", default=True,
              source={"citation": "Foo et al., Nat Methods, 2026", "doi": "10.1/sc", "pmid": "1", "repo": ""})
@@ -61,7 +61,7 @@ def test_watch_scores_dedupes_and_remembers(root):
 
 def test_proposal_stays_pending_and_never_default(root):
     d = learn.propose_card(_card(), found_by="PubMed MCP", evidence=["1"], why="handles 100+ batches", root=root)
-    c = yaml.safe_load((d / "card.yaml").read_text())
+    c = yaml.safe_load((d / "card.yaml").read_text(encoding="utf-8"))
     assert d.parent.name == "inbox" and c["default"] is False and c["status"] == "draft"
     assert c["review"]["state"] == "pending"
     assert not (root / "methods" / "scfoo_integration").exists()
@@ -76,7 +76,7 @@ def test_proposal_stays_pending_and_never_default(root):
 def test_accept_and_reject_card(root):
     learn.propose_card(_card(), "PubMed MCP", ["1"], "why", root=root)
     assert learn.accept("card", "scfoo_integration", note="ok", root=root) == "methods/scfoo_integration"
-    c = yaml.safe_load((root / "methods" / "scfoo_integration" / "card.yaml").read_text())
+    c = yaml.safe_load((root / "methods" / "scfoo_integration" / "card.yaml").read_text(encoding="utf-8"))
     assert c["review"]["state"] == "accepted" and c["default"] is False
     assert not (root / "learn" / "inbox" / "scfoo_integration").exists()
     learn.propose_card(_card("other_card"), "bioRxiv MCP", ["10.1101/sp"], "why", root=root)
@@ -87,11 +87,11 @@ def test_accept_and_reject_card(root):
 
 
 def test_update_proposal_keeps_default_and_code(root):
-    old = yaml.safe_load((root / "methods" / "harmony_integration" / "card.yaml").read_text())
+    old = yaml.safe_load((root / "methods" / "harmony_integration" / "card.yaml").read_text(encoding="utf-8"))
     new = {**old, "pitfalls": old.get("pitfalls", []) + ["over-corrects when batch = condition"]}
     learn.propose_card(new, "PubMed MCP", ["1"], "benchmark pitfall", updates="harmony_integration", root=root)
     learn.accept("card", "harmony_integration", root=root)
-    c = yaml.safe_load((root / "methods" / "harmony_integration" / "card.yaml").read_text())
+    c = yaml.safe_load((root / "methods" / "harmony_integration" / "card.yaml").read_text(encoding="utf-8"))
     assert c["default"] == bool(old.get("default")) and c["status"] == old["status"]
     assert "over-corrects when batch = condition" in c["pitfalls"]
 
@@ -100,9 +100,9 @@ def test_lessons_review(root):
     learn.propose_lesson("Check ambient RNA before doublets", "benchmark shows order matters", "slot 01",
                          "pmid:1", "PubMed MCP", lid="ambient_first", root=root)
     assert learn.inbox(root)["lessons"][0]["id"] == "ambient_first"
-    before = (root / "LESSONS.md").read_text()
+    before = (root / "LESSONS.md").read_text(encoding="utf-8")
     learn.accept("lesson", "ambient_first", root=root)
-    after = (root / "LESSONS.md").read_text()
+    after = (root / "LESSONS.md").read_text(encoding="utf-8")
     first = next(l for l in after.splitlines() if l.startswith("- ["))
     assert "literature watch] Check ambient RNA before doublets" in first and len(after) > len(before)
     assert learn.inbox(root)["lessons"] == []

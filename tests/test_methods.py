@@ -93,7 +93,7 @@ def test_composite_figure_passes_checks(sc_result):
     plots.volcano(proj, "volcano_Kupffer", ax=ax["D"])
     plots.sample_expression(proj, "pseudobulk_Kupffer", genes=["Cxcl2", "Hmox1"], ax=ax["E"])
     save_figure(fig, proj / "results/figures/Figure1")
-    chk = json.loads((proj / "results/figures/Figure1.check.json").read_text())
+    chk = json.loads((proj / "results/figures/Figure1.check.json").read_text(encoding="utf-8"))
     assert chk["ok"], chk["issues"]
     letters = sorted(t.get_text() for t in fig.texts if t.get_gid() == "panel_letter")
     assert letters == list("abcde")
