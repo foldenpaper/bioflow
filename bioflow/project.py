@@ -22,37 +22,32 @@ LAYOUT = ["data/raw", "data/processed", "results/tables", "results/figures",
 ROOT = Path(__file__).resolve().parent.parent  # the tool repository
 
 
-_WIN_DRIVE_NAMES = ("My Drive", "我的云端硬盘")
+# Drive for Desktop root folder name by Windows display language.
+_WIN_DRIVE_NAMES = ("My Drive", "我的云端硬盘", "我的雲端硬碟", "マイドライブ", "Mon Drive", "Meine Ablage",
+                    "Mi unidad", "Il mio Drive", "Meu Drive")
 
 
-def _windows_drive_projects(drives: list[str] | None = None) -> Path | None:
-    """Locate <Drive>\\(My Drive|我的云端硬盘|<localized>)\\bioflow_projects on Windows."""
+def _windows_drive_projects(drives: list[str] | None = None, home: Path | None = None) -> Path | None:
+    """Locate bioflow_projects in Google Drive for Desktop on Windows.
+
+    Streaming mode mounts Drive as a letter (G:\\My Drive\\...); mirror mode keeps it under
+    the user folder (C:\\Users\\<me>\\My Drive\\...). Only the Drive folder names are checked, so
+    an unrelated bioflow_projects elsewhere on a disk is never picked.
+    """
     if drives is None:
         if sys.platform != "win32":
             return None
         drives = os.listdrives() if hasattr(os, "listdrives") else [
             f"{c}:\\" for c in "DEFGHIJKLMNOPQRSTUVWXYZ" if Path(f"{c}:\\").exists()
         ]
-    for root in drives:
+        home = Path.home() if home is None else home
+    roots = [Path(r) for r in drives] + ([home] if home is not None else [])
+    for root in roots:
         for name in _WIN_DRIVE_NAMES:
-            cand = Path(root) / name / "bioflow_projects"
+            cand = root / name / "bioflow_projects"
             try:
                 if cand.is_dir():
                     return cand
-            except OSError:
-                continue
-    for root in drives:
-        p = Path(root)
-        if p.parent == p and str(p).upper().startswith("C:"):
-            continue
-        try:
-            subdirs = sorted(p.iterdir())
-        except OSError:
-            continue
-        for sub in subdirs:
-            try:
-                if sub.is_dir() and (sub / "bioflow_projects").is_dir():
-                    return sub / "bioflow_projects"
             except OSError:
                 continue
     return None

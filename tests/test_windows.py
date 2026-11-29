@@ -18,11 +18,20 @@ def test_windows_drive_projects_detection(tmp_path):
     assert project._windows_drive_projects([str(d_drive), str(g_drive)]) == g_drive / "My Drive" / "bioflow_projects"
     assert project._windows_drive_projects([str(d_drive), str(h_drive)]) == h_drive / "我的云端硬盘" / "bioflow_projects"
 
-    # Fallback for other localized Google Drive folder names on non-C drives
+    # Other localized Drive names on any letter
     k_drive = tmp_path / "K"
     (k_drive / "Mon Drive" / "bioflow_projects").mkdir(parents=True)
     assert project._windows_drive_projects([str(d_drive), str(k_drive)]) == k_drive / "Mon Drive" / "bioflow_projects"
     assert project._windows_drive_projects([str(d_drive)]) is None
+
+    # An unrelated bioflow_projects (old copy, backup) is never picked
+    (d_drive / "backup" / "bioflow_projects").mkdir(parents=True)
+    assert project._windows_drive_projects([str(d_drive)]) is None
+
+    # Mirror mode: C:\\Users\\<me>\\My Drive\\bioflow_projects
+    home = tmp_path / "Users" / "me"
+    (home / "My Drive" / "bioflow_projects").mkdir(parents=True)
+    assert project._windows_drive_projects([str(d_drive)], home=home) == home / "My Drive" / "bioflow_projects"
 
 
 def test_default_base_uses_windows_drive_when_no_env(tmp_path, monkeypatch):
