@@ -1,0 +1,44 @@
+"""Univariate linear model (decoupler ULM) of the DE statistic on weighted regulons / footprints."""
+from __future__ import annotations
+
+import pandas as pd
+
+from bioflow import enrich
+from bioflow.figures import save_plot_data
+from bioflow.project import table_path
+
+DEFAULTS = dict(de_key="bulk_de", tf_net="collectri", pathway_net="progeny", organism="human",
+                stat="stat", tmin=5, top=12)
+
+
+def _safe(s):
+    return str(s).replace(" ", "_").replace("/", "_")
+
+
+def run(adata, project=None, **params):
+    import decoupler as dc
+
+    p = {**DEFAULTS, **params}
+    res = {}
+    for kind, src in (("tf_activity", p["tf_net"]), ("pathway_activity", p["pathway_net"])):
+        if src is None:
+            continue
+        net0 = enrich.to_net(src, p["organism"], weighted=True)
+        for group, de in enrich.de_tables(adata, p["de_key"]).items():
+            v = enrich.stat_frame(de, p["stat"])
+            net = enrich.match_case(net0, v.columns)
+            if "weight" not in net:
+                net["weight"] = 1.0
+            es, pv = dc.mt.ulm(v, net, tmin=p["tmin"])
+            t = pd.DataFrame({"source": es.columns, "score": es.iloc[0].values, "pvalue": pv.iloc[0].values})
+            t["padj"] = enrich.bh(t["pvalue"])
+            t = t.assign(_a=-t["score"].abs()).sort_values(["padj", "pvalue", "_a"]).drop(columns="_a").reset_index(drop=True)
+            res.setdefault(kind, {})[group] = t
+            if project is not None:
+                suffix = f"_{_safe(group)}" if group else ""
+                t.to_csv(table_path(project, f"{kind}{suffix}"), index=False)
+                top = t.head(p["top"]).rename(columns={"source": "term"})
+                save_plot_data(top[["term", "score", "padj"]], project, f"{kind}{suffix}")
+    for kind, d in res.items():
+        adata.uns[kind] = d[""] if list(d) == [""] else d
+    return adata

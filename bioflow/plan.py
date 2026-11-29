@@ -17,7 +17,8 @@ import yaml
 
 from . import decisions, geo, rules
 
-RECIPE_FOR = {"scRNA-seq": "sc_condition", "snRNA-seq": "sc_condition", "spatial": "spatial_condition"}
+RECIPE_FOR = {"scRNA-seq": "sc_condition", "snRNA-seq": "sc_condition", "spatial": "spatial_condition",
+              "bulk RNA-seq": "bulk_condition"}
 
 SC_DEFAULTS = {
     "qc": {"nmads": 5, "max_pct_mt": "auto"},
@@ -39,6 +40,17 @@ SPATIAL_DEFAULTS = {
     "de": {"min_reps": 2, "min_cells": 20},
 }
 
+BULK_DEFAULTS = {
+    "qc": {"min_count": 10, "min_total_count": 15},
+    "de": {"covariates": []},  # ["batch"] when batches hold both conditions
+    "enrichment": {"gene_sets": "hallmark"},  # or {set name: [genes]}
+    "activity": {"tf_net": "collectri", "pathway_net": "progeny"},
+    "deconvolution": {"reference": None},  # an sc dataset id of the same tissue and organism
+}
+COUNTS_NOTE = {"ncbi": "raw counts: GEO NCBI-generated (HISAT2 + featureCounts, one pipeline for all series)",
+               "series": "raw counts: the authors' series-level table (check it holds raw counts)",
+               "per_sample": "raw counts: one counts file per sample"}
+
 
 def plan_path(project) -> Path:
     return Path(project) / "plan.yaml"
@@ -51,17 +63,33 @@ def _dataset_block(prof, modality: str, gpu: bool = False) -> dict:
     short = {lv: geo.short_label(lv) for lv in levels}
     ref = geo.guess_reference(levels)
     treated = [lv for lv in levels if lv != ref]
-    params = {k: (dict(v) if isinstance(v, dict) else v) for k, v in
-              (SPATIAL_DEFAULTS if modality == "spatial" else SC_DEFAULTS).items()}
+    defaults = (SPATIAL_DEFAULTS if modality == "spatial" else BULK_DEFAULTS if modality == "bulk RNA-seq"
+                else SC_DEFAULTS)
+    params = {k: (dict(v) if isinstance(v, dict) else v) for k, v in defaults.items()}
     if modality == "snRNA-seq":
         params.update(SN_OVERRIDES)
     rows = [{"condition": short[r.condition], "batch": r.batch} for r in sheet.itertuples()]
-    feats = rules.features(rows, modality, gpu=gpu)
+    feats = rules.features(rows, modality, gpu=gpu, organism=prof.organism)
     steps = rules.choose(feats, RECIPE_FOR[modality])
     notes = []
     if feats["batch_confounded"]:
         notes.append("each batch holds one condition: batch and condition cannot be separated")
-    tag = {"scRNA-seq": "scRNA", "snRNA-seq": "snRNA", "spatial": "spatial"}.get(modality, modality)
+    tag = {"scRNA-seq": "scRNA", "snRNA-seq": "snRNA", "spatial": "spatial",
+           "bulk RNA-seq": "bulk"}.get(modality, modality)
+    extra, covs = {}, {}
+    if modality == "bulk RNA-seq":
+        extra["counts"] = g.get("counts", {})
+        notes.append(COUNTS_NOTE.get(extra["counts"].get("source"), "raw counts: source unknown"))
+        if feats["n_batches"] > 1 and not feats["batch_confounded"]:
+            params["de"]["covariates"] = ["batch"]
+        covs = crossed_factors(g)
+        if covs:
+            params["de"]["covariates"] = list(covs) + params["de"]["covariates"]
+            notes.append("covariates crossed with the condition enter the DE design: " + ", ".join(covs))
+            for st in steps:
+                if st["card"] == "bulk_deseq2":
+                    st["why"] = st["why"].replace("~ condition", "~ " + " + ".join([*covs, "condition"])) \
+                        .replace("~ batch + condition", "~ " + " + ".join([*covs, "batch", "condition"]))
     return {
         "id": f"{prof.gse}_{tag}",
         "gse": prof.gse,
@@ -74,8 +102,11 @@ def _dataset_block(prof, modality: str, gpu: bool = False) -> dict:
         "contrast": {"key": "condition", "reference": short.get(ref) if ref else "TODO",
                      "treated": short[treated[0]] if len(treated) == 1 else "TODO"},
         "samples": [{"gsm": r.gsm, "sample": r.sample, "condition": short[r.condition],
-                     "batch": r.batch or None, "reader": r.reader, "files": r.files.split(";")}
+                     "batch": r.batch or None, "reader": r.reader,
+                     "files": [f for f in r.files.split(";") if f],
+                     **({"covariates": {k: v[r.gsm] for k, v in covs.items()}} if covs else {})}
                     for r in sheet.itertuples()],
+        **extra,
         "excluded": [{"gsm": r.gsm, "sample": r.sample, "reason": "no per-sample processed files"}
                      for r in g["_df"].itertuples() if not r.reader],
         "features": {k: feats[k] for k in ("n_samples", "groups", "min_reps", "n_batches", "batch_confounded")},
@@ -86,7 +117,7 @@ def _dataset_block(prof, modality: str, gpu: bool = False) -> dict:
 
 
 def draft(project, gses, organism: str | None = None, topic: str | None = None,
-          modalities=("scRNA-seq", "snRNA-seq", "spatial"), cache=None, profiles=None,
+          modalities=("scRNA-seq", "snRNA-seq", "spatial", "bulk RNA-seq"), cache=None, profiles=None,
           gpu: bool = True) -> Path:
     """Write plan.yaml from GEO profiles. Existing dataset blocks (by id) are kept as edited."""
     project = Path(project)
@@ -99,11 +130,15 @@ def draft(project, gses, organism: str | None = None, topic: str | None = None,
             if mod not in modalities:
                 continue
             if not g["readers"]:
-                notes.append(f"{gse} {mod}: {g['readiness']}, no per-sample files a reader opens")
+                hint = (" (raw reads only: align with nf-core/rnaseq, then add the counts table)"
+                        if mod == "bulk RNA-seq" else "")
+                notes.append(f"{gse} {mod}: {g['readiness']}, no per-sample files a reader opens{hint}")
                 continue
             block = _dataset_block(prof, mod, gpu)
             datasets.append(kept.get(block["id"], block))
-            _plan_decisions(project, datasets[-1])
+    _link_bulk_references(datasets, kept)
+    for d in datasets:
+        _plan_decisions(project, d)
     if datasets:
         sc_ids = [d["id"] for d in datasets if d["recipe"] == "sc_condition"]
         for d in datasets:
@@ -117,6 +152,45 @@ def draft(project, gses, organism: str | None = None, topic: str | None = None,
     plan_path(project).write_text(yaml.safe_dump(plan, sort_keys=False, allow_unicode=True, width=100),
                                   encoding="utf-8")
     return plan_path(project)
+
+
+NOT_COVARIATE = ("sample", "replicate", "rep", "library", "lane", "title", "id")
+
+
+def crossed_factors(g: dict) -> dict:
+    """Other characteristics that vary and hold every condition in each of their levels (tissue,
+    donor in a paired design, sex, time point): {safe name: {gsm: value}}. They belong in the design;
+    a factor nested in the condition does not (it would be confounded)."""
+    import re
+
+    df = g["_df"]
+    out = {}
+    conds = set(df["condition"])
+    for k in g.get("factors", {}):
+        if k in (g.get("condition_key"), g.get("batch_key")) or any(n in k for n in NOT_COVARIATE):
+            continue
+        vals = df["characteristics"].map(lambda ch: ch.get(k, "NA"))
+        levels = set(vals)
+        if len(levels) < 2 or len(levels) >= len(df):
+            continue
+        if all(set(df.loc[vals == lv, "condition"]) == conds for lv in levels):
+            out[re.sub(r"\W+", "_", k).strip("_")] = dict(zip(df["gsm"], vals))
+    return out
+
+
+def _link_bulk_references(datasets: list[dict], kept: dict) -> None:
+    """A bulk block gets a deconvolution step when an sc block of the same organism exists."""
+    sc = [d for d in datasets if d["recipe"] == "sc_condition"]
+    for d in datasets:
+        if d["recipe"] != "bulk_condition" or d["id"] in kept:
+            continue
+        ref = next((x for x in sc if x.get("organism") == d.get("organism")), None)
+        if ref is None:
+            continue
+        rows = [{"condition": s["condition"], "batch": s.get("batch")} for s in d["samples"]]
+        feats = rules.features(rows, d["modality"], organism=d.get("organism"), sc_reference=ref["id"])
+        d["steps"] = rules.choose(feats, "bulk_condition")
+        d["params"]["deconvolution"]["reference"] = ref["id"]
 
 
 def _plan_decisions(project, d: dict) -> None:
@@ -172,6 +246,13 @@ def check(plan: dict, project=None) -> list[str]:
             m = (p.get(blk) or {}).get("markers")
             if blk in p and (m is None or (isinstance(m, str) and m.startswith("TODO"))):
                 out.append(f"{i}: params.{blk}.markers not set")
+        if d.get("recipe") == "bulk_condition":
+            if not (d.get("counts") or {}).get("source") and not all(x.get("files") for x in d.get("samples", [])):
+                out.append(f"{i}: no counts source (counts.url, or one counts file per sample)")
+            ref = (p.get("deconvolution") or {}).get("reference")
+            if rules.card_for(d.get("steps"), "deconvolution") and ref not in {
+                    x["id"] for x in plan.get("datasets", []) if x.get("recipe") == "sc_condition"}:
+                out.append(f"{i}: deconvolution reference {ref!r} is not an sc dataset of this plan")
         if d.get("recipe") not in RECIPE_FOR.values():
             out.append(f"{i}: unknown recipe {d.get('recipe')}")
     return out

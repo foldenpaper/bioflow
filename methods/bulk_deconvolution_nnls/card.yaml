@@ -1,0 +1,41 @@
+id: bulk_deconvolution_nnls
+title: Bulk cell-type composition by NNLS on a single-cell signature
+slot: 12_composition
+modalities:
+- bulk
+status: verified
+default: true
+language: python
+when_to_use: Bulk RNA-seq of a tissue for which the plan also holds a same-organism, same-tissue single-cell
+  dataset (annotated), and estimates each sample's cell-type mRNA fractions, so a bulk DE signal can be told
+  apart from a shift in composition.
+when_not_to_use: 'No matched single-cell reference (a reference from another tissue or species gives
+  confident but wrong fractions); cell types absent from the reference; claims about absolute cell numbers
+  (the output is the mRNA share, which scales with cell size).'
+requires:
+  layers:
+  - counts
+  obs:
+  - sample
+  - condition
+  packages:
+  - scipy>=1.10
+inputs:
+- bulk AnnData from bulk_qc_filter; reference = annotated sc AnnData (obs cell_type, layers['counts']) or a
+  genes x cell types DataFrame
+outputs:
+- obsm['cell_fractions'], results/tables/deconvolution.csv (sample, condition, cell_type, fraction)
+- results/tables/deconvolution_signature.csv, plot data deconvolution
+pitfalls:
+- "Linear (CPM) scale, not log: Avila Cobos et al. 2020 showed log-transforming the mixture breaks regression-based deconvolution."
+- Markers are the top genes per cell type by fold over the next-highest type; the signature table is saved.
+- Fractions are compared descriptively between conditions (one value per sample); no cell-level test.
+source:
+  citation: Avila Cobos et al., Nat Commun, 2020 (benchmark; NNLS on linear scale)
+  doi: 10.1038/s41467-020-19015-1
+  pmid: ''
+  repo: ''
+receipts:
+  test: tests/test_bulk.py::test_deconvolution_recovers_fractions
+  verified_on: '2026-11-29: Python 3.13 (scipy), toy bulk mixtures of the toy single-cell types'
+  versions: {}

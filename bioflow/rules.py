@@ -13,6 +13,8 @@ from __future__ import annotations
 # with 2 it is offered as an exploratory alternative, with 1 it is not offered.
 MIN_REPS_DE = 3
 SCVI_MIN_CELLS = 50_000  # above this, and with a GPU, scVI is the default integration
+LARGE_COHORT = 8  # per group; Li et al. 2022: rank tests keep FDR where count models inflate it
+ENRICH_ORGANISMS = ("homo sapiens", "mus musculus", "human", "mouse", "rattus norvegicus", "rat")
 
 
 def _step(step, card, why, alternatives=()):
@@ -70,10 +72,53 @@ def choose(f: dict, recipe: str) -> list[dict]:
         steps.append(_step("deconvolution", None, "not by default (needs a matched sc reference and a GPU)",
                            [("cell2location_deconvolution", "with a same-organism sc dataset in the plan and a GPU")]))
         steps.append(_de(f, "sections", "cluster or gradient tertile"))
+    elif recipe == "bulk_condition":
+        steps += _bulk_steps(f)
     return steps
 
 
-def features(sheet_rows: list[dict], modality: str, gpu: bool = False, est_cells: int = 0) -> dict:
+def _bulk_steps(f: dict) -> list[dict]:
+    steps = [_step("qc", "bulk_qc_filter",
+                   "raw counts: depth, detected genes, correlation and PCA per sample; edgeR-style "
+                   "expression filter; flagged samples are reported, not dropped")]
+    covariate = f["n_batches"] > 1 and not f.get("batch_confounded")
+    design = "~ batch + condition" if covariate else "~ condition"
+    if f["min_reps"] >= MIN_REPS_DE:
+        alts = [("bulk_wilcoxon", f"human cohort with >= {LARGE_COHORT} per group (Li et al. 2022)")]
+        why = f"{f['min_reps']}+ samples per group: PyDESeq2, design {design}"
+        if f["min_reps"] >= LARGE_COHORT and not covariate:
+            why += (f"; with {f['min_reps']} per group a rank test is offered if these are human donors, "
+                    "not lab animals")
+        steps.append(_step("de", "bulk_deseq2", why, alts))
+    elif f["min_reps"] == 2:
+        steps.append(_step("de", None, f"only 2 samples in the smallest group (< {MIN_REPS_DE}): descriptive "
+                                       "fold changes, no test",
+                           [("bulk_deseq2", "exploratory DE with 2 vs 2, labelled exploratory")]))
+    else:
+        steps.append(_step("de", None, f"{f['min_reps']} sample in the smallest group: descriptive only"))
+    known = str(f.get("organism") or "").lower() in ENRICH_ORGANISMS or not f.get("organism")
+    if known:
+        steps.append(_step("enrichment", "gsea_prerank", "pre-ranked GSEA of the Wald statistic on MSigDB Hallmark",
+                           [(None, "skip")]))
+        steps.append(_step("activity", "tf_pathway_activity",
+                           "TF (CollecTRI) and pathway (PROGENy) activity from the same statistic",
+                           [(None, "skip")]))
+    else:
+        steps.append(_step("enrichment", None, f"no curated gene sets for {f.get('organism')}",
+                           [("gsea_prerank", "with gene sets given in the plan")]))
+    if f.get("sc_reference"):
+        steps.append(_step("deconvolution", "bulk_deconvolution_nnls",
+                           f"same-organism single-cell dataset {f['sc_reference']} in the plan: NNLS on its "
+                           "cell-type signature, fractions per sample",
+                           [(None, "skip")]))
+    else:
+        steps.append(_step("deconvolution", None, "no matched single-cell reference in the plan",
+                           [("bulk_deconvolution_nnls", "after adding an annotated sc dataset of the same tissue")]))
+    return steps
+
+
+def features(sheet_rows: list[dict], modality: str, gpu: bool = False, est_cells: int = 0,
+             organism: str | None = None, sc_reference: str | None = None) -> dict:
     conds = [r["condition"] for r in sheet_rows]
     groups = {c: conds.count(c) for c in dict.fromkeys(conds)}
     batches = {}
@@ -82,7 +127,8 @@ def features(sheet_rows: list[dict], modality: str, gpu: bool = False, est_cells
     confounded = len(batches) > 1 and all(len(v) == 1 for v in batches.values()) and len(groups) > 1
     return {"modality": modality, "n_samples": len(sheet_rows), "groups": groups,
             "min_reps": min(groups.values()) if groups else 0, "n_batches": len(batches),
-            "batch_confounded": confounded, "gpu": gpu, "est_cells": est_cells}
+            "batch_confounded": confounded, "gpu": gpu, "est_cells": est_cells,
+            "organism": organism, "sc_reference": sc_reference}
 
 
 def card_for(steps: list[dict], step: str, default=None):

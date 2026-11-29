@@ -108,3 +108,88 @@ def make_spatial(n_rows: int = 30, n_cols: int = 30, n_background: int = 300, se
     a = ad.AnnData(X=np.asarray(X, dtype=np.float32), obs=obs, var=pd.DataFrame(index=genes))
     a.obsm["spatial"] = np.asarray(coords, dtype=float)
     return a
+
+
+# ---------------------------------------------------------------- bulk RNA-seq
+# planted bulk effects: genes up / down in IR, and a gene set that moves with them
+BULK_UP = [f"Gene{i:04d}" for i in range(0, 30)]
+BULK_DOWN = [f"Gene{i:04d}" for i in range(30, 60)]
+BULK_LFC = 1.5
+BULK_SETS = {"IR_RESPONSE": BULK_UP[:25] + [f"Gene{i:04d}" for i in range(200, 205)],
+             "IR_REPRESSED": BULK_DOWN[:25] + [f"Gene{i:04d}" for i in range(205, 210)],
+             "RANDOM_SET": [f"Gene{i:04d}" for i in range(300, 330)]}
+# a TF whose targets are the up genes (positive weights) and a few down genes (negative)
+BULK_NET = {"TF_IR": {**{g: 1.0 for g in BULK_UP[:20]}, **{g: -1.0 for g in BULK_DOWN[:10]}},
+            "TF_NULL": {f"Gene{i:04d}": 1.0 for i in range(330, 360)}}
+# mean cell-type fractions per condition (the bulk deconvolution truth)
+BULK_PROPS = {"Sham": [0.55, 0.15, 0.15, 0.10, 0.05], "IR": [0.40, 0.15, 0.15, 0.08, 0.22]}
+
+
+def cell_type_profiles(n_background: int = 400, seed: int = 0) -> pd.DataFrame:
+    """Expected expression per cell type (genes x cell types), the same model make_sc samples from."""
+    rng = np.random.default_rng(seed)
+    genes = _genes(n_background)
+    gidx = {g: i for i, g in enumerate(genes)}
+    base = rng.gamma(0.6, 0.6, len(genes))
+    prof = {}
+    for ct, markers in CELL_TYPES.items():
+        mu = base.copy()
+        for g in markers:
+            mu[gidx[g]] += 25
+        for (tct, g), _ in TRUTH.items():  # baseline (Sham) level of the planted sc genes
+            if tct == ct:
+                mu[gidx[g]] += 6.0
+        for g in ("mt-Co1", "mt-Nd1", "mt-Atp6"):
+            mu[gidx[g]] = 1.0
+        prof[ct] = mu
+    return pd.DataFrame(prof, index=genes)
+
+
+def make_bulk(n_per_group: int = 4, n_background: int = 400, depth: float = 2e6,
+              dispersion: float = 0.04, outlier: bool = False, batches: bool = False, seed: int = 2):
+    """Bulk RNA-seq counts (samples x genes) with planted truth.
+
+    - each sample is a mixture of the toy cell types with fractions around BULK_PROPS
+      (obs columns frac_<cell type> hold the truth);
+    - BULK_UP / BULK_DOWN change by BULK_LFC (log2) in IR on top of the mixture;
+    - outlier=True adds one Sham sample whose profile is scrambled (obs is_planted_outlier);
+    - batches=True splits samples into two batches balanced over condition, batch 2 shifted.
+    Negative-binomial noise with the given dispersion (biological variation between animals).
+    """
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    prof = cell_type_profiles(n_background)
+    genes = list(prof.index)
+    gidx = {g: i for i, g in enumerate(genes)}
+    shape = prof.values / prof.values.sum(axis=0)  # per cell type, fraction of its mRNA per gene
+    rows, X = [], []
+    for cond in ("Sham", "IR"):
+        for i in range(n_per_group):
+            p = rng.dirichlet(np.asarray(BULK_PROPS[cond]) * 200)
+            mu = shape @ p
+            for g in BULK_UP + BULK_DOWN:  # planted genes at a testable level (~300 counts)
+                mu[gidx[g]] += 1.5e-4
+            if cond == "IR":
+                for g in BULK_UP:
+                    mu[gidx[g]] *= 2 ** BULK_LFC
+                for g in BULK_DOWN:
+                    mu[gidx[g]] /= 2 ** BULK_LFC
+            batch = f"B{1 + i % 2}" if batches else "B1"
+            if batch == "B2":
+                mu = mu * np.exp(rng.normal(0, 0.4, len(mu)))
+            mu = mu / mu.sum() * depth * rng.lognormal(0, 0.2)
+            r = 1 / dispersion
+            X.append(rng.negative_binomial(r, r / (r + mu)))
+            rows.append({"sample": f"{cond}_{i + 1}", "condition": cond, "batch": batch,
+                         **{f"frac_{ct}": float(v) for ct, v in zip(CELL_TYPES, p)}})
+    obs = pd.DataFrame(rows)
+    obs["is_planted_outlier"] = False
+    if outlier:
+        x = np.asarray(X[0], dtype=float)
+        X[0] = rng.permutation(x).astype(int)
+        obs.loc[0, "is_planted_outlier"] = True
+    obs.index = obs["sample"].values
+    for c in ("condition", "batch"):
+        obs[c] = obs[c].astype("category")
+    return ad.AnnData(X=np.asarray(X, dtype=np.float32), obs=obs, var=pd.DataFrame(index=genes))

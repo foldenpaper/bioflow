@@ -38,10 +38,15 @@ rather than a single file. This is always step 1.
 5. **Draft the executable plan.**
    `python -m bioflow plan <project> --gse <chosen GSEs> --organism "<organism>" --topic "<topic>"`
    writes `plan.yaml`: one block per dataset with its sample sheet, contrast, recipe
-   (`sc_condition`, `spatial_condition`) and default parameters. Then fill what only you can
+   (`sc_condition`, `spatial_condition`, `bulk_condition`) and default parameters. Then fill what only you can
    judge: `annotation.markers` / `domains.markers` for this tissue (a dict or a built-in set),
    condition labels if the short ones are unclear, `de.exclude` for contaminant cell types,
    a spatial `gradient` if the tissue has one (liver zonation, cortex layers, crypt–villus).
+   Bulk RNA-seq blocks need raw counts: the profile prefers GEO's NCBI-generated counts (one pipeline,
+   columns = GSM), then an author count table, then per-sample counts files; FPKM/TPM tables are refused
+   and raw-only series go to nf-core/rnaseq first (`nextflow-development` skill). Check the drafted
+   `de.covariates` (batch, and factors crossed with the condition such as tissue or donor) and, when the
+   plan has a same-tissue sc dataset, `deconvolution.reference`.
    `python -m bioflow plan <project> --check` must list only the approval line. For steps
    no recipe covers, pick cards with `python -m bioflow methods --modality <m> --slot <slot>`;
    if no card fits, say so and propose one (see `skills/learn.md`). Fill sections 4 and 5 of plan.md.

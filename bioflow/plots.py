@@ -183,11 +183,18 @@ def dotplot(project, data="marker_dotplot", ax=None, name=None, group="cell_type
 
 
 def composition(project, data="umap", group="sample", color="cell_type", by="condition", ax=None,
-                name=None):
-    """Stacked bars of category proportions per sample, samples ordered by condition."""
+                name=None, weight=None, ylabel=None):
+    """Stacked bars of category proportions per sample, samples ordered by condition.
+
+    weight=None counts rows (one row per cell); weight='fraction' uses precomputed fractions
+    (e.g. bulk deconvolution, one row per sample x cell type)."""
     df = load_plot_data(project, data)
     fig, ax, own = _start(ax, "single", 55)
-    tab = pd.crosstab(df[group], df[color], normalize="index")
+    if weight:
+        tab = df.pivot_table(index=group, columns=color, values=weight, aggfunc="sum").fillna(0)
+        tab = tab.div(tab.sum(axis=1), axis=0)
+    else:
+        tab = pd.crosstab(df[group], df[color], normalize="index")
     if by in df:
         cond = df.groupby(group)[by].first()
         tab = tab.loc[cond.sort_values(kind="stable").index]
@@ -199,7 +206,7 @@ def composition(project, data="umap", group="sample", color="cell_type", by="con
                linewidth=0)
         bottom += tab[c].values
     ax.set_xticks(range(len(tab)), tab.index, rotation=90)
-    ax.set_ylabel("Fraction of cells")
+    ax.set_ylabel(ylabel or ("Estimated fraction" if weight else "Fraction of cells"))
     ax.set_ylim(0, 1)
     ax.set_yticks([0, 0.5, 1])
     ax.spines["bottom"].set_visible(False)
@@ -366,3 +373,57 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
     cb.set_label(label, labelpad=2)
     cb.outline.set_linewidth(0.4)
     return _finish(fig, ax, own, project, name or data)
+
+
+def pca(project, data="pca", color="condition", label="sample", ax=None, name=None, title=None):
+    """Samples in PC1/PC2 (axis titles carry the % variance), one labelled dot per biological sample."""
+    df = load_plot_data(project, data)
+    fig, ax, own = _start(ax, "single", 60)
+    x = next(c for c in df.columns if c.startswith("PC1"))
+    y = next(c for c in df.columns if c.startswith("PC2"))
+    cats = list(dict.fromkeys(df[color].astype(str)))
+    pal = palette_lock(project, color, cats)
+    ms = lock()["markers"]["strip_size"] * 2.2
+    for c in cats:
+        d = df[df[color].astype(str) == c]
+        ax.scatter(d[x], d[y], s=ms, color=pal[c], linewidths=0.4, edgecolors="white", label=c, zorder=3)
+    if label and label in df and len(df) <= 12:  # more labels than that only hide the points
+        _place_labels(ax, [(r[x], r[y], str(r[label])) for _, r in df.iterrows()],
+                      lock()["fonts"]["size_pt"]["annotation"])
+    ax.set_xlabel(x)
+    ax.set_ylabel(y)
+    pad = lambda v: (v.max() - v.min()) * 0.15 + 1e-9  # noqa: E731
+    ax.set_xlim(df[x].min() - pad(df[x]), df[x].max() + pad(df[x]))
+    ax.set_ylim(df[y].min() - pad(df[y]), df[y].max() + pad(df[y]))
+    _legend_right(ax, markerscale=1)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or f"{data}_{color}".replace("/", "_"))
+
+
+def enrichment(project, data, ax=None, name=None, title=None, term="term", score="score", padj="padj",
+               top=10, alpha=0.05, xlabel="Score", pretty=False):
+    """Horizontal bars of signed enrichment / activity scores, top terms by padj.
+
+    Bars use the 'regulation' palette (Up / Down; non-significant terms in NS grey);
+    term names lose a leading HALLMARK_ prefix."""
+    df = load_plot_data(project, data).head(top)
+    df = df.iloc[np.argsort(df[score].values)]
+    fig, ax, own = _start(ax, "single", 55)
+    pal = palette_lock(project, "regulation", ["Up", "Down", "NS"])
+    cols = [pal["NS"] if p >= alpha else pal["Up"] if v > 0 else pal["Down"]
+            for v, p in zip(df[score], df[padj])]
+    ax.barh(range(len(df)), df[score], color=cols, height=0.7, linewidth=0)
+    names = [str(t).removeprefix("HALLMARK_").replace("_", " ").capitalize()
+             if pretty or str(t).startswith("HALLMARK_") or ("_" in str(t) and str(t).isupper()) else str(t)
+             for t in df[term]]
+    ax.set_yticks(range(len(df)), names)
+    ax.axvline(0, color=lock()["lines"]["reference_line_color"], lw=lock()["lines"]["reference_line_pt"])
+    ax.set_xlabel(xlabel)
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
+    handles = [plt.Rectangle((0, 0), 1, 1, color=pal[k]) for k in ("Up", "Down", "NS")]
+    ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="lower right", handlelength=0.8)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))

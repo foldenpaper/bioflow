@@ -1,0 +1,175 @@
+"""Bulk RNA-seq recipe that `bioflow run` executes from plan.yaml (recipe: bulk_condition).
+
+download counts (NCBI-generated, author table or per-sample files) -> bulk_qc_filter (flags become
+notify decisions) -> DE (bulk_deseq2 with batch covariate, or bulk_wilcoxon for large cohorts) ->
+GSEA (Hallmark) -> TF / pathway activity -> [deconvolution on an sc dataset's signature] -> figure.
+
+Like the sc and spatial recipes, it returns a summary dict that the report draft reads.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import decisions, io, methods, notebook as nb, rules
+from .decisions import DecisionPending
+from .figures import layout, save_figure
+from .recipes import _de_counts, _design_choice, _step, _tables, user_excluded
+
+
+def load_bulk(project, d: dict, data_dir: Path, quick: bool = False, seed: int = 0):
+    ds = d["id"]
+    _step(project, ds, "00", "running", "bioflow.io")
+    try:
+        a = io.read_bulk(d, data_dir)
+    except Exception as e:  # noqa: BLE001  table missing, columns not matching the sheet, not counts
+        decisions.ask(project, f"{ds}:counts", "The count table cannot be read as planned",
+                      options=[{"id": "fix", "label": "Fix the plan's counts block or sample columns",
+                                "consequence": "The dataset waits until counts.url or samples[].column is corrected."},
+                               {"id": "drop", "label": "Drop this dataset",
+                                "consequence": "It stays in the ledger as excluded."}],
+                      recommended="fix", detail=f"{type(e).__name__}: {str(e)[:300]}", dataset=ds, step="00")
+        raise DecisionPending(decisions.find(project, f"{ds}:counts")) from e
+    drop = user_excluded(project, ds)
+    a = a[~a.obs["sample"].astype(str).isin(drop).values].copy()
+    # quick runs keep every sample: bulk tables are small, and dropping samples could leave a
+    # covariate level without one of the conditions
+    a.uns["dataset"] = ds
+    _step(project, ds, "00", "done", "bioflow.io",
+          f"{a.n_obs} samples × {a.n_vars:,} genes ({(d.get('counts') or {}).get('source', 'table')})")
+    nb.upsert_dataset(project, ds, status="downloaded")
+    return a
+
+
+def qc_flags(project, ds: str, a) -> None:
+    for s, flag in a.obs["qc_flag"].items():
+        if not flag:
+            continue
+        decisions.notify(project, f"{ds}:qc:{s}", f"Sample {s}: {flag}",
+                         f"median correlation {a.obs.loc[s, 'median_r']:.3f}, {int(a.obs.loc[s, 'lib_size']):,} "
+                         "reads. Kept; leave it out if it is a failed library.", dataset=ds, step="01",
+                         options=[{"id": "keep", "label": "Keep the sample", "consequence": "No change."},
+                                  {"id": "exclude", "label": "Leave the sample out",
+                                   "consequence": "It is dropped on the next run."}],
+                         recommended="keep")
+
+
+def bulk_condition(project, d: dict, ctx: dict) -> dict:
+    ds, p, c = d["id"], d["params"], d["contrast"]
+    seed = ctx.get("seed", 0)
+    if _design_choice(project, ds) == "drop" or (decisions.find(project, f"{ds}:counts") or {}).get("chosen") == "drop":
+        nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
+        return {"id": ds, "dropped": True}
+    a = load_bulk(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
+    a = methods.run("bulk_qc_filter", a, project, dataset=ds, **(p.get("qc") or {}))
+    qc_flags(project, ds, a)
+    org = d.get("organism")
+    de_card = rules.card_for(d.get("steps"), "de", "bulk_deseq2")
+    if de_card:
+        de_p = dict(p.get("de") or {})
+        if de_card != "bulk_deseq2":
+            de_p.pop("covariates", None)
+        a = methods.run(de_card, a, project, dataset=ds, treated=c["treated"], reference=c["reference"],
+                        condition_key=c.get("key", "condition"), **de_p)
+    else:
+        _step(project, ds, "04", "skip", "", "descriptive only (too few replicates, see plan steps)")
+    de = a.uns.get("bulk_de")
+    summary = {"id": ds, "modality": d["modality"], "n_samples": int(a.n_obs), "n_genes": int(a.n_vars),
+               "genes_before_filter": a.uns["bulk_qc"]["genes_before"],
+               "replicates": a.obs.groupby("condition", observed=True)["sample"].nunique().to_dict(),
+               "pc_variance": a.uns["bulk_qc"]["pc_variance"][:2],
+               "flagged": {s: f for s, f in a.obs["qc_flag"].items() if f},
+               "contrast": c, "de_card": de_card, "design": a.uns.get("de_design")}
+    if de is not None:
+        summary["de"] = _de_counts({"all": de})["all"]
+    for step, card, key in (("enrichment", "gsea_prerank", "gsea"), ("activity", "tf_pathway_activity", None)):
+        if de is None or not rules.card_for(d.get("steps"), step, card):
+            _step(project, ds, "11", "skip", "", "no DE statistic" if de is None else "not in the plan")
+            continue
+        try:
+            a = methods.run(card, a, project, dataset=ds, de_key="bulk_de", organism=org, **(p.get(step) or {}))
+        except Exception as e:  # noqa: BLE001  resource download failed: the DE still stands
+            _step(project, ds, "11", "failed", card, f"{type(e).__name__}: {str(e)[:120]}")
+            decisions.notify(project, f"{ds}:{step}:failed", f"{card} failed, run went on", str(e)[:200],
+                             dataset=ds, step="11")
+    for key, name in (("gsea", "gsea"), ("tf_activity", "tf"), ("pathway_activity", "pathways")):
+        t = a.uns.get(key)
+        if isinstance(t, pd.DataFrame):
+            col = "set" if "set" in t else "source"
+            sig = t[t["padj"] < 0.05]
+            summary[name] = {"n_significant": int(len(sig)), "tested": int(len(t)),
+                             "up": list(sig[sig.score > 0][col].head(5)), "down": list(sig[sig.score < 0][col].head(5))}
+    ref_id = (p.get("deconvolution") or {}).get("reference")
+    if rules.card_for(d.get("steps"), "deconvolution", None):
+        ref = ctx.get("adata", {}).get(ref_id)
+        if ref is None:
+            _step(project, ds, "12", "skip", "bulk_deconvolution_nnls", f"reference {ref_id} not run in this session")
+        else:
+            a = methods.run("bulk_deconvolution_nnls", a, project, dataset=ds, reference=ref)
+            f = pd.read_csv(_tables(project, ds) / "deconvolution.csv")
+            m = f.groupby(["condition", "cell_type"])["fraction"].mean().unstack(0).round(4)
+            summary["deconvolution"] = {"reference": ref_id, "mean_fraction": m.to_dict(),
+                                        "n_genes": a.uns["deconvolution"]["n_genes"]}
+    else:
+        _step(project, ds, "12", "skip", "", "no matched single-cell reference")
+    ctx.setdefault("adata", {})[ds] = a
+    ctx.setdefault("de", {})[ds] = {"all": de} if de is not None else {}
+    ctx.setdefault("contrast", {})[ds] = c
+    bulk_figure(project, d, summary)
+    return summary
+
+
+def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Path:
+    from . import plots
+
+    ds, c = d["id"], d["contrast"]
+    _step(project, ds, "09", "running", "bioflow.plots")
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    bottom = [k for k, n in (("gsea", "gsea"), ("tf", "tf_activity"), ("pw", "pathway_activity"),
+                             ("dc", "deconvolution")) if has(n)][:2]
+    fig, ax = layout("AB;CD" + (";" + "EF"[:max(len(bottom), 1)] * (2 // max(len(bottom), 1)) if bottom else ""),
+                     width="double", height_mm=200 if bottom else 140,
+                     height_ratios=[1, 1.1, 0.8] if bottom else [1, 1.1])
+    plots.pca(project, P + "pca", ax=ax["A"])
+    plots.heatmap(project, P + "sample_correlation", ax=ax["B"], center=None, label="Pearson r")
+    if has("volcano"):
+        plots.volcano(project, P + "volcano", ax=ax["C"], title=f"{c['treated']} vs {c['reference']}", label_top=10)
+        plots.sample_expression(project, P + "top_genes", ax=ax["D"], ylabel=r"log$_2$ CPM")
+        ax["D"].tick_params(axis="x", labelrotation=90)
+    else:
+        ax["C"].set_axis_off()
+        ax["D"].set_axis_off()
+    titles = {"gsea": "GSEA (NES)", "tf": "TF activity (ULM t)", "pw": "Pathway activity (ULM t)"}
+    for k, kind in zip("EF", bottom):
+        if kind == "dc":
+            plots.composition(project, P + "deconvolution", color="cell_type", weight="fraction", ax=ax[k])
+        else:
+            plots.enrichment(project, P + {"gsea": "gsea", "tf": "tf_activity", "pw": "pathway_activity"}[kind],
+                             ax=ax[k], title=titles[kind], pretty=kind == "gsea")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_{ds}")
+    save_figure(fig, out)
+    n = summary["replicates"]
+    reps = ", ".join(f"{k} n = {v}" for k, v in n.items())
+    cap = (f"a, PCA of the 500 most variable genes (log CPM), one dot per sample ({reps}). "
+           f"b, Pearson correlation between samples. ")
+    if has("volcano"):
+        cap += (f"c, {summary.get('design') or 'DE'}: {c['treated']} vs {c['reference']}, padj < 0.05 and "
+                f"|log2FC| > 1 coloured. d, top DE genes, log CPM per sample. ")
+    letters = iter("ef")
+    for kind in bottom:
+        L = next(letters)
+        sets = "Hallmark" if (d["params"].get("enrichment") or {}).get("gene_sets", "hallmark") == "hallmark" else "plan"
+        cap += {"gsea": f"{L}, pre-ranked GSEA of the DE statistic on {sets} gene sets (top by padj). ",
+                "tf": f"{L}, transcription-factor activity (CollecTRI, ULM on the DE statistic). ",
+                "pw": f"{L}, pathway activity (PROGENy, ULM). ",
+                "dc": f"{L}, estimated cell-type mRNA fractions per sample (NNLS on the "
+                      f"{(summary.get('deconvolution') or {}).get('reference', 'sc')} signature)."}[kind]
+    if min(n.values(), default=0) < 3:
+        cap += " With fewer than three replicates per group the DE results are exploratory."
+    out.with_suffix(".caption.md").write_text(cap.strip() + "\n", encoding="utf-8")
+    _step(project, ds, "09", "done", "bioflow.plots", out.name)
+    return out

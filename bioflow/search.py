@@ -157,7 +157,9 @@ def search_geo(topic_query: str, modality: str | None = None, organism: str | No
                 organism=s.get("taxon", ""),
                 n_samples=int(s.get("n_samples", 0) or 0),
                 platform_type=s.get("gdstype", ""),
-                modality=modality if modality and modality != "bulk" else guess_modality(text),
+                modality=(modality if modality and modality != "bulk" else
+                          guess_modality(text).replace("bulk/other", "bulk RNA-seq" if modality == "bulk"
+                                                       else "bulk/other")),
                 pubmed_ids=[str(p) for p in s.get("pubmedids", [])],
                 date=s.get("pdat", ""),
                 summary=s.get("summary", ""),

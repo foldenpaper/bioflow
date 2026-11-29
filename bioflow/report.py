@@ -62,6 +62,8 @@ def check_numbers(project: str | Path, report: str | Path | None = None) -> list
     text = re.sub(r"\]\([^)]*\)", "]", text)  # link targets
     text = re.sub(r"^#.*$", "", text, flags=re.M)  # headings
     text = re.sub(r"(doi:\s?|https?://)\S+", "", text, flags=re.I)  # DOIs and URLs
+    text = re.sub(r"\b\d{4}-\d{2}-\d{2}\b", "", text)  # ISO dates
+    text = re.sub(r"\b\d+\.\d+\.\d+\w*\b", "", text)  # software versions
     text = re.sub(r"\b\w*\d\w*[A-Za-z]\w*\b", "", text)  # gene-like tokens (9930111J21Rik)
     values = _table_values(project / "results" / "tables")
     unmatched = []

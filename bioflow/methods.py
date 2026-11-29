@@ -23,10 +23,9 @@ SLOTS = {
     "06_spatial_domain": "Spatial domains, niches, spatially variable genes",
     "07_spatial_deconvolution": "Mapping cell types onto spots",
     "08_trajectory": "Trajectory, pseudotime, RNA velocity",
-    # beyond single cell / spatial (cards may be draft only until a recipe uses them)
-    "20_bulk": "Bulk RNA-seq: normalization, differential expression, deconvolution",
-    "21_proteomics": "Proteomics: quantification, imputation, differential abundance",
-    "22_metabolomics": "Metabolomics and lipidomics: annotation, normalization, testing",
+    # steps shared by every omics layer (the modality is in each card's `modalities`)
+    "11_enrichment": "Gene set enrichment, pathway and transcription-factor activity",
+    "12_composition": "Cell-type composition of bulk samples (deconvolution)",
     "23_multiomics": "Multi-omics and multimodal integration",
     "24_docking": "Molecular docking and structure-based screening",
 }

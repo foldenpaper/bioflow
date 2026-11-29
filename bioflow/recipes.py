@@ -528,25 +528,29 @@ def check_hypotheses(project, plan: dict, d: dict, summary: dict) -> None:
     """
     c = d["contrast"]
     for i, h in enumerate(plan.get("hypothesis") or []):
-        if h.get("dataset") not in (None, d["id"]) or d["recipe"] != "sc_condition":
+        if h.get("dataset") not in (None, d["id"]) or d["recipe"] not in ("sc_condition", "bulk_condition"):
+            continue
+        bulk = d["recipe"] == "bulk_condition"
+        if bulk and h.get("measure", "fraction") == "fraction" and not summary.get("deconvolution"):
             continue
         want = 1 if h.get("direction", "up") == "up" else -1
         seen, text = None, ""
         if h.get("measure", "fraction") == "fraction":
-            fr = summary.get("mean_fraction", {})
+            fr = (summary.get("deconvolution") or {}).get("mean_fraction", {}) if bulk else summary.get("mean_fraction", {})
             a = fr.get(c["reference"], {}).get(h["cell_type"])
             b = fr.get(c["treated"], {}).get(h["cell_type"])
             if a is not None and b is not None and a != b:
                 seen = 1 if b > a else -1
                 text = f"{h['cell_type']} fraction {100 * a:.1f}% → {100 * b:.1f}%"
         else:
-            f = _tables(project, d["id"]) / f"de_{_safe(h['cell_type'])}.csv"
+            f = _tables(project, d["id"]) / ("de.csv" if bulk else f"de_{_safe(h['cell_type'])}.csv")
             if f.exists():
                 t = pd.read_csv(f).dropna(subset=["padj"])
                 row = t[(t["gene"] == h["gene"]) & (t["padj"] < 0.05)]
                 if len(row):
                     lfc = float(row["log2FoldChange"].iloc[0])
-                    seen, text = (1 if lfc > 0 else -1), f"{h['gene']} in {h['cell_type']}: log2FC {lfc:.2f}"
+                    where = "bulk" if bulk else h["cell_type"]
+                    seen, text = (1 if lfc > 0 else -1), f"{h['gene']} in {where}: log2FC {lfc:.2f}"
         if seen is None or seen == want:
             if seen == want:
                 decisions.auto(project, f"{d['id']}:hypothesis:{i}", f"Hypothesis supported: {text}",
@@ -559,3 +563,13 @@ def check_hypotheses(project, plan: dict, d: dict, summary: dict) -> None:
                                 "consequence": "The report waits; the agent reviews cell labels and thresholds."}],
                       recommended="report", dataset=d["id"], step="report",
                       detail=f"Expected {h.get('direction', 'up')} in {c['treated']} vs {c['reference']}; found {text}.")
+
+
+from . import recipes_bulk as _bulk  # noqa: E402  (it imports helpers defined above)
+
+
+def _bulk_condition(project, d, ctx):
+    return _bulk.bulk_condition(project, d, ctx)
+
+
+RECIPES["bulk_condition"] = _bulk_condition
