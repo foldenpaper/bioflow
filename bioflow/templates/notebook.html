@@ -237,6 +237,21 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 .stopbtn{margin-top:12px;border:1px solid color-mix(in srgb,var(--bad) 55%,transparent);color:var(--bad);background:var(--card);
   border-radius:9px;padding:5px 14px;cursor:pointer;font-size:12.5px}
 .stopbtn:hover{background:var(--bad);color:white}
+.ledger,.params{border:1px solid var(--line);border-radius:12px;padding:14px 16px;background:var(--soft);margin-top:12px}
+.ledger h4,.params h4{margin:0 0 8px;font:600 14px var(--serif);color:var(--ink-deep)}
+.ledger .row{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin:6px 0}
+.ledger .row b{color:var(--ink-deep);font-weight:600}
+.dots{display:inline-flex;gap:3px}.dots i{width:9px;height:9px;border-radius:50%;background:var(--na)}
+.dots i.ok{background:var(--ok)}.dots i.timeout{background:var(--bad)}.dots i.failed{background:var(--muted)}
+.hours{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px}
+.hours div{border:1px solid var(--line);border-radius:9px;padding:6px 9px;background:var(--card);font-size:12px;color:var(--muted)}
+.hours div b{display:block;font:600 15px var(--serif);color:var(--ink-deep)}
+.params .f{display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:12.5px;color:var(--muted)}
+.params label{display:inline-flex;align-items:center;gap:6px}
+.params input[type=text],.params select{border:1px solid var(--line);border-radius:7px;padding:3px 8px;background:var(--card);font:inherit;color:var(--ink-deep)}
+.params pre{margin:10px 0 0;background:var(--ink-deep);color:color-mix(in srgb,var(--paper) 88%,transparent);border-radius:9px;padding:9px 12px;
+  font:11.5px/1.5 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all}
+.envtag{display:inline-block;font:11px ui-monospace,Menlo,monospace;padding:1px 7px;border-radius:6px;background:var(--card);border:1px solid var(--line);margin:2px 4px 0 0}
 .orph{display:flex;align-items:center;gap:12px;margin-top:12px;padding:10px 14px;border-radius:10px;font-size:13px;
   background:color-mix(in srgb,var(--bad) 9%,var(--card));border:1px solid color-mix(in srgb,var(--bad) 30%,transparent)}
 .idle{color:var(--muted);font-size:13px;display:flex;gap:10px;align-items:center}
@@ -669,20 +684,88 @@ function colabPanel(only){
         <h3>${esc(s.project || "未登记课题")}</h3>
         <div class="m">会话 <b>${esc(s.name)}</b>${s.script?` · 脚本 <b>${esc(s.script.split("/").pop())}</b>`:""}<br>
           ${s.started?`开机于 ${new Date(s.started).toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"})}`:""}${s.project?` · <a href="#/p/${encodeURIComponent(s.project)}">打开课题</a>`:""}</div>
+        ${Object.keys(s.env||{}).length?`<div class="m" style="margin-top:4px">参数 ${Object.entries(s.env).map(([k,v])=>`<span class="envtag">${esc(k.replace(/^BIOFLOW_/,""))}=${esc(v)}</span>`).join("")}</div>`:""}
         <div class="timer" data-start="${esc(s.started||"")}">${fmtMin(s.minutes)}<small>已运行</small></div>
         <button class="stopbtn" data-stop="${esc(s.name)}">■ 停止并释放</button></div>
       <div><div class="sub" style="font-size:12px;margin-bottom:6px">${s.log.length?"运行日志（最近几行）":"最近执行的单元"}</div><div class="logbox">${log}</div></div></div>`;
   }).join("");
   if (!only) h += C.orphans.map(o => `<div class="orph"><b>未登记的运行时</b>${esc(o.kind)} · ${esc(o.endpoint)}<span class="sub" style="font-size:12px">仍在计费，但没有会话名（常见于中断的 colab new），colab stop 停不掉</span>
       <button class="stopbtn" style="margin:0 0 0 auto" data-release="1">释放</button></div>`).join("");
+  if (!only) h += ledgerBlock() + paramsBlock();
   return h + `</section>`;
 }
+/* connection ledger: every `colab_monitor new` attempt, bucketed by the viewer's local hour */
+const RES_ZH = {ok:"连上", timeout:"超时", failed:"失败"};
+function ledgerBlock(){
+  const A = C.allocations; if (!A || !A.recent.length)
+    return `<div class="ledger"><h4>连接记录</h4><div class="sub" style="font-size:12.5px">还没有记录。用 <code>python -m bioflow.colab_monitor new bf</code> 申请运行时（G4 等 3 分钟，拿不到换 v5e1），每次申请都会记在这里。</div></div>`;
+  let h = `<div class="ledger"><h4>连接记录 <small class="sub" style="font-weight:400;font-size:12px">谷歌不公开实时余量，这里是我们自己每次申请的结果</small></h4>`;
+  for (const [acc, a] of Object.entries(A.summary)){
+    const rec = A.recent.filter(r=>r.accel===acc).slice(-20);
+    h += `<div class="row"><span class="k ${/^v5|^v6/i.test(acc)?"tpu":"gpu"}" style="display:inline-block;font-size:12px;font-weight:600;padding:2px 10px;border-radius:7px;color:white;background:${/^v5|^v6/i.test(acc)?"var(--accent)":"var(--ok)"}">${esc(acc)}</span>
+      <span>共 <b>${a.attempts}</b> 次 · 连上 <b>${a.ok}</b> · 超时 <b>${a.timeout}</b>${a.failed?` · 失败 <b>${a.failed}</b>`:""}</span>
+      <span>${a.median_wait!=null?`连上的中位等待 <b>${Math.round(a.median_wait)}</b> 秒，最长 ${Math.round(a.max_wait)} 秒`:""}</span>
+      <span class="dots" title="最近 ${rec.length} 次，左旧右新">${rec.map(r=>`<i class="${esc(r.result)}" title="${new Date(r.t).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})} · ${RES_ZH[r.result]||r.result} · ${Math.round(r.seconds)} 秒"></i>`).join("")}</span></div>`;
+  }
+  const g = A.recent.filter(r=>r.accel==="G4");
+  if (g.length){
+    const B = [["凌晨",0,6],["上午",6,12],["下午",12,18],["晚上",18,24]].map(([n,a,b]) => {
+      const x = g.filter(r=>{ const hr = new Date(r.t).getHours(); return hr>=a && hr<b; });
+      const ok = x.filter(r=>r.result==="ok").length;
+      return `<div>${n} ${a}–${b} 点<b>${x.length?Math.round(100*ok/x.length)+"%":"—"}</b>${x.length?`${ok}/${x.length} 次连上`:"没有记录"}</div>`;
+    }).join("");
+    h += `<div class="sub" style="font-size:12px;margin-top:8px">G4 按时段（本机时间）</div><div class="hours">${B}</div>`;
+  }
+  return h + `</div>`;
+}
+/* run parameters: pick options, copy the command; the agent or a terminal runs it */
+const PF = {session:"bf", script:"notebooks/run_plan.py", project:"", quick:true, data:"", skip:false, extra:""};
+function runCmd(){
+  const q = v => /^[\w.\/:=@+-]+$/.test(v) ? v : `'${v.replace(/'/g,"'\\''")}'`;
+  let c = `python -m bioflow.colab_monitor run ${q(PF.session||"bf")} ${q(PF.script||"notebooks/run_plan.py")}`;
+  if (PF.project) c += ` --project ${q(PF.project)}`;
+  if (PF.quick) c += " --quick";
+  if (PF.data) c += ` --data ${q(PF.data)}`;
+  if (PF.skip) c += " --skip-install";
+  for (const kv of PF.extra.split(/\n+/).map(x=>x.trim()).filter(x=>x.includes("="))) c += ` --env ${q(kv)}`;
+  return c + " --log $W/run.log";
+}
+function paramsBlock(){
+  const P = (C.params||[]), help = k => esc((P.find(x=>x.key===k)||{}).help||"");
+  if (!PF.project && S && S.projects.length) PF.project = (current()||S.projects[0]).name;
+  const opts = (S?S.projects:[]).map(p=>`<option ${p.name===PF.project?"selected":""}>${esc(p.name)}</option>`).join("");
+  return `<div class="params"><h4>运行参数 <small class="sub" style="font-weight:400;font-size:12px">选好后复制命令，交给 agent 或在终端里运行（先用 new 申请运行时、上传代码）</small></h4>
+    <div class="f">
+      <label title="${help("BIOFLOW_PROJECT")}">课题 <select data-pf="project">${opts}</select></label>
+      <label title="${help("BIOFLOW_QUICK")}"><input type="checkbox" data-pf="quick" ${PF.quick?"checked":""}> 轻量试跑</label>
+      <label title="${help("BIOFLOW_SKIP_INSTALL")}"><input type="checkbox" data-pf="skip" ${PF.skip?"checked":""}> 跳过安装</label>
+      <label title="${help("BIOFLOW_DATA")}">数据目录 <input type="text" data-pf="data" value="${esc(PF.data)}" placeholder="空着 = 自动下载" size="18"></label>
+      <label>会话 <input type="text" data-pf="session" value="${esc(PF.session)}" size="5"></label>
+      <label>脚本 <input type="text" data-pf="script" value="${esc(PF.script)}" size="20"></label>
+      <label title="每行一个 KEY=VALUE">其他 <input type="text" data-pf="extra" value="${esc(PF.extra)}" placeholder="KEY=VALUE" size="14"></label>
+    </div>
+    <pre id="runCmd">${esc(runCmd())}</pre>
+    <button class="stopbtn" style="color:var(--ink-deep);border-color:var(--line)" data-copycmd="1">复制命令</button>
+    <span class="sub" style="font-size:12px;margin-left:8px">${PF.quick?"轻量：抽样细胞、少样本":"全量运行，会花更多计算单元"}</span></div>`;
+}
+document.addEventListener("input", e => {
+  const el = e.target.closest("[data-pf]"); if (!el) return;
+  PF[el.dataset.pf] = el.type==="checkbox" ? el.checked : el.value;
+  const pre = $("#runCmd"); if (pre) pre.textContent = runCmd();
+  if (el.type==="checkbox"){ const n = el.closest(".params").querySelector("[data-copycmd]+span"); if (n) n.textContent = PF.quick?"轻量：抽样细胞、少样本":"全量运行，会花更多计算单元"; }
+});
+document.addEventListener("click", async e => {
+  if (!e.target.closest("[data-copycmd]")) return;
+  try{ await navigator.clipboard.writeText(runCmd()); toast("已复制"); }catch(_){ toast("复制失败，请手动选中"); }
+});
 async function loadColab(){
   if (STATIC) return;
   try{ const r = await fetch("/api/colab"); C = await r.json(); }catch(e){ C = {ok:false,error:"服务未连接",sessions:[],orphans:[],finished:[]}; }
   colabChip();
   if (/^#\/kb/.test(location.hash) || route().step) return;
-  const box = $("#colab"), want = colabPanel(current()?.name || null);
+  const box = $("#colab");
+  if (box && box.contains(document.activeElement) && document.activeElement.matches("input,select")) return;
+  const want = colabPanel(current()?.name || null);
   if (box && want){ const t = document.createElement("div"); t.innerHTML = want; box.replaceWith(t.firstElementChild); }
   else if (!box && want) render(); else if (box && !want) box.remove();
 }
