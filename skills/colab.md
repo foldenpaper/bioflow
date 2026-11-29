@@ -35,17 +35,13 @@ PY=$REPO/.venv/bin/python # Mac env with BioFlow installed (uv venv; system pyth
 S=bf                      # always name the session
 W=$(mktemp -d)            # local scratch, never write into the repo
 
-# 1. runtime: G4 GPU (3-minute limit) -> v5e1 TPU -> ask the user before CPU
-#    A `colab new` killed mid-assignment can leave a billed runtime with no session name, which
-#    `colab stop` cannot reach (seen 2026-11-28); `colab_monitor orphans --release` frees it.
-#    v5e1 took ~4-8 min to assign on 2026-11-28, so give the TPU request no 3-minute limit.
-perl -e 'alarm 180; exec @ARGV' colab new -s $S --gpu G4 </dev/null \
-  || { colab stop -s $S </dev/null; (cd "$REPO" && $PY -m bioflow.colab_monitor orphans --release); \
-       colab new -s $S --tpu v5e1 </dev/null; } \
+# 1. runtime: G4 GPU (3-minute limit) -> v5e1 TPU -> ask the user before CPU.
+#    `colab_monitor new` does the fallback, cleans up a timed-out request (`colab stop` + orphan
+#    release: a `colab new` killed mid-assignment leaves a billed runtime with no session name),
+#    and writes every attempt to the connection ledger (_runs/allocations.jsonl) that the
+#    notebook's Colab panel shows (success rate, wait times, by hour). Exit code 3 = ask the user.
+(cd "$REPO" && $PY -m bioflow.colab_monitor new $S) \
   || echo "No G4 or v5e1: ask the user before using CPU"
-# register the run so the notebook's Colab panel shows project, script and log tail:
-#   (cd "$REPO" && $PY -m bioflow.colab_monitor start $S --project $P --script <script> --log $W/run.log)
-#   ... and after `colab stop`: $PY -m bioflow.colab_monitor end $S
 
 # 2. push code: the committed HEAD of the local clone (no GitHub token ever goes to the VM;
 #    commit first, uncommitted edits are not in the archive)
@@ -69,9 +65,12 @@ colab exec -s $S -f $W/01_verify_sc_spatial.ipynb --timeout 900 > $W/run.log 2>&
 #     outputs are saved to $W/01_verify_sc_spatial_output.ipynb
 # 4b. or any script:  colab exec -s $S -f my_step.py --timeout 900
 # 4c. an approved plan.yaml (the usual case): one command runs every dataset, the figures,
-#     the report draft and report.docx
-echo "import os; os.environ['BIOFLOW_PROJECT']='$P'" | colab exec -s $S
-colab exec -s $S -f "$REPO/notebooks/run_plan.py" --timeout 0 > $W/run.log 2>&1
+#     the report draft and report.docx. `colab_monitor run` sets the run parameters in the VM
+#     (BIOFLOW_PROJECT, BIOFLOW_QUICK, BIOFLOW_DATA, BIOFLOW_SKIP_INSTALL, any --env KEY=VALUE),
+#     registers the run with them so the panel shows project, parameters and log tail, then
+#     executes the script. The panel's "运行参数" box builds this command. --quick is the default
+#     for framework checks (light runs; full data only when the user asks).
+(cd "$REPO" && $PY -m bioflow.colab_monitor run $S notebooks/run_plan.py --project $P --quick --log $W/run.log)
 
 # 5. pull results back into MyDrive/bioflow_projects (Drive for Desktop syncs it up).
 #    `note sync` copies results and MERGES datasets.yaml / progress.md (newer step wins) and
@@ -83,8 +82,9 @@ mkdir -p $W/out && tar -xzf $W/out.tgz -C $W/out
 # 5b. relay what needs the user (AGENTS.md "Decisions"): pending asks and new notices
 (cd "$REPO" && $PY -m bioflow decisions "$DRIVE/bioflow_projects/$P")
 
-# 6. always release the VM
+# 6. always release the VM, then mark the run finished for the panel
 colab stop -s $S
+(cd "$REPO" && $PY -m bioflow.colab_monitor end $S)
 ```
 
 Notes:

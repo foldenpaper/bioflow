@@ -11,6 +11,17 @@ Sources, all local:
     python -m bioflow.colab_monitor end <session>          # after `colab stop`
     python -m bioflow.colab_monitor orphans [--release]   # runtimes no named session owns
 
+Connection ledger: `new` asks for a runtime by the user's rule (G4 GPU for at most 3 minutes,
+then v5e1 TPU) and appends every attempt to <projects>/_runs/allocations.jsonl (accelerator,
+seconds waited, ok/timeout/failed). Google publishes no live capacity, so this ledger is the
+only way to see how easy each accelerator is to get, and at which hours.
+
+    python -m bioflow.colab_monitor new bf               # exit 3: neither G4 nor v5e1, ask the user
+    python -m bioflow.colab_monitor run bf notebooks/run_plan.py --project P --quick --log $W/run.log
+
+`run` sets the run parameters (BIOFLOW_* environment variables, see PARAMS) in the VM kernel,
+registers the run with those parameters, then executes the script with its output in the log.
+
 An "orphan" is a runtime that is billed but has no local session name, e.g. after an
 interrupted `colab new`; `colab stop` cannot reach it, `orphans --release` can.
 """
@@ -30,6 +41,19 @@ CFG = Path.home() / ".config" / "colab-cli"
 _CACHE: dict = {"t": 0, "data": None}
 _LINE = re.compile(r"^\[(?P<name>[^\]]*)\]\s+(?P<endpoint>\S+)\s*\|\s*Hardware:\s*(?P<hw>[^|]+?)\s*\|"
                    r"\s*Shape:\s*(?P<shape>[^|]+?)\s*\|\s*Variant:\s*(?P<variant>\S+)")
+
+
+# Run parameters the BioFlow scripts read from os.environ (shown as options in the notebook panel).
+PARAMS = [
+    {"key": "BIOFLOW_PROJECT", "kind": "project", "label": "课题", "help": "run_plan.py 跑哪个课题（课题文件夹名）"},
+    {"key": "BIOFLOW_QUICK", "kind": "flag", "label": "轻量试跑", "default": True,
+     "help": "抽样细胞、少样本，验证框架用；关掉才是全量"},
+    {"key": "BIOFLOW_DATA", "kind": "text", "label": "数据目录", "help": "已下载数据在 VM 上的位置；空着就按 plan 自动下载"},
+    {"key": "BIOFLOW_SKIP_INSTALL", "kind": "flag", "label": "跳过安装", "default": False,
+     "help": "同一会话第二次跑时不用重装依赖"},
+]
+GPU_WAIT = 180   # seconds to wait for a G4 before switching to v5e1 (user rule, 2026-11-28)
+TPU_WAIT = 900   # v5e1 took 4-8 min on 2026-11-28; cap only so a hung request cannot run forever
 
 
 def colab_bin() -> str | None:
@@ -150,13 +174,16 @@ def status(base, max_age: float = 10.0) -> dict:
             "minutes": round((datetime.now(timezone.utc) - datetime.fromisoformat(started)).total_seconds() / 60, 1)
             if started else None,
             "project": run.get("project"), "script": run.get("script"), "run_started": run.get("started"),
+            "env": run.get("env") or {},
             "log": _tail(run["log"]) if run.get("log") else [], "recent": h["recent"],
         })
     # Runs whose session is gone: show the last one per project as finished.
     live = {s["name"] for s in data["sessions"]}
-    data["finished"] = sorted(({"name": k, **{x: v.get(x) for x in ("project", "script", "started", "ended")}}
+    data["finished"] = sorted(({"name": k, **{x: v.get(x) for x in ("project", "script", "started", "ended", "env")}}
                                for k, v in runs.items() if k not in live), key=lambda r: r.get("started") or "",
                               reverse=True)[:5]
+    data["allocations"] = allocations(base)
+    data["params"] = PARAMS
     _CACHE.update(t=time.time(), data=data)
     return data
 
@@ -187,12 +214,134 @@ def orphans(release: bool = False) -> list[str]:
     return [l for l in r.stdout.splitlines() if l.strip()]
 
 
-def register(base, session: str, project: str | None, script: str | None, log: str | None) -> Path:
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def record_allocation(base, accel: str, seconds: float, result: str, session: str = "",
+                      error: str = "") -> dict:
+    """Append one runtime request to the connection ledger."""
+    d = _runs_dir(base)
+    d.mkdir(parents=True, exist_ok=True)
+    row = {"t": _now(), "accel": accel, "seconds": round(seconds, 1), "result": result, "session": session}
+    if error:
+        row["error"] = error[-200:]
+    with open(d / "allocations.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return row
+
+
+def allocations(base, n: int = 60) -> dict:
+    """Ledger summary per accelerator plus the last n attempts (the page buckets them by local hour)."""
+    f = _runs_dir(base) / "allocations.jsonl"
+    rows = []
+    if f.exists():
+        for line in f.read_text(encoding="utf-8", errors="ignore").splitlines():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                pass
+    summary = {}
+    for r in rows:
+        a = summary.setdefault(r.get("accel", "?"), {"attempts": 0, "ok": 0, "timeout": 0, "failed": 0, "waits": []})
+        a["attempts"] += 1
+        res = r.get("result") if r.get("result") in ("ok", "timeout") else "failed"
+        a[res] += 1
+        if res == "ok":
+            a["waits"].append(r.get("seconds") or 0)
+    for a in summary.values():
+        w = sorted(a.pop("waits"))
+        a["median_wait"] = (w[len(w) // 2] if len(w) % 2 else (w[len(w) // 2 - 1] + w[len(w) // 2]) / 2) if w else None
+        a["max_wait"] = w[-1] if w else None
+    return {"summary": summary, "recent": rows[-n:]}
+
+
+def _request(session: str, flag: str, accel: str, wait: int, base) -> bool:
+    t0 = time.time()
+    try:
+        exe = colab_bin()
+        if not exe:
+            raise FileNotFoundError("colab CLI not found")
+        r = subprocess.run([exe, "new", "-s", session, flag, accel], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=wait)
+        if r.returncode == 0:
+            record_allocation(base, accel, time.time() - t0, "ok", session)
+            return True
+        record_allocation(base, accel, time.time() - t0, "failed", session, (r.stdout or "") + (r.stderr or ""))
+    except subprocess.TimeoutExpired:
+        record_allocation(base, accel, time.time() - t0, "timeout", session)
+    except subprocess.SubprocessError as e:
+        record_allocation(base, accel, time.time() - t0, "failed", session, str(e))
+    # A `colab new` killed mid-assignment can leave a billed runtime without a session name.
+    for step in (lambda: _run("stop", "-s", session, timeout=120), lambda: orphans(release=True)):
+        try:
+            step()
+        except Exception:  # noqa: BLE001  (best-effort cleanup)
+            pass
+    return False
+
+
+def new_runtime(session: str, base, gpu_wait: int = GPU_WAIT, tpu_wait: int = TPU_WAIT) -> str | None:
+    """G4 GPU first (gpu_wait seconds), then v5e1 TPU; None means ask the user before CPU."""
+    _CACHE["t"] = 0
+    if _request(session, "--gpu", "G4", gpu_wait, base):
+        return "G4"
+    if _request(session, "--tpu", "v5e1", tpu_wait, base):
+        return "v5e1"
+    return None
+
+
+def env_cell(env: dict) -> str:
+    """Python source that sets the run parameters in the VM kernel (values quoted, never executed)."""
+    bad = [k for k in env if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", k)]
+    if bad:
+        raise ValueError(f"bad parameter name(s): {bad}")
+    return "import os\n" + "".join(f"os.environ[{json.dumps(k)}] = {json.dumps(str(v))}\n" for k, v in env.items())
+
+
+def run_env(project: str | None = None, quick: bool = False, data: str | None = None,
+            skip_install: bool = False, extra: list[str] | None = None) -> dict:
+    env = {}
+    if project:
+        env["BIOFLOW_PROJECT"] = project
+    env["BIOFLOW_QUICK"] = "1" if quick else "0"
+    if data:
+        env["BIOFLOW_DATA"] = data
+    if skip_install:
+        env["BIOFLOW_SKIP_INSTALL"] = "1"
+    for kv in extra or []:
+        k, sep, v = kv.partition("=")
+        if not sep:
+            raise ValueError(f"--env needs KEY=VALUE, got {kv!r}")
+        env[k.strip()] = v
+    return env
+
+
+def run_script(base, session: str, script: str, env: dict, project: str | None, log: str | None,
+               timeout: int = 0) -> int:
+    """Set the parameters in the session, register the run, execute the script (output to log)."""
+    exe = colab_bin()
+    if not exe:
+        raise FileNotFoundError("colab CLI not found")
+    r = subprocess.run([exe, "exec", "-s", session], input=env_cell(env), capture_output=True, text=True,
+                       timeout=120)
+    if r.returncode:
+        raise RuntimeError((r.stdout + r.stderr)[-300:])
+    register(base, session, project, script, log, env)
+    cmd = [exe, "exec", "-s", session, "-f", script, "--timeout", str(timeout)]
+    if log:
+        with open(log, "w", encoding="utf-8") as fh:
+            return subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT).returncode
+    return subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode
+
+
+def register(base, session: str, project: str | None, script: str | None, log: str | None,
+             env: dict | None = None) -> Path:
     d = _runs_dir(base)
     d.mkdir(parents=True, exist_ok=True)
     f = d / f"{session}.json"
     f.write_text(json.dumps({"session": session, "project": project, "script": script,
-                             "log": str(Path(log).resolve()) if log else None,
+                             "log": str(Path(log).resolve()) if log else None, "env": env or {},
                              "started": datetime.now(timezone.utc).isoformat(timespec="seconds")},
                             ensure_ascii=False, indent=2), encoding="utf-8")
     return f
@@ -216,6 +365,16 @@ def main(argv=None):
     a.add_argument("session"); a.add_argument("--project"); a.add_argument("--script"); a.add_argument("--log")
     a = sub.add_parser("end"); a.add_argument("session")
     a = sub.add_parser("orphans"); a.add_argument("--release", action="store_true")
+    a = sub.add_parser("new", help="G4 GPU (3 min) -> v5e1 TPU, every attempt goes into the ledger")
+    a.add_argument("session"); a.add_argument("--gpu-wait", type=int, default=GPU_WAIT)
+    a.add_argument("--tpu-wait", type=int, default=TPU_WAIT)
+    a = sub.add_parser("run", help="set run parameters in the session, register and execute a script")
+    a.add_argument("session"); a.add_argument("script")
+    a.add_argument("--project"); a.add_argument("--quick", action="store_true")
+    a.add_argument("--data"); a.add_argument("--skip-install", action="store_true")
+    a.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
+    a.add_argument("--log"); a.add_argument("--timeout", type=int, default=0)
+    sub.add_parser("allocations", help="connection ledger summary")
     sub.add_parser("status")
     args = ap.parse_args(argv)
     base = args.base or default_base()
@@ -223,6 +382,15 @@ def main(argv=None):
         print(register(base, args.session, args.project, args.script, args.log))
     elif args.cmd == "end":
         finish(base, args.session)
+    elif args.cmd == "new":
+        got = new_runtime(args.session, base, args.gpu_wait, args.tpu_wait)
+        print(got or "No G4 or v5e1: ask the user before using CPU")
+        sys.exit(0 if got else 3)
+    elif args.cmd == "run":
+        env = run_env(args.project, args.quick, args.data, args.skip_install, args.env)
+        sys.exit(run_script(base, args.session, args.script, env, args.project, args.log, args.timeout))
+    elif args.cmd == "allocations":
+        print(json.dumps(allocations(base)["summary"], ensure_ascii=False, indent=2))
     elif args.cmd == "orphans":
         print("\n".join(orphans(args.release)) or "none")
     else:
