@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import __version__, decisions, methods
+from . import __version__, decisions, methods, refs
 from .recipes import source_url
 
 STEP_CARDS = {
@@ -466,7 +466,9 @@ def export(project, to: str = "docx", report=None) -> Path:
         cmd += ["--embed-resources", "--standalone"]
     text = src.read_text(encoding="utf-8")
     tmp = src.with_name(src.stem + ".export.md")  # drop agent placeholders from the shared file
-    tmp.write_text(re.sub(r"<!-- AGENT: .*? -->\n?", "", text), encoding="utf-8")
+    if refs.CITE.search(text):  # [@key] citations -> [n] and a numbered reference list
+        text = refs.render(text, refs.library(project))
+    tmp.write_text(re.sub(r"<!-- (?:AGENT|refs): .*? -->\n?", "", text), encoding="utf-8")
     cmd[1] = tmp.name
     subprocess.run(cmd, cwd=src.parent, check=True)
     tmp.unlink()

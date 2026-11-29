@@ -182,6 +182,23 @@ def _legends(results: str) -> tuple[str, list[str]]:
     return join(keep).strip(), legends
 
 
+REFS_NOTE = ("<!-- refs: numbered from the [@key] citations in the text and literature/library.json when "
+             "the page shows or exports the paper; do not number by hand -->")
+
+
+def _cite_sources(project, md: str) -> str:
+    """Seed the library (intake papers, the method cards the Methods name) and turn their
+    '(Author, year; doi:…)' mentions into [@key]. Offline it keeps the text and the entries unchecked."""
+    from . import refs
+    try:
+        refs.import_papers_json(project)
+        cards = set(re.findall(r"`([a-z0-9_]+)`", md))
+        refs.import_cards(project, cards)
+    except Exception:  # noqa: BLE001  the draft must not fail on a library problem
+        return md
+    return refs.normalize(md, refs.library(project))[0]
+
+
 def draft(project, title: str | None = None, force: bool = False) -> Path:
     """Version 1 from report/report.md (drafted first if missing)."""
     project = Path(project)
@@ -201,13 +218,14 @@ def draft(project, title: str | None = None, force: bool = False) -> Path:
          agent("Structured, ≤250 words: Background, Methods, Results with the key numbers from Results, "
                "Conclusions. No claim that is not in Results."), "",
          "## Introduction", "",
-         _pick(secs, "background") or agent("Background with verified citations (PMID or DOI)."), "",
+         _pick(secs, "background") or agent("Background. Cite with [@key] from literature/library.json; add a paper "
+                                             "by `python -m bioflow refs add <project> <PMID|DOI>`."), "",
          agent("Last paragraph: the gap and the question this study answers, in one or two sentences."), "",
          "## Results", "",
          results or agent("One subsection per finding: claim, figure panel, statistic, n biological replicates."), "",
          *[f for f in figs], "" if figs else "",
          "## Discussion", "",
-         agent("Main finding in one paragraph; compare with published work (verified citations); "
+         agent("Main finding in one paragraph; compare with published work ([@key] citations from the library); "
                "mechanism as hypothesis, not fact."), ""]
     targets = _pick(secs, "key findings")
     if targets:
@@ -217,9 +235,10 @@ def draft(project, title: str | None = None, force: bool = False) -> Path:
           "## Methods", "", _pick(secs, "methods"), "",
           "## Data availability", "", _pick(secs, "data"), "",
           "## Figure legends", "", *(sum(([x, ""] for x in legends), []) or [agent("Figure legends.")]), "",
-          "## References", "", _pick(secs, "references") or agent("Numbered, verified; unverified marked UNVERIFIED."),
-          ""]
+          "## References", "", REFS_NOTE, "",
+          *[l for l in _pick(secs, "references").splitlines() if l.strip() and "<!--" not in l], ""]
     md = _split_lines("\n".join(L))
+    md = _cite_sources(project, md)
     md = md.replace("](../results/", "](../../results/")  # versions/ sits one level deeper than report/
     folder(project).joinpath("versions").mkdir(parents=True, exist_ok=True)
     version_path(project, 1).write_text(md, encoding="utf-8")
@@ -389,7 +408,39 @@ def check(project) -> dict:
     out["agent_items"] = re.findall(r"<!-- AGENT: (.*?) -->", body)
     out["unverified"] = [l.strip() for l in body.splitlines() if "UNVERIFIED" in l]
     out["open_comments"] = [f"{c['id']}: {c['text']}" for c in open_comments(project)]
+    from . import refs
+    for k, v in refs.check(project, body).items():
+        out[f"cite_{k}"] = v
     return out
+
+
+def cite(project, para: int | None, ids, after: str = "", by: str = "agent", expect: str | None = None) -> dict:
+    """Insert citations into paragraph `para` of the current version as a new version. `ids` are
+    library keys, PMIDs or DOIs; ids the library lacks are fetched (and so verified) first."""
+    from . import refs
+    lib = refs.by_key(project)
+    keys, fetch = [], []
+    for i in ids:
+        i = str(i).strip().lstrip("@")
+        if i in lib:
+            keys.append(i)
+        elif i:
+            fetch.append(i)
+    if fetch:
+        keys += [e["key"] for e in refs.add(project, fetch, found_by=f"paper cite ({by})", by=by)]
+    if not keys:
+        raise ValueError("nothing to cite")
+    md = text(project)
+    if para is None:  # find the one paragraph holding `after`
+        hits = [i for i, x in enumerate(paragraphs(md)) if after and after in x]
+        if len(hits) != 1:
+            raise ValueError(f"{len(hits)} paragraphs contain “{after[:60]}”; give --para or quote more words")
+        para = hits[0]
+    if expect is not None and paragraphs(md)[int(para)] != expect:
+        raise ValueError("the paragraph changed since the page loaded; reload")
+    new = refs.insert(md, int(para), keys, after)
+    return save_version(project, new, by=by, note="cited " + ", ".join(f"@{k}" for k in keys)
+                        + f" in paragraph {int(para) + 1}")
 
 
 def export(project, to: str = "docx") -> Path:
@@ -423,8 +474,10 @@ def state(project, v: int | None = None, compare: int | None = None) -> dict:
     for c in comments(project):
         i = anchor(c, paras, v)
         C.append(dict(c, anchor=i))
+    from . import refs
     out = {"meta": m, "v": v, "paragraphs": paras, "comments": C, "title": title(paras, m),
-           "agent_items": len(re.findall(r"<!-- AGENT:", "\n".join(paras)))}
+           "agent_items": len(re.findall(r"<!-- AGENT:", "\n".join(paras))),
+           "refs": refs.summary(project, join(paras))}
     if compare:
         out["compare"] = int(compare)
         out["diff"] = para_diff(project, int(compare), v)

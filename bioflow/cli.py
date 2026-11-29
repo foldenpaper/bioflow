@@ -135,6 +135,36 @@ def main(argv=None):
     b.add_argument("project")
     b = psub.add_parser("export", help="current version -> docx/pdf/html (pandoc)"); b.add_argument("project")
     b.add_argument("--to", default="docx")
+    b = psub.add_parser("cite", help="insert citations (library keys, PMIDs, DOIs) into a paragraph as a new version")
+    b.add_argument("project"); b.add_argument("ids", nargs="+")
+    b.add_argument("--after", default="", help="cite right after this text; it finds the paragraph")
+    b.add_argument("--para", type=int, help="paragraph index (needed only without --after); cites at its end")
+    b.add_argument("--by", default="agent")
+    a = sub.add_parser("refs", help="reference library: add, import, verify, check citations, export BibTeX/RIS, Zotero")
+    rsub = a.add_subparsers(dest="rcmd", required=True)
+    b = rsub.add_parser("list", help="every entry with its verification"); b.add_argument("project")
+    b = rsub.add_parser("add", help="fetch PMIDs / DOIs from PubMed or Crossref (stored as verified)")
+    b.add_argument("project"); b.add_argument("ids", nargs="+"); b.add_argument("--found-by", default="bioflow.refs")
+    b = rsub.add_parser("import", help="papers.json (default), method cards, or a .bib/.ris file (e.g. from Zotero)")
+    b.add_argument("project"); b.add_argument("file", nargs="?"); b.add_argument("--cards", action="store_true")
+    b = rsub.add_parser("verify", help="re-check entries against PubMed/Crossref"); b.add_argument("project")
+    b.add_argument("keys", nargs="*"); b.add_argument("--unchecked", action="store_true", help="only entries not verified")
+    b = rsub.add_parser("normalize", help="turn PMID/DOI mentions in the paper into [@key] (adds missing ones)")
+    b.add_argument("project"); b.add_argument("--report", action="store_true", help="the report instead of the paper")
+    b = rsub.add_parser("check", help="citations in the current paper (or --report): real, verified, supported")
+    b.add_argument("project"); b.add_argument("--report", action="store_true")
+    b = rsub.add_parser("support", help="citing sentences waiting for a judgement, with the abstract")
+    b.add_argument("project"); b.add_argument("--report", action="store_true"); b.add_argument("--json", action="store_true")
+    b = rsub.add_parser("judge", help="record whether a reference supports the sentence citing it")
+    b.add_argument("project"); b.add_argument("key"); b.add_argument("sentence", help="the sentence, or enough words of it")
+    b.add_argument("verdict", choices=["supports", "partial", "no"]); b.add_argument("--note", default="")
+    b.add_argument("--by", default="agent"); b.add_argument("--report", action="store_true")
+    b = rsub.add_parser("export", help="BibTeX or RIS: the whole library or only what a paper cites")
+    b.add_argument("project"); b.add_argument("--to", default="bib", choices=["bib", "ris"])
+    b.add_argument("--cited", action="store_true", help="only references the current paper cites, in order")
+    b.add_argument("--out")
+    b = rsub.add_parser("zotero", help="Zotero web API (ZOTERO_API_KEY, ZOTERO_LIBRARY=users/<id>)")
+    b.add_argument("action", choices=["push", "pull"]); b.add_argument("project"); b.add_argument("--collection")
     a = sub.add_parser("method", help="switch a plan step to another card: method <project> <dataset> <step> <card|none>")
     a.add_argument("project"); a.add_argument("dataset"); a.add_argument("step"); a.add_argument("card")
 
@@ -357,6 +387,72 @@ def main(argv=None):
                     print("  -", x)
         elif args.pcmd == "export":
             print(paper.export(proj, args.to))
+        elif args.pcmd == "cite":
+            v = paper.cite(proj, args.para, args.ids, args.after, by=args.by)
+            print(f"saved v{v['v']:03d}: {v['note']}")
+        return
+    if args.cmd == "refs":
+        import json as _json
+        from pathlib import Path
+        from . import paper, refs
+        from .project import default_base, resolve_topic
+        proj = Path(args.project)
+        proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
+
+        def doc():
+            f = proj / "report" / "report.md" if getattr(args, "report", False) else paper.version_path(proj)
+            return f, f.read_text(encoding="utf-8")
+
+        def show(es):
+            for e in es:
+                v = e.get("verification", {})
+                print(f"@{e['key']:<28} {v.get('status', 'unchecked'):<10} {e.get('year', '')} "
+                      f"{(e.get('authors') or [''])[0]} · {e.get('title', '')[:70]}"
+                      + (f"  [{v['notes']}]" if v.get("notes") else ""))
+        if args.rcmd == "list":
+            show(refs.library(proj))
+            print(refs.folder(proj) / refs.LIB)
+        elif args.rcmd == "add":
+            show(refs.add(proj, args.ids, found_by=args.found_by))
+        elif args.rcmd == "import":
+            show(refs.import_file(proj, args.file) if args.file else
+                 refs.import_cards(proj) if args.cards else refs.import_papers_json(proj))
+        elif args.rcmd == "verify":
+            show(refs.verify(proj, args.keys or None, args.unchecked))
+        elif args.rcmd == "normalize":
+            f, md = doc()
+            new, missing = refs.normalize(md, refs.library(proj))
+            if missing:
+                refs.add(proj, missing, found_by="refs normalize")
+                new, missing = refs.normalize(new, refs.library(proj))
+            if new == md:
+                print("nothing to change")
+            elif args.report:
+                f.write_text(new, encoding="utf-8")
+                print(f"updated {f}")
+            else:
+                v = paper.save_version(proj, new, note="PMID/DOI mentions turned into [@key] citations")
+                print(f"saved v{v['v']:03d}")
+        elif args.rcmd == "check":
+            print(refs.check_text(refs.check(proj, doc()[1])))
+        elif args.rcmd == "support":
+            rows = refs.pending_support(proj, doc()[1])
+            if args.json:
+                print(_json.dumps(rows, ensure_ascii=False, indent=1))
+            for r in [] if args.json else rows:
+                print(f"\n@{r['key']} ({r['status']}) · paragraph {r['para']} · overlap {r['overlap']:.2f}\n"
+                      f"  sentence: {r['sentence']}\n  title: {r['title']}\n  abstract: {r['abstract'][:900] or '(none)'}")
+            if not rows:
+                print("every citing sentence has a judgement")
+        elif args.rcmd == "judge":
+            print(refs.judge(proj, args.key, args.sentence, args.verdict, args.note, args.by, md=doc()[1]))
+        elif args.rcmd == "export":
+            cited = doc()[1] if args.cited else None
+            out = args.out or (paper.folder(proj) / f"references.{args.to}" if args.cited else None)
+            print(refs.export(proj, args.to, cited, out))
+        elif args.rcmd == "zotero":
+            print(refs.zotero_push(proj, args.collection) if args.action == "push"
+                  else f"pulled {len(refs.zotero_pull(proj, args.collection))} item(s)")
         return
     if args.cmd == "edits":
         import json as _json
