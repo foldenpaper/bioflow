@@ -82,7 +82,12 @@ Every project folder holds three plain-text files that the user reads in a local
   `python -m bioflow note step <project> <dataset> <NN> <done|running|failed|skip> --method … --note …`.
 - `todo.md`: `- [ ] text  @YYYY-MM-DD  !`. Add follow-ups you leave for the user with `note todo`.
 
-Before working on a project, read its `todo.md` (the user's open items, important `!` first) and `progress.md`,
+Before working on a project, run `python -m bioflow edits <project>`: it prints what the user changed
+in the notebook page since an agent last read it (time, topic, item, before and after) and marks it read
+(`--peek` leaves it unread, `--all` shows the whole log, `--agent <name>` keeps a separate marker). Act on
+those changes; they are the user's newest instructions. The log is `<big project>/edits.jsonl`; only saves
+made in the page are logged, so a file the user changed by hand shows only as its new content.
+Then read its `todo.md` (the user's open items, important `!` first) and `progress.md`,
 and tick a todo (`- [x]`) when you finish it. Edit these files with the `note` commands or by hand; never rewrite them wholesale. After a Colab
 run, bring results back with `python -m bioflow note sync <unpacked> <projects>` (see `skills/colab.md`),
 which merges progress instead of overwriting it.
@@ -142,3 +147,4 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | `bioflow/` | `shared` (processed objects reused across sub-topics) · `decisions` (auto/notify/ask log, `decisions.yaml`) · `learn` (literature watch, proposals, review) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `recipes_bulk` (`bulk_condition`) · `recipes_omics` (`omics_condition`: proteomics, metabolomics) · `omics` (sample QC, limma moderated t, DE outputs shared by protein/metabolite layers) · `repos` (PRIDE and Metabolomics Workbench profiles) · `enrich` (gene-set networks, BH) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial, bulk count tables incl. GEO NCBI-generated counts, MaxQuant/DIA-NN protein tables, MWB matrices → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap, PCA, enrichment bars) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
 | `notebooks/` | Colab entry notebooks; `run_plan.py` runs any approved plan (Colab one-command entry); `02_ir_liver_gse315482.py` is the hand-written example the recipes were generalized from |
 | `bioflow/notebook.py`, `notebook_server.py`, `templates/notebook.html` | Project notebook files and their local web view |
+| `bioflow/edits.py` | Edit log of the user's saves in the page (`edits.jsonl`, `python -m bioflow edits`) |

@@ -344,6 +344,9 @@ def summarize(project) -> dict:
     mtimes += [(project / f).stat().st_mtime for f in ("decisions.yaml", "plan.yaml") if (project / f).exists()]
     if ledger_path(project).exists():
         mtimes.append(ledger_path(project).stat().st_mtime)
+    from . import edits as _ed
+    mtimes += [(program_of(project) / f).stat().st_mtime for f in (_ed.FILE, _ed.READ)
+               if (program_of(project) / f).exists()]
     from . import decisions as _dc
     dec = _dc.load(project)
     plan = {}
@@ -375,6 +378,7 @@ def summarize(project) -> dict:
         "decisions": dec,
         "plan": plan,
         "has_report": (project / "report" / "report.md").exists(),
+        "edits": _ed.recent(project),
         "stats": {
             "n_datasets": len([d for d in datasets if d.get("status") != "excluded"]),
             "steps_done": done, "steps_total": len(rows),
@@ -419,7 +423,7 @@ def all_topics(base) -> list[Path]:
 
 def summarize_program(program, topics: list[dict] | None = None) -> dict:
     """The program page: shared question, ledger, processed objects and decisions, its topics."""
-    from . import decisions as _dc, shared
+    from . import decisions as _dc, edits, shared
     from .project import read_meta
     program = Path(program)
     meta = read_meta(program)
@@ -433,6 +437,7 @@ def summarize_program(program, topics: list[dict] | None = None) -> dict:
         "name": program.name, "topic": meta.get("topic", program.name), "status": meta.get("status", ""),
         "created": meta.get("created", ""), "topics": [t["name"] for t in topics],
         "datasets": datasets, "shared": shared.index(program), "decisions": dec,
+        "edits": edits.recent(program),
         "stats": {"n_topics": len(topics),
                   "n_datasets": len([d for d in datasets if d.get("status") != "excluded"]),
                   "steps_done": done, "steps_total": total, "pct": round(100 * done / total) if total else 0,

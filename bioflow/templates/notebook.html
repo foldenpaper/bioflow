@@ -18,6 +18,18 @@
   --r:14px;
 }
 *{box-sizing:border-box}
+/* edit log */
+.ed{list-style:none;margin:0;padding:0}
+.ed li{padding:9px 0;border-top:1px dashed var(--line);font-size:13px}
+.ed li:first-child{border-top:0}
+.ed .h{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
+.ed time{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.ed .w{color:var(--muted);font-size:11.5px}
+.ed .new{font-size:10.5px;padding:0 6px;border-radius:6px;background:var(--accent);color:#fff}
+.ed .ba{margin-top:4px;display:grid;grid-template-columns:auto 1fr;gap:2px 8px;font-size:12.5px}
+.ed .ba span:nth-child(odd){color:var(--muted);font-size:11.5px}
+.ed del{color:var(--bad);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--bad) 60%,transparent);white-space:pre-wrap;word-break:break-word}
+.ed ins{color:var(--ok);text-decoration:none;white-space:pre-wrap;word-break:break-word}
 html,body{margin:0;background:var(--paper);color:var(--ink-deep);font:14px/1.55 var(--sans);
   -webkit-font-smoothing:antialiased}
 a{color:inherit}
@@ -507,6 +519,7 @@ function programPage(g){
   h += programMatrix(T);
   h += sharedSection(g);
   h += `<div data-tid="${esc(g.name)}">` + ledgerSection({datasets: g.datasets}) + decisionLog({decisions: g.decisions}) + `</div>`;
+  h += editsSection(g, "修改记录（全部课题）");
   return h;
 }
 function cellTd(tid, id, r){
@@ -579,6 +592,7 @@ function project(p){
   else h += `<section class="card sec"><div class="hd"><h2>最新图表</h2></div><div class="empty">results/figures 里还没有 PNG</div></section>`;
   h += `</div><div>`;
   h += logSection(p);
+  h += editsSection(p);
   h += `</div></div>`;
   return h;
 }
@@ -687,6 +701,15 @@ function todoSection(p){
   </section>`;
 }
 
+function editsSection(p, title){
+  const E = p.edits || [], nNew = E.filter(e=>e.unread).length;
+  const one = e => `<li><div class="h"><time>${esc((e.at||"").slice(5,16))}</time><b style="font-weight:600">${esc(e.item)}</b>
+      <span>${esc(e.action)}</span>${e.topic!==p.name?`<span class="chip">${esc(e.topic)}</span>`:""}${e.unread?`<span class="new" title="agent 还没读到">新</span>`:""}</div>
+      ${e.where?`<div class="w">${esc(e.where)}${e.note?" · "+esc(e.note):""}</div>`:""}
+      ${e.before||e.after?`<div class="ba">${e.before?`<span>改前</span><del>${esc(e.before)}</del>`:""}${e.after?`<span>改后</span><ins>${esc(e.after)}</ins>`:""}</div>`:""}</li>`;
+  return `<section class="card sec"><details ${nNew?"open":""}><summary style="cursor:pointer"><b>${title||"修改记录"}</b> <span class="sub">你在页面上的每次保存 · ${E.length} 条${nNew?` · <span style="color:var(--accent)">${nNew} 条 agent 还没读</span>`:""}</span></summary>
+    ${E.length?`<ul class="ed" style="margin-top:8px">${E.map(one).join("")}</ul><div class="sub" style="font-size:12px;margin-top:8px">agent 开工前运行 <code>python -m bioflow edits ${esc(p.name)}</code> 读这些修改，读过的不再标“新”。</div>`:`<div class="empty">还没有修改</div>`}</details></section>`;
+}
 function logSection(p){
   const L = p.progress.log.slice(0, 8);
   const color = e => /→ done/.test(e)?"var(--ok)":/→ failed/.test(e)?"var(--bad)":/→ running/.test(e)?"var(--gold)":"var(--info)";

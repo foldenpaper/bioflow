@@ -106,6 +106,12 @@ def main(argv=None):
     a.add_argument("--seen", action="store_true", help="mark notices as told to the user")
     a.add_argument("--all", action="store_true", help="print the whole log")
 
+    a = sub.add_parser("edits", help="what the user changed in the notebook page since you last read (改前/改后)")
+    a.add_argument("project", nargs="?", help="big project or <program>/<slug>; omit for every project")
+    a.add_argument("--all", action="store_true", help="the whole log, not only unread entries")
+    a.add_argument("--peek", action="store_true", help="show without marking read")
+    a.add_argument("--agent", default="agent", help="read marker name (default: agent, shared by all agents)")
+    a.add_argument("--json", action="store_true")
     a = sub.add_parser("method", help="switch a plan step to another card: method <project> <dataset> <step> <card|none>")
     a.add_argument("project"); a.add_argument("dataset"); a.add_argument("step"); a.add_argument("card")
 
@@ -204,6 +210,29 @@ def main(argv=None):
             print(dc.report_section(args.project))
         else:
             print(dc.summary_text(args.project) or "nothing waiting")
+        return
+    if args.cmd == "edits":
+        import json as _json
+        from . import edits as ed, notebook as nb
+        from pathlib import Path
+        from .project import default_base, resolve_topic
+        base = default_base()
+        if args.project:
+            p = Path(args.project)
+            targets = [p if p.exists() else resolve_topic(base, args.project)]
+        else:
+            targets = nb.list_projects(base)
+        for t in targets:
+            rows = ed._mine(t, ed.load(t)) if args.all else ed.unread(t, args.agent)
+            if args.json:
+                print(_json.dumps(rows, ensure_ascii=False, indent=1))
+            elif rows:
+                print(f"== {t.name}: {len(rows)} 条{'' if args.all else '新'}修改 ==")
+                print(ed.text(rows))
+            elif args.project:
+                print("没有新的修改" if not args.all else "还没有修改记录")
+            if not args.peek:
+                ed.mark_read(t, args.agent)
         return
     if args.cmd == "method":
         from . import plan as pl
