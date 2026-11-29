@@ -46,6 +46,8 @@ python -m bioflow note step <课题目录> GSE216189 00 done --note "8 个样本
 
 你在页面上的每次保存（待办、步骤状态、数据集、方案方法、决策、新建小课题）都记进大项目的 `edits.jsonl`：时间、课题、哪一项、改前、改后。页面上“修改记录”能看到，agent 开工前运行 `python -m bioflow edits <项目>` 读上次以来的修改。
 
+分析完成后写论文：课题页“论文”→“从报告起草论文”生成 v001；在论文页选中文字或整段写批注，点“让 AI 按批注修改”，再对任意 agent 说“按批注改论文 <课题>”（规程 `skills/paper.md`）。每一版都保留，可对比上一版，批注有已处理/不改/待处理状态和 AI 的回复。命令行：`python -m bioflow paper draft|comments|save|check|export <课题>`。
+
 Colab 跑完后用 `python -m bioflow note sync <解压目录>` 取回结果：进度按时间合并，你本地的待办不会被覆盖。
 
 ## 目录

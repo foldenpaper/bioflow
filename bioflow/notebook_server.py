@@ -121,6 +121,15 @@ def make_handler(base: Path):
                     from urllib.parse import parse_qs
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                     return self._send(200, nb.step_detail(self._project(q["project"]), q["dataset"], q["step"]))
+                if path == "/api/paper":
+                    from urllib.parse import parse_qs
+                    from . import paper
+                    q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    proj = self._project(q["project"])
+                    if not paper.exists(proj):
+                        return self._send(200, {"exists": False, "has_report": (proj / "report" / "report.md").exists()})
+                    return self._send(200, dict(paper.state(proj, q.get("v") or None, q.get("compare") or None),
+                                                exists=True))
                 if path == "/api/version":
                     return self._send(200, {"version": nb.snapshot(base)["version"], "stale": _stale()})
                 if path.startswith("/fig/"):
@@ -132,6 +141,34 @@ def make_handler(base: Path):
                 return self._send(404, {"error": "not found"})
             except (KeyError, ValueError):
                 return self._send(404, {"error": "not found"})
+
+        def _paper(self, proj, path, req) -> dict:
+            from . import paper
+            act = path[len("/api/paper/"):]
+            if act == "draft":
+                paper.draft(proj, title=req.get("title") or None)
+                edits.record(proj, "论文", "", "v001 由报告起草", "起草", "paper/versions/v001.md", by="user")
+            elif act == "comment":
+                c = paper.add_comment(proj, int(req["para"]), str(req["text"]), str(req.get("quote", "")))
+                edits.record(proj, "论文批注", "", (f"“{c['quote']}” → " if c["quote"] else "") + c["text"], "新增",
+                             f"paper v{c['v']:03d} 第 {c['para'] + 1} 段 · {c['id']}")
+            elif act == "comment/status":
+                before = next(c for c in paper.comments(proj) if c["id"] == req["id"])
+                c = paper.set_comment(proj, str(req["id"]), status=req.get("status"), text_=req.get("text"))
+                edits.record(proj, "论文批注", f"{before['status']} · {before['text']}", f"{c['status']} · {c['text']}",
+                             where=f"paper/comments.json {c['id']}")
+            elif act == "request":
+                r = paper.request_revision(proj)
+                edits.record(proj, "论文", "", f"请 AI 按 {len(r['comments'])} 条批注修改", "请求修改",
+                             f"paper v{paper.meta(proj)['current']:03d}")
+            elif act == "para":
+                i = int(req["para"])
+                v = paper.edit_paragraph(proj, i, str(req["expect"]), str(req["text"]))
+                edits.record(proj, "论文正文", str(req["expect"]), str(req["text"]),
+                             where=f"paper v{v['v'] - 1:03d} → v{v['v']:03d} 第 {i + 1} 段")
+            else:
+                raise KeyError(act)
+            return dict(paper.state(proj), exists=True, ok=True)
 
         def do_POST(self):
             path = urlparse(self.path).path
@@ -174,6 +211,8 @@ def make_handler(base: Path):
                                  where=f"topics/{t.name}", note=str(req.get("note", "")))
                     return self._send(200, {"ok": True, "id": topic_id(t), "state": _state(base)})
                 proj = self._project(req["project"])
+                if path.startswith("/api/paper/"):
+                    return self._send(200, self._paper(proj, path, req))
                 if path == "/api/todo":
                     act = req["action"]
                     if act == "add":
