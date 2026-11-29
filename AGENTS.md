@@ -95,6 +95,25 @@ and tick a todo (`- [x]`) when you finish it. Edit these files with the `note` c
 run, bring results back with `python -m bioflow note sync <unpacked> <projects>` (see `skills/colab.md`),
 which merges progress instead of overwriting it.
 
+## Reproducibility and provenance (automatic)
+
+Every run is recorded in `<topic>/results/runs/<run_id>/` (`bioflow.provenance`): seed, code version
+(bioflow + git commit; on Colab the commit `git archive` writes into `bioflow/_commit.txt`), Python, OS,
+GPU/TPU, pinned packages (`requirements.txt`, full `freeze.txt`), the plan as it ran, every input file
+with its sha256, every method-card step (card checksum and parameters) and every table, plot-data file
+and figure (checksum, the step that wrote it, the plot data a figure read). `bioflow run`, `methods.run`,
+`io.download`, `save_plot_data`, `load_plot_data` and `save_figure` record by themselves; a hand-written
+script calls `provenance.start_run(project, seed=…)` first so its run has a seed. One folder per run, so
+Colab and local runs never overwrite each other on `note sync`.
+
+- `python -m bioflow trace <project> <file>`: figure → plot data → step, card version, changed parameters
+  → earlier steps → raw inputs → run environment. A file edited after its run is flagged.
+- `python -m bioflow repro runs|show|env|compare|rerun <project> …`: list runs, compare the environment
+  now with a run's, check that two runs gave the same results (checksums, then numbers; figures by their
+  plot data), or rerun a recorded plan with its seed and settings and compare.
+- The notebook shows the runs on each topic page, a run page (environment, comparison with the previous
+  run, inputs, steps, outputs) and a 溯源 link on every figure and on each step's outputs.
+
 ## Decisions: automatic by default, ask only for exceptions
 
 Every judgement the pipeline makes goes into the project's `decisions.yaml` (`bioflow.decisions`):
@@ -126,7 +145,7 @@ run again: answered decisions are not asked twice. The report appends the decisi
   pseudobulk for condition-level DE. Never claim a condition effect from cell-level p-values.
 - Cell-cell communication (slot 05) and spatial domains (slot 06) stay separate analyses.
 - Never hard-code colors or fonts; everything visual comes from `style.json`.
-- Record versions and seed with `bioflow.project.write_manifest`.
+- Record versions and seed: `bioflow run` does it (`bioflow.provenance`); scripts call `provenance.start_run(project, seed=…)`.
 - Projects live outside this repository (`$BIOFLOW_PROJECTS`, `MyDrive/bioflow_projects`
   on Colab or Google Drive for Desktop on Mac/Windows, else `~/bioflow_projects`). Raw data and results never go into git.
 - Colors for a category (cell type, condition, cluster) come from the project's
@@ -147,7 +166,7 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | `learn/` | Literature watch: `watch.yaml` (topics, priorities, search asks), `seen.json` (every screened paper), `state.json` (last run), `inbox/` (proposals waiting for review), `digests/`, `review_log.jsonl` |
 | `style.json` | Fonts, sizes, palettes, export settings |
 | `docs/baseline.md` | Which standard workflows (plugin skills, scverse) each step follows, and what BioFlow adds |
-| `bioflow/` | `shared` (processed objects reused across sub-topics) · `decisions` (auto/notify/ask log, `decisions.yaml`) · `learn` (literature watch, proposals, review) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `recipes_bulk` (`bulk_condition`) · `recipes_omics` (`omics_condition`: proteomics, metabolomics) · `omics` (sample QC, limma moderated t, DE outputs shared by protein/metabolite layers) · `repos` (PRIDE and Metabolomics Workbench profiles) · `enrich` (gene-set networks, BH) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial, bulk count tables incl. GEO NCBI-generated counts, MaxQuant/DIA-NN protein tables, MWB matrices → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap, PCA, enrichment bars) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
+| `bioflow/` | `provenance` (run records, environment lock, lineage, `trace`, `repro`) · `shared` (processed objects reused across sub-topics) · `decisions` (auto/notify/ask log, `decisions.yaml`) · `learn` (literature watch, proposals, review) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `recipes_bulk` (`bulk_condition`) · `recipes_omics` (`omics_condition`: proteomics, metabolomics) · `omics` (sample QC, limma moderated t, DE outputs shared by protein/metabolite layers) · `repos` (PRIDE and Metabolomics Workbench profiles) · `enrich` (gene-set networks, BH) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial, bulk count tables incl. GEO NCBI-generated counts, MaxQuant/DIA-NN protein tables, MWB matrices → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap, PCA, enrichment bars) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
 | `notebooks/` | Colab entry notebooks; `run_plan.py` runs any approved plan (Colab one-command entry); `02_ir_liver_gse315482.py` is the hand-written example the recipes were generalized from |
 | `bioflow/notebook.py`, `notebook_server.py`, `templates/notebook.html` | Project notebook files and their local web view |
 | `bioflow/paper.py` | Manuscript versions, the user's comments, revisions (`<topic>/paper/`, `python -m bioflow paper`) |

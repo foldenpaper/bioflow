@@ -374,6 +374,12 @@ def draft_report(project, title: str | None = None) -> Path:
         pk = m.get("packages") or {}
         if pk:
             L.append("- Software: " + ", ".join(f"{k} {v}" for k, v in pk.items()) + f"; seed {m.get('seed')}.")
+        code = m.get("code") or {}
+        if m.get("run_id"):  # bioflow.provenance: exact environment and lineage of this run
+            L.append(f"- Reproducibility: run `{m['run_id']}` (BioFlow {code.get('bioflow', '')}"
+                     + (f", commit {str(code['commit'])[:8]}" if code.get("commit") else "")
+                     + f"); pinned packages in `results/runs/{m['run_id']}/requirements.txt`, inputs with "
+                     "sha256 checksums and per-file lineage in the same folder.")
     L.append("- Statistical unit: the biological sample (animal, donor or section); cell-level P values "
              "are not used for condition claims.")
     L += ["", "## 4. Results", ""]

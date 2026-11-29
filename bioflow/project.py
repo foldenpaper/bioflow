@@ -140,9 +140,15 @@ def write_manifest(project: str | Path, seed: int, packages=None, extra: dict | 
         "platform": platform.platform(),
         "seed": seed,
         "packages": versions,
+        "code": _code_version(),
         **(extra or {}),
     }, indent=2), encoding="utf-8")
     return out
+
+
+def _code_version() -> dict:
+    from .provenance import code_version
+    return code_version()
 
 
 TEMPLATES = Path(__file__).resolve().parent / "templates"

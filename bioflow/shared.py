@@ -85,11 +85,22 @@ def store(project, ds: str, stage: str, sig: str, adata, settings: dict, since: 
             "n_obs": int(adata.n_obs), "n_vars": int(adata.n_vars), "settings": settings,
             "rows": rows, "run_params": params[-20:], "tables": tables, "plot_data": plot,
             "used_by": sorted(set(old.get("used_by", [])) | {topic_id(project)}),
+            "provenance": _prov_snapshot(project, ds, tables, plot),
         }, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
         return h5
     except Exception as e:  # noqa: BLE001
         print(f"[bioflow.shared] shared copy not written for {ds}: {e}")
         return None
+
+
+def _prov_snapshot(project, ds: str, tables: list[str], plot: list[str]) -> dict:
+    """Steps, inputs and output records of the files in the snapshot (bioflow.provenance)."""
+    from . import provenance
+    p = provenance.export_dataset(project, ds)
+    keep = {f"results/tables/{ds}/{t}" for t in tables} | {f"results/figures/plot_data/{ds}/{t}" for t in plot}
+    if p:
+        p["outputs"] = {k: v for k, v in p.get("outputs", {}).items() if k in keep}
+    return p
 
 
 def restore(project, ds: str, stage: str, sig: str):
@@ -121,6 +132,8 @@ def restore(project, ds: str, stage: str, sig: str):
             for r in meta["run_params"]:
                 fh.write(json.dumps({**r, "time": nb.now(), "shared_from": src, "sig": sig},
                                     ensure_ascii=False, default=str) + "\n")
+    from . import provenance
+    provenance.import_dataset(project, ds, meta.get("provenance") or {}, src, sig)
     meta["used_by"] = sorted(set(meta.get("used_by", [])) | {me})
     meta["last_used"] = nb.now()
     meta_f.write_text(json.dumps(meta, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
