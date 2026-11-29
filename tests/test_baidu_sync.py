@@ -167,3 +167,43 @@ def test_cli_baidu_setup_and_check(tmp_path, monkeypatch, capsys):
     cli.main(["baidu", "check"])
     chk = capsys.readouterr().out
     assert "就绪" in chk and "gdrive" in chk and "svip=True" in chk
+
+
+def test_size_tolerance_and_remote_section(tmp_path):
+    mb = 1024**2
+    shown = bs.parse_human_size("186.44MB")
+    gdrive = {"a.rds": 195_495_000, "b.rds": 50 * mb}
+    assert bs.should_skip_existing("a.rds", shown, gdrive) is True      # rounded size, same file
+    assert bs.should_skip_existing("b.rds", 186 * mb, gdrive) is False  # changed on Baidu: re-pull
+    assert bs.should_skip_existing("b.rds", -1, gdrive) is True         # size unknown
+    src = bs.render_remote_pull_script({"src": "/x", "dst": "d", "remote": "gdrive"})
+    ns = {}
+    exec(compile(src.split("\nif __name__")[0], "<remote>", "exec"), ns)
+    assert ns["should_skip_existing"]("b.rds", 186 * mb, gdrive, False) is False
+    assert ns["should_skip_existing"]("a.rds", shown, gdrive, False) is True
+
+    conf = tmp_path / "rclone.conf"
+    conf.write_text("[other]\ntype = s3\nsecret = S3SECRET\n\n[gdrive]\ntype = drive\ntoken = {\"a\":1}\n",
+                    encoding="utf-8")
+    one = bs.remote_section(conf, "gdrive")
+    assert "[gdrive]" in one and "token" in one and "S3SECRET" not in one and "[other]" not in one
+
+
+def test_new_timeout_releases_runtime(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "BAIDU_CFG", tmp_path / "baidu.json")
+    bs.save_baidu_config(bduss="my_bduss_secret_12345", path=tmp_path / "baidu.json")
+    monkeypatch.setattr(bs.cm, "colab_bin", lambda: "colab")
+    released = []
+    monkeypatch.setattr(bs.cm, "orphans", lambda release=False: released.append(release) or [])
+    calls = []
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if cmd[1] == "new":
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(bs.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="colab new"):
+        bs.ls_baidu("/")
+    assert calls[-1][:3] == ["colab", "stop", "-s"] and released == [True]

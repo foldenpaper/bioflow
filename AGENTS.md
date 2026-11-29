@@ -19,6 +19,8 @@ colab-mcp or a browser tab. Follow `skills/colab.md`: `colab new -s <name> --gpu
 3 minutes: `colab stop`, then `--tpu v5e1`; if neither, ask the user before using CPU), push this repo
 from the local git clone with `colab upload` (`git archive HEAD`), run with `colab exec -f <script.py|.ipynb>`,
 bring `bioflow_projects` back with `colab download`, and always end with `colab stop`.
+Exception: `python -m bioflow baidu ls|pull` only moves files, so it starts a CPU runtime
+without asking (`skills/baidu.md`).
 Mounting Drive on the VM (`colab drivemount`) needs the user's click, so use it only for
 large inputs. Generic CLI help: `colab skill`.
 
