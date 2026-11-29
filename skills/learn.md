@@ -33,6 +33,15 @@ New methods arrive as **proposals that wait for the user**; nothing an agent fin
 6. A reviewed card becomes a default or an offered alternative only when someone edits
    `bioflow/rules.py` in a pull request, ideally after a toy-data test promotes it to `verified`.
 
+## Weekly routine (Antigravity by default)
+The user chose a **weekly** watch run by Antigravity (2026-11-29), not by Claude.
+- The Mac screens automatically every Monday 09:00 (`python -m bioflow learn schedule`, launchd,
+  no LLM): it writes `learn/digests/<date>.md` and shows a notification with the count.
+- Then, in Antigravity, the user says: **“按 skills/learn.md 做本周文献追踪”**. The agent does
+  steps 2–4 above on the newest digest (watch already ran; run it only if the newest digest is
+  older than 7 days), commits `learn/` on a branch `mac/learn-<date>` and opens a pull request.
+- Any other agent follows the same steps when asked; none of them runs the watch on its own schedule.
+
 ## Filter first
 Only methods that solve something the existing cards cannot become new cards.
 Routine steps (basic QC, PCA/UMAP, GO enrichment) are covered by existing cards;

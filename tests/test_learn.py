@@ -110,3 +110,10 @@ def test_lessons_review(root):
 
 def test_repo_inbox_is_valid():
     assert learn.check() == {}
+
+
+def test_launchd_plist_is_valid_xml():
+    import plistlib
+    p = plistlib.loads(learn.launchd_plist("/x/.venv/bin/python", ROOT).encode())
+    assert p["StartCalendarInterval"] == {"Weekday": 1, "Hour": 9, "Minute": 0}
+    assert "learn watch --days 10" in p["ProgramArguments"][2]

@@ -494,3 +494,46 @@ def check(root: Path = ROOT) -> dict[str, list[str]]:
         if miss:
             problems.setdefault(f"lesson:{x.get('id')}", []).append("missing " + ", ".join(miss))
     return problems
+
+
+# ---------------- weekly schedule (macOS launchd, no LLM) ----------------
+
+LAUNCHD_LABEL = "com.bioflow.learnwatch"
+
+
+def launchd_plist(python: str, repo: Path = ROOT, weekday: int = 1, hour: int = 9, days: int = 10) -> str:
+    """A LaunchAgent that runs `learn watch` every week (weekday 1 = Monday) and shows a
+    macOS notification. The window overlaps the week; seen.json drops repeats."""
+    log = Path(repo) / "learn" / "watch.log"
+    cmd = (f'cd "{repo}" && "{python}" -m bioflow learn watch --days {days} >> "{log}" 2>&1; '
+           f'n=$("{python}" -c "import json,glob;f=sorted(glob.glob(\'learn/digests/*.json\'))[-1];'
+           f'print(json.load(open(f))[\'n_candidates\'])"); '
+           f'osascript -e "display notification \\"本周 $n 篇候选，让 Antigravity 提炼\\" with title \\"BioFlow 文献追踪\\""')
+    esc = cmd.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>{LAUNCHD_LABEL}</string>
+  <key>ProgramArguments</key><array><string>/bin/bash</string><string>-lc</string><string>{esc}</string></array>
+  <key>StartCalendarInterval</key><dict><key>Weekday</key><integer>{weekday}</integer><key>Hour</key><integer>{hour}</integer><key>Minute</key><integer>0</integer></dict>
+  <key>RunAtLoad</key><false/>
+</dict>
+</plist>
+"""
+
+
+def schedule(install: bool = True, weekday: int = 1, hour: int = 9) -> str:
+    """Install or remove the weekly LaunchAgent on this Mac (runs only while the Mac is awake;
+    a missed run happens at the next wake)."""
+    import subprocess
+    import sys
+    f = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
+    subprocess.run(["launchctl", "unload", str(f)], capture_output=True)
+    if not install:
+        f.unlink(missing_ok=True)
+        return f"removed {f}"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(launchd_plist(sys.executable, ROOT, weekday, hour), encoding="utf-8")
+    subprocess.run(["launchctl", "load", str(f)], check=True)
+    return f"installed {f}: every weekday {weekday} at {hour}:00, log learn/watch.log"

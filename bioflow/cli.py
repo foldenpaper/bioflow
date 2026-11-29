@@ -118,6 +118,9 @@ def main(argv=None):
     b = lsub.add_parser("reject", help="reject: learn reject card|lesson <id> --reason ...")
     b.add_argument("kind", choices=["card", "lesson"]); b.add_argument("id"); b.add_argument("--reason", default="")
     lsub.add_parser("check", help="validate the inbox")
+    b = lsub.add_parser("schedule", help="macOS: run `learn watch` every week via launchd (no LLM)")
+    b.add_argument("--remove", action="store_true"); b.add_argument("--weekday", type=int, default=1)
+    b.add_argument("--hour", type=int, default=9)
 
     args = ap.parse_args(argv)
     if args.cmd == "learn":
@@ -130,6 +133,8 @@ def main(argv=None):
             print("written:", learn.accept(args.kind, args.id, note=args.note))
         elif w == "reject":
             print(learn.reject(args.kind, args.id, args.reason))
+        elif w == "schedule":
+            print(learn.schedule(not args.remove, args.weekday, args.hour))
         elif w == "check":
             bad = learn.check()
             print(json.dumps(bad or {"ok": True}, indent=2, ensure_ascii=False))
