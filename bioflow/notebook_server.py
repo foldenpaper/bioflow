@@ -216,7 +216,14 @@ def make_handler(base: Path):
 
 def serve(base=None, port: int = 8765, open_browser: bool = True) -> None:
     base = Path(base) if base else default_base()
-    srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(base))
+    try:
+        srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(base))
+    except OSError as e:
+        if e.errno in (48, 98):  # address in use (macOS, Linux)
+            raise SystemExit(f"端口 {port} 已被占用：多半是旧的笔记本服务还开着。\n"
+                             f"关掉它：lsof -ti tcp:{port} | xargs kill  然后重新打开；"
+                             f"或者换个端口：python -m bioflow notebook --port {port + 1}")
+        raise
     url = f"http://127.0.0.1:{port}/"
     print(f"BioFlow 项目笔记本: {url}  (课题目录 {base}; Ctrl+C 退出)")
     if open_browser:
