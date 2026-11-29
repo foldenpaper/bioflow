@@ -425,6 +425,8 @@ def draft_report(project, title: str | None = None) -> Path:
                     L.append(f"- {d['id']}: sample {r.sample} {r.flag.removeprefix('check: ')} "
                              f"(median mt {r.median_pct_mt}%, cap {r.max_pct_mt_used}%, "
                              f"{r.n_cells_before} → {r.n_cells_after} cells).")
+    from . import gate
+    L += gate.limitations(project)  # warnings from the result checks before each figure
     if any(d["recipe"] in ("sc_condition", "spatial_condition") for d in blocks):
         L.append("- Cell types are named from marker scores; check `cluster_annotation.csv` before strong claims.")
     L += [

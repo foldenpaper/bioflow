@@ -187,4 +187,11 @@ def check_units(project, report=None) -> list[str]:
 def check_all(project, report=None) -> dict[str, list[str]]:
     return {"numbers": check_numbers(project, report),
             "directions": check_directions(project, report),
-            "units": check_units(project, report)}
+            "units": check_units(project, report),
+            "result checks": _gate_blocks(project)}
+
+
+def _gate_blocks(project) -> list[str]:
+    """Open blocks from bioflow.gate: a report is not done while a result check fails."""
+    from . import gate
+    return gate.open_blocks(project)

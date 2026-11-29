@@ -5,6 +5,24 @@ description: Plan, draw, compose and check publication figures; evolve the house
 
 # Figures
 
+## 0. Result checks come first (`bioflow.gate`)
+Every recipe passes its results through `gate.guard()` before the figure is drawn. It reads
+the plan's sample sheet, the run summary and `results/tables/<dataset>/` and decides:
+
+| Check | Block (no figure, dataset paused) | Warn (figure drawn, caveat in caption + report) |
+|---|---|---|
+| Multiple testing | DE or enrichment table without `padj`; `padj` = raw P; `padj` < P | `padj` not monotone in P (corrected in parts) |
+| Unit of replication | sc/spatial DE without sample counts (cell-level test); more replicates than samples | several samples from one donor/animal |
+| Sample size | a test with 1 replicate in a group | 2 replicates per group (exploratory) |
+| Batch | batch = condition with a test and no answer yet (user may accept) | batch strongly tied to condition; batch not in the design |
+| Plausibility | | > 50 % of tested genes significant; omics hits resting on imputed values; spatial clusters that follow condition |
+
+A block is an `ask` decision (`<dataset>:gate:<check>`): "fixed, check again" (asked again if the
+problem is still there), "go on and label the caveat" (soft blocks only), or "drop this dataset".
+The verdict is in `results/gate/<dataset>.json` and on the notebook page (结果把关).
+`python -m bioflow gate <project>` re-checks from files. Never edit a table or a threshold to get
+past the gate; fix the analysis.
+
 ## 1. Plan the story before drawing
 For each main figure write one sentence: the claim the figure proves. Then list panels in
 the order a reader needs them: context (what cells/regions exist) -> comparison (what
