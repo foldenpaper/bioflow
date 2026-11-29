@@ -50,7 +50,10 @@ MODALITY_PATTERNS = [
     ("snRNA-seq", r"single[- ]nucle|snrna|nuclei|\bsnseq"),
     ("scRNA-seq", r"single[- ]cell|scrna|10x|chromium|drop-?seq|smart-?seq|cite-?seq"),
     ("ATAC", r"atac"),
+    ("bulk RNA-seq", r"\brna-?seq\b|\bmrna-?seq\b|transcriptom|total rna"),
 ]
+COUNT_TABLE = r"count|htseq|featurecounts|readspergene"
+NOT_RAW = r"fpkm|rpkm|tpm|cpm|norm|vst|rlog|log2"
 
 
 @dataclass
@@ -135,6 +138,8 @@ def guess_modality(text: str) -> str:
 def reader_for(formats: list[str], modality: str) -> str:
     """Which bioflow.io reader opens this sample's files ('' if none)."""
     f = set(formats)
+    if modality == "bulk RNA-seq":
+        return "counts_file" if "counts_table" in f else ""
     if modality == "spatial" and "10x_h5" in f and "visium_spatial" in f:
         return "read_visium"
     if "10x_mtx_tar" in f or {"10x_matrix", "10x_barcodes", "10x_features"} <= f:
@@ -247,14 +252,48 @@ def summarize_group(df: pd.DataFrame, organism: str | None = None) -> dict:
             "_df": df}
 
 
-def profile(gse: str, organism: str | None = None, cache=None, text: str | None = None) -> Profile:
-    """Profile one series. Pass `text` (SOFT content) to skip the download, e.g. in tests."""
+def bulk_counts(gse: str, sub: pd.DataFrame, series_files: list, ncbi="auto") -> tuple[dict, str]:
+    """Where a bulk series keeps its raw counts -> ({source, url, annotation}, reader for every sample).
+
+    Preference: GEO's NCBI-generated raw counts (one pipeline for every series, columns = GSM) >
+    an author count table at series level > one counts file per sample. ncbi: 'auto' checks the
+    NCBI FTP, True assumes it exists, False skips it (offline tests)."""
+    from . import io
+
+    org = sub["organism"].iloc[0] if len(sub) else ""
+    if ncbi:
+        u = io.ncbi_counts_urls(gse, org)
+        if ncbi is True or io.url_exists(u["url"]):
+            return {"source": "ncbi", **u}, "counts_column"
+    tables = [f for f in series_files if file_format(f.rsplit("/", 1)[-1]) == "counts_table"
+              and re.search(COUNT_TABLE, f.rsplit("/", 1)[-1], re.I)
+              and not re.search(NOT_RAW, f.rsplit("/", 1)[-1], re.I)]
+    if tables:
+        return {"source": "series", "url": tables[0], "annotation": []}, "counts_column"
+    if len(sub) and (sub["reader"] == "counts_file").all():
+        return {"source": "per_sample"}, "counts_file"
+    return {}, ""
+
+
+def profile(gse: str, organism: str | None = None, cache=None, text: str | None = None,
+            ncbi="auto") -> Profile:
+    """Profile one series. Pass `text` (SOFT content) to skip the download, e.g. in tests;
+    ncbi=False then skips the NCBI counts check too ('auto' checks only when downloading)."""
     series, samples = parse_soft(text if text is not None else fetch_soft(gse, cache))
     df = sample_table(samples)
     series_files = [f.replace("ftp://", "https://", 1) for f in series.get("Series_supplementary_file", [])]
     groups = {}
+    if ncbi == "auto" and text is not None:
+        ncbi = False
     for mod, sub in df.groupby("modality", sort=False):
+        counts = None
+        if mod == "bulk RNA-seq":
+            sub = sub.copy()
+            counts, reader = bulk_counts(gse, sub, series_files, ncbi)
+            sub["reader"] = reader
         g = summarize_group(sub.reset_index(drop=True), organism)
+        if counts is not None:
+            g["counts"] = counts
         if g["readiness"] in ("raw_only", "none", "partial") and series_files:
             g["series_files"] = [f for f in series_files if file_format(f) not in ("other",)]
             if g["readiness"] != "partial":

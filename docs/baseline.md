@@ -17,6 +17,10 @@ PIASO plugins); we borrow procedures and thresholds, not code, unless noted.
 | Spatial | PIASO spatial workflow (coverage check, clusters on tissue, several sections), squidpy | Per-section stats with `library_key`; when clusters follow the condition, compare inside a score gradient (e.g. zonation tertiles) instead. |
 | Deconvolution | `scvi-tools` `spatial_deconvolution.md`, cell2location | contract card, GPU only. |
 | Cell communication | PIASO LARIS, LIANA | Kept separate from spatial domains (hard rule). |
+| Bulk RNA-seq counts | `nextflow-development` (nf-core/rnaseq for FASTQ; GEO/SRA fetch) | Prefers GEO's NCBI-generated raw counts (same HISAT2 + featureCounts pipeline for every series), then author tables; refuses FPKM/TPM; nf-core/rnaseq only when reads are all there is. |
+| Bulk QC and DE | DESeq2 vignette (PCA of 500 most variable genes), edgeR filterByExpr, PyDESeq2 | `bulk_qc_filter` flags (never drops) low-depth or poorly correlated samples as notify decisions; `bulk_deseq2` puts batch and other factors crossed with the condition (tissue, donor) in the design, read from GEO characteristics; `bulk_wilcoxon` offered for cohorts >= 8 per group (Li et al. 2022). |
+| Enrichment | decoupler (GSEA on Hallmark, ULM with CollecTRI and PROGENy) | Same cards run on bulk DE and on pseudobulk DE per cell type; tables and bars come from plot_data. |
+| Bulk deconvolution | Avila Cobos 2020 benchmark (linear-scale regression) | `bulk_deconvolution_nnls` builds its signature from the plan's own annotated sc dataset, so bulk and sc share cell-type names and colours. |
 
 What none of the plugins provide, and BioFlow does:
 1. Topic to datasets: literature plus GEO search, dataset scoring, plan for approval.

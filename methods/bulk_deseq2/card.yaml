@@ -1,0 +1,41 @@
+id: bulk_deseq2
+title: Bulk RNA-seq differential expression with PyDESeq2
+slot: 04_differential
+modalities:
+- bulk
+status: verified
+default: true
+language: python
+when_to_use: Condition comparison of bulk RNA-seq raw counts with at least 3 biological replicates per
+  group (2 is exploratory). Batches that hold both conditions enter the design as a covariate (~ batch + condition).
+when_not_to_use: 'Normalized values (FPKM/TPM/log); one sample per group; batch fully confounded with
+  condition (no design can separate them); large human cohorts (>= 8 per group) where Li et al. 2022
+  showed inflated false positives: prefer bulk_wilcoxon there.'
+requires:
+  layers:
+  - counts
+  obs:
+  - sample
+  - condition
+  min_reps_per_group: 2
+  packages:
+  - pydeseq2>=0.5
+inputs:
+- AnnData from bulk_qc_filter (layers['counts'], obs['sample'], obs['condition'], optional obs['batch'])
+outputs:
+- uns['bulk_de'] (DataFrame), results/tables/de.csv
+- plot data volcano, top_genes (log CPM per sample, long)
+pitfalls:
+- Older PyDESeq2 (< 0.5) uses design_factors instead of design.
+- The contrast is treated vs reference; log2FoldChange > 0 means higher in treated.
+- Covariates must vary inside each condition, otherwise the design is not full rank.
+source:
+  citation: Love, Huber & Anders, Genome Biol, 2014 (DESeq2); Muzellec et al., Bioinformatics, 2023 (PyDESeq2)
+  doi: 10.1186/s13059-014-0550-8
+  pmid: ''
+  repo: https://github.com/owkin/PyDESeq2
+receipts:
+  test: tests/test_bulk.py::test_bulk_deseq2_recovers_planted_de
+  verified_on: '2026-11-29: Python 3.13 (pydeseq2 0.7), toy bulk data with planted up/down genes and a
+    balanced batch'
+  versions: {}

@@ -32,6 +32,7 @@ STEP_CARDS = {
                      "leiden_marker_annotation", "pseudobulk_deseq2"],
     "spatial_condition": ["qc_mad_filtering", "normalize_hvg_pca", "leiden_marker_annotation",
                           "squidpy_spatial_stats", "pseudobulk_deseq2"],
+    "bulk_condition": ["bulk_qc_filter", "bulk_deseq2", "gsea_prerank", "tf_pathway_activity"],
 }
 METHOD_TEXT = {
     "qc_mad_filtering": "Cells (spots) were filtered per sample with median absolute deviation (MAD) "
@@ -46,6 +47,21 @@ METHOD_TEXT = {
                                 "marker-gene score; clusters below {min_score} stayed Unassigned",
     "squidpy_spatial_stats": "Spatial neighbourhood enrichment and autocorrelation were computed per "
                              "section with squidpy (sections kept apart)",
+    "bulk_qc_filter": "Bulk samples were checked for sequencing depth, detected genes and median Pearson "
+                      "correlation to the other samples (log CPM; outliers flagged, not removed), genes were "
+                      "kept with edgeR filterByExpr rules (min count {min_count}) and samples inspected by PCA "
+                      "of the 500 most variable genes",
+    "bulk_deseq2": "Differential expression was tested with PyDESeq2 (Wald test, design {design}), "
+                   "Benjamini-Hochberg adjusted P; the biological sample is the unit",
+    "bulk_wilcoxon": "Differential expression was tested gene by gene with a two-sided Wilcoxon rank-sum "
+                     "test on CPM, Benjamini-Hochberg adjusted P, as recommended for large human cohorts",
+    "gsea_prerank": "Genes were ranked by the DE statistic and gene sets ({gene_sets}) tested by pre-ranked "
+                    "GSEA in decoupler (normalized enrichment score, permutation P, BH across sets)",
+    "tf_pathway_activity": "Transcription-factor (CollecTRI) and pathway (PROGENy) activities were inferred "
+                           "from the DE statistic with decoupler's univariate linear model",
+    "bulk_deconvolution_nnls": "Cell-type mRNA fractions per bulk sample were estimated by non-negative least "
+                               "squares on CPM against a signature of marker genes from the annotated "
+                               "single-cell dataset {reference}",
     "pseudobulk_deseq2": "Condition differences were tested by pseudobulk DESeq2: counts summed per "
                          "sample and {group}, samples as replicates, Benjamini-Hochberg adjusted P",
 }
@@ -156,6 +172,70 @@ def _spatial_results(project, d, s, nums) -> list[str]:
     return out
 
 
+def _bulk_results(project, d, s, nums) -> list[str]:
+    c = s["contrast"]
+    t, r = c["treated"], c["reference"]
+    reps = ", ".join(f"{k} {v}" for k, v in s["replicates"].items())
+    nums += [("samples", s["n_samples"]), ("genes tested", s["n_genes"]),
+             ("genes before filter", s["genes_before_filter"])]
+    out = [f"### {d['id']}: bulk RNA-seq, {t} vs {r}", ""]
+    pv = s.get("pc_variance") or []
+    line = (f"{s['n_samples']} samples ({reps}) passed to analysis with {s['n_genes']:,} of "
+            f"{s['genes_before_filter']:,} genes above the expression filter.")
+    if len(pv) == 2:
+        nums += [("PC1 %", round(100 * pv[0])), ("PC2 %", round(100 * pv[1]))]
+        line += f" PC1 and PC2 explain {100 * pv[0]:.0f}% and {100 * pv[1]:.0f}% of the variance (Figure, a)."
+    out.append(line)
+    if s.get("flagged"):
+        out.append("Flagged by QC and kept: " + "; ".join(f"{k} ({v})" for k, v in s["flagged"].items()) + ".")
+    k = s.get("de")
+    if k:
+        nums += [("up", k["up"]), ("down", k["down"]), ("tested", k["tested"])]
+        up, down = _top_bulk(project, d["id"])
+        line = (f"{k['up']} genes were higher and {k['down']} lower in {t} (padj < 0.05, |log2FC| > 1, "
+                f"of {k['tested']:,} tested; {s.get('design') or 'DE'}; Figure, c–d).")
+        if up:
+            line += f" Up in {t}: {', '.join(up)}."
+        if down:
+            line += f" Down in {t}: {', '.join(down)}."
+        out.append(line)
+    hallmark = (d["params"].get("enrichment") or {}).get("gene_sets", "hallmark") == "hallmark"
+    for key, what in (("gsea", "Hallmark gene sets" if hallmark else "gene sets"),
+                      ("tf", "transcription factors"), ("pathways", "pathways")):
+        g = s.get(key)
+        if not g:
+            continue
+        nums += [(f"{key} significant", g["n_significant"])]
+        line = f"{g['n_significant']} of {g['tested']} {what} changed (padj < 0.05)"
+        if g["up"]:
+            line += f"; higher in {t}: {', '.join(g['up'])}"
+        if g["down"]:
+            line += f"; lower in {t}: {', '.join(g['down'])}"
+        out.append(line + ".")
+    dc = s.get("deconvolution")
+    if dc and t in dc["mean_fraction"] and r in dc["mean_fraction"]:
+        a, b = dc["mean_fraction"][r], dc["mean_fraction"][t]
+        top = sorted(a, key=lambda ct: -abs(b.get(ct, 0) - a[ct]))[:3]
+        for ct in top:
+            nums += [(f"{ct} fraction {r}", round(100 * a[ct], 1)), (f"{ct} fraction {t}", round(100 * b[ct], 1))]
+        out.append(f"Estimated from the {dc['reference']} signature ({dc['n_genes']} genes), the largest shifts in "
+                   f"mean cell-type mRNA fraction from {r} to {t} were "
+                   + "; ".join(f"{ct} {100 * a[ct]:.1f}% → {100 * b[ct]:.1f}%" for ct in top)
+                   + " (descriptive; part of the bulk DE may reflect these shifts).")
+    out.append("<!-- AGENT: what the bulk signal says for the topic and how it agrees with the sc data, cited. -->")
+    return out
+
+
+def _top_bulk(project: Path, ds: str, n=5, padj=0.05, lfc=1.0):
+    f = project / "results" / "tables" / ds / "de.csv"
+    if not f.exists():
+        return [], []
+    d = pd.read_csv(f).dropna(subset=["padj"])
+    sig = d[(d.padj < padj) & (d.log2FoldChange.abs() > lfc)]
+    return (list(sig[sig.log2FoldChange > 0].nsmallest(n, "padj")["gene"]),
+            list(sig[sig.log2FoldChange < 0].nsmallest(n, "padj")["gene"]))
+
+
 def draft_report(project, title: str | None = None) -> Path:
     from .plan import load
 
@@ -171,16 +251,17 @@ def draft_report(project, title: str | None = None) -> Path:
          "## 1. Background",
          "<!-- AGENT: short, every claim cited from literature/papers.json (verified PMID or DOI). State the gap. -->", "",
          "## 2. Data", "",
-         "| Dataset | Modality | Organism | Groups (n biological replicates) | Cells or spots after QC | Excluded |",
+         "| Dataset | Modality | Organism | Groups (n biological replicates) | After QC (cells, spots or genes) | Excluded |",
          "|---|---|---|---|---|---|"]
     for d in blocks:
         s = sums[d["id"]]
         conds = [x["condition"] for x in d["samples"]]
         groups = ", ".join(f"{k} {conds.count(k)}" for k in dict.fromkeys(conds))
         n = s.get("n_cells") or s.get("n_spots")
+        n = f"{s['n_genes']:,} genes" if d["recipe"] == "bulk_condition" else f"{n:,}"
         exc = "; ".join(f"{e['sample']} ({e['reason']})" for e in d.get("excluded", [])) or "none"
         L.append(f"| [{d['gse']}](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={d['gse']}) "
-                 f"{d['id']} | {d['modality']} | {d.get('organism', '')} | {groups} | {n:,} | {exc} |")
+                 f"{d['id']} | {d['modality']} | {d.get('organism', '')} | {groups} | {n} | {exc} |")
     L += ["", "## 3. Methods", ""]
     seen = set()
     for d in blocks:
@@ -204,11 +285,17 @@ def draft_report(project, title: str | None = None) -> Path:
             ann = p.get("annotation") or p.get("domains") or {}
             mt = qc.get("max_pct_mt", 8)
             mt = ("median + 3 MAD of all cells, clipped to 10–50%" if mt == "auto" else f"{mt}%")
+            summ = sums.get(d["id"], {})
+            gs = (p.get("enrichment") or {}).get("gene_sets", "hallmark")
             text = METHOD_TEXT[cid].format(nmads=qc.get("nmads", 5), max_pct_mt=mt,
                                            resolution=ann.get("resolution", 0.5),
                                            min_score=ann.get("min_score", 0.5),
                                            group="cell type" if d["recipe"] == "sc_condition"
-                                           else "spatial group")
+                                           else "spatial group",
+                                           min_count=qc.get("min_count", 10),
+                                           design=summ.get("design") or "~ condition",
+                                           gene_sets="MSigDB Hallmark" if gs == "hallmark" else "plan gene sets",
+                                           reference=(p.get("deconvolution") or {}).get("reference"))
             L.append(f"- {d['modality']}: {text}{_cite(cid)}. Card `{cid}`.")
     man = project / "results" / "run_manifest.json"
     if man.exists():
@@ -221,7 +308,8 @@ def draft_report(project, title: str | None = None) -> Path:
     L += ["", "## 4. Results", ""]
     for d in blocks:
         s, nums = sums[d["id"]], []
-        L += (_sc_results if d["recipe"] == "sc_condition" else _spatial_results)(project, d, s, nums)
+        L += {"sc_condition": _sc_results, "spatial_condition": _spatial_results,
+              "bulk_condition": _bulk_results}[d["recipe"]](project, d, s, nums)
         fig = project / "results" / "figures" / f"Figure_{d['id']}.png"
         if fig.exists():
             cap = fig.with_suffix(".caption.md")
@@ -244,14 +332,22 @@ def draft_report(project, title: str | None = None) -> Path:
         if s.get("clusters_follow_condition"):
             L.append(f"- {d['id']}: expression clusters follow the condition, so they are not anatomical domains.")
         qcf = project / "results" / "tables" / d["id"] / "qc_summary.csv"
-        if qcf.exists():
+        if d["recipe"] == "bulk_condition":
+            if s.get("flagged"):
+                L.append(f"- {d['id']}: QC flagged {', '.join(s['flagged'])}; kept unless you chose otherwise.")
+            if s.get("deconvolution"):
+                L.append(f"- {d['id']}: cell-type fractions are mRNA shares estimated from a single-cell "
+                         "signature, not counted cells.")
+        elif qcf.exists():
             q = pd.read_csv(qcf)
             if "flag" in q:
                 for r in q[q["flag"].fillna("") != ""].itertuples():
                     L.append(f"- {d['id']}: sample {r.sample} {r.flag.removeprefix('check: ')} "
                              f"(median mt {r.median_pct_mt}%, cap {r.max_pct_mt_used}%, "
                              f"{r.n_cells_before} → {r.n_cells_after} cells).")
-    L += ["- Cell types are named from marker scores; check `cluster_annotation.csv` before strong claims.",
+    if any(d["recipe"] != "bulk_condition" for d in blocks):
+        L.append("- Cell types are named from marker scores; check `cluster_annotation.csv` before strong claims.")
+    L += [
           "<!-- AGENT: model mismatch, technical caveats, what was not tested. -->", "",
           "## 7. Suggested next steps",
           "<!-- AGENT: wet-lab validation, more datasets, follow-up analyses (deconvolution, CCC). -->", "",

@@ -29,6 +29,10 @@ STEPS = [
     ("06_spatial_domain", "空间域"),
     ("07_spatial_deconvolution", "空间去卷积"),
     ("08_trajectory", "轨迹"),
+    ("11_enrichment", "通路富集"),
+    ("12_composition", "细胞组成"),
+    ("23_multiomics", "多组学整合"),
+    ("24_docking", "分子对接"),
     ("09_figures", "出图"),
     ("10_report", "报告"),
 ]
@@ -41,7 +45,8 @@ DATASET_STATUS = ["candidate", "downloaded", "analyzing", "done", "excluded"]
 DEFAULT_STEPS = {
     "spatial": ["00_data", "01_qc_preprocessing", "03_annotation", "06_spatial_domain",
                 "07_spatial_deconvolution", "09_figures", "10_report"],
-    "bulk": ["00_data", "01_qc_preprocessing", "04_differential", "09_figures", "10_report"],
+    "bulk": ["00_data", "01_qc_preprocessing", "04_differential", "11_enrichment", "12_composition",
+             "09_figures", "10_report"],
 }
 SC_STEPS = ["00_data", "01_qc_preprocessing", "02_integration", "03_annotation",
             "04_differential", "05_cell_communication", "09_figures", "10_report"]

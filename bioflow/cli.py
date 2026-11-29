@@ -17,6 +17,8 @@ def main(argv=None):
     a.add_argument("topic")
     a.add_argument("--query", required=True, help="PubMed/GEO query, English")
     a.add_argument("--require", nargs="*", help="dataset must mention one of these terms, e.g. liver hepat")
+    a.add_argument("--modalities", nargs="*", default=["scRNA-seq", "snRNA-seq", "spatial", "bulk"],
+                   help="GEO searches to run: scRNA-seq snRNA-seq spatial bulk")
     a.add_argument("--base", default=None, help="projects folder outside the tool repo (default: $BIOFLOW_PROJECTS, Drive, or ~/bioflow_projects)")
 
     a = sub.add_parser("pubmed")
@@ -283,7 +285,8 @@ def main(argv=None):
             nb.log(args.project, args.message)
         return
     if args.cmd == "intake":
-        print(run_intake(args.topic, args.query, base=args.base, require_any=args.require))
+        print(run_intake(args.topic, args.query, modalities=tuple(args.modalities), base=args.base,
+                         require_any=args.require))
     elif args.cmd == "pubmed":
         for p in search.search_pubmed(args.query, args.n, args.years, args.reviews):
             print(f"{p.pmid}\t{p.year}\t{p.journal}\t{p.title}")

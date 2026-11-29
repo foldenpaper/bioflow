@@ -1,0 +1,37 @@
+id: tf_pathway_activity
+title: Transcription-factor and pathway activity from the DE statistic (decoupler ULM)
+slot: 11_enrichment
+modalities:
+- bulk
+- scRNA-seq
+- snRNA-seq
+- spatial
+status: verified
+default: true
+language: python
+when_to_use: After condition-level DE, to summarise thousands of genes into the activity change of
+  transcription factors (CollecTRI regulons) and signalling pathways (PROGENy footprints), with signs.
+when_not_to_use: 'Proteomics or metabolomics tables (regulons and footprints are transcriptional);
+  organisms without human/mouse orthologs; DE from cell-level tests.'
+requires:
+  packages:
+  - decoupler>=2.0
+inputs:
+- AnnData whose uns[de_key] holds a DE table (gene, stat) or a dict of them
+- "tf_net / pathway_net: 'collectri' / 'progeny' (OmniPath download) or {source: {target: weight}}"
+outputs:
+- results/tables/tf_activity[_<group>].csv, pathway_activity[_<group>].csv (source, score, pvalue, padj)
+- plot data tf_activity[_<group>], pathway_activity[_<group>]
+pitfalls:
+- PROGENy uses the top 500 footprint genes per pathway by default (decoupler); the score is a t-value.
+- Activity is inferred from targets, not measured; a TF up by activity may be flat at mRNA level.
+source:
+  citation: Badia-i-Mompel et al., Bioinform Adv, 2022 (decoupler); Müller-Dott et al., Nucleic Acids Res,
+    2023 (CollecTRI); Schubert et al., Nat Commun, 2018 (PROGENy)
+  doi: 10.1093/bioadv/vbac016
+  pmid: ''
+  repo: https://github.com/saezlab/decoupler-py
+receipts:
+  test: tests/test_bulk.py::test_tf_activity_finds_planted_regulator
+  verified_on: '2026-11-29: Python 3.13 (decoupler 2.3), toy bulk DE with a planted regulon'
+  versions: {}

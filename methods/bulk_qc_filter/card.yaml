@@ -1,0 +1,43 @@
+id: bulk_qc_filter
+title: Bulk RNA-seq sample QC, expression filter and PCA
+slot: 01_qc_preprocessing
+modalities:
+- bulk
+status: verified
+default: true
+language: python
+when_to_use: Every bulk RNA-seq count matrix (samples x genes, raw integer counts) before differential
+  expression. Flags samples with low depth or poor correlation to the rest and drops genes too low to test.
+when_not_to_use: 'Normalized values only (FPKM, TPM, log values): DESeq2 needs raw counts; find the raw
+  table (GEO NCBI-generated counts) or realign with nf-core/rnaseq. Microarray intensities: use a limma
+  card instead.'
+requires:
+  raw_counts: true
+  obs:
+  - sample
+  - condition
+  packages:
+  - decoupler>=2.0
+inputs:
+- AnnData, one row per biological sample, .X raw counts, obs['sample'], obs['condition']
+outputs:
+- layers['counts'] (filtered raw counts), layers['log_cpm'], obsm['X_pca'], obs flags
+- results/tables/qc_summary.csv (one row per sample, with a flag column)
+- plot data pca, sample_correlation
+pitfalls:
+- Flagged samples are kept; the recipe raises a notify decision so the user can drop them. Never drop a
+  sample silently because it does not fit the hypothesis.
+- PCA on the 500 most variable log-CPM genes, like DESeq2 plotPCA; a strong PC1 split by batch means the
+  batch must enter the DE design.
+- The expression filter follows edgeR filterByExpr (CPM in at least the smallest group's size).
+source:
+  citation: Chen, Lun & Smyth, F1000Research, 2016 (filterByExpr, edgeR QL pipeline); Love, Huber & Anders,
+    Genome Biol, 2014 (DESeq2 PCA QC)
+  doi: 10.12688/f1000research.8987.2
+  pmid: ''
+  repo: https://github.com/saezlab/decoupler-py
+receipts:
+  test: tests/test_bulk.py::test_bulk_qc_flags_planted_outlier
+  verified_on: '2026-11-29: Python 3.13 (anndata 0.12, decoupler 2.3, pydeseq2 0.7), toy data with a planted
+    outlier'
+  versions: {}

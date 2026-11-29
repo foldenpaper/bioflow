@@ -28,9 +28,14 @@ def download(url: str, dest: str | Path, retries: int = 3, timeout: int = 600) -
     """Download url into folder dest (kept if the size already matches)."""
     import requests
 
+    import re
+
+    if not re.match(r"^(https?|ftp)://", str(url)):  # a local file (tests, user-provided tables)
+        return Path(url)
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
-    out = dest / url.rstrip("/").split("/")[-1]
+    m = re.search(r"[?&]file=([^&]+)", url)  # .../download/?...&file=Name.tsv.gz
+    out = dest / (m.group(1) if m else url.rstrip("/").split("/")[-1])
     url = url.replace("ftp://", "https://", 1)
     for attempt in range(retries):
         try:
@@ -203,4 +208,132 @@ def concat(adatas: list, join: str = "outer"):
         if out.obs[c].dtype == object:
             out.obs[c] = out.obs[c].astype("category")
     out.layers["counts"] = out.X.copy()
+    return out
+
+
+# ---------------------------------------------------------------- bulk count tables
+NCBI_COUNTS = "https://ftp.ncbi.nlm.nih.gov/geo/rnaseq_counts"
+NCBI_BUILDS = {"Homo sapiens": ("GRCh38.p13", "Human"), "Mus musculus": ("GRCm39", "Mouse"),
+               "Rattus norvegicus": ("mRatBN7.2", "Rat")}
+
+
+def ncbi_counts_urls(gse: str, organism: str) -> dict:
+    """GEO's NCBI-generated raw counts for a series (uniform HISAT2 + featureCounts on GRCh38/GRCm39).
+
+    Columns are GSM ids, rows Entrez GeneIDs; the annotation maps GeneID to Symbol. Not every
+    series has them (human and mouse RNA-seq processed by GEO since 2022)."""
+    build, short = NCBI_BUILDS.get(organism, NCBI_BUILDS["Homo sapiens"])
+    stub = gse[:-3] + "nnn" if len(gse) > 6 else "GSEnnn"
+    return {"url": f"{NCBI_COUNTS}/{stub}/{gse}_raw_counts_{build}_NCBI.tsv.gz",
+            "annotation": [f"{NCBI_COUNTS}/annot/{short}.{build}.annot.tsv.gz",
+                           f"https://www.ncbi.nlm.nih.gov/geo/download/?format=file&type=rnaseq_counts"
+                           f"&file={short}.{build}.annot.tsv.gz"]}
+
+
+def url_exists(url: str, timeout: int = 20) -> bool:
+    import requests
+    try:
+        r = requests.head(url, allow_redirects=True, timeout=timeout)
+        return r.status_code == 200 and "html" not in r.headers.get("content-type", "")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _norm(s) -> str:
+    import re
+    return re.sub(r"[^a-z0-9]", "", str(s).lower())
+
+
+def _read_table(path: Path) -> pd.DataFrame:
+    sep = "," if ".csv" in Path(path).name.lower() else "\t"
+    df = pd.read_csv(path, sep=sep, comment=None, low_memory=False)
+    if df.shape[1] == 1:  # wrong guess
+        df = pd.read_csv(path, sep=None, engine="python")
+    return df
+
+
+SYMBOL_COLS = ("symbol", "gene_name", "genename", "gene_symbol", "genesymbol", "name", "external_gene_name")
+
+
+def read_counts_table(path, samples: list[dict], annotation=None, min_match: float = 1.0):
+    """A genes x samples count table -> AnnData (samples x genes) with obs sample/condition/batch/gsm.
+
+    Columns are matched to the sample sheet by GSM id, sample name or GEO title (case and
+    punctuation ignored). Gene names: an annotation table (NCBI GeneID -> Symbol) or a symbol-like
+    column in the table; duplicate symbols are summed, Ensembl versions stripped. Raises
+    ValueError when fewer than `min_match` of the samples are found (the recipe asks the user)."""
+    import anndata as ad
+
+    df = _read_table(path)
+    gene_col = df.columns[0]
+    sym_col = next((c for c in df.columns[1:] if _norm(c) in {_norm(x) for x in SYMBOL_COLS}), None)
+    keys = {}
+    for s in samples:
+        for k in ("column", "gsm", "sample", "title"):
+            if s.get(k):
+                keys.setdefault(_norm(s[k]), s)
+    cols, rows = [], []
+    for c in df.columns[1:]:
+        s = keys.get(_norm(c))
+        if s is None:  # e.g. "GSM123_IR_1" or "IR_1.bam"
+            s = next((v for k, v in keys.items() if k and (_norm(c).startswith(k) or k in _norm(c))), None)
+        if s is not None and s["sample"] not in [r["sample"] for r in rows]:
+            cols.append(c)
+            rows.append(s)
+    if len(rows) < min_match * len(samples):
+        missing = sorted({s["sample"] for s in samples} - {r["sample"] for r in rows})
+        raise ValueError(f"{len(missing)} samples not found among the table columns: {missing[:6]}; "
+                         f"columns: {list(df.columns[1:7])}")
+    genes = df[gene_col].astype(str).str.replace(r"^(ENS[A-Z]*G\d+)\.\d+$", r"\1", regex=True)
+    if annotation is not None:
+        ann = _read_table(annotation)
+        m = dict(zip(ann.iloc[:, 0].astype(str), ann["Symbol"].astype(str))) if "Symbol" in ann else {}
+        genes = genes.map(lambda g: m.get(g, g))
+    elif sym_col is not None:
+        sym = df[sym_col].astype(str)
+        genes = sym.where(~sym.isin(["", "nan", "NA"]), genes)
+    X = df[cols].apply(pd.to_numeric, errors="coerce").fillna(0)
+    X.index = genes.values
+    X = X.groupby(level=0).sum()
+    vals = X.values
+    if not np.allclose(vals, np.round(vals)):
+        raise ValueError("table values are not integer counts (FPKM/TPM/log?); DESeq2 needs raw counts")
+    obs = pd.DataFrame([{"sample": r["sample"], "condition": r["condition"], "batch": r.get("batch") or "",
+                         "gsm": r.get("gsm", ""), **(r.get("covariates") or {})} for r in rows])
+    obs.index = obs["sample"].values
+    a = ad.AnnData(X=vals.T.astype(np.float32), obs=obs, var=pd.DataFrame(index=X.index.astype(str)))
+    for c in a.obs.columns.drop(["sample", "gsm"]):
+        a.obs[c] = a.obs[c].astype(str).astype("category")
+    return a
+
+
+def read_bulk(d: dict, data_dir: Path):
+    """The dataset block of a bulk plan: one series-level table, or one counts file per sample."""
+    import anndata as ad
+
+    c = d.get("counts") or {}
+    folder = Path(data_dir) / d.get("gse", d["id"])
+    if c.get("url"):
+        table = download(c["url"], folder)
+        ann = None
+        for u in c.get("annotation") or []:
+            try:
+                ann = download(u, folder)
+                pd.read_csv(ann, sep="\t", nrows=2)["Symbol"]
+                break
+            except Exception:  # noqa: BLE001  try the next mirror; fall back to GeneIDs
+                ann = None
+        return read_counts_table(table, d["samples"], ann)
+    parts = []
+    for s in d["samples"]:  # per-sample two-column files (htseq-count, featureCounts)
+        f = download(s["files"][0], folder)
+        t = _read_table(f)
+        t = t[~t.iloc[:, 0].astype(str).str.startswith("__")]
+        one = pd.DataFrame({t.columns[0]: t.iloc[:, 0], s["sample"]: t.iloc[:, -1]})
+        tmp = folder / f"_{s['sample']}.tsv"
+        one.to_csv(tmp, sep="\t", index=False)
+        parts.append(read_counts_table(tmp, [s]))
+    out = ad.concat(parts, join="outer", fill_value=0)
+    for col in out.obs.columns.drop(["sample", "gsm"]):
+        out.obs[col] = out.obs[col].astype(str).astype("category")
     return out

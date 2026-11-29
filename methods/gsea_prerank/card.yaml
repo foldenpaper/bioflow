@@ -1,0 +1,39 @@
+id: gsea_prerank
+title: Pre-ranked gene set enrichment (GSEA) on the DE statistic
+slot: 11_enrichment
+modalities:
+- bulk
+- scRNA-seq
+- snRNA-seq
+- spatial
+- proteomics
+status: verified
+default: true
+language: python
+when_to_use: After any condition-level DE (bulk, pseudobulk per cell type, proteomics), ranking all tested
+  genes by the Wald / t statistic and tests gene sets (MSigDB Hallmark by default, or sets from the plan).
+when_not_to_use: 'Cell-level marker lists or cell-level p values (the ranking must come from a replicate-level
+  test); fewer than ~5,000 tested features for gene-set libraries built genome-wide (coverage too low,
+  report overlap sizes).'
+requires:
+  packages:
+  - decoupler>=2.0
+inputs:
+- AnnData whose uns[de_key] holds a DE table (gene, stat) or a dict of them (pseudobulk per cell type)
+- "gene_sets: 'hallmark' (decoupler/OmniPath download, human or mouse via orthologs) or {set: [genes]}"
+outputs:
+- results/tables/gsea[_<group>].csv (set, score = NES, pvalue, padj, n_genes)
+- plot data gsea[_<group>] (top sets)
+pitfalls:
+- The Hallmark download needs internet (OmniPath); on Colab it works, offline pass a dict.
+- Mouse gene sets are translated from human orthologs; say so in the methods.
+- P values are permutation-based; BH-adjusted across sets of one contrast.
+source:
+  citation: Subramanian et al., PNAS, 2005 (GSEA); Badia-i-Mompel et al., Bioinform Adv, 2022 (decoupler)
+  doi: 10.1073/pnas.0506580102
+  pmid: ''
+  repo: https://github.com/saezlab/decoupler-py
+receipts:
+  test: tests/test_bulk.py::test_gsea_finds_planted_set
+  verified_on: '2026-11-29: Python 3.13 (decoupler 2.3), toy bulk DE with planted up and down gene sets'
+  versions: {}
