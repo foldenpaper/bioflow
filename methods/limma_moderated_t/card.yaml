@@ -1,0 +1,39 @@
+id: limma_moderated_t
+title: Differential abundance with limma-style moderated t (empirical Bayes)
+slot: 04_differential
+modalities:
+- proteomics
+- metabolomics
+status: verified
+default: true
+language: python
+when_to_use: "Continuous log-scale abundances (proteomics log2 intensities, metabolomics log2 peak areas,
+  microarray log2 expression) with >= 2 biological replicates per group; borrows variance across features,
+  which matters most at n = 3-5."
+when_not_to_use: "Raw counts (use bulk_deseq2); data with most values imputed in one group (report on/off
+  features separately); very large human cohorts with heavy tails (bulk_wilcoxon is offered)."
+requires:
+  obs:
+  - sample
+  - condition
+  min_reps_per_group: 2
+  packages:
+  - scipy>=1.10
+inputs:
+- AnnData with log2 values in .X (imputed or with NaN; NaN features are fit on observed samples)
+outputs:
+- uns['de'], results/tables/de.csv (gene = feature, log2FoldChange, stat = moderated t, pvalue, padj,
+  AveExpr, share of imputed values per group), plot data volcano, top_genes
+pitfalls:
+- "Covariates crossed with the condition enter the design; nested ones are dropped (confounded)."
+- "Implements limma lmFit + eBayes (fitFDist with trigamma inversion) in numpy; checked against planted
+  truth, not against R limma output to the last digit."
+source:
+  citation: "Smyth, Stat Appl Genet Mol Biol, 2004; Ritchie et al., Nucleic Acids Res, 2015 (limma)"
+  doi: 10.2202/1544-6115.1027
+  pmid: ''
+  repo: https://bioconductor.org/packages/limma
+receipts:
+  test: tests/test_omics.py::test_moderated_t_matches_known_answers
+  verified_on: "2026-11-29: Python 3.13 (scipy), simulated features with known prior df and variance"
+  versions: {}

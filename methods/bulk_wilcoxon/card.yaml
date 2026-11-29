@@ -14,8 +14,6 @@ when_not_to_use: 'Fewer than 8 samples per group (the test has no power and its 
   designs with covariates (rank-sum cannot adjust for batch); animal experiments with 3-6 replicates (use
   bulk_deseq2).'
 requires:
-  layers:
-  - counts
   obs:
   - sample
   - condition
@@ -23,7 +21,7 @@ requires:
   packages:
   - scipy>=1.10
 inputs:
-- AnnData from bulk_qc_filter
+- AnnData from bulk_qc_filter (counts layer), or log2 abundances in .X (proteomics, metabolomics)
 outputs:
 - uns['bulk_de'], results/tables/de.csv with the same columns as bulk_deseq2 (stat = signed z)
 - plot data volcano, top_genes

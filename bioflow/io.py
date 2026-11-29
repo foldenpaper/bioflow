@@ -16,6 +16,7 @@ raw integer counts in .X, which is what qc_mad_filtering and pseudobulk_deseq2 r
 from __future__ import annotations
 
 import json
+import re
 import tarfile
 import tempfile
 from pathlib import Path
@@ -337,3 +338,141 @@ def read_bulk(d: dict, data_dir: Path):
     for col in out.obs.columns.drop(["sample", "gsm"]):
         out.obs[col] = out.obs[col].astype(str).astype("category")
     return out
+
+
+# ---------------------------------------------------------------- proteomics / metabolomics tables
+PROTEIN_META = ("Protein.Group", "Protein.Ids", "Protein.Names", "Genes", "First.Protein.Description",
+                "N.Sequences", "N.Proteotypic.Sequences")
+
+
+def _match_columns(columns, samples):
+    keys = {}
+    for s in samples:
+        for k in ("column", "gsm", "sample", "title"):
+            if s.get(k):
+                keys.setdefault(_norm(s[k]), s)
+    out = {}
+    for c in columns:
+        n = _norm(re.sub(r"\.(raw|mzml|wiff|d)$", "", Path(str(c)).name, flags=re.I))
+        n = re.sub(r"^(lfqintensity|intensity)", "", n)
+        s = keys.get(n) or next((v for k, v in keys.items() if k and (n.endswith(k) or k.endswith(n))), None)
+        if s is not None and s["sample"] not in {x["sample"] for x in out.values()}:
+            out[c] = s
+    return out
+
+
+def _omics_anndata(M: pd.DataFrame, matched: dict, extra_obs=None):
+    import anndata as ad
+    rows = [{"sample": s["sample"], "condition": s["condition"], "batch": s.get("batch") or "",
+             "gsm": s.get("gsm", ""), "sample_type": s.get("sample_type", "Sample"),
+             **(s.get("covariates") or {})} for s in matched.values()]
+    obs = pd.DataFrame(rows)
+    obs.index = obs["sample"].values
+    X = M[list(matched)].apply(pd.to_numeric, errors="coerce")
+    X = X.groupby(level=0).max()  # duplicated feature names: keep the stronger signal
+    a = ad.AnnData(X=X.values.T.astype(float), obs=obs, var=pd.DataFrame(index=X.index.astype(str)))
+    for c in a.obs.columns.drop(["sample", "gsm"]):
+        a.obs[c] = a.obs[c].astype(str).astype("category")
+    return a
+
+
+UNIPROT_ACC = re.compile(r"^(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})(?:-\d+)?$")
+
+
+def uniprot_genes(accessions, cache: Path | None = None, batch: int = 400) -> dict:
+    """UniProt accession -> primary gene name via rest.uniprot.org (cached as json; {} when offline)."""
+    import requests
+    acc = sorted({a.split("-")[0] for a in accessions if UNIPROT_ACC.match(str(a))})
+    known = json.loads(cache.read_text()) if cache and cache.exists() else {}
+    todo = [a for a in acc if a not in known]
+    try:
+        for i in range(0, len(todo), batch):
+            r = requests.get("https://rest.uniprot.org/uniprotkb/accessions",
+                             params={"accessions": ",".join(todo[i:i + batch]),
+                                     "fields": "accession,gene_primary", "format": "tsv"}, timeout=120)
+            r.raise_for_status()
+            for line in r.text.splitlines()[1:]:
+                a, _, g = line.partition("\t")
+                known[a] = g.split(";")[0].strip()
+    except Exception:
+        pass
+    if cache and known:
+        cache.write_text(json.dumps(known))
+    return known
+
+
+def read_protein_table(path, samples: list[dict], kind: str | None = None, min_match: float = 1.0,
+                       map_ids: bool = True):
+    """MaxQuant proteinGroups.txt (LFQ intensity columns; decoys, contaminants and site-only removed),
+    DIA-NN pg_matrix.tsv, or a generic proteins x samples table -> samples x proteins (gene names)."""
+    df = _read_table(path)
+    cols = list(df.columns)
+    if kind == "maxquant" or any(c.startswith("LFQ intensity ") for c in cols):
+        for flag in ("Reverse", "Potential contaminant", "Only identified by site"):
+            if flag in df:
+                df = df[df[flag].astype(str) != "+"]
+        quant = [c for c in cols if c.startswith("LFQ intensity ")] or \
+                [c for c in cols if c.startswith("Intensity ")]
+        names = df.get("Gene names", pd.Series(dtype=str)).astype(str).str.split(";").str[0]
+        ids = df.get("Majority protein IDs", df[cols[0]]).astype(str).str.split(";").str[0]
+    elif kind == "diann" or "Protein.Group" in cols:
+        quant = [c for c in cols if c not in PROTEIN_META]
+        names = df.get("Genes", pd.Series(dtype=str)).astype(str).str.split(";").str[0]
+        ids = df["Protein.Group"].astype(str).str.split(";").str[0]
+    else:
+        quant = [c for c in cols[1:] if pd.api.types.is_numeric_dtype(df[c])]
+        sym = next((c for c in cols if _norm(c) in {_norm(x) for x in SYMBOL_COLS}), None)
+        names = df[sym].astype(str) if sym else df[cols[0]].astype(str)
+        ids = df[cols[0]].astype(str)
+    names = names.where(~names.isin(["", "nan", "None"]), ids) if len(names) else ids
+    if map_ids and names.astype(str).str.match(UNIPROT_ACC).mean() > 0.5:  # accession-only table
+        genes = uniprot_genes(names, cache=Path(path).with_suffix(".uniprot_genes.json"))
+        mapped = names.map(lambda a: genes.get(str(a).split("-")[0]) or None)
+        names = mapped.where(mapped.notna() & (mapped != ""), names)
+    M = df[quant].copy()
+    M.index = names.values
+    matched = _match_columns(quant, samples)
+    if len(matched) < min_match * len(samples):
+        missing = sorted({s["sample"] for s in samples} - {s["sample"] for s in matched.values()})
+        raise ValueError(f"{len(missing)} samples not found among the table columns: {missing[:6]}; "
+                         f"columns: {quant[:6]}")
+    return _omics_anndata(M, matched)
+
+
+def read_mwb(study: str, analysis: str | None, samples: list[dict], qc_samples=()):
+    """Metabolomics Workbench REST data matrix of one analysis -> samples x metabolites (RefMet names)."""
+    import requests
+    js = requests.get(f"https://www.metabolomicsworkbench.org/rest/study/study_id/{study}/data", timeout=300).json()
+    recs = [r for r in (js.values() if isinstance(js, dict) else js)
+            if isinstance(r, dict) and (analysis is None or r.get("analysis_id") == analysis)]
+    return mwb_records_to_anndata(recs, samples, qc_samples)
+
+
+def mwb_records_to_anndata(recs: list[dict], samples: list[dict], qc_samples=()):
+    data = {}
+    for r in recs:
+        name = r.get("refmet_name") or r.get("metabolite_name")
+        if not name or name == "-":
+            name = r.get("metabolite_name")
+        data[name] = {k: v for k, v in (r.get("DATA") or {}).items()}
+    M = pd.DataFrame(data).T  # metabolites x sample ids
+    samples = list(samples) + [{"sample": q, "gsm": q, "condition": "QC", "sample_type": "QC"} for q in qc_samples]
+    matched = _match_columns(M.columns, samples)
+    return _omics_anndata(M, matched)
+
+
+def read_omics(d: dict, data_dir: Path):
+    t = d.get("table") or {}
+    if t.get("source") == "mwb":
+        return read_mwb(t["study"], t.get("analysis"), d["samples"], d.get("qc_samples") or ())
+    url = t.get("url")
+    if not url:
+        raise ValueError("no table url in the plan (table.url)")
+    f = download(url, Path(data_dir) / d.get("gse", d["id"]))
+    if f.suffix == ".zip":
+        import zipfile
+        with zipfile.ZipFile(f) as z:
+            inner = next(n for n in z.namelist() if re.search(r"proteinGroups\.txt$|pg_matrix\.tsv$", n))
+            z.extract(inner, f.parent)
+            f = f.parent / inner
+    return read_protein_table(f, d["samples"], t.get("kind"))

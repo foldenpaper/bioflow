@@ -18,7 +18,8 @@ import yaml
 from . import decisions, geo, rules
 
 RECIPE_FOR = {"scRNA-seq": "sc_condition", "snRNA-seq": "sc_condition", "spatial": "spatial_condition",
-              "bulk RNA-seq": "bulk_condition"}
+              "bulk RNA-seq": "bulk_condition", "proteomics": "omics_condition",
+              "metabolomics": "omics_condition"}
 
 SC_DEFAULTS = {
     "qc": {"nmads": 5, "max_pct_mt": "auto"},
@@ -47,6 +48,12 @@ BULK_DEFAULTS = {
     "activity": {"tf_net": "collectri", "pathway_net": "progeny"},
     "deconvolution": {"reference": None},  # an sc dataset id of the same tissue and organism
 }
+OMICS_DEFAULTS = {
+    "qc": {},  # proteomics: min_valid 0.7; metabolomics: max_rsd 0.3, min_valid 0.8
+    "impute": {},  # method minprob (proteomics) / halfmin (metabolomics) is set from the modality
+    "de": {"covariates": []},
+    "enrichment": {},  # proteomics: {gene_sets: hallmark}; metabolomics: {sets: {pathway: [metabolites]}}
+}
 COUNTS_NOTE = {"ncbi": "raw counts: GEO NCBI-generated (HISAT2 + featureCounts, one pipeline for all series)",
                "series": "raw counts: the authors' series-level table (check it holds raw counts)",
                "per_sample": "raw counts: one counts file per sample"}
@@ -64,7 +71,7 @@ def _dataset_block(prof, modality: str, gpu: bool = False) -> dict:
     ref = geo.guess_reference(levels)
     treated = [lv for lv in levels if lv != ref]
     defaults = (SPATIAL_DEFAULTS if modality == "spatial" else BULK_DEFAULTS if modality == "bulk RNA-seq"
-                else SC_DEFAULTS)
+                else OMICS_DEFAULTS if modality in ("proteomics", "metabolomics") else SC_DEFAULTS)
     params = {k: (dict(v) if isinstance(v, dict) else v) for k, v in defaults.items()}
     if modality == "snRNA-seq":
         params.update(SN_OVERRIDES)
@@ -75,8 +82,26 @@ def _dataset_block(prof, modality: str, gpu: bool = False) -> dict:
     if feats["batch_confounded"]:
         notes.append("each batch holds one condition: batch and condition cannot be separated")
     tag = {"scRNA-seq": "scRNA", "snRNA-seq": "snRNA", "spatial": "spatial",
-           "bulk RNA-seq": "bulk"}.get(modality, modality)
+           "bulk RNA-seq": "bulk", "proteomics": "prot", "metabolomics": "metab"}.get(modality, modality)
     extra, covs = {}, {}
+    if modality in ("proteomics", "metabolomics"):
+        extra["table"] = g.get("table", {})
+        if g.get("qc_samples"):
+            extra["qc_samples"] = g["qc_samples"]
+        params["impute"] = {"method": "minprob" if modality == "proteomics" else "halfmin"}
+        if modality == "proteomics":
+            params["enrichment"] = {"gene_sets": "hallmark"}
+        else:
+            params["enrichment"] = {"sets": None}
+        covs = crossed_factors(g)
+        params["de"]["covariates"] = list(covs) + (["batch"] if feats["n_batches"] > 1
+                                                   and not feats["batch_confounded"] else [])
+        for k in ("analyses",):
+            if (extra["table"] or {}).get(k) and len(extra["table"][k]) > 1:
+                notes.append("several analyses (e.g. ion modes); this block uses table.analysis, copy the "
+                             "block for the others: " + "; ".join(extra["table"][k]))
+        if g.get("design_from") == "column names":
+            notes.append("no SDRF: conditions guessed from column names, check them")
     if modality == "bulk RNA-seq":
         extra["counts"] = g.get("counts", {})
         notes.append(COUNTS_NOTE.get(extra["counts"].get("source"), "raw counts: source unknown"))
@@ -104,7 +129,8 @@ def _dataset_block(prof, modality: str, gpu: bool = False) -> dict:
         "samples": [{"gsm": r.gsm, "sample": r.sample, "condition": short[r.condition],
                      "batch": r.batch or None, "reader": r.reader,
                      "files": [f for f in r.files.split(";") if f],
-                     **({"covariates": {k: v[r.gsm] for k, v in covs.items()}} if covs else {})}
+                     **({"covariates": {k: v[r.gsm] for k, v in covs.items()}} if covs else {}),
+                     **({"column": r.column} if "column" in sheet else {})}
                     for r in sheet.itertuples()],
         **extra,
         "excluded": [{"gsm": r.gsm, "sample": r.sample, "reason": "no per-sample processed files"}
@@ -117,7 +143,8 @@ def _dataset_block(prof, modality: str, gpu: bool = False) -> dict:
 
 
 def draft(project, gses, organism: str | None = None, topic: str | None = None,
-          modalities=("scRNA-seq", "snRNA-seq", "spatial", "bulk RNA-seq"), cache=None, profiles=None,
+          modalities=("scRNA-seq", "snRNA-seq", "spatial", "bulk RNA-seq", "proteomics", "metabolomics"),
+          cache=None, profiles=None,
           gpu: bool = True) -> Path:
     """Write plan.yaml from GEO profiles. Existing dataset blocks (by id) are kept as edited."""
     project = Path(project)
@@ -125,7 +152,13 @@ def draft(project, gses, organism: str | None = None, topic: str | None = None,
     kept = {d["id"]: d for d in old.get("datasets", [])}
     datasets, notes = [], []
     for gse in gses:
-        prof = (profiles or {}).get(gse) or geo.profile(gse, organism=organism, cache=cache)
+        if (profiles or {}).get(gse):
+            prof = profiles[gse]
+        elif gse.upper().startswith(("ST", "PXD")):  # Metabolomics Workbench, PRIDE
+            from . import repos
+            prof = repos.profile(gse, organism)
+        else:
+            prof = geo.profile(gse, organism=organism, cache=cache)
         for mod, g in prof.groups.items():
             if mod not in modalities:
                 continue
@@ -246,6 +279,11 @@ def check(plan: dict, project=None) -> list[str]:
             m = (p.get(blk) or {}).get("markers")
             if blk in p and (m is None or (isinstance(m, str) and m.startswith("TODO"))):
                 out.append(f"{i}: params.{blk}.markers not set")
+        if d.get("recipe") == "omics_condition" and not (d.get("table") or {}).get("source"):
+            out.append(f"{i}: no table source (table.url for PRIDE, table.study/analysis for MWB)")
+        if d.get("recipe") == "omics_condition" and rules.card_for(d.get("steps"), "enrichment") == "ora_hypergeom" \
+                and not (p.get("enrichment") or {}).get("sets"):
+            out.append(f"{i}: enrichment.sets not set for ora_hypergeom")
         if d.get("recipe") == "bulk_condition":
             if not (d.get("counts") or {}).get("source") and not all(x.get("files") for x in d.get("samples", [])):
                 out.append(f"{i}: no counts source (counts.url, or one counts file per sample)")

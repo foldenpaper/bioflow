@@ -72,7 +72,7 @@ def main(argv=None):
     b = nsub.add_parser("log", help="append a free-text line to the run log")
     b.add_argument("project"); b.add_argument("message")
 
-    a = sub.add_parser("profile", help="GEO series design, replicates, file formats, score")
+    a = sub.add_parser("profile", help="GEO series, PRIDE project (PXD…) or Metabolomics Workbench study (ST…): design, replicates, files, score")
     a.add_argument("gse", nargs="+")
     a.add_argument("--organism")
     a.add_argument("--sheet", metavar="DIR", help="also write <gse>_<modality>_samplesheet.csv here")
@@ -220,9 +220,9 @@ def main(argv=None):
         return
     if args.cmd == "profile":
         from pathlib import Path
-        from . import geo
+        from . import geo, repos
         for gse in args.gse:
-            prof = geo.profile(gse, organism=args.organism)
+            prof = repos.profile(gse) if gse.upper().startswith(("PXD", "ST")) else geo.profile(gse, organism=args.organism)
             print(geo.report(prof))
             if args.sheet:
                 Path(args.sheet).mkdir(parents=True, exist_ok=True)

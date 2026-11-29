@@ -1,0 +1,38 @@
+id: prot_qc_normalize
+title: Proteomics intensity QC, valid-value filter and median normalization
+slot: 01_qc_preprocessing
+modalities:
+- proteomics
+status: verified
+default: true
+language: python
+when_to_use: "Protein- or peptide-level label-free intensities (MaxQuant LFQ, DIA-NN pg_matrix, Spectronaut,
+  any samples x proteins table) before imputation and differential abundance."
+when_not_to_use: "TMT/iTRAQ reporter ratios across several plexes (needs a bridge-channel or IRS
+  normalization first); spectral counts (count models instead); tables already imputed upstream (check
+  the methods of the source)."
+requires:
+  obs:
+  - sample
+  - condition
+  packages:
+  - scipy>=1.10
+inputs:
+- AnnData, one row per biological sample, .X intensities (linear with 0 for missing, or log2 with NaN)
+outputs:
+- .X and layers['log2'] (log2, median-centred, NaN = not quantified), obs qc_flag
+- results/tables/qc_summary.csv, plot data pca, sample_correlation
+pitfalls:
+- "Valid-value filter: quantified in >= 70 % of the samples of at least one group (Perseus convention);
+  stricter filters hide on/off proteins."
+- "Median centering assumes most proteins do not change; it fails for enrichment pull-downs."
+- "Flagged samples are kept and reported as notify decisions."
+source:
+  citation: "Lazar et al., J Proteome Res, 2016 (missing-value mechanisms in label-free proteomics)"
+  doi: 10.1021/acs.jproteome.5b00981
+  pmid: ''
+  repo: ''
+receipts:
+  test: tests/test_omics.py::test_proteomics_pipeline_recovers_planted
+  verified_on: "2026-11-29: Python 3.13, toy proteomics with loading offsets and MNAR missingness"
+  versions: {}

@@ -193,3 +193,82 @@ def make_bulk(n_per_group: int = 4, n_background: int = 400, depth: float = 2e6,
     for c in ("condition", "batch"):
         obs[c] = obs[c].astype("category")
     return ad.AnnData(X=np.asarray(X, dtype=np.float32), obs=obs, var=pd.DataFrame(index=genes))
+
+
+# ---------------------------------------------------------------- proteomics / metabolomics
+PROT_UP = [f"Gene{i:04d}" for i in range(0, 25)]
+PROT_DOWN = [f"Gene{i:04d}" for i in range(25, 50)]
+OMICS_LFC = 1.5
+METAB_SETS = {"Purine metabolism": [f"M{i:03d}" for i in range(0, 15)] + [f"M{i:03d}" for i in range(100, 105)],
+              "Bile acid biosynthesis": [f"M{i:03d}" for i in range(150, 170)],
+              "Random pathway": [f"M{i:03d}" for i in range(200, 220)]}
+METAB_UP = [f"M{i:03d}" for i in range(0, 15)]
+METAB_DOWN = [f"M{i:03d}" for i in range(15, 30)]
+METAB_UNSTABLE = [f"M{i:03d}" for i in range(280, 300)]  # high RSD in pooled QC injections
+
+
+def make_proteomics(n_per_group: int = 4, n_features: int = 1200, seed: int = 4, raw: bool = True):
+    """Label-free protein intensities (samples x proteins) with planted truth.
+
+    log2 abundance ~ N(24, 2) per protein; PROT_UP / PROT_DOWN shift by OMICS_LFC in IR; each sample
+    has a loading offset (median normalization must remove it); values below a per-sample detection
+    limit go missing (MNAR) plus 1 % at random (MCAR). raw=True returns linear intensities with 0 for
+    missing, like MaxQuant LFQ columns."""
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    feats = [f"Gene{i:04d}" for i in range(n_features)]
+    mu = rng.normal(24, 2, n_features)
+    rows, X = [], []
+    for cond in ("Sham", "IR"):
+        for i in range(n_per_group):
+            v = mu + rng.normal(0, 0.25, n_features) + rng.normal(0, 0.6)  # biology + loading
+            if cond == "IR":
+                v[:25] += OMICS_LFC
+                v[25:50] -= OMICS_LFC
+            limit = np.quantile(v, 0.12) + rng.normal(0, 0.2)
+            miss = (v < limit) & (rng.random(n_features) < 0.8) | (rng.random(n_features) < 0.01)
+            v[miss] = np.nan
+            X.append(v)
+            rows.append({"sample": f"{cond}_{i + 1}", "condition": cond})
+    X = np.asarray(X)
+    if raw:
+        X = np.where(np.isnan(X), 0.0, 2 ** X)
+    obs = pd.DataFrame(rows)
+    obs.index = obs["sample"].values
+    obs["condition"] = obs["condition"].astype("category")
+    return ad.AnnData(X=X.astype(np.float64), obs=obs, var=pd.DataFrame(index=feats))
+
+
+def make_metabolomics(n_per_group: int = 6, n_features: int = 300, n_qc: int = 4, seed: int = 6):
+    """LC-MS peak areas (samples x metabolites): dilution per sample (PQN must remove it), pooled QC
+    injections (obs sample_type 'QC') in which METAB_UNSTABLE vary a lot, planted METAB_UP/DOWN, MNAR."""
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    feats = [f"M{i:03d}" for i in range(n_features)]
+    mu = rng.normal(14, 2, n_features)
+    unstable = np.isin(feats, METAB_UNSTABLE)
+    rows, X = [], []
+    groups = [("Sham", "Sample")] * n_per_group + [("IR", "Sample")] * n_per_group + [("QC", "QC")] * n_qc
+    counter = {}
+    for cond, kind in groups:
+        counter[cond] = counter.get(cond, 0) + 1
+        v = mu + rng.normal(0, 0.3, n_features)
+        if cond == "IR":
+            v[:15] += OMICS_LFC
+            v[15:30] -= OMICS_LFC
+        if cond == "QC":  # pooled: average of both groups
+            v[:15] += OMICS_LFC / 2
+            v[15:30] -= OMICS_LFC / 2
+        v = v + np.where(unstable, rng.normal(0, 1.2, n_features), rng.normal(0, 0.05, n_features))
+        v = v + np.log2(rng.uniform(0.5, 2.0))  # dilution
+        limit = np.quantile(v, 0.05)
+        v[(v < limit) & (rng.random(n_features) < 0.7)] = np.nan
+        X.append(np.where(np.isnan(v), np.nan, 2 ** v))
+        rows.append({"sample": f"{cond}_{counter[cond]}", "condition": cond, "sample_type": kind})
+    obs = pd.DataFrame(rows)
+    obs.index = obs["sample"].values
+    for c in ("condition", "sample_type"):
+        obs[c] = obs[c].astype("category")
+    return ad.AnnData(X=np.asarray(X, dtype=np.float64), obs=obs, var=pd.DataFrame(index=feats))

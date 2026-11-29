@@ -1,0 +1,36 @@
+id: ora_hypergeom
+title: Over-representation analysis of significant features (hypergeometric)
+slot: 11_enrichment
+modalities:
+- "metabolomics"
+- "proteomics"
+- "bulk"
+status: verified
+default: true
+language: python
+when_to_use: "Metabolomics (pathway sets of measured metabolites), or any omics where only a list of hits is
+  meaningful; up and down hits are tested separately against the measured features as background."
+when_not_to_use: "When a full ranking exists and features number in the thousands (gsea_prerank uses more
+  information); sets built from all genes of a genome when only a few hundred metabolites are measured
+  (always use the measured background, which this card does)."
+requires:
+  packages:
+  - scipy>=1.10
+inputs:
+- "AnnData with a DE table in uns[de_key]; sets {name: [feature ids]} (e.g. KEGG / SMPDB pathways mapped to the table's metabolite ids)"
+outputs:
+- "results/tables/ora.csv (set, direction, overlap, set_size, pvalue, padj, features), plot data ora"
+pitfalls:
+- "Metabolite ids must match the sets (name, KEGG, HMDB, RefMet); unmatched features silently shrink the
+  sets, so the table reports set_size after matching."
+- "Hypergeometric P assumes independent features, which pathway members are not; treat P as a ranking."
+source:
+  citation: "Marco-Ramell et al., BMC Bioinformatics, 2018 (enrichment tools for metabolomics); Pang et al.,
+    Nucleic Acids Res, 2021 (MetaboAnalyst 5.0, measured background)"
+  doi: 10.1186/s12859-017-2006-0
+  pmid: ''
+  repo: ''
+receipts:
+  test: tests/test_omics.py::test_metabolomics_pipeline_recovers_planted
+  verified_on: "2026-11-29: Python 3.13 (scipy), toy metabolite sets with one planted pathway"
+  versions: {}

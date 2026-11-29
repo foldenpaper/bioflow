@@ -1,0 +1,33 @@
+id: impute_left_censored
+title: Left-censored imputation (MinProb or half-minimum)
+slot: 01_qc_preprocessing
+modalities:
+- proteomics
+- metabolomics
+status: verified
+default: true
+language: python
+when_to_use: "After the valid-value filter, when missing values are mostly below the detection limit (missing
+  more often in the low-abundance range), the usual case for label-free proteomics and LC-MS metabolomics."
+when_not_to_use: "Missing values at random across the intensity range (use kNN or skip imputation and test
+  only complete features); more than ~30 % missing overall (the test then mostly compares imputed noise)."
+requires:
+  obs:
+  - sample
+  packages: []
+inputs:
+- AnnData with log2 values in .X and NaN for missing
+outputs:
+- .X imputed, layers['imputed'] (boolean mask), uns['imputation']
+pitfalls:
+- "MinProb draws are random: the seed is fixed and recorded; results depend slightly on it."
+- "Imputed values shrink variance of absent-in-one-group features; report how many hits rely on imputation."
+source:
+  citation: "Lazar et al., J Proteome Res, 2016"
+  doi: 10.1021/acs.jproteome.5b00981
+  pmid: ''
+  repo: ''
+receipts:
+  test: tests/test_omics.py::test_proteomics_pipeline_recovers_planted
+  verified_on: "2026-11-29: Python 3.13, toy proteomics with MNAR missingness"
+  versions: {}

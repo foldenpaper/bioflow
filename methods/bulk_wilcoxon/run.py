@@ -27,7 +27,10 @@ def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
     h = _deseq_helpers()
     sub = h.subset(adata, p)
-    X = np.asarray(sub.layers[p["layer"]], dtype=float)
+    counts = p["layer"] in sub.layers
+    X = np.asarray(sub.layers[p["layer"]] if counts else sub.X, dtype=float)
+    if not counts:  # proteomics / metabolomics: log2 abundances in .X
+        p["normalize"] = None
     if p["normalize"] == "cpm":
         X = X / X.sum(axis=1, keepdims=True) * 1e6
     cond = sub.obs[p["condition_key"]].astype(str).values
@@ -41,7 +44,12 @@ def run(adata, project=None, **params):
     res = pd.DataFrame({"gene": sub.var_names, "baseMean": X.mean(0), "log2FoldChange": lfc,
                         "stat": z, "pvalue": pv, "padj": bh(pv),
                         "n_samples_treated": len(a), "n_samples_reference": len(b)})
-    h.write_outputs(sub, res, project, p)
-    adata.uns["bulk_de"] = res
+    if counts:
+        h.write_outputs(sub, res, project, p)
+        adata.uns["bulk_de"] = res
+    else:
+        from bioflow import omics
+        omics.de_outputs(sub, res, project, p["sample_key"], p["condition_key"], top=p["top_genes"])
+        adata.uns["de"] = res
     adata.uns["de_design"] = "Wilcoxon rank-sum, two-sided"
     return adata

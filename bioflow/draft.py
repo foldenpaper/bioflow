@@ -26,6 +26,7 @@ from pathlib import Path
 import pandas as pd
 
 from . import __version__, decisions, methods
+from .recipes import source_url
 
 STEP_CARDS = {
     "sc_condition": ["qc_mad_filtering", "doublet_scrublet", "normalize_hvg_pca", "harmony_integration",
@@ -33,6 +34,7 @@ STEP_CARDS = {
     "spatial_condition": ["qc_mad_filtering", "normalize_hvg_pca", "leiden_marker_annotation",
                           "squidpy_spatial_stats", "pseudobulk_deseq2"],
     "bulk_condition": ["bulk_qc_filter", "bulk_deseq2", "gsea_prerank", "tf_pathway_activity"],
+    "omics_condition": ["prot_qc_normalize", "impute_left_censored", "limma_moderated_t", "gsea_prerank"],
 }
 METHOD_TEXT = {
     "qc_mad_filtering": "Cells (spots) were filtered per sample with median absolute deviation (MAD) "
@@ -62,6 +64,16 @@ METHOD_TEXT = {
     "bulk_deconvolution_nnls": "Cell-type mRNA fractions per bulk sample were estimated by non-negative least "
                                "squares on CPM against a signature of marker genes from the annotated "
                                "single-cell dataset {reference}",
+    "prot_qc_normalize": "Protein intensities were log2-transformed, kept when quantified in at least {min_valid_pct}% "
+                         "of the samples of one group and median-centred per sample",
+    "metab_qc_normalize": "Metabolite features with RSD above {max_rsd_pct}% across pooled QC injections were removed, "
+                          "features kept when detected in at least {min_valid_pct}% of one group (80 % rule), "
+                          "intensities normalized by probabilistic quotient normalization and log2-transformed",
+    "impute_left_censored": "Missing values, treated as below the detection limit, were imputed by {impute}",
+    "limma_moderated_t": "Differential abundance was tested per feature with a linear model and empirical-Bayes "
+                         "moderated t statistics (limma method, design {design}), Benjamini-Hochberg adjusted P",
+    "ora_hypergeom": "Pathway over-representation of changed features was tested by the hypergeometric test "
+                     "with all measured features as background, up and down separately",
     "pseudobulk_deseq2": "Condition differences were tested by pseudobulk DESeq2: counts summed per "
                          "sample and {group}, samples as replicates, Benjamini-Hochberg adjusted P",
 }
@@ -226,6 +238,57 @@ def _bulk_results(project, d, s, nums) -> list[str]:
     return out
 
 
+def _omics_results(project, d, s, nums) -> list[str]:
+    c = s["contrast"]
+    t, r = c["treated"], c["reference"]
+    unit = "proteins" if d["modality"] == "proteomics" else "metabolites"
+    reps = ", ".join(f"{k} {v}" for k, v in s["replicates"].items())
+    nums += [("samples", s["n_samples"]), (f"{unit} analysed", s["n_features"]),
+             (f"{unit} before filter", s["features_before_filter"]), ("% missing", s["pct_missing"])]
+    out = [f"### {d['id']}: {d['modality']}, {t} vs {r}", ""]
+    line = (f"{s['n_samples']} samples ({reps}) with {s['n_features']:,} of {s['features_before_filter']:,} {unit} "
+            f"after filtering; {s['pct_missing']}% of the remaining values were missing")
+    imp = s.get("imputation")
+    if imp:
+        line += f" and imputed ({imp['method']})"
+    if s.get("rsd_removed"):
+        nums += [("removed by QC RSD", s["rsd_removed"]), ("QC injections", s["qc_injections"])]
+        line += f"; {s['rsd_removed']} features failed the pooled-QC RSD filter ({s['qc_injections']} QC injections)"
+    out.append(line + ".")
+    pv = s.get("pc_variance") or []
+    if len(pv) == 2:
+        nums += [("PC1 %", round(100 * pv[0])), ("PC2 %", round(100 * pv[1]))]
+        out.append(f"PC1 and PC2 explain {100 * pv[0]:.0f}% and {100 * pv[1]:.0f}% of the variance (Figure, a).")
+    if s.get("flagged"):
+        out.append("Flagged by QC and kept: " + "; ".join(f"{k} ({v})" for k, v in s["flagged"].items()) + ".")
+    k = s.get("de")
+    if k:
+        nums += [("up", k["up"]), ("down", k["down"]), ("tested", k["tested"])]
+        up, down = _top_bulk(project, d["id"])
+        line = (f"{k['up']} {unit} were higher and {k['down']} lower in {t} (padj < 0.05, |log2FC| > 1, of "
+                f"{k['tested']:,} tested; {s.get('design') or 'DE'}; Figure, c–d).")
+        if up:
+            line += f" Up in {t}: {', '.join(up)}."
+        if down:
+            line += f" Down in {t}: {', '.join(down)}."
+        if k.get("mostly_imputed"):
+            nums += [("hits mostly imputed", k["mostly_imputed"])]
+            line += f" {k['mostly_imputed']} of these hits rest mostly on imputed values in one group."
+        out.append(line)
+    for key, what in (("gsea", "Hallmark gene sets"), ("ora", "pathway tests")):
+        g = s.get(key)
+        if g:
+            nums += [(f"{key} significant", g["n_significant"])]
+            line = f"{g['n_significant']} of {g['tested']} {what} were significant (padj < 0.05)"
+            if g["up"]:
+                line += f"; up in {t}: {', '.join(g['up'])}"
+            if g["down"]:
+                line += f"; down in {t}: {', '.join(g['down'])}"
+            out.append(line + ".")
+    out.append("<!-- AGENT: what this layer adds for the topic and whether it agrees with the transcript data, cited. -->")
+    return out
+
+
 def _top_bulk(project: Path, ds: str, n=5, padj=0.05, lfc=1.0):
     f = project / "results" / "tables" / ds / "de.csv"
     if not f.exists():
@@ -258,9 +321,11 @@ def draft_report(project, title: str | None = None) -> Path:
         conds = [x["condition"] for x in d["samples"]]
         groups = ", ".join(f"{k} {conds.count(k)}" for k in dict.fromkeys(conds))
         n = s.get("n_cells") or s.get("n_spots")
-        n = f"{s['n_genes']:,} genes" if d["recipe"] == "bulk_condition" else f"{n:,}"
+        n = (f"{s['n_genes']:,} genes" if d["recipe"] == "bulk_condition" else
+             f"{s['n_features']:,} {'proteins' if d['modality'] == 'proteomics' else 'metabolites'}"
+             if d["recipe"] == "omics_condition" else f"{n:,}")
         exc = "; ".join(f"{e['sample']} ({e['reason']})" for e in d.get("excluded", [])) or "none"
-        L.append(f"| [{d['gse']}](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={d['gse']}) "
+        L.append(f"| [{d['gse']}]({source_url(d['gse'])}) "
                  f"{d['id']} | {d['modality']} | {d.get('organism', '')} | {groups} | {n} | {exc} |")
     L += ["", "## 3. Methods", ""]
     seen = set()
@@ -277,7 +342,7 @@ def draft_report(project, title: str | None = None) -> Path:
             if cid not in METHOD_TEXT:
                 L.append(f"- {d['modality']}: card `{cid}`{_cite(cid)}.")
                 continue
-            key = (cid, d["recipe"])
+            key = (cid, d["modality"])
             if key in seen:
                 continue
             seen.add(key)
@@ -295,7 +360,13 @@ def draft_report(project, title: str | None = None) -> Path:
                                            min_count=qc.get("min_count", 10),
                                            design=summ.get("design") or "~ condition",
                                            gene_sets="MSigDB Hallmark" if gs == "hallmark" else "plan gene sets",
-                                           reference=(p.get("deconvolution") or {}).get("reference"))
+                                           reference=(p.get("deconvolution") or {}).get("reference"),
+                                           min_valid_pct=round(100 * qc.get("min_valid", 0.7 if d["modality"] ==
+                                                                             "proteomics" else 0.8)),
+                                           max_rsd_pct=round(100 * qc.get("max_rsd", 0.3)),
+                                           impute={"minprob": "MinProb (draws around the 1st percentile of each "
+                                                              "sample)", "halfmin": "half of each feature's minimum"}
+                                           .get((p.get("impute") or {}).get("method"), "MinProb"))
             L.append(f"- {d['modality']}: {text}{_cite(cid)}. Card `{cid}`.")
     man = project / "results" / "run_manifest.json"
     if man.exists():
@@ -309,7 +380,7 @@ def draft_report(project, title: str | None = None) -> Path:
     for d in blocks:
         s, nums = sums[d["id"]], []
         L += {"sc_condition": _sc_results, "spatial_condition": _spatial_results,
-              "bulk_condition": _bulk_results}[d["recipe"]](project, d, s, nums)
+              "bulk_condition": _bulk_results, "omics_condition": _omics_results}[d["recipe"]](project, d, s, nums)
         fig = project / "results" / "figures" / f"Figure_{d['id']}.png"
         if fig.exists():
             cap = fig.with_suffix(".caption.md")
@@ -332,7 +403,10 @@ def draft_report(project, title: str | None = None) -> Path:
         if s.get("clusters_follow_condition"):
             L.append(f"- {d['id']}: expression clusters follow the condition, so they are not anatomical domains.")
         qcf = project / "results" / "tables" / d["id"] / "qc_summary.csv"
-        if d["recipe"] == "bulk_condition":
+        if d["recipe"] in ("bulk_condition", "omics_condition"):
+            if s.get("de", {}).get("mostly_imputed"):
+                L.append(f"- {d['id']}: {s['de']['mostly_imputed']} hits rest mostly on imputed values; check "
+                         "`pct_imputed_*` in de.csv before calling them changed.")
             if s.get("flagged"):
                 L.append(f"- {d['id']}: QC flagged {', '.join(s['flagged'])}; kept unless you chose otherwise.")
             if s.get("deconvolution"):
@@ -345,7 +419,7 @@ def draft_report(project, title: str | None = None) -> Path:
                     L.append(f"- {d['id']}: sample {r.sample} {r.flag.removeprefix('check: ')} "
                              f"(median mt {r.median_pct_mt}%, cap {r.max_pct_mt_used}%, "
                              f"{r.n_cells_before} → {r.n_cells_after} cells).")
-    if any(d["recipe"] != "bulk_condition" for d in blocks):
+    if any(d["recipe"] in ("sc_condition", "spatial_condition") for d in blocks):
         L.append("- Cell types are named from marker scores; check `cluster_annotation.csv` before strong claims.")
     L += [
           "<!-- AGENT: model mismatch, technical caveats, what was not tested. -->", "",
@@ -357,7 +431,7 @@ def draft_report(project, title: str | None = None) -> Path:
           decisions.report_section(project) or "_No decisions recorded._", "",
           "## References", "<!-- AGENT: numbered, verified (PMID or DOI); unverified marked UNVERIFIED. -->", ""]
     for d in blocks:
-        L.append(f"- {d['gse']}: https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={d['gse']}")
+        L.append(f"- {d['gse']}: {source_url(d['gse'])}")
     waiting = [q for q in decisions.pending(project)]
     if waiting:
         L.insert(2, "> **Waiting for decisions:** " + "; ".join(f"{q.get('dataset') or ''} {q['title']}"
