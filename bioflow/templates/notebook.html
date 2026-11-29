@@ -404,7 +404,11 @@ async function load(){
 function synced(){ $("#dot").classList.remove("off");
   $("#syncText").textContent = "实时同步 · " + new Date().toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"}); }
 async function poll(){
-  try{ const v = (await (await fetch("/api/version")).json()).version;
+  try{ const j = await (await fetch("/api/version")).json(), v = j.version;
+    if (j.stale && !window.__staleShown){ window.__staleShown = 1; const d = document.createElement("div");
+      d.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99;background:var(--accent);color:white;padding:8px 16px;font-size:13.5px;text-align:center";
+      d.innerHTML = `代码已更新到 v${esc(j.stale)}，但笔记本服务还是旧的：在运行它的终端按 Ctrl+C，再执行 <code style="color:white">python -m bioflow notebook</code> 重开。`;
+      document.body.appendChild(d); }
     if (v !== S.version){ await load(); toast("文件有更新，已刷新"); document.body.classList.add("flash");
       setTimeout(()=>document.body.classList.remove("flash"),1200); } else synced();
   }catch(e){ $("#dot").classList.add("off"); $("#syncText").textContent = "未连接（服务已关闭？）"; }
@@ -1042,7 +1046,11 @@ async function kbPage(){
     <p>方法卡片、经验和规程都读自本机的 BioFlow 仓库，和 agent 用的是同一份。文献追踪提出的新卡片和经验先进“待审核”，你采纳后才进入方法库，默认方法不会因此改变。</p></section>
     <div class="tabs" style="margin-top:0">${tabs.map(([k,l])=>`<a href="#/kb/${k}" class="kbt ${k===r.tab?"on":""}">${l}</a>`).join("")}</div>`;
   if (r.tab === "methods") h += kbMethods();
-  else if (r.tab === "review"){ if (!LR) LR = await (await fetch("/api/learn")).json(); h += kbReview(); }
+  else if (r.tab === "review"){
+    if (!LR){ $("#app").innerHTML = h + `<div class="card sec empty">加载待审核内容…</div>`;
+      try { const rr = await fetch("/api/learn"); if (!rr.ok) throw new Error(rr.status); LR = await rr.json(); if (!LR.cards) throw new Error("bad data"); }
+      catch(e){ LR = null; $("#app").innerHTML = h + `<div class="card sec empty">读不到待审核内容（${esc(String(e.message||e))}）。<br>多半是笔记本服务还是更新代码之前启动的：在运行它的终端按 Ctrl+C 关掉，再执行 <code>python -m bioflow notebook</code> 重新打开。</div>`; return; } }
+    try { h += kbReview(); } catch(e){ h += `<div class="card sec empty">待审核页出错：${esc(String(e.message||e))}</div>`; } }
   else if (r.tab === "lessons") h += `<section class="card sec">${md(KB.lessons)}</section>`;
   else if (r.tab === "skills") h += kbSkills();
   else if (r.tab === "style") h += kbStyle();

@@ -38,6 +38,15 @@ def _state(base: Path) -> dict:
     return snap
 
 
+def _stale() -> str:
+    """The code on disk is newer than the running server (e.g. after `git pull`): the page is
+    re-read from disk on every request but the Python modules are not, so new pages break."""
+    from . import __version__
+    import re
+    m = re.search(r'__version__\s*=\s*"([^"]+)"', (ROOT / "bioflow" / "__init__.py").read_text(encoding="utf-8"))
+    return m.group(1) if m and m.group(1) != __version__ else ""
+
+
 def export_html(base, out) -> Path:
     """A single self-contained, read-only HTML snapshot (open it anywhere, e.g. on a phone)."""
     data = json.dumps(_state(Path(base)), ensure_ascii=False).replace("</", "<\\/")
@@ -102,7 +111,7 @@ def make_handler(base: Path):
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                     return self._send(200, nb.step_detail(self._project(q["project"]), q["dataset"], q["step"]))
                 if path == "/api/version":
-                    return self._send(200, {"version": nb.snapshot(base)["version"]})
+                    return self._send(200, {"version": nb.snapshot(base)["version"], "stale": _stale()})
                 if path.startswith("/fig/"):
                     name, fname = path[len("/fig/"):].rsplit("/", 1)  # topic ids may hold a '/'
                     p = self._project(name) / "results" / "figures" / Path(fname).name

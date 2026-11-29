@@ -131,3 +131,11 @@ def test_ingest_dedupes_and_cross_checks(root):
     assert dict(learn.check_seen(["10.2/prot", "never seen title of a paper here"], root))["10.2/prot"]
     again = learn.ingest(found[1:2], "Antigravity", root=root, today="2026-12-06", fetched={"pubmed": [], "biorxiv": PAPERS["biorxiv"]})
     assert again["new"] == [] and again["missed"] == []
+
+
+def test_stale_server_detection(monkeypatch):
+    import bioflow
+    from bioflow import notebook_server
+    assert notebook_server._stale() == ""
+    monkeypatch.setattr(bioflow, "__version__", "0.0.1")
+    assert notebook_server._stale() != ""
