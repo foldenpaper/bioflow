@@ -112,8 +112,22 @@ def test_repo_inbox_is_valid():
     assert learn.check() == {}
 
 
-def test_launchd_plist_is_valid_xml():
-    import plistlib
-    p = plistlib.loads(learn.launchd_plist("/x/.venv/bin/python", ROOT).encode())
-    assert p["StartCalendarInterval"] == {"Weekday": 1, "Hour": 9, "Minute": 0}
-    assert "learn watch --days 10" in p["ProgramArguments"][2]
+
+def test_ingest_dedupes_and_cross_checks(root):
+    learn.watch(root=root, fetched={"pubmed": PAPERS["pubmed"][:1], "biorxiv": []}, today="2026-11-20")
+    found = [
+        {"title": "scFoo: a scalable deep learning framework for single-cell RNA-seq integration",
+         "doi": "https://doi.org/10.9/journal-version", "topic": "single_cell"},  # same title, new DOI
+        {"title": "A new proteomics imputation benchmark for DIA data", "doi": "10.2/prot", "topic": "proteomics"},
+        {"title": "A new proteomics imputation benchmark for DIA data", "doi": "10.2/prot", "topic": "proteomics"},
+        {"title": "no id at all"},
+    ]
+    d = learn.ingest(found, "Antigravity", root=root, today="2026-11-29", fetched={"pubmed": [], "biorxiv": PAPERS["biorxiv"]})
+    assert [p["doi"] for p in d["new"]] == ["10.2/prot"]
+    assert len(d["duplicates"]) == 3
+    assert {c["key"] for c in d["missed"]} == {"doi:10.1101/sp", "doi:10.1101/dock"}
+    assert "spatial" in d["empty_topics"] and "proteomics" not in d["empty_topics"]
+    assert d["window_days"] == 12  # 9 days since last run + 3 overlap, at least 7
+    assert dict(learn.check_seen(["10.2/prot", "never seen title of a paper here"], root))["10.2/prot"]
+    again = learn.ingest(found[1:2], "Antigravity", root=root, today="2026-12-06", fetched={"pubmed": [], "biorxiv": PAPERS["biorxiv"]})
+    assert again["new"] == [] and again["missed"] == []

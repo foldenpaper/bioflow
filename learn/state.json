@@ -1,0 +1,14 @@
+{
+ "last_run": "2026-11-29",
+ "runs": [
+  {
+   "date": "2026-11-29",
+   "found_by": "bioflow.learn.watch (first run)",
+   "window_days": 30,
+   "found": 0,
+   "new": 0,
+   "duplicates": 0,
+   "missed": 40
+  }
+ ]
+}

@@ -74,10 +74,70 @@ def _log(root: Path, **entry) -> None:
         fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+def norm_doi(doi: str) -> str:
+    d = (doi or "").strip().lower()
+    for pre in ("https://doi.org/", "http://doi.org/", "doi.org/", "doi:"):
+        d = d.removeprefix(pre)
+    return d
+
+
+def norm_title(title: str) -> str:
+    """Lower case, letters and digits only: a preprint and its journal version usually match."""
+    return re.sub(r"[^a-z0-9]+", "", (title or "").lower())[:120]
+
+
 def paper_key(p: dict) -> str:
-    """Stable id for de-duplication: DOI (lower case) if known, else PMID."""
-    doi = (p.get("doi") or "").lower().strip()
-    return f"doi:{doi}" if doi else f"pmid:{p.get('pmid')}"
+    """Stable id for de-duplication: DOI (lower case) if known, else PMID, else title."""
+    doi = norm_doi(p.get("doi"))
+    if doi:
+        return f"doi:{doi}"
+    if p.get("pmid"):
+        return f"pmid:{p['pmid']}"
+    return f"title:{norm_title(p.get('title'))}"
+
+
+class Seen:
+    """Every paper ever screened (learn/seen.json), matched by DOI, PMID or normalized title,
+    so the same work is not proposed twice even when its preprint and journal DOIs differ."""
+
+    def __init__(self, root: Path = ROOT):
+        self.f = paths(root)["seen"]
+        self.d: dict = _read_json(self.f, {})
+        self._index()
+
+    def _index(self):
+        self.by = {}
+        for k, v in self.d.items():
+            self.by[k] = k
+            for alias in (f"pmid:{v['pmid']}" if v.get("pmid") else None,
+                          f"doi:{norm_doi(v['doi'])}" if v.get("doi") else None,
+                          f"title:{v['title_norm']}" if v.get("title_norm") else None):
+                if alias:
+                    self.by[alias] = k
+
+    def match(self, p: dict) -> str | None:
+        """The seen.json key this paper matches, or None if it is new."""
+        for alias in (f"doi:{norm_doi(p.get('doi'))}" if p.get("doi") else None,
+                      f"pmid:{p['pmid']}" if p.get("pmid") else None,
+                      f"title:{norm_title(p.get('title'))}" if len(norm_title(p.get("title"))) >= 25 else None):
+            if alias and alias in self.by:
+                return self.by[alias]
+        return None
+
+    def add(self, p: dict, state: str, **extra) -> str:
+        k = self.match(p) or paper_key(p)
+        old = self.d.get(k, {})
+        self.d[k] = {**old, "state": state if old.get("state") not in ("drafted", "rejected") else old["state"],
+                     "date": old.get("date") or date.today().isoformat(),
+                     "title": (p.get("title") or old.get("title", ""))[:160],
+                     "title_norm": norm_title(p.get("title")) or old.get("title_norm", ""),
+                     "doi": norm_doi(p.get("doi")) or old.get("doi", ""),
+                     "pmid": str(p.get("pmid") or old.get("pmid", "")), **extra}
+        self._index()
+        return k
+
+    def save(self):
+        _write_json(self.f, self.d)
 
 
 # ---------------- 1. watch ----------------
@@ -192,7 +252,7 @@ def _card_terms(root: Path) -> dict[str, list[str]]:
 
 def watch(days: int | None = None, root: Path = ROOT, per_query: int = 40, top: int = 25,
           sources=("pubmed", "biorxiv"), fetched: dict[str, list[dict]] | None = None,
-          today: str | None = None) -> dict:
+          today: str | None = None, mark_seen: bool = True) -> dict:
     """Screen new papers and write learn/digests/<date>.{md,json}. Returns the digest.
 
     `fetched` lets an agent pass in results it got from PubMed/bioRxiv MCP tools instead
@@ -202,7 +262,7 @@ def watch(days: int | None = None, root: Path = ROOT, per_query: int = 40, top: 
     P = paths(root)
     cfg = load_watch(root)
     days = days or int(cfg.get("window_days", 30))
-    seen = _read_json(P["seen"], {})
+    seen = Seen(root)
     card_terms = _card_terms(root)
     fetched = fetched or {}
     pool: list[tuple[dict, dict, bool]] = []  # (paper, topic, came from the topic's own query)
@@ -230,7 +290,7 @@ def watch(days: int | None = None, root: Path = ROOT, per_query: int = 40, top: 
     for p, t, matched in pool:
         k = paper_key(p)
         n_screened.add(k)
-        if k in seen:
+        if seen.match(p):
             continue
         s, related = score(p, t, card_terms, matched)
         if s <= 0:
@@ -241,13 +301,17 @@ def watch(days: int | None = None, root: Path = ROOT, per_query: int = 40, top: 
             best[k] = cand
     ranked = _rank(list(best.values()), cfg["topics"], top)
     today = today or date.today().isoformat()
-    for c in ranked:  # screened candidates are not shown again in the next digest
-        seen[c["key"]] = {"state": "candidate", "date": today, "title": c["title"][:140]}
-    _write_json(P["seen"], seen)
+    if mark_seen:  # screened candidates are not shown again in the next digest
+        for c in ranked:
+            seen.add(c, "candidate", found_by="bioflow.learn.watch")
+        seen.save()
     digest = {"date": today, "window_days": days, "n_screened": len(n_screened),
               "n_candidates": len(ranked), "errors": errors, "candidates": ranked}
     _write_json(P["digests"] / f"{today}.json", digest)
     (P["digests"] / f"{today}.md").write_text(digest_md(digest), encoding="utf-8")
+    st = _read_json(P["learn"] / "state.json", {})
+    st["last_run"] = max(st.get("last_run", ""), today)
+    _write_json(P["learn"] / "state.json", st)
     return digest
 
 
@@ -282,6 +346,111 @@ def digest_md(d: dict) -> str:
     for x in d.get("drafted", []):
         lines.append(f"\nDrafted for review: {x}")
     return "\n".join(lines) + "\n"
+
+
+# ---------------- 1b. agent search (Antigravity / any LLM with web search) ----------------
+
+OVERLAP_DAYS = 3
+
+
+def window(root: Path = ROOT, today: str | None = None) -> tuple[str, int]:
+    """Search window for this run: from the last run (minus a 3-day overlap) to today, so a
+    skipped week leaves no gap. 7 to 60 days; the first run uses watch.yaml window_days."""
+    st = _read_json(paths(root)["learn"] / "state.json", {})
+    t = date.fromisoformat(today) if today else date.today()
+    if st.get("last_run"):
+        days = (t - date.fromisoformat(st["last_run"])).days + OVERLAP_DAYS
+        days = min(max(days, 7), 60)
+    else:
+        days = int(load_watch(root).get("window_days", 30))
+    return (t - timedelta(days=days)).isoformat(), days
+
+
+def check_seen(items: list[str], root: Path = ROOT) -> list[tuple[str, str | None]]:
+    """For DOIs, PMIDs or titles: which are already screened (key) and which are new (None)."""
+    seen = Seen(root)
+    out = []
+    for x in items:
+        x = str(x).strip()
+        if x.isdigit() or x.lower().startswith("pmid:"):
+            p = {"pmid": x.lower().removeprefix("pmid:")}
+        elif norm_doi(x).startswith("10."):
+            p = {"doi": x}
+        else:
+            p = {"title": x}
+        out.append((x, seen.match(p)))
+    return out
+
+
+def ingest(found: list[dict], found_by: str, root: Path = ROOT, crosscheck: bool = True,
+           today: str | None = None, fetched: dict | None = None) -> dict:
+    """Record what an agent found with its own search, drop repeats, and look for misses.
+
+    `found`: papers with title and doi or pmid (journal, date, url, topic = a watch.yaml topic id,
+    note optional). Returns the digest: `new` (never screened before), `duplicates` (already in
+    seen.json, also preprint vs journal by title), `missed` (the PubMed + bioRxiv cross-check found
+    them in the same window but the agent did not; the agent must look at these too), and
+    `coverage` (topics the agent returned nothing for)."""
+    P = paths(root)
+    cfg = load_watch(root)
+    today = today or date.today().isoformat()
+    start, days = window(root, today)
+    seen = Seen(root)
+    new, dups, batch = [], [], set()
+    for p in found:
+        p = {**p, "doi": norm_doi(p.get("doi")), "pmid": str(p.get("pmid") or "").strip()}
+        if not p.get("title") or not (p["doi"] or p["pmid"]):
+            dups.append({**p, "why": "skipped: needs title and doi or pmid"})
+            continue
+        k = seen.match(p)
+        if k or paper_key(p) in batch:
+            dups.append({**p, "why": f"already screened ({k or 'same batch'})"})
+            continue
+        batch.add(paper_key(p))
+        seen.add(p, "screened", found_by=found_by, topic=p.get("topic", ""))
+        new.append(p)
+    seen.save()
+    missed, errors, n_cross = [], [], 0
+    if crosscheck:
+        d = watch(days, root, fetched=fetched, today=today, mark_seen=True)
+        missed, errors, n_cross = d["candidates"], d["errors"], d["n_screened"]
+        for c in missed:
+            c["via"] = "cross-check"
+    topics = [t["id"] for t in cfg["topics"]]
+    got = {t: sum(1 for p in found if p.get("topic") == t) for t in topics}
+    digest = {"date": today, "window_days": days, "window_start": start, "found_by": found_by,
+              "n_found": len(found), "n_screened": len(found) + n_cross, "new": new, "duplicates": dups,
+              "missed": missed, "coverage": got, "empty_topics": [t for t, n in got.items() if n == 0],
+              "errors": errors, "candidates": [{**p, "via": "agent"} for p in new] + missed}
+    digest["n_candidates"] = len(digest["candidates"])
+    _write_json(P["digests"] / f"{today}.json", digest)
+    (P["digests"] / f"{today}.md").write_text(ingest_md(digest), encoding="utf-8")
+    st = _read_json(P["learn"] / "state.json", {})
+    st["last_run"] = today
+    st.setdefault("runs", []).append({"date": today, "found_by": found_by, "window_days": days,
+                                      "found": len(found), "new": len(new), "duplicates": len(dups),
+                                      "missed": len(missed)})
+    _write_json(P["learn"] / "state.json", st)
+    return digest
+
+
+def ingest_md(d: dict) -> str:
+    def row(p):
+        ident = f"doi {p['doi']}" if p.get("doi") else f"PMID {p.get('pmid')}"
+        return f"| {p.get('topic') or p.get('modality', '')} | [{p['title'][:110]}]({p.get('url', '')}) | {ident} |"
+    L = [f"# Literature watch {d['date']}", "",
+         f"Window {d['window_start']} → {d['date']} ({d['window_days']} days) · found by {d['found_by']}: "
+         f"{d['n_found']} papers, {len(d['new'])} new, {len(d['duplicates'])} already screened · "
+         f"cross-check found {len(d['missed'])} more.", ""]
+    if d["empty_topics"]:
+        L += [f"**Topics with no results from the agent:** {', '.join(d['empty_topics'])}. Search them again.", ""]
+    for title, items in (("New (agent search)", d["new"]), ("Missed by the agent (PubMed + bioRxiv cross-check)", d["missed"])):
+        L += [f"## {title}", "", "| topic | paper | id |", "| --- | --- | --- |"] + [row(p) for p in items] + [""]
+    if d["duplicates"]:
+        L += ["## Already screened (skipped)", ""] + [f"- {p['title'][:110]}: {p['why']}" for p in d["duplicates"]] + [""]
+    if d.get("errors"):
+        L += ["Errors: " + "; ".join(d["errors"])]
+    return "\n".join(L) + "\n"
 
 
 # ---------------- 2. propose ----------------
@@ -359,14 +528,16 @@ def _write_lessons(root: Path, items: list[dict]) -> None:
 
 
 def _mark_seen(root: Path, evidence: list[str], state: str, what: str) -> None:
-    P = paths(root)
-    seen = _read_json(P["seen"], {})
+    seen = Seen(root)
     for e in evidence:
         e = str(e).strip()
-        k = e.lower() if e.lower().startswith(("doi:", "pmid:")) else (
-            f"pmid:{e}" if e.isdigit() else f"doi:{e.lower().removeprefix('https://doi.org/')}")
-        seen[k] = {**seen.get(k, {}), "state": state, "date": date.today().isoformat(), "as": what}
-    _write_json(P["seen"], seen)
+        if e.lower().startswith("pmid:") or e.isdigit():
+            p = {"pmid": e.lower().removeprefix("pmid:")}
+        else:
+            p = {"doi": e}
+        k = seen.add(p, state)
+        seen.d[k]["state"], seen.d[k]["as"] = state, what
+    seen.save()
 
 
 # ---------------- 3. review ----------------
@@ -399,9 +570,10 @@ def inbox(root: Path = ROOT) -> dict:
     digests = sorted(P["digests"].glob("*.json"))
     last = _read_json(digests[-1], {}) if digests else {}
     if last:
-        last = {k: last[k] for k in ("date", "window_days", "n_screened", "n_candidates", "errors")} | {
-            "top": [{k: c.get(k) for k in ("title", "url", "journal", "score", "modality", "related_cards")}
-                    for c in last.get("candidates", [])[:12]]}
+        last = {k: last.get(k) for k in ("date", "window_days", "n_screened", "n_candidates", "errors",
+                                         "found_by", "empty_topics")} | {"n_missed": len(last.get("missed", [])),
+            "top": [{k: c.get(k) for k in ("title", "url", "journal", "score", "modality", "topic", "via", "related_cards")}
+                    for c in last.get("candidates", [])[:20]]}
     log = []
     if P["log"].exists():
         log = [json.loads(l) for l in P["log"].read_text(encoding="utf-8").splitlines() if l.strip()][-15:][::-1]
@@ -495,45 +667,3 @@ def check(root: Path = ROOT) -> dict[str, list[str]]:
             problems.setdefault(f"lesson:{x.get('id')}", []).append("missing " + ", ".join(miss))
     return problems
 
-
-# ---------------- weekly schedule (macOS launchd, no LLM) ----------------
-
-LAUNCHD_LABEL = "com.bioflow.learnwatch"
-
-
-def launchd_plist(python: str, repo: Path = ROOT, weekday: int = 1, hour: int = 9, days: int = 10) -> str:
-    """A LaunchAgent that runs `learn watch` every week (weekday 1 = Monday) and shows a
-    macOS notification. The window overlaps the week; seen.json drops repeats."""
-    log = Path(repo) / "learn" / "watch.log"
-    cmd = (f'cd "{repo}" && "{python}" -m bioflow learn watch --days {days} >> "{log}" 2>&1; '
-           f'n=$("{python}" -c "import json,glob;f=sorted(glob.glob(\'learn/digests/*.json\'))[-1];'
-           f'print(json.load(open(f))[\'n_candidates\'])"); '
-           f'osascript -e "display notification \\"本周 $n 篇候选，让 Antigravity 提炼\\" with title \\"BioFlow 文献追踪\\""')
-    esc = cmd.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    return f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>{LAUNCHD_LABEL}</string>
-  <key>ProgramArguments</key><array><string>/bin/bash</string><string>-lc</string><string>{esc}</string></array>
-  <key>StartCalendarInterval</key><dict><key>Weekday</key><integer>{weekday}</integer><key>Hour</key><integer>{hour}</integer><key>Minute</key><integer>0</integer></dict>
-  <key>RunAtLoad</key><false/>
-</dict>
-</plist>
-"""
-
-
-def schedule(install: bool = True, weekday: int = 1, hour: int = 9) -> str:
-    """Install or remove the weekly LaunchAgent on this Mac (runs only while the Mac is awake;
-    a missed run happens at the next wake)."""
-    import subprocess
-    import sys
-    f = Path.home() / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
-    subprocess.run(["launchctl", "unload", str(f)], capture_output=True)
-    if not install:
-        f.unlink(missing_ok=True)
-        return f"removed {f}"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(launchd_plist(sys.executable, ROOT, weekday, hour), encoding="utf-8")
-    subprocess.run(["launchctl", "load", str(f)], check=True)
-    return f"installed {f}: every weekday {weekday} at {hour}:00, log learn/watch.log"

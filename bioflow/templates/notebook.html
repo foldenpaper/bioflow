@@ -975,10 +975,11 @@ function evLink(e){ e = String(e); const d = e.replace(/^doi:/i,""); if (/^pmid:
   return `<a href="https://doi.org/${esc(d)}" target="_blank">doi ${esc(d)}</a>`; }
 function kbReview(){
   const ib = LR, L = ib.last_digest || {};
-  let h = `<section class="card sec"><div class="hd"><h2>文献追踪 <small>${L.date?`上次 ${esc(L.date)} · 近 ${L.window_days} 天 · 筛了 ${L.n_screened} 篇 · ${L.n_candidates} 篇候选`:"还没有运行过"}</small></h2></div>
-    <div class="sub" style="font-size:12.5px;line-height:1.7">agent 用 PubMed 和 bioRxiv 找新方法（<code>python -m bioflow learn watch</code>），只把“现有卡片做不到的”提炼成草稿放在这里。
+  let h = `<section class="card sec"><div class="hd"><h2>文献追踪 <small>${L.date?`上次 ${esc(L.date)} · 近 ${L.window_days} 天 · 筛了 ${L.n_screened} 篇 · ${L.n_candidates} 篇候选${L.found_by?` · ${esc(L.found_by)} 搜索，交叉核对补漏 ${L.n_missed} 篇`:""}`:"还没有运行过"}</small></h2></div>
+    <div class="sub" style="font-size:12.5px;line-height:1.7">每周由 Antigravity 搜索新方法（对它说“按 skills/learn.md 做本周文献追踪”）。看过的论文记在 learn/seen.json，按 DOI、PMID 和标题去重，预印本和正式发表版只算一篇；再用 PubMed + bioRxiv 在同一时间段交叉核对，找出漏掉的。只有“现有卡片做不到的”才提炼成草稿放在这里。
+    ${(L.empty_topics||[]).length?`<b>本次没搜到结果的主题：</b>${esc(L.empty_topics.join("、"))}。`:""}
     采纳：卡片进入方法库（仅想法 / 已写代码未验证，不会设为默认），经验写进 LESSONS.md。不采纳：删掉草稿，以后不再提这篇。改动会出现在仓库的未提交文件里，下次 agent 会提交。</div>
-    ${(L.top||[]).length?`<details style="margin-top:10px"><summary>本次候选论文（${L.top.length}，未提炼的只供浏览）</summary><table class="ptab">${L.top.map(c=>`<tr><td>${esc(c.score)}</td><td>${esc(MOD_ZH[c.modality]||c.modality)}</td><td><a href="${esc(c.url)}" target="_blank">${esc(c.title)}</a><div class="sub">${esc(c.journal)}${(c.related_cards||[]).length?` · 相关卡片 ${esc(c.related_cards.join(", "))}`:""}</div></td></tr>`).join("")}</table></details>`:""}</section>`;
+    ${(L.top||[]).length?`<details style="margin-top:10px"><summary>本次候选论文（${L.top.length}，未提炼的只供浏览）</summary><table class="ptab">${L.top.map(c=>`<tr><td>${c.via==="cross-check"?"补漏":c.via==="agent"?"搜索":esc(c.score)}</td><td>${esc(MOD_ZH[c.modality]||c.topic||c.modality||"")}</td><td><a href="${esc(c.url)}" target="_blank">${esc(c.title)}</a><div class="sub">${esc(c.journal)}${(c.related_cards||[]).length?` · 相关卡片 ${esc(c.related_cards.join(", "))}`:""}</div></td></tr>`).join("")}</table></details>`:""}</section>`;
   if (!ib.cards.length && !ib.lessons.length) h += `<div class="card sec empty">没有待审核的内容</div>`;
   for (const c of ib.cards){ const rv = c.review||{}, src = c.source||{};
     h += `<section class="card rv"><div class="rvh"><div style="flex:1">

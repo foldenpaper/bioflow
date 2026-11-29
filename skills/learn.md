@@ -5,42 +5,47 @@ description: Literature watch (PubMed + bioRxiv -> proposals waiting for review)
 
 # Method card ingest (how the workbench learns)
 
-## Literature watch (periodic, any agent)
-New methods arrive as **proposals that wait for the user**; nothing an agent finds changes
-`methods/`, `LESSONS.md` or `bioflow/rules.py` by itself.
+## Literature watch (weekly, run by Antigravity)
+The user chose (2026-11-29): **once a week, Antigravity searches with its own Google model**; no
+scheduled job on the Mac and no Claude quota. BioFlow's part is to stop repeats and catch misses.
+New methods arrive as **proposals that wait for the user**; nothing found here changes `methods/`,
+`LESSONS.md` or `bioflow/rules.py` by itself.
 
-1. `git pull --rebase`, then `python -m bioflow learn watch` (default window `learn/watch.yaml`
-   `window_days`). It screens PubMed and bioRxiv by the topics in `learn/watch.yaml` (priority 1:
-   single cell, spatial; 2: bulk, proteomics, metabolomics, multi-omics; 3: docking), skips papers in
-   `learn/seen.json`, and writes `learn/digests/<date>.md`. If PubMed / bioRxiv plugins are available,
-   use them to read abstracts and full text of the top candidates (and record that in `found_by`);
-   the script itself stays the reproducible fallback.
-2. Read the top candidates. Keep only methods that solve something no card does, benchmarks that
-   change which card is right, or pitfalls reviewers will raise. Usually 0 to 5 per run; skip
-   applied studies that merely use a tool.
-3. Write each keeper with `bioflow.learn.propose_card(card, found_by, evidence, why)` (new card;
-   `updates="<id>"` for a revision of an existing card) or `propose_lesson(...)`. Rules:
-   status `draft` unless you wrote `run.py` against the real, checked API (`contract`); never
-   `verified`, never `default`; preprints say so in `pitfalls`; anything you could not verify
-   (package name, API, repo) is written `UNVERIFIED`.
-4. `python -m bioflow learn check` must pass. Commit `learn/` on a branch and open a pull request
-   titled `learn: <date> literature watch`, listing the proposals. The user reviews them in the
-   notebook (知识库 → 待审核) or with `python -m bioflow learn accept|reject card|lesson <id>`.
-5. Accepting moves the card into `methods/<id>/` (status kept, `default: false`, `review.state:
-   accepted`) or prepends the lesson to `LESSONS.md`; rejecting deletes the proposal and records
-   the paper as rejected so it is not proposed again. These edits happen in the user's clone; the
-   next agent session commits them (`git status` shows them under `methods/`, `LESSONS.md`, `learn/`).
-6. A reviewed card becomes a default or an offered alternative only when someone edits
+The user starts it with: **“按 skills/learn.md 做本周文献追踪”**. Then:
+
+1. `git pull --rebase`; `python -m bioflow learn window` prints the dates to cover (from the last
+   run minus 3 days of overlap, so a skipped week leaves no gap).
+2. **Search every topic in `learn/watch.yaml`** with your own web search, using its `ask` text and
+   the window: PubMed, bioRxiv/medRxiv, journal sites (Nature Methods, Nature Biotechnology,
+   Genome Biology, Bioinformatics, NAR, Cell Systems) and GitHub releases of tools already in
+   `methods/`. Priority 1 topics (single cell, spatial) get the most effort. Before reading a
+   paper closely, `python -m bioflow learn seen <doi|pmid|title> ...` tells you whether it was
+   already screened.
+3. Write every relevant paper you found (also ones you will not propose) to a JSON list, e.g.
+   `/tmp/found.json`: `[{"title", "doi" or "pmid", "journal", "date", "url", "topic": <watch.yaml id>}]`.
+   Only real identifiers you opened; never guess a DOI.
+4. `python -m bioflow learn ingest /tmp/found.json --found-by "Antigravity (Gemini + Google Search)"`.
+   It drops papers already screened (by DOI, PMID or title, so a preprint and its journal version
+   count once), records the new ones in `learn/seen.json`, runs a PubMed + bioRxiv cross-check over
+   the same window and lists what **you missed**, and names topics you returned nothing for.
+   Review the missed list and the empty topics too (search those topics again).
+5. Keep only methods that solve something no card does, benchmarks that change which card is
+   right, or pitfalls reviewers will raise. Usually 0 to 5 per week; skip applied studies that
+   merely use a tool. Write each with `bioflow.learn.propose_card(card, found_by, evidence, why)`
+   (`updates="<id>"` to revise an existing card) or `propose_lesson(...)`. Status `draft` unless
+   you wrote `run.py` against the real, checked API (`contract`); never `verified`, never
+   `default`; preprints say so in `pitfalls`; anything unverified (package, API, repo) is `UNVERIFIED`.
+6. `python -m bioflow learn check` must pass. Commit `learn/` on branch `mac/learn-<date>` and open
+   a pull request `learn: <date> literature watch` that lists the proposals.
+7. The user reviews in the notebook (知识库 → 待审核) or with `python -m bioflow learn
+   accept|reject card|lesson <id>`. Accepting moves the card into `methods/<id>/` (status kept,
+   `default: false`) or prepends the lesson to `LESSONS.md`; rejecting deletes the proposal and the
+   paper is not proposed again. These edits sit uncommitted in the user's clone; the next agent
+   session commits them.
+8. A reviewed card becomes a default or an offered alternative only when someone edits
    `bioflow/rules.py` in a pull request, ideally after a toy-data test promotes it to `verified`.
 
-## Weekly routine (Antigravity by default)
-The user chose a **weekly** watch run by Antigravity (2026-11-29), not by Claude.
-- The Mac screens automatically every Monday 09:00 (`python -m bioflow learn schedule`, launchd,
-  no LLM): it writes `learn/digests/<date>.md` and shows a notification with the count.
-- Then, in Antigravity, the user says: **“按 skills/learn.md 做本周文献追踪”**. The agent does
-  steps 2–4 above on the newest digest (watch already ran; run it only if the newest digest is
-  older than 7 days), commits `learn/` on a branch `mac/learn-<date>` and opens a pull request.
-- Any other agent follows the same steps when asked; none of them runs the watch on its own schedule.
+Without a web-search agent, `python -m bioflow learn watch` runs the script search alone.
 
 ## Filter first
 Only methods that solve something the existing cards cannot become new cards.
