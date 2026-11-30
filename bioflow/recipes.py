@@ -174,16 +174,21 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
     ds, p = d["id"], d["params"]
     seed = ctx.get("seed", 0)
     adata = load_dataset(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
-    adata = methods.run("qc_mad_filtering", adata, project, dataset=ds, **(p.get("qc") or {}))
+    qc_card = _card(d, "qc", "qc_mad_filtering")
+    if qc_card:
+        adata = methods.run(qc_card, adata, project, dataset=ds, **(p.get("qc") or {}))
     qc_decisions(project, ds)
-    if _card(d, "doublets", "doublet_scrublet" if p.get("doublets", True) else None):
+    dbl_card = _card(d, "doublets", "doublet_scrublet" if p.get("doublets", True) else None)
+    if dbl_card:
         try:
-            adata = methods.run("doublet_scrublet", adata, project, dataset=ds)
+            adata = methods.run(dbl_card, adata, project, dataset=ds)
         except Exception as e:  # noqa: BLE001  contract card: record and go on
-            _step(project, ds, "01", "failed", "doublet_scrublet", f"skipped: {e}")
+            _step(project, ds, "01", "failed", dbl_card, f"skipped: {e}")
             decisions.notify(project, f"{ds}:doublets:failed", "Doublet detection failed, run went on",
                              str(e)[:200], dataset=ds, step="01")
-    adata = methods.run("normalize_hvg_pca", adata, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
+    norm_card = _card(d, "normalize", "normalize_hvg_pca")
+    if norm_card:
+        adata = methods.run(norm_card, adata, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
     integ = _card(d, "integration", "harmony_integration" if p.get("integrate") == "harmony" else None)
     if design == "integrate":
         integ = integ or "harmony_integration"
@@ -192,7 +197,8 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
         ann.setdefault("use_rep", "X_pca_harmony" if integ == "harmony_integration" else "X_scVI")
     else:
         _step(project, ds, "02", "skip", "", "no integration (see plan steps)")
-    return methods.run("leiden_marker_annotation", adata, project, dataset=ds, seed=seed, **ann)
+    ann_card = _card(d, "annotation", "leiden_marker_annotation")
+    return methods.run(ann_card, adata, project, dataset=ds, seed=seed, **ann)
 
 
 def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
@@ -204,10 +210,11 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
         comp["fraction"] = comp["n_cells"] / comp.groupby("sample")["n_cells"].transform("sum")
         comp.to_csv(_tables(project, ds) / "composition.csv", index=False)
 
-    if _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None):
+    de_card = _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None)
+    if de_card:
         de_p = {"exclude": ["Unassigned"], **(p.get("de") or {})}
         de_p["exclude"] = tuple(de_p["exclude"])
-        adata = methods.run("pseudobulk_deseq2", adata, project, dataset=ds, treated=c["treated"],
+        adata = methods.run(de_card, adata, project, dataset=ds, treated=c["treated"],
                             reference=c["reference"], condition_key=c.get("key", "condition"), **de_p)
     else:
         _step(project, ds, "04", "skip", "", "descriptive only (too few replicates, see plan steps)")
@@ -301,15 +308,22 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
     if st is None:
         t0 = time.time() - 1
         st = load_dataset(project, d, ctx["data_dir"], False, seed)
-        st = methods.run("qc_mad_filtering", st, project, dataset=ds, **(p.get("qc") or {}))
+        qc_card = _card(d, "qc", "qc_mad_filtering")
+        if qc_card:
+            st = methods.run(qc_card, st, project, dataset=ds, **(p.get("qc") or {}))
         qc_decisions(project, ds)
-        st = methods.run("normalize_hvg_pca", st, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
-        st = methods.run("leiden_marker_annotation", st, project, dataset=ds, key="domain", seed=seed, **dom)
+        norm_card = _card(d, "normalize", "normalize_hvg_pca")
+        if norm_card:
+            st = methods.run(norm_card, st, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
+        dom_card = _card(d, "domains", _card(d, "annotation", "leiden_marker_annotation"))
+        st = methods.run(dom_card, st, project, dataset=ds, key="domain", seed=seed, **dom)
         if sig:
             shared.store(project, ds, "annotated", sig, st, settings, since=t0)
     n_perms = (p.get("stats") or {}).get("n_perms", 100)
-    st = methods.run("squidpy_spatial_stats", st, project, dataset=ds, cluster_key="domain",
-                     library_key="library_id", n_perms=20 if ctx.get("quick") else n_perms, seed=seed)
+    stats_card = _card(d, "stats", "squidpy_spatial_stats")
+    if stats_card:
+        st = methods.run(stats_card, st, project, dataset=ds, cluster_key="domain",
+                         library_key="library_id", n_perms=20 if ctx.get("quick") else n_perms, seed=seed)
     cross = pd.crosstab(st.obs["domain"], st.obs["condition"], normalize="columns")
     confounded = bool((cross.max(axis=1) > 0.2).sum() and
                       ((cross.T / cross.sum(axis=1)).max() > 0.85).mean() > 0.5)
@@ -457,7 +471,8 @@ def spatial_figure(project, d: dict, summary: dict, name: str | None = None) -> 
 RECIPES = {"sc_condition": sc_condition, "spatial_condition": spatial_condition}
 
 
-def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=False) -> dict:
+def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=False,
+             reflect: bool = True) -> dict:
     """Execute every dataset block of an approved plan; sc blocks first (spatial may use them)."""
     from . import provenance
     from .plan import check
@@ -477,7 +492,7 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,
                                extra={"quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
     try:
-        out = _run_blocks(project, plan, blocks, ctx, only)
+        out = _run_blocks(project, plan, blocks, ctx, only, reflect=reflect, run_id=rid)
     except BaseException:
         provenance.finish_run(project, "failed")
         raise
@@ -491,21 +506,26 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     return out
 
 
-def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only) -> dict:
+def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only,
+                reflect: bool = True, run_id: str | None = None) -> dict:
     from . import provenance
     out = {}
     for d in blocks:
         if only and d["id"] not in only:
             continue
         with provenance.dataset(d["id"]):
-            res = _run_block(project, plan, d, ctx)
+            if reflect:
+                from . import reflect as rf
+                res = rf.run_block_with_reflection(project, plan, d, ctx, _run_block_inner, run_id or "")
+            else:
+                res = _run_block(project, plan, d, ctx)
         if res is not None:
             out[d["id"]] = res
     return out
 
 
-def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
-    """One dataset: its recipe, summary and hypothesis check; every file it wrote is recorded."""
+def _run_block_inner(project: Path, plan: dict, d: dict, ctx: dict):
+    """Execute one dataset block without swallowing unexpected exceptions (for reflection retry)."""
     from . import provenance
     tb = time.time()
     try:
@@ -514,11 +534,7 @@ def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
                           url=source_url(d["gse"]),
                           design=f"{d['contrast']['treated']} vs {d['contrast']['reference']}")
         provenance.set_seeds(ctx["seed"])  # per dataset, so --only gives the same numbers as a full run
-        try:
-            res = RECIPES[d["recipe"]](project, d, ctx)
-        except DecisionPending as e:
-            _paused(project, d["id"], e.decision)
-            return None
+        res = RECIPES[d["recipe"]](project, d, ctx)
         if res.get("dropped"):
             return None
         nb.upsert_dataset(project, d["id"], status="analyzing")
@@ -533,6 +549,15 @@ def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
         return res
     finally:
         provenance.sweep(project, since=tb, dataset_id=d["id"])
+
+
+def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
+    """One dataset: its recipe, summary and hypothesis check; every file it wrote is recorded."""
+    try:
+        return _run_block_inner(project, plan, d, ctx)
+    except DecisionPending as e:
+        _paused(project, d["id"], e.decision)
+        return None
 
 
 STEP_OF = {"design": "00", "report": "10"}
