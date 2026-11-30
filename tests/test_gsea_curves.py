@@ -128,10 +128,15 @@ def test_gsea_prerank_card_emits_curve_plot_data_and_renders_figures(tmp_path, m
         name="7d__Figure17_SASP_test",
     )
 
-    for paths in (out1, out2):
+    from PIL import Image
+
+    for paths, max_h in ((out1, 820), (out2, 940)):
         assert len(paths) == 2
         for p in paths:
             assert p.exists()
+        png_path = next(p for p in paths if p.suffix == ".png")
+        with Image.open(png_path) as im:
+            assert im.height < max_h
         chk = json.loads(paths[0].with_suffix(".check.json").read_text(encoding="utf-8"))
         assert chk["ok"] is True, chk["issues"]
         assert chk["issues"] == []

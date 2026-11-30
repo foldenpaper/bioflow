@@ -498,7 +498,32 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
 
     n_cols = len(cmps)
     n_pw = len(pws)
-    h_mm = float(height_mm) if height_mm is not None else max(76.0, 68.0 + 7.5 * n_pw)
+
+    line_mm = 2.65
+    header_pad_bot_mm = 1.6
+    header_pad_top_mm = 0.6
+    header_mm = n_pw * line_mm + header_pad_bot_mm + header_pad_top_mm
+    tick_row_mm = 2.3
+    ticks_ax_mm = tick_row_mm * n_pw
+    bar_ax_mm = 3.1
+    gap_mm = 1.5
+    top_mm = 6.2
+    bottom_mm = 9.8
+    default_curve_body_mm = 38.0
+    bot_pad_mm = 1.1
+
+    default_h_mm = (
+        top_mm + bottom_mm + 2.0 * gap_mm
+        + (default_curve_body_mm + bot_pad_mm + header_mm)
+        + ticks_ax_mm + bar_ax_mm
+    )
+    h_mm = float(height_mm) if height_mm is not None else default_h_mm
+    inner_mm = max(28.0, h_mm - top_mm - bottom_mm - 2.0 * gap_mm)
+    curve_body_mm = max(18.0, inner_mm - ticks_ax_mm - bar_ax_mm - header_mm - bot_pad_mm)
+    curve_ax_mm = curve_body_mm + bot_pad_mm + header_mm
+    mean_ax_mm = (curve_ax_mm + ticks_ax_mm + bar_ax_mm) / 3.0
+    inner_hspace = gap_mm / mean_ax_mm
+
     fig = plt.figure(figsize=fig_size(width, h_mm))
 
     max_lbl_len = max((len(str(pw)) for pw in pws), default=12)
@@ -506,7 +531,8 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
     width_ratios = [1.0] * n_cols + ([leg_ratio] if show_legend else [])
     left_margin = 0.07 if n_cols >= 2 else 0.12
     outer = GridSpec(1, len(width_ratios), figure=fig, width_ratios=width_ratios,
-                     wspace=0.14, left=left_margin, right=0.985, top=0.90, bottom=0.14)
+                     wspace=0.14, left=left_margin, right=0.985,
+                     top=1.0 - top_mm / h_mm, bottom=bottom_mm / h_mm)
 
     raw_min = min(0.0, float(curves_sub["es"].min()) if len(curves_sub) else 0.0)
     raw_max = max(0.0, float(curves_sub["es"].max()) if len(curves_sub) else 0.0)
@@ -518,17 +544,18 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
     yticks = np.round(np.arange(data_ymin, data_ymax + step * 0.25, step), 2)
 
     span = max(data_ymax - data_ymin, 0.4)
-    line_gap = span * 0.145
-    ylo = data_ymin - span * 0.04
-    yhi = data_ymax + line_gap * (n_pw + 0.25)
+    mm_to_data = span / curve_body_mm
+    ylo = data_ymin - bot_pad_mm * mm_to_data
+    yhi = data_ymax + header_mm * mm_to_data
     spine_mid_frac = ((data_ymin + data_ymax) * 0.5 - ylo) / (yhi - ylo)
 
     curve_lw = max(float(ln["data_line_pt"]), 1.05)
-    tick_lw = max(float(ln["min_width_pt"]) * 1.8, 0.45)
+    tick_lw = max(float(ln["min_width_pt"]) * 1.4, 0.35)
 
     for col_i, cmp_name in enumerate(cmps):
         inner = GridSpecFromSubplotSpec(3, 1, subplot_spec=outer[0, col_i],
-                                         height_ratios=[3.6, 0.28 * n_pw + 0.22, 0.44], hspace=0.04)
+                                         height_ratios=[curve_ax_mm, ticks_ax_mm, bar_ax_mm],
+                                         hspace=inner_hspace)
         ax_curve = fig.add_subplot(inner[0, 0])
         ax_ticks = fig.add_subplot(inner[1, 0])
         ax_bar = fig.add_subplot(inner[2, 0])
@@ -549,13 +576,13 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
                 if isinstance(r_pw, pd.DataFrame):
                     r_pw = r_pw.iloc[0]
                 label_txt = f"NES = {float(r_pw['nes']):.2f}, FDR = {_fmt_fdr(float(r_pw['padj']))}"
-                y_txt = data_ymax + line_gap * (n_pw - 0.50 - j)
+                y_txt = data_ymax + (header_pad_bot_mm + (n_pw - 0.5 - j) * line_mm) * mm_to_data
                 ax_curve.text(0.5 * n_genes, y_txt, label_txt, color=pal[pw],
-                              fontsize=fs["annotation"], fontweight="bold", ha="center", va="center", zorder=4)
+                              fontsize=fs["annotation"], fontweight="normal", ha="center", va="center", zorder=4)
 
         ax_curve.set_xlim(0, n_genes)
         ax_curve.set_ylim(ylo, yhi)
-        ax_curve.set_title((title_map or {}).get(cmp_name, cmp_name), fontsize=fs["title"], fontweight="bold", pad=4)
+        ax_curve.set_title((title_map or {}).get(cmp_name, cmp_name), fontsize=fs["title"], fontweight="bold", pad=3)
         ax_curve.set_xticks([])
         ax_curve.spines["top"].set_visible(False)
         ax_curve.spines["right"].set_visible(False)
@@ -608,8 +635,8 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
         ax_leg = fig.add_subplot(outer[0, -1])
         ax_leg.axis("off")
         handles = [mpl.lines.Line2D([0], [0], color=pal[pw], lw=1.4, label=pw) for pw in pws]
-        ax_leg.legend(handles=handles, loc="center left", bbox_to_anchor=(0.0, 0.52),
-                      frameon=False, fontsize=fs["legend"], handlelength=1.4, handletextpad=0.5, labelspacing=0.6)
+        ax_leg.legend(handles=handles, loc="center left", bbox_to_anchor=(0.0, 0.54),
+                      frameon=False, fontsize=fs["legend"], handlelength=1.4, handletextpad=0.5, labelspacing=0.45)
 
     out_name = name or f"{prefix}_running_curves".replace("/", "_")
     out = save_figure(fig, Path(project) / "results" / "figures" / out_name, check=True)
