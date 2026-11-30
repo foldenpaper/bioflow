@@ -37,3 +37,16 @@ receipts:
   test: tests/test_omics.py::test_moderated_t_matches_known_answers
   verified_on: "2026-11-29: Python 3.13 (scipy), simulated features with known prior df and variance"
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench limma_moderated_t
+  - case: prot_limma_planted_de
+    tier: toy
+    why: 4 vs 4 label-free proteomics samples after QC and left-censored imputation, 50 planted proteins
+    pass:
+      planted_recall: ">= 0.8"
+      median_lfc_error: "<= 0.3"
+      background_false_positive_share: "<= 0.02"
+  - case: prot_limma_null
+    tier: trap
+    why: no planted change; imputing missing values must not create differences
+    pass:
+      false_positive_share: "<= 0.01"

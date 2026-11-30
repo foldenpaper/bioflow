@@ -1,0 +1,37 @@
+{
+ "card": "tf_pathway_activity",
+ "latest": {
+  "tf_activity_planted_regulator": {
+   "case": "tf_activity_planted_regulator",
+   "tier": "toy",
+   "why": "one regulator whose targets are the planted genes, one with unrelated targets",
+   "metrics": {
+    "planted_tf_found": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "null_tf_called": {
+     "value": 0.0,
+     "rule": "== 0",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:53:26+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-11-30T01:53:26+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "tf_activity_planted_regulator": "pass"
+   }
+  }
+ ]
+}

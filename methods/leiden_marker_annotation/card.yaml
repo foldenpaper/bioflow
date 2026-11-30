@@ -37,3 +37,16 @@ receipts:
     Python 3.12 (scanpy 1.12, anndata 0.12, pandas 2.2.2, numpy 2.0.2, pydeseq2 0.5.4); real Colab run
     of notebooks/01 passed'
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench leiden_marker_annotation
+  - case: sc_annotation_accuracy
+    tier: toy
+    why: 5 toy liver cell types, the rarest at 10 %
+    pass:
+      accuracy: ">= 0.95"
+      min_type_recall: ">= 0.9"
+  - case: sc_annotation_missing_type
+    tier: trap
+    why: the marker list lacks Stellate cells; they must stay Unassigned, not get another name
+    pass:
+      missing_type_mislabelled: "<= 0.1"
+      known_types_accuracy: ">= 0.95"

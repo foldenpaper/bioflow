@@ -33,3 +33,11 @@ receipts:
     Python 3.12 (scanpy 1.12, anndata 0.12, pandas 2.2.2, numpy 2.0.2, pydeseq2 0.5.4); real Colab run
     of notebooks/01 passed'
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench normalize_hvg_pca
+  - case: sc_hvg_pca_keeps_biology
+    tier: toy
+    why: marker genes must survive HVG selection and the PCA must separate the true cell types
+    pass:
+      markers_in_hvg: ">= 0.9"
+      cell_type_silhouette: ">= 0.25"
+      counts_layer_kept: "== 1"

@@ -1,0 +1,45 @@
+{
+ "card": "metab_qc_normalize",
+ "latest": {
+  "metab_unstable_and_dilution": {
+   "case": "metab_unstable_and_dilution",
+   "tier": "toy",
+   "why": "20 features unstable in pooled QC injections; samples diluted 0.5-2x (log2 spread ~1.7 before)",
+   "metrics": {
+    "unstable_removed": {
+     "value": 1.0,
+     "rule": ">= 0.85",
+     "ok": true
+    },
+    "qc_injections_out": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "dilution_spread_after": {
+     "value": 0.2082,
+     "rule": "<= 0.3",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.1,
+   "error": "",
+   "skipped": "",
+   "info": {
+    "dilution_spread_before": 1.7378
+   },
+   "date": "2026-11-30T01:53:26+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-11-30T01:53:26+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "metab_unstable_and_dilution": "pass"
+   }
+  }
+ ]
+}

@@ -35,3 +35,10 @@ receipts:
   test: tests/test_bulk.py::test_tf_activity_finds_planted_regulator
   verified_on: '2026-11-29: Python 3.13 (decoupler 2.3), toy bulk DE with a planted regulon'
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench tf_pathway_activity
+  - case: tf_activity_planted_regulator
+    tier: toy
+    why: one regulator whose targets are the planted genes, one with unrelated targets
+    pass:
+      planted_tf_found: "== 1"
+      null_tf_called: "== 0"

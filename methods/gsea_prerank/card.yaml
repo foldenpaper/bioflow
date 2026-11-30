@@ -37,3 +37,11 @@ receipts:
   test: tests/test_bulk.py::test_gsea_finds_planted_set
   verified_on: '2026-11-29: Python 3.13 (decoupler 2.3), toy bulk DE with planted up and down gene sets'
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench gsea_prerank
+  - case: gsea_planted_sets
+    tier: toy
+    why: ranked bulk DE with one set up, one set down and one random set that must not be called
+    pass:
+      up_set_found: "== 1"
+      down_set_found: "== 1"
+      random_set_called: "== 0"

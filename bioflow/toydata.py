@@ -36,8 +36,10 @@ def _genes(n_background: int) -> list[str]:
     return named + ["mt-Co1", "mt-Nd1", "mt-Atp6"] + [f"Gene{i:04d}" for i in range(n_background)]
 
 
-def make_sc(cells_per_sample: int = 300, n_background: int = 400, seed: int = 0):
-    """Return an AnnData with raw counts, obs: sample, condition, true_cell_type."""
+def make_sc(cells_per_sample: int = 300, n_background: int = 400, seed: int = 0, effect: float = 1.0):
+    """Return an AnnData with raw counts, obs: sample, condition, true_cell_type.
+
+    effect scales the planted IR log2 fold changes (0 = no condition effect, a null dataset)."""
     import anndata as ad
 
     rng = np.random.default_rng(seed)
@@ -61,7 +63,7 @@ def make_sc(cells_per_sample: int = 300, n_background: int = 400, seed: int = 0)
                 if tct == ct:
                     mu[gidx[g]] += 6.0
                     if cond == "IR":
-                        mu[gidx[g]] *= 2 ** lfc
+                        mu[gidx[g]] *= 2 ** (lfc * effect)
             for g in ("mt-Co1", "mt-Nd1", "mt-Atp6"):
                 mu[gidx[g]] = 1.0
             depth = rng.lognormal(0, 0.25)
@@ -146,12 +148,14 @@ def cell_type_profiles(n_background: int = 400, seed: int = 0) -> pd.DataFrame:
 
 
 def make_bulk(n_per_group: int = 4, n_background: int = 400, depth: float = 2e6,
-              dispersion: float = 0.04, outlier: bool = False, batches: bool = False, seed: int = 2):
+              dispersion: float = 0.04, outlier: bool = False, batches: bool = False, seed: int = 2,
+              lfc: float = BULK_LFC, same_composition: bool = False):
     """Bulk RNA-seq counts (samples x genes) with planted truth.
 
     - each sample is a mixture of the toy cell types with fractions around BULK_PROPS
       (obs columns frac_<cell type> hold the truth);
-    - BULK_UP / BULK_DOWN change by BULK_LFC (log2) in IR on top of the mixture;
+    - BULK_UP / BULK_DOWN change by lfc (log2, default BULK_LFC; 0 = null data) in IR on top of the mixture;
+    - same_composition=True draws both groups around the Sham fractions (with lfc=0: a true null);
     - outlier=True adds one Sham sample whose profile is scrambled (obs is_planted_outlier);
     - batches=True splits samples into two batches balanced over condition, batch 2 shifted.
     Negative-binomial noise with the given dispersion (biological variation between animals).
@@ -166,15 +170,15 @@ def make_bulk(n_per_group: int = 4, n_background: int = 400, depth: float = 2e6,
     rows, X = [], []
     for cond in ("Sham", "IR"):
         for i in range(n_per_group):
-            p = rng.dirichlet(np.asarray(BULK_PROPS[cond]) * 200)
+            p = rng.dirichlet(np.asarray(BULK_PROPS["Sham" if same_composition else cond]) * 200)
             mu = shape @ p
             for g in BULK_UP + BULK_DOWN:  # planted genes at a testable level (~300 counts)
                 mu[gidx[g]] += 1.5e-4
             if cond == "IR":
                 for g in BULK_UP:
-                    mu[gidx[g]] *= 2 ** BULK_LFC
+                    mu[gidx[g]] *= 2 ** lfc
                 for g in BULK_DOWN:
-                    mu[gidx[g]] /= 2 ** BULK_LFC
+                    mu[gidx[g]] /= 2 ** lfc
             batch = f"B{1 + i % 2}" if batches else "B1"
             if batch == "B2":
                 mu = mu * np.exp(rng.normal(0, 0.4, len(mu)))
@@ -207,7 +211,8 @@ METAB_DOWN = [f"M{i:03d}" for i in range(15, 30)]
 METAB_UNSTABLE = [f"M{i:03d}" for i in range(280, 300)]  # high RSD in pooled QC injections
 
 
-def make_proteomics(n_per_group: int = 4, n_features: int = 1200, seed: int = 4, raw: bool = True):
+def make_proteomics(n_per_group: int = 4, n_features: int = 1200, seed: int = 4, raw: bool = True,
+                    lfc: float = OMICS_LFC):
     """Label-free protein intensities (samples x proteins) with planted truth.
 
     log2 abundance ~ N(24, 2) per protein; PROT_UP / PROT_DOWN shift by OMICS_LFC in IR; each sample
@@ -224,8 +229,8 @@ def make_proteomics(n_per_group: int = 4, n_features: int = 1200, seed: int = 4,
         for i in range(n_per_group):
             v = mu + rng.normal(0, 0.25, n_features) + rng.normal(0, 0.6)  # biology + loading
             if cond == "IR":
-                v[:25] += OMICS_LFC
-                v[25:50] -= OMICS_LFC
+                v[:25] += lfc
+                v[25:50] -= lfc
             limit = np.quantile(v, 0.12) + rng.normal(0, 0.2)
             miss = (v < limit) & (rng.random(n_features) < 0.8) | (rng.random(n_features) < 0.01)
             v[miss] = np.nan

@@ -1,0 +1,119 @@
+{
+ "card": "pseudobulk_deseq2",
+ "latest": {
+  "sc_pseudobulk_planted_de": {
+   "case": "sc_pseudobulk_planted_de",
+   "tier": "toy",
+   "why": "3 vs 3 animals, four planted IR effects; checks recall, effect size and background false positives",
+   "metrics": {
+    "planted_recall": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "max_lfc_error": {
+     "value": 0.0821,
+     "rule": "<= 0.5",
+     "ok": true
+    },
+    "background_false_positive_share": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 15.9,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:58:07+00:00"
+  },
+  "sc_pseudobulk_null": {
+   "case": "sc_pseudobulk_null",
+   "tier": "trap",
+   "why": "no condition effect at all, so every padj < 0.05 is a false positive",
+   "metrics": {
+    "false_positive_share": {
+     "value": 0.0,
+     "rule": "<= 0.01",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 4.3,
+   "error": "",
+   "skipped": "",
+   "info": {
+    "false_positives": 0.0
+   },
+   "date": "2026-11-30T01:58:07+00:00"
+  },
+  "sc_pseudobulk_one_replicate": {
+   "case": "sc_pseudobulk_one_replicate",
+   "tier": "trap",
+   "why": "one animal per condition; the card must refuse rather than treat cells as replicates",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:58:07+00:00"
+  },
+  "sc_pseudobulk_reversed": {
+   "case": "sc_pseudobulk_reversed",
+   "tier": "trap",
+   "why": "condition labels swapped; every planted effect must flip sign (evidence-reversal check)",
+   "metrics": {
+    "reversed_effects_followed": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 2.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:58:07+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-11-30T01:58:07+00:00",
+   "bioflow": "0.17.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "sc_pseudobulk_planted_de": "pass",
+    "sc_pseudobulk_null": "pass",
+    "sc_pseudobulk_one_replicate": "pass",
+    "sc_pseudobulk_reversed": "pass"
+   }
+  },
+  {
+   "date": "2026-11-30T01:53:26+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "sc_pseudobulk_planted_de": "pass",
+    "sc_pseudobulk_null": "pass",
+    "sc_pseudobulk_one_replicate": "pass"
+   }
+  },
+  {
+   "date": "2026-11-30T01:51:21+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "sc_pseudobulk_planted_de": "pass",
+    "sc_pseudobulk_null": "pass",
+    "sc_pseudobulk_one_replicate": "pass"
+   }
+  }
+ ]
+}

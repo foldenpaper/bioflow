@@ -37,3 +37,20 @@ receipts:
   test: tests/test_bulk.py::test_bulk_wilcoxon_large_n
   verified_on: '2026-11-29: Python 3.13 (scipy), toy bulk data with 10 samples per group'
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bulk_wilcoxon
+  - case: bulk_wilcoxon_large_cohort
+    tier: toy
+    why: 10 vs 10 animals, 60 planted genes
+    pass:
+      planted_recall: ">= 0.9"
+      up_direction_correct: "== 1"
+  - case: bulk_wilcoxon_null
+    tier: trap
+    why: 10 vs 10 with no planted change and the same cell mixture; every hit is a false positive
+    pass:
+      false_positive_share: "<= 0.01"
+  - case: bulk_wilcoxon_small_cohort
+    tier: trap
+    why: 4 vs 4 cannot reach significance with a rank test; the card must refuse
+    pass:
+      refused: "== 1"

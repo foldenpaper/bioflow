@@ -31,3 +31,10 @@ receipts:
   test: tests/test_omics.py::test_proteomics_pipeline_recovers_planted
   verified_on: "2026-11-29: Python 3.13, toy proteomics with MNAR missingness"
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench impute_left_censored
+  - case: impute_left_censored_low
+    tier: toy
+    why: values missing below the detection limit must be filled low, not at the mean
+    pass:
+      no_missing_left: "== 1"
+      imputed_below_sample_median: ">= 0.95"

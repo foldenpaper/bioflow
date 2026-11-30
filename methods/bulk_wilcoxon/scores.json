@@ -1,0 +1,73 @@
+{
+ "card": "bulk_wilcoxon",
+ "latest": {
+  "bulk_wilcoxon_large_cohort": {
+   "case": "bulk_wilcoxon_large_cohort",
+   "tier": "toy",
+   "why": "10 vs 10 animals, 60 planted genes",
+   "metrics": {
+    "planted_recall": {
+     "value": 1.0,
+     "rule": ">= 0.9",
+     "ok": true
+    },
+    "up_direction_correct": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:53:26+00:00"
+  },
+  "bulk_wilcoxon_null": {
+   "case": "bulk_wilcoxon_null",
+   "tier": "trap",
+   "why": "10 vs 10 with no planted change and the same cell mixture; every hit is a false positive",
+   "metrics": {
+    "false_positive_share": {
+     "value": 0.0,
+     "rule": "<= 0.01",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:53:26+00:00"
+  },
+  "bulk_wilcoxon_small_cohort": {
+   "case": "bulk_wilcoxon_small_cohort",
+   "tier": "trap",
+   "why": "4 vs 4 cannot reach significance with a rank test; the card must refuse",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:53:26+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-11-30T01:53:26+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "bulk_wilcoxon_large_cohort": "pass",
+    "bulk_wilcoxon_null": "pass",
+    "bulk_wilcoxon_small_cohort": "pass"
+   }
+  }
+ ]
+}

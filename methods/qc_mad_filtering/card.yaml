@@ -41,3 +41,17 @@ receipts:
     Python 3.12 (scanpy 1.12, anndata 0.12, pandas 2.2.2, numpy 2.0.2, pydeseq2 0.5.4); real Colab run
     of notebooks/01 passed'
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench qc_mad_filtering
+  - case: sc_qc_planted_low_quality
+    tier: toy
+    why: 40 planted dying cells among 1,800; run with plan parameters (max_pct_mt auto)
+    pass:
+      planted_removed: ">= 0.95"
+      good_cells_kept: ">= 0.9"
+  - case: sc_qc_mt_rich_tissue
+    tier: trap
+    why: healthy cells carry ~25 % mt reads (hepatocytes, colon); a fixed 8-20 % cap removes most of the tissue
+    pass:
+      good_cells_kept: ">= 0.85"
+      planted_removed: ">= 0.9"
+      max_sample_loss: "<= 0.3"

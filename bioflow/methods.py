@@ -73,6 +73,11 @@ def validate(card: dict) -> list[str]:
             errs.append(f"status {status} needs {runner.name}")
     if status == "verified" and not (card.get("receipts") or {}).get("test"):
         errs.append("verified cards need receipts.test")
+    if card.get("benchmark"):
+        from . import bench
+        errs += bench.check_card(card)
+        if card.get("default") and d is not None and bench.summary(card)["grade"] == "fail":
+            errs.append("default card failed its latest benchmark: " + ", ".join(bench.summary(card)["failed"]))
     return errs
 
 
