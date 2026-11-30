@@ -16,7 +16,7 @@ import pandas as pd
 from . import decisions, gate, io, methods, notebook as nb, rules
 from .decisions import DecisionPending
 from .figures import layout, save_figure
-from .recipes import _de_counts, _design_choice, _step, _tables, user_excluded
+from .recipes import _de_counts, _design_choice, _step, _tables, run_adhoc_steps, run_step_card, user_excluded
 
 
 def load_bulk(project, d: dict, data_dir: Path, quick: bool = False, seed: int = 0):
@@ -44,6 +44,8 @@ def load_bulk(project, d: dict, data_dir: Path, quick: bool = False, seed: int =
 
 
 def qc_flags(project, ds: str, a) -> None:
+    if "qc_flag" not in a.obs:
+        return
     for s, flag in a.obs["qc_flag"].items():
         if not flag:
             continue
@@ -63,10 +65,14 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
         return {"id": ds, "dropped": True}
     a = load_bulk(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
-    a = methods.run("bulk_qc_filter", a, project, dataset=ds, **(p.get("qc") or {}))
+    qc_card = rules.card_for(d.get("steps"), "qc", "bulk_qc_filter")
+    if qc_card:
+        a = run_step_card(project, d, "qc", qc_card, a, ds, **(p.get("qc") or {}))
     qc_flags(project, ds, a)
     org = d.get("organism")
     de_card = rules.card_for(d.get("steps"), "de", "bulk_deseq2")
+    if de_card == "adhoc":
+        raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
         de_p = dict(p.get("de") or {})
         if de_card != "bulk_deseq2":
@@ -76,20 +82,29 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
     else:
         _step(project, ds, "04", "skip", "", "descriptive only (too few replicates, see plan steps)")
     de = a.uns.get("bulk_de")
+    bqc = a.uns.get("bulk_qc") or {}
+    flagged = {s: f for s, f in a.obs["qc_flag"].items() if f} if "qc_flag" in a.obs else {}
     summary = {"id": ds, "modality": d["modality"], "n_samples": int(a.n_obs), "n_genes": int(a.n_vars),
-               "genes_before_filter": a.uns["bulk_qc"]["genes_before"],
+               "genes_before_filter": bqc.get("genes_before", int(a.n_vars)),
                "replicates": a.obs.groupby("condition", observed=True)["sample"].nunique().to_dict(),
-               "pc_variance": a.uns["bulk_qc"]["pc_variance"][:2],
-               "flagged": {s: f for s, f in a.obs["qc_flag"].items() if f},
+               "pc_variance": (bqc.get("pc_variance") or [])[:2],
+               "flagged": flagged,
                "contrast": c, "de_card": de_card, "design": a.uns.get("de_design")}
     if de is not None:
         summary["de"] = _de_counts({"all": de})["all"]
-    for step, card, key in (("enrichment", "gsea_prerank", "gsea"), ("activity", "tf_pathway_activity", None)):
-        if de is None or not rules.card_for(d.get("steps"), step, card):
+    ran_built = [s["step"] for s in d.get("steps") or [] if s.get("card") == "adhoc" and s.get("step") == "qc" and qc_card]
+    for step, default_card, key in (("enrichment", "gsea_prerank", "gsea"), ("activity", "tf_pathway_activity", None)):
+        card = rules.card_for(d.get("steps"), step, default_card)
+        if de is None or not card:
             _step(project, ds, "11", "skip", "", "no DE statistic" if de is None else "not in the plan")
             continue
         try:
-            a = methods.run(card, a, project, dataset=ds, de_key="bulk_de", organism=org, **(p.get(step) or {}))
+            kw = dict(p.get(step) or {})
+            if card != "adhoc":
+                kw.update(de_key="bulk_de", organism=org)
+            a = run_step_card(project, d, step, card, a, ds, **kw)
+            if card == "adhoc":
+                ran_built.append(step)
         except Exception as e:  # noqa: BLE001  resource download failed: the DE still stands
             _step(project, ds, "11", "failed", card, f"{type(e).__name__}: {str(e)[:120]}")
             decisions.notify(project, f"{ds}:{step}:failed", f"{card} failed, run went on", str(e)[:200],
@@ -102,18 +117,29 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
             summary[name] = {"n_significant": int(len(sig)), "tested": int(len(t)),
                              "up": list(sig[sig.score > 0][col].head(5)), "down": list(sig[sig.score < 0][col].head(5))}
     ref_id = (p.get("deconvolution") or {}).get("reference")
-    if rules.card_for(d.get("steps"), "deconvolution", None):
+    deconv_card = rules.card_for(d.get("steps"), "deconvolution", None)
+    if deconv_card:
         ref = ctx.get("adata", {}).get(ref_id)
-        if ref is None:
+        if ref is None and deconv_card != "adhoc":
             _step(project, ds, "12", "skip", "bulk_deconvolution_nnls", f"reference {ref_id} not run in this session")
         else:
-            a = methods.run("bulk_deconvolution_nnls", a, project, dataset=ds, reference=ref)
-            f = pd.read_csv(_tables(project, ds) / "deconvolution.csv")
-            m = f.groupby(["condition", "cell_type"])["fraction"].mean().unstack(0).round(4)
-            summary["deconvolution"] = {"reference": ref_id, "mean_fraction": m.to_dict(),
-                                        "n_genes": a.uns["deconvolution"]["n_genes"]}
+            dkw = dict(p.get("deconvolution") or {})
+            if deconv_card != "adhoc":
+                dkw = {"reference": ref}
+            a = run_step_card(project, d, "deconvolution", deconv_card, a, ds, **dkw)
+            if deconv_card == "adhoc":
+                ran_built.append("deconvolution")
+            else:
+                f = pd.read_csv(_tables(project, ds) / "deconvolution.csv")
+                m = f.groupby(["condition", "cell_type"])["fraction"].mean().unstack(0).round(4)
+                summary["deconvolution"] = {"reference": ref_id, "mean_fraction": m.to_dict(),
+                                            "n_genes": a.uns["deconvolution"]["n_genes"]}
     else:
         _step(project, ds, "12", "skip", "", "no matched single-cell reference")
+    a, adhoc_ran = run_adhoc_steps(project, d, a, skip_steps=("qc", "de", "enrichment", "activity", "deconvolution"),
+                                   executed_steps=ran_built)
+    if adhoc_ran:
+        summary["adhoc_steps"] = adhoc_ran
     ctx.setdefault("adata", {})[ds] = a
     ctx.setdefault("de", {})[ds] = {"all": de} if de is not None else {}
     ctx.setdefault("contrast", {})[ds] = c

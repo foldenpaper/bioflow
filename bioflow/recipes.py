@@ -120,17 +120,31 @@ def qc_decisions(project, ds: str, max_loss: float = 0.3) -> None:
 def prefix_settings(project, d: dict, ctx: dict, design=None) -> dict:
     """Everything the shared first steps (download to annotation) depend on; its hash names the
     program's shared processed object (bioflow.shared). Changing any of it gives a new object."""
+    from . import adhoc
+
     p = d.get("params", {})
     keys = ("qc", "doublets", "normalize", "integrate", "annotation", "domains")
-    return {"recipe": d.get("recipe"), "gse": d.get("gse"),
-            "samples": [{k: s.get(k) for k in ("gsm", "sample", "condition", "batch", "reader", "files")}
-                        for s in d.get("samples", [])],
-            "excluded_by_user": sorted(user_excluded(project, d["id"])),
-            "steps": {st["step"]: st.get("card") for st in d.get("steps", [])
-                      if st["step"] in ("doublets", "integration", "annotation", "qc", "normalize")},
-            "params": {k: p.get(k) for k in keys if k in p},
-            "design": design, "seed": ctx.get("seed", 0),
-            "quick": bool(ctx.get("quick")) and d.get("recipe") == "sc_condition"}  # spatial never subsamples
+    p_steps = {}
+    adhoc_hashes = {}
+    for st in d.get("steps", []):
+        sn = st.get("step")
+        if sn in ("doublets", "integration", "annotation", "domains", "qc", "normalize"):
+            p_steps[sn] = st.get("card")
+            if st.get("card") == "adhoc":
+                rf = adhoc.step_dir(project, sn) / "run.py"
+                if rf.exists():
+                    adhoc_hashes[sn] = adhoc.code_sha256(rf)
+    out = {"recipe": d.get("recipe"), "gse": d.get("gse"),
+           "samples": [{k: s.get(k) for k in ("gsm", "sample", "condition", "batch", "reader", "files")}
+                       for s in d.get("samples", [])],
+           "excluded_by_user": sorted(user_excluded(project, d["id"])),
+           "steps": p_steps,
+           "params": {k: p.get(k) for k in keys if k in p},
+           "design": design, "seed": ctx.get("seed", 0),
+           "quick": bool(ctx.get("quick")) and d.get("recipe") == "sc_condition"}  # spatial never subsamples
+    if adhoc_hashes:
+        out["adhoc_sha"] = adhoc_hashes
+    return out
 
 
 def _shared_start(project, d: dict, ctx: dict, design=None):
@@ -145,6 +159,29 @@ def _shared_start(project, d: dict, ctx: dict, design=None):
 def _design_choice(project, ds: str) -> str | None:
     d = decisions.find(project, f"{ds}:batch_confounded")
     return d.get("chosen") if d and d.get("status") == "resolved" else None
+
+
+def run_step_card(project, d: dict, step: str, card_id: str | None, adata, dataset: str, **params):
+    """Execute one pipeline step via adhoc.run when card == 'adhoc', otherwise methods.run."""
+    if card_id == "adhoc":
+        from . import adhoc
+        return adhoc.run(project, step, adata, dataset=dataset, **params)
+    return methods.run(card_id, adata, project, dataset=dataset, **params)
+
+
+def run_adhoc_steps(project, d: dict, adata, skip_steps=(), executed_steps=()):
+    """Run any remaining `card: adhoc` steps in plan.yaml (never condition DE) under provenance and notify."""
+    from . import adhoc
+    ds = d["id"]
+    p = d.get("params") or {}
+    ran = list(executed_steps)
+    for st in d.get("steps") or []:
+        sname = st.get("step")
+        if st.get("card") == "adhoc" and sname not in skip_steps:
+            adata = adhoc.run(project, sname, adata, dataset=ds, **(p.get(sname) or {}))
+            if sname not in ran:
+                ran.append(sname)
+    return adata, ran
 
 
 def _de_counts(de: dict, padj=0.05, lfc=1.0) -> dict:
@@ -176,29 +213,41 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
     adata = load_dataset(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
     qc_card = _card(d, "qc", "qc_mad_filtering")
     if qc_card:
-        adata = methods.run(qc_card, adata, project, dataset=ds, **(p.get("qc") or {}))
+        adata = run_step_card(project, d, "qc", qc_card, adata, ds, **(p.get("qc") or {}))
     qc_decisions(project, ds)
     dbl_card = _card(d, "doublets", "doublet_scrublet" if p.get("doublets", True) else None)
     if dbl_card:
         try:
-            adata = methods.run(dbl_card, adata, project, dataset=ds)
+            dbl_p = p.get("doublets") if isinstance(p.get("doublets"), dict) else {}
+            adata = run_step_card(project, d, "doublets", dbl_card, adata, ds, **dbl_p)
         except Exception as e:  # noqa: BLE001  contract card: record and go on
             _step(project, ds, "01", "failed", dbl_card, f"skipped: {e}")
             decisions.notify(project, f"{ds}:doublets:failed", "Doublet detection failed, run went on",
                              str(e)[:200], dataset=ds, step="01")
     norm_card = _card(d, "normalize", "normalize_hvg_pca")
     if norm_card:
-        adata = methods.run(norm_card, adata, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
+        norm_kw = dict(p.get("normalize") or {})
+        if norm_card != "adhoc":
+            norm_kw["seed"] = seed
+        adata = run_step_card(project, d, "normalize", norm_card, adata, ds, **norm_kw)
     integ = _card(d, "integration", "harmony_integration" if p.get("integrate") == "harmony" else None)
     if design == "integrate":
         integ = integ or "harmony_integration"
     if integ:
-        adata = methods.run(integ, adata, project, dataset=ds, batch_key="batch", seed=seed)
-        ann.setdefault("use_rep", "X_pca_harmony" if integ == "harmony_integration" else "X_scVI")
+        int_kw = dict(p.get("integration") or {}) if isinstance(p.get("integration"), dict) else {}
+        if integ != "adhoc":
+            int_kw.setdefault("batch_key", "batch")
+            int_kw.setdefault("seed", seed)
+        adata = run_step_card(project, d, "integration", integ, adata, ds, **int_kw)
+        if integ != "adhoc":
+            ann.setdefault("use_rep", "X_pca_harmony" if integ == "harmony_integration" else "X_scVI")
     else:
         _step(project, ds, "02", "skip", "", "no integration (see plan steps)")
     ann_card = _card(d, "annotation", "leiden_marker_annotation")
-    return methods.run(ann_card, adata, project, dataset=ds, seed=seed, **ann)
+    ann_kw = dict(ann)
+    if ann_card != "adhoc":
+        ann_kw["seed"] = seed
+    return run_step_card(project, d, "annotation", ann_card, adata, ds, **ann_kw)
 
 
 def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
@@ -211,6 +260,8 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
         comp.to_csv(_tables(project, ds) / "composition.csv", index=False)
 
     de_card = _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None)
+    if de_card == "adhoc":
+        raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
         de_p = {"exclude": ["Unassigned"], **(p.get("de") or {})}
         de_p["exclude"] = tuple(de_p["exclude"])
@@ -218,6 +269,9 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
                             reference=c["reference"], condition_key=c.get("key", "condition"), **de_p)
     else:
         _step(project, ds, "04", "skip", "", "descriptive only (too few replicates, see plan steps)")
+    sc_handled = ("qc", "doublets", "normalize", "integration", "annotation", "de")
+    sc_adhoc = [st["step"] for st in d.get("steps") or [] if st.get("card") == "adhoc" and st.get("step") in sc_handled]
+    adata, adhoc_ran = run_adhoc_steps(project, d, adata, skip_steps=sc_handled, executed_steps=sc_adhoc)
     de = adata.uns.get("pseudobulk_de", {})
     counts = _de_counts(de)
     order = sorted(counts, key=lambda k: counts[k]["up"] + counts[k]["down"], reverse=True)
@@ -228,7 +282,8 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
                "n_genes": int(adata.n_vars), "replicates": reps,
                "cell_types": adata.obs["cell_type"].value_counts().to_dict(),
                "mean_fraction": frac.to_dict(), "de": counts, "de_order": order,
-               "contrast": c, "excluded": d.get("excluded", [])}
+               "contrast": c, "excluded": d.get("excluded", []),
+               **({"adhoc_steps": adhoc_ran} if adhoc_ran else {})}
     ctx.setdefault("adata", {})[ds] = adata
     ctx.setdefault("de", {})[ds] = de
     ctx.setdefault("contrast", {})[ds] = c
@@ -310,20 +365,30 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
         st = load_dataset(project, d, ctx["data_dir"], False, seed)
         qc_card = _card(d, "qc", "qc_mad_filtering")
         if qc_card:
-            st = methods.run(qc_card, st, project, dataset=ds, **(p.get("qc") or {}))
+            st = run_step_card(project, d, "qc", qc_card, st, ds, **(p.get("qc") or {}))
         qc_decisions(project, ds)
         norm_card = _card(d, "normalize", "normalize_hvg_pca")
         if norm_card:
-            st = methods.run(norm_card, st, project, dataset=ds, seed=seed, **(p.get("normalize") or {}))
-        dom_card = _card(d, "domains", _card(d, "annotation", "leiden_marker_annotation"))
-        st = methods.run(dom_card, st, project, dataset=ds, key="domain", seed=seed, **dom)
+            nkw = dict(p.get("normalize") or {})
+            if norm_card != "adhoc":
+                nkw["seed"] = seed
+            st = run_step_card(project, d, "normalize", norm_card, st, ds, **nkw)
+        dom_step = "domains" if any(s.get("step") == "domains" for s in d.get("steps") or []) else "annotation"
+        dom_card = _card(d, dom_step, "leiden_marker_annotation")
+        dkw = dict(dom)
+        if dom_card != "adhoc":
+            dkw.update(key="domain", seed=seed)
+        st = run_step_card(project, d, dom_step, dom_card, st, ds, **dkw)
         if sig:
             shared.store(project, ds, "annotated", sig, st, settings, since=t0)
     n_perms = (p.get("stats") or {}).get("n_perms", 100)
     stats_card = _card(d, "stats", "squidpy_spatial_stats")
     if stats_card:
-        st = methods.run(stats_card, st, project, dataset=ds, cluster_key="domain",
-                         library_key="library_id", n_perms=20 if ctx.get("quick") else n_perms, seed=seed)
+        skw = dict(p.get("stats") or {})
+        if stats_card != "adhoc":
+            skw.update(cluster_key="domain", library_key="library_id",
+                       n_perms=20 if ctx.get("quick") else n_perms, seed=seed)
+        st = run_step_card(project, d, "stats", stats_card, st, ds, **skw)
     cross = pd.crosstab(st.obs["domain"], st.obs["condition"], normalize="columns")
     confounded = bool((cross.max(axis=1) > 0.2).sum() and
                       ((cross.T / cross.sum(axis=1)).max() > 0.85).mean() > 0.5)
@@ -389,6 +454,11 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
                                         "treated": ctx.get("contrast", {}).get(src, c)["treated"],
                                         "by_condition": per.groupby("condition")["mean_score"].mean()
                                         .round(4).to_dict()}
+    sp_handled = ("qc", "normalize", "domains", "annotation", "stats", "de")
+    sp_adhoc = [s.get("step") for s in d.get("steps") or [] if s.get("card") == "adhoc" and s.get("step") in sp_handled]
+    st, adhoc_ran = run_adhoc_steps(project, d, st, skip_steps=sp_handled, executed_steps=sp_adhoc)
+    if adhoc_ran:
+        summary["adhoc_steps"] = adhoc_ran
     ctx.setdefault("adata", {})[ds] = st
     return gate.guard(project, d, summary, spatial_figure)  # result checks first (bioflow.gate)
 

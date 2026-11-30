@@ -678,7 +678,7 @@ function planSection(p){
     <table class="steps" style="width:100%;margin-top:6px"><thead><tr><th>步骤</th><th>方法</th><th>为什么</th></tr></thead><tbody>
     ${(d.steps||[]).map(st=>{ const opts = [st.card, ...(st.alternatives||[]).map(a=>a.card)];
       return `<tr><td>${esc(STEP_ZH[st.step]||st.step)}</td><td>${opts.length>1?`<select data-plan-ds="${esc(d.id)}" data-plan-step="${esc(st.step)}">
-        ${opts.map((o,i)=>`<option value="${esc(o||"")}" ${i===0?"selected":""}>${esc(o||"不做")}${i?" · "+esc((st.alternatives[i-1]||{}).when||""):""}</option>`).join("")}</select>`:esc(st.card||"不做")}</td>
+        ${opts.map((o,i)=>`<option value="${esc(o||"")}" ${i===0?"selected":""}>${esc(o||"不做")}${i?" · "+esc((st.alternatives[i-1]||{}).when||""):""}</option>`).join("")}</select>`:(st.card==="adhoc"?`<span class="badge pend" style="margin:0">临时代码·未验证</span>`:esc(st.card||"不做"))}</td>
         <td class="sub">${esc(st.why)}</td></tr>`;}).join("")}</tbody></table></div>`;}).join("");
   return h + `</section>`;
 }
@@ -1510,7 +1510,7 @@ function kbReview(){
   if (!ib.cards.length && !ib.lessons.length) h += `<div class="card sec empty">没有待审核的内容</div>`;
   for (const c of ib.cards){ const rv = c.review||{}, src = c.source||{};
     h += `<section class="card rv"><div class="rvh"><div style="flex:1">
-      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px"><span class="badge pend" style="margin:0">${rv.kind==="update"?`修订 ${esc(rv.updates||"")}`:"新卡片"}</span><span class="badge ${esc(c.status)}" style="margin:0">${STATUS_ZH[c.status]||c.status}</span>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px"><span class="badge pend" style="margin:0">${rv.kind==="update"?`修订 ${esc(rv.updates||"")}`:rv.found_by==="bioflow.adhoc"?"临时代码沉淀":"新卡片"}</span><span class="badge ${esc(c.status)}" style="margin:0">${STATUS_ZH[c.status]||c.status}</span>
         ${(c.modalities||[]).map(m=>`<span class="mod ${modClass(m)}">${esc(m)}</span>`).join("")}<span class="chip">${esc(c.slot)} · ${esc(slotLabel(c.slot))}</span></div>
       <h3>${esc(c.title)}</h3><div class="idl" style="color:var(--muted);font:12px ui-monospace,Menlo,monospace">${esc(c.id)}</div></div></div>
       <div class="why"><b>为什么值得加：</b>${esc(rv.why_new||"")}</div>
