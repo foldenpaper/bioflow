@@ -500,7 +500,8 @@ def propose_card(card: dict, found_by: str, evidence: list[str], why: str, run_p
 
 
 def propose_lesson(text: str, why: str, applies_to: str, source: str, found_by: str,
-                   lid: str | None = None, by: str = "agent", root: Path = ROOT) -> dict:
+                   lid: str | None = None, by: str = "agent", origin: str = "literature watch",
+                   root: Path = ROOT) -> dict:
     """Add a pending lesson to learn/inbox/lessons.yaml."""
     P = paths(root)
     items = _read_lessons(root)
@@ -508,7 +509,7 @@ def propose_lesson(text: str, why: str, applies_to: str, source: str, found_by: 
     if any(x["id"] == lid for x in items):
         raise ValueError(f"lesson {lid!r} already pending")
     item = {"id": lid, "text": text.rstrip("."), "why": why.rstrip("."), "applies_to": applies_to.rstrip("."),
-            "source": source, "found_by": found_by, "state": "pending",
+            "source": source, "found_by": found_by, "origin": origin, "state": "pending",
             "proposed": date.today().isoformat(), "proposed_by": by}
     items.append(item)
     _write_lessons(root, items)
@@ -540,7 +541,7 @@ def _mark_seen(root: Path, evidence: list[str], state: str, what: str) -> None:
         elif low.startswith("doi:") or low.startswith("10."):
             p = {"doi": e}
         else:
-            continue  # non-literature evidence (e.g. LESSONS.md:) never pollutes seen.json
+            continue  # non-literature evidence (e.g. reflection:, adhoc:, LESSONS.md:) never pollutes seen.json
         k = seen.add(p, state)
         seen.d[k]["state"], seen.d[k]["as"] = state, what
         changed = True
@@ -634,7 +635,8 @@ def accept(kind: str, item_id: str, by: str = "user", note: str = "", root: Path
             _write_lessons(root, [i for i in items if i["id"] != item_id])
             _log(root, action="accept", kind="lesson", id=item_id, by=by, note=note, pruned_line=target)
             return "LESSONS.md"
-        line = (f"- [{today} · literature watch] {x['text']}. Why: {x['why']} ({x['source']}). "
+        origin = x.get("origin") or "literature watch"
+        line = (f"- [{today} · {origin}] {x['text']}. Why: {x['why']} ({x['source']}). "
                 f"Applies to: {x['applies_to']}.")
         text = P["LESSONS"].read_text(encoding="utf-8")
         lines = text.splitlines()

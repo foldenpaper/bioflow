@@ -229,6 +229,12 @@ def _link_bulk_references(datasets: list[dict], kept: dict) -> None:
 def _plan_decisions(project, d: dict) -> None:
     """Log the automatic method choices; ask the user when batch and condition coincide."""
     for st in d.get("steps", []):
+        if st.get("card") == "adhoc":
+            decisions.notify(project, f"{d['id']}:adhoc:{st['step']}",
+                             f"Temporary ad-hoc code for {st['step']}",
+                             st.get("why") or "No method card covers this step; outputs marked unverified.",
+                             dataset=d["id"], step=st["step"])
+            continue
         decisions.auto(project, f"{d['id']}:method:{st['step']}", f"{st['step']}: {st['card'] or 'skipped'}",
                        st["why"], dataset=d["id"], step=st["step"], chosen=st["card"] or "none")
     if (d.get("features") or {}).get("batch_confounded"):
@@ -293,6 +299,25 @@ def check(plan: dict, project=None) -> list[str]:
                 out.append(f"{i}: deconvolution reference {ref!r} is not an sc dataset of this plan")
         if d.get("recipe") not in RECIPE_FOR.values():
             out.append(f"{i}: unknown recipe {d.get('recipe')}")
+        for st in d.get("steps", []):
+            if st.get("card") == "adhoc":
+                from . import adhoc
+                sname = st.get("step", "")
+                meta = adhoc.load_meta(project, sname) if project is not None else {}
+                plan_slot = st.get("slot")
+                meta_slot = meta.get("slot") if isinstance(meta, dict) else None
+                eff_slot = plan_slot or meta_slot
+                g_errs = adhoc.check_guardrails(sname, eff_slot, require_slot=True)
+                if plan_slot and meta_slot and str(plan_slot) != str(meta_slot):
+                    g_errs.append(f"ad-hoc step {sname!r} slot mismatch: plan has {plan_slot!r}, meta.yaml has {meta_slot!r}")
+                out.extend(f"{i}: {e}" for e in g_errs)
+                if project is not None and not g_errs:
+                    rf = adhoc.step_dir(project, sname) / "run.py"
+                    if not rf.exists():
+                        out.append(f"{i}: ad-hoc step {sname!r} missing {rf}")
+                    else:
+                        out.extend(f"{i}: {e}" for e in adhoc.check_guardrails(
+                            sname, eff_slot, rf.read_text(encoding="utf-8"), require_slot=True))
     return out
 
 

@@ -145,6 +145,7 @@ def _source_fingerprint(root: Path, base: Path) -> str:
             paths[key] = p
 
     add(root / "LESSONS.md")
+    add(root / "AGENTS.md")
     add(root / "style.json")
     if (root / "skills").exists():
         for sf in (root / "skills").glob("*.md"):

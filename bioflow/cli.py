@@ -40,6 +40,22 @@ def main(argv=None):
     a.add_argument("--status", choices=["draft", "contract", "verified"])
     a.add_argument("--check", action="store_true", help="validate all cards")
 
+    a = sub.add_parser("adhoc", help="temporary ad-hoc code (<topic>/adhoc/<step>/run.py) and card promotion")
+    asub = a.add_subparsers(dest="acmd", required=True)
+    b = asub.add_parser("init", help="scaffold an ad-hoc step script and attach card: adhoc to plan.yaml")
+    b.add_argument("project"); b.add_argument("step"); b.add_argument("--slot", required=True)
+    b.add_argument("--modality", nargs="+", default=["scRNA-seq"]); b.add_argument("--title", default="")
+    b.add_argument("--dataset", default=None); b.add_argument("--no-plan", action="store_true")
+    b = asub.add_parser("list", help="list ad-hoc steps in a project")
+    b.add_argument("project")
+    b = asub.add_parser("test", help="run toydata smoke test (or --bench) on an ad-hoc step")
+    b.add_argument("project"); b.add_argument("step"); b.add_argument("--modality", default=None)
+    b.add_argument("--bench", action="store_true", help="run local bench_check.py CASES")
+    b = asub.add_parser("promote", help="promote a benchmarked ad-hoc script into learn/inbox/ as a draft card")
+    b.add_argument("project"); b.add_argument("step"); b.add_argument("--id", dest="card_id", default=None)
+    b.add_argument("--why", default=""); b.add_argument("--citation", default="")
+    b.add_argument("--doi", default=""); b.add_argument("--pmid", default=""); b.add_argument("--repo", default="")
+
     a = sub.add_parser("bench", help="score method cards on data with a known answer (methods/<id>/scores.json)")
     a.add_argument("cards", nargs="*", help="card ids (default: every card with a benchmark)")
     a.add_argument("--tier", default="toy,trap", help="comma list of toy, trap, public (public downloads data: Colab)")
@@ -97,6 +113,16 @@ def main(argv=None):
     a.add_argument("--quick", action="store_true", help="subsample cells for a smoke test")
     a.add_argument("--force", action="store_true", help="run a plan that is not approved yet (tests)")
     a.add_argument("--report", action="store_true", help="draft report.md afterwards")
+    a.add_argument("--no-reflect", action="store_true", help="skip post-run reflection and auto-retry")
+
+    a = sub.add_parser("reflect", help="independent post-run reflection, quality review, and recurring-lesson proposals")
+    a.add_argument("project", nargs="?", help="project folder (omit when using --propose across --base)")
+    a.add_argument("--dataset", default=None)
+    a.add_argument("--run", dest="run_id", default=None)
+    a.add_argument("--propose", action="store_true", help="propose recurring causes (>=2 projects) to learn/inbox/")
+    a.add_argument("--base", default=None, help="projects base folder for --propose")
+    a.add_argument("--reviewer", default="bioflow.reflect")
+    a.add_argument("--json", action="store_true")
 
     a = sub.add_parser("draft", help="draft report.md from a finished run")
     a.add_argument("project")
@@ -339,6 +365,25 @@ def main(argv=None):
         return
     if args.cmd == "repro":
         return _repro(args)
+    if args.cmd == "adhoc":
+        from . import adhoc
+        if args.acmd == "init":
+            p = adhoc.init(args.project, args.step, args.slot, args.modality, title=args.title,
+                           dataset=args.dataset, plan_attach=not args.no_plan)
+            print(p)
+        elif args.acmd == "list":
+            print(json.dumps(adhoc.list_steps(args.project), indent=2, ensure_ascii=False))
+        elif args.acmd == "test":
+            res = (adhoc.verify_benchmark(args.project, args.step) if args.bench
+                   else adhoc.smoke_test(args.project, args.step, modality=args.modality))
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            if not res["ok"]:
+                sys.exit(1)
+        elif args.acmd == "promote":
+            p = adhoc.promote(args.project, args.step, card_id=args.card_id, why=args.why,
+                              citation=args.citation, doi=args.doi, pmid=args.pmid, repo=args.repo)
+            print(p)
+        return
     if args.cmd == "baidu":
         from . import baidu_sync as bs
         if args.bcmd == "check":
@@ -641,7 +686,7 @@ def main(argv=None):
     if args.cmd == "run":
         from . import plan as pl, recipes
         res = recipes.run_plan(args.project, pl.load(args.project), args.data, args.only,
-                               args.quick, args.force)
+                               args.quick, args.force, reflect=not args.no_reflect)
         print(json.dumps({k: {kk: v.get(kk) for kk in ("n_cells", "n_spots", "de_order")}
                           for k, v in res.items()}, indent=2, default=str))
         if args.report:
@@ -649,6 +694,29 @@ def main(argv=None):
             print(draft.draft_report(args.project))
             if dc.pending(args.project):
                 print("report drafted with a 'waiting for decisions' banner; answer them and re-run")
+        return
+    if args.cmd == "reflect":
+        from . import reflect as rf
+        from .project import default_base
+        if args.propose:
+            base = args.base or default_base()
+            items = rf.promote_recurring(base)
+            if args.json:
+                print(json.dumps(items, indent=2, ensure_ascii=False))
+            else:
+                print(f"proposed {len(items)} lesson(s)" if items else "no new recurring causes (>= 2 projects)")
+                for x in items:
+                    print(f"  - {x['id']}: {x['text']}")
+            return
+        if not args.project:
+            sys.exit("project is required unless --propose is set")
+        res = rf.review_project(args.project, dataset=args.dataset, run_id=args.run_id, reviewer=args.reviewer)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"reflect {res['project']} ({res['run_id']}): {len(res['entries'])} finding(s)")
+            for e in res["entries"]:
+                print(f"  [{e['category']}] {e['dataset']} · {e['cause_key']} ({e['outcome']}): {e['issue']}")
         return
     if args.cmd == "notebook":
         from . import notebook_server
