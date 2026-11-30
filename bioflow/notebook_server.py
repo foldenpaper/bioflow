@@ -124,11 +124,15 @@ def make_handler(base: Path):
                     from urllib.parse import parse_qs
                     from . import memory
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    try:
+                        limit = max(1, min(100, int(q.get("limit") or 12)))
+                    except (TypeError, ValueError):
+                        return self._send(400, {"error": "limit must be an integer"})
                     hits = memory.search(
                         q.get("q", ""),
                         kind=q.get("kind") or None,
                         project=q.get("project") or None,
-                        limit=int(q.get("limit") or 12),
+                        limit=limit,
                         base=base,
                         log_lesson_hits=False,
                     )
@@ -137,12 +141,21 @@ def make_handler(base: Path):
                     from urllib.parse import parse_qs
                     from . import memory
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-                    return self._send(200, memory.card_profile(q["id"], base=base))
+                    cid = (q.get("id") or "").strip()
+                    if not cid:
+                        return self._send(400, {"error": "id is required"})
+                    return self._send(200, memory.card_profile(cid, base=base))
                 if path == "/api/memory/lessons":
                     from urllib.parse import parse_qs
                     from . import memory
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-                    days = int(q.get("days") or 90)
+                    try:
+                        days = int(q.get("days") or 90)
+                    except (TypeError, ValueError):
+                        return self._send(400, {"error": "days must be a positive integer"})
+                    if days < 1:
+                        return self._send(400, {"error": "days must be >= 1"})
+                    days = min(3650, days)
                     return self._send(200, {"lessons": memory.lesson_usage(base=base, stale_days=days),
                                             "stale_days": days})
                 if path == "/api/step":
@@ -236,7 +249,7 @@ def make_handler(base: Path):
                     return self._send(200, {"ok": True, "output": out[-500:],
                                             "colab": colab_monitor.status(base, 0)})
                 if path == "/api/learn":
-                    from . import knowledge, learn
+                    from . import knowledge, learn, memory
                     kind, iid = str(req["kind"]), str(req["id"])
                     if req["action"] == "accept":
                         out = learn.accept(kind, iid, note=str(req.get("note", "")))
@@ -244,6 +257,11 @@ def make_handler(base: Path):
                         out = learn.reject(kind, iid, str(req.get("reason", "")))
                     else:
                         return self._send(400, {"error": "action must be accept or reject"})
+                    if memory.default_db_path().exists():
+                        try:
+                            memory.build_index(base=base)
+                        except Exception:  # noqa: BLE001
+                            pass
                     return self._send(200, {"ok": True, "written": out, "inbox": learn.inbox(),
                                             "kb": knowledge.index(base)})
                 if path == "/api/memory/index":
@@ -252,7 +270,13 @@ def make_handler(base: Path):
                     return self._send(200, {"ok": True, **info})
                 if path == "/api/memory/prune":
                     from . import learn, memory
-                    days = int(req.get("days") or 90)
+                    try:
+                        days = int(req.get("days") or 90)
+                    except (TypeError, ValueError):
+                        return self._send(400, {"error": "days must be a positive integer"})
+                    if days < 1:
+                        return self._send(400, {"error": "days must be >= 1"})
+                    days = min(3650, days)
                     proposed = memory.propose_prune_lessons(base=base, stale_days=days)
                     return self._send(200, {"ok": True, "proposed": len(proposed), "inbox": learn.inbox()})
                 if path == "/api/topic":

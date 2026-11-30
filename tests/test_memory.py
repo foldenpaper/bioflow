@@ -199,3 +199,131 @@ def test_notebook_memory_endpoints_and_cli(tmp_path, monkeypatch, capsys):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_memory_staleness_line_accuracy_concurrency_and_api_validation(tmp_path, monkeypatch):
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.error import HTTPError
+    import pytest
+    import yaml
+
+    root = tmp_path / "repo"
+    (root / "methods" / "custom_card").mkdir(parents=True)
+    (root / "methods" / "custom_card" / "card.yaml").write_text("id: custom_card\n", encoding="utf-8")
+    (root / "LESSONS.md").write_text(
+        "# Lessons\n\n- [2025-01-01 · test] Initial lesson text for custom_card. Why: test. Applies to: custom_card.\n",
+        encoding="utf-8",
+    )
+
+    base1 = tmp_path / "b1"
+    base2 = tmp_path / "b2"
+    prog1 = base1 / "progA"
+    sub1 = prog1 / "topics" / "sub1"
+    for p in (prog1, sub1, base2 / "other"):
+        p.mkdir(parents=True, exist_ok=True)
+        nb.init_notebook(p)
+
+    # Shared program files + topic files
+    (prog1 / "datasets.yaml").write_text("datasets:\n  - id: GSE99_sc\n    title: Liver atlas\n", encoding="utf-8")
+    (prog1 / "literature").mkdir(exist_ok=True)
+    (prog1 / "literature" / "library.json").write_text(
+        json.dumps({
+            "alpha": {"key": "alpha", "title": "First paper", "year": 2024},
+            "beta": {"key": "beta", "title": "Second paper spatialLiverTarget", "year": 2025},
+        }, indent=2),
+        encoding="utf-8",
+    )
+    # plan.yaml puts signature_from BEFORE - id: GSE99_sc
+    (sub1 / "plan.yaml").write_text(
+        "topic: sub1\nstatus: approved\napproved_at: '2025-01-02'\ndatasets:\n  - id: GSE1_sp\n    signature_from: GSE99_sc\n"
+        "  - id: GSE99_sc\n    modality: scRNA-seq\n    steps:\n      - step: qc\n        card: custom_card\n",
+        encoding="utf-8",
+    )
+    rdir = sub1 / "results" / "runs" / "run_001"
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "steps.jsonl").write_text(
+        json.dumps({"id": "s001", "dataset": "GSE99_sc", "card": "custom_card", "slot": "01_qc",
+                    "status": "failed", "ended": "2026-01-10T10:00:00", "note": "oom"}) + "\n",
+        encoding="utf-8",
+    )
+    (rdir / "reflection.json").write_text(
+        json.dumps({
+            "run_id": "run_001",
+            "time": "2026-01-10T10:05:00",
+            "entries": [
+                {"id": "GSE99_sc:first", "cause_key": "first", "issue": "minor", "cause": "a", "action": "b"},
+                {"id": "GSE99_sc:second_refl", "cause_key": "second_refl", "issue": "uniqueReflNeedle",
+                 "cause": "c", "action": "d", "card": "custom_card", "source": {"date": "2025-01-05"}},
+            ],
+        }, indent=2),
+        encoding="utf-8",
+    )
+    # Old recorded date, even if file mtime is today!
+    (sub1 / "decisions.yaml").write_text(
+        yaml.safe_dump([{"key": "GSE99_sc:d1", "level": "auto", "status": "resolved",
+                         "title": "Old custom_card note", "time": "2025-01-15T12:00:00"}], sort_keys=False),
+        encoding="utf-8",
+    )
+    (base2 / "other" / "todo.md").write_text("- [ ] baseTwoNeedle @2026-10-01\n", encoding="utf-8")
+
+    db = tmp_path / "mem.sqlite"
+    memory.build_index(base=base1, root=root, db_path=db)
+
+    # Exact line numbers in plan.yaml, library.json, reflection.json
+    plan_hits = [h for h in memory.search("GSE99_sc", kind="plan", db_path=db, base=base1, root=root,
+                                         log_lesson_hits=False) if h["entity_id"] == "GSE99_sc"]
+    assert plan_hits and plan_hits[0]["source_line"] == 7  # "- id: GSE99_sc", NOT line 6 "signature_from: GSE99_sc"
+    lib_hits = memory.search("spatialLiverTarget", kind="literature", db_path=db, base=base1, root=root, log_lesson_hits=False)
+    assert lib_hits and lib_hits[0]["source_line"] > 1
+    ref_hits = memory.search("uniqueReflNeedle", kind="reflection", db_path=db, base=base1, root=root, log_lesson_hits=False)
+    assert ref_hits and ref_hits[0]["source_line"] > 5
+
+    # steps.jsonl failed history preserved
+    prof = memory.card_profile("custom_card", db_path=db, base=base1, root=root)
+    assert prof["n_failures"] >= 1
+
+    # Auto-rebuild on source edit AND on --base switch
+    (root / "LESSONS.md").write_text(
+        (root / "LESSONS.md").read_text(encoding="utf-8") + "\n- [2026-10-10 · newcard · test] freshLessonNeedle\n",
+        encoding="utf-8",
+    )
+    assert memory.search("freshLessonNeedle", db_path=db, base=base1, root=root, log_lesson_hits=False)
+    assert memory.search("baseTwoNeedle", db_path=db, base=base2, root=root, log_lesson_hits=False)
+
+    # lesson_usage uses recorded dates (2025-01-15) even though mtime is today -> stale in 2026-11-30
+    usage = memory.lesson_usage(base=base1, root=root, hits_path=tmp_path / "nohits.jsonl",
+                                stale_days=90, today="2026-11-30")
+    assert usage[0]["last_used"] == "2025-01-15" and usage[0]["stale"] is True
+
+    # Concurrent builds + PermissionError on os.replace fallback cleanly
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        futs = [ex.submit(memory.build_index, base=base1, root=root, db_path=db) for _ in range(4)]
+        for f in futs:
+            assert f.result()["n_chunks"] > 0
+
+    real_replace = os.replace
+    monkeypatch.setattr(os, "replace", lambda s, d: (_ for _ in ()).throw(PermissionError("locked")))
+    try:
+        res_locked = memory.build_index(base=base1, root=root, db_path=db)
+        assert res_locked["n_chunks"] > 0
+    finally:
+        monkeypatch.setattr(os, "replace", real_replace)
+
+    # HTTP invalid param -> 400
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), notebook_server.make_handler(base1))
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        for bad_url in (
+            f"http://127.0.0.1:{port}/api/memory/search?q=x&limit=abc",
+            f"http://127.0.0.1:{port}/api/memory/card",
+            f"http://127.0.0.1:{port}/api/memory/lessons?days=-5",
+        ):
+            with pytest.raises(HTTPError) as ei:
+                urlopen(bad_url)
+            assert ei.value.code == 400
+    finally:
+        srv.shutdown()
+        srv.server_close()

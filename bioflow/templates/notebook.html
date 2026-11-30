@@ -1544,16 +1544,27 @@ async function initMemoryTab(){
 document.addEventListener("click", async e => {
   if (e.target.id === "memGo") return runMemSearch();
   if (e.target.id === "memReindex"){
+    if (STATIC || (S && S.readonly)){ toast("只读模式，不能修改"); return; }
     e.target.disabled = true;
-    const r = await (await fetch("/api/memory/index", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"})).json();
-    e.target.disabled = false; MEM.status = r; toast(`已重建索引：${r.n_chunks} 条`);
-    if (MEM.q) runMemSearch(); else render();
+    try{
+      const resp = await fetch("/api/memory/index", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
+      const r = await resp.json();
+      if (!resp.ok || !r.ok){ toast(r.error || "重建索引失败"); return; }
+      MEM.status = r; toast(`已重建索引：${r.n_chunks} 条`);
+      if (MEM.q) runMemSearch(); else render();
+    } finally { e.target.disabled = false; }
   }
   if (e.target.id === "memPrune"){
+    if (STATIC || (S && S.readonly)){ toast("只读模式，不能修改"); return; }
     e.target.disabled = true;
-    const r = await (await fetch("/api/memory/prune", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"})).json();
-    e.target.disabled = false; LR = r.inbox; KB = null;
-    toast(r.proposed ? `已提交 ${r.proposed} 条清理建议到待审核` : "没有超过 90 天未用的经验");
+    try{
+      const resp = await fetch("/api/memory/prune", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
+      const r = await resp.json();
+      if (!resp.ok || !r.ok){ toast(r.error || "检查长期未用经验失败"); return; }
+      LR = r.inbox; KB = null;
+      toast(r.proposed ? `已提交 ${r.proposed} 条清理建议到待审核` : "没有超过 90 天未用的经验");
+      if (r.proposed){ if (typeof loadKB === "function") loadKB(true).then(render); else render(); }
+    } finally { e.target.disabled = false; }
   }
 });
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target && e.target.id === "memQ") runMemSearch(); });
