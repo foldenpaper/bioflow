@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -40,6 +41,8 @@ STEP_LABEL = dict(STEPS)
 STEP_BY_NUM = {k[:2]: k for k, _ in STEPS}
 STEP_STATUS = ["todo", "running", "waiting", "done", "failed", "skip"]
 DATASET_STATUS = ["candidate", "downloaded", "analyzing", "done", "excluded"]
+REPORT_EXPORT_FORMATS = ("docx", "pdf", "html")
+REPORT_DOWNLOAD_FORMATS = ("md", "docx", "pdf", "html")
 
 # Default steps shown for a new dataset, by modality.
 DEFAULT_STEPS = {
@@ -341,7 +344,14 @@ def summarize(project) -> dict:
     done = sum(r["status"] == "done" for r in rows)
     mtimes = [(project / f).stat().st_mtime for f in FILES + ("project.json",)
               if (project / f).exists()]
-    mtimes += [(project / f).stat().st_mtime for f in ("decisions.yaml", "plan.yaml", "import_manifest.json", "paper/paper.json", "paper/comments.json") if (project / f).exists()]
+    mtimes += [(project / f).stat().st_mtime for f in (
+        "decisions.yaml", "plan.yaml", "import_manifest.json",
+        "paper/paper.json", "paper/comments.json",
+    ) if (project / f).exists()]
+    for rname in ("report.md", "report.draft.md", "report.docx", "report.pdf", "report.html"):
+        rf = _safe_report_file(project, rname)
+        if rf is not None:
+            mtimes.append(rf.stat().st_mtime)
     if (project / "results" / "runs").exists():  # a new run appears in the page
         mtimes.append((project / "results" / "runs").stat().st_mtime)
     if ledger_path(project).exists():
@@ -384,7 +394,8 @@ def summarize(project) -> dict:
         "decisions": dec,
         "gate": gates,
         "plan": plan,
-        "has_report": (project / "report" / "report.md").exists(),
+        "has_report": _safe_report_file(project, "report.md") is not None,
+        "report_exports": [ext for ext in REPORT_EXPORT_FORMATS if _safe_report_file(project, f"report.{ext}") is not None],
         "imported": _imported_summary(project),
         "runs": _runs(project),
         "edits": _ed.recent(project),
@@ -699,3 +710,129 @@ def _bench_detail(c: dict) -> dict:
         return bench.detail(c)
     except Exception:
         return {"grade": "untested", "cases": []}
+
+
+def _safe_report_file(project, name: str) -> Path | None:
+    """Return resolved report/<name> path only when neither report/ nor target is a symlink."""
+    proj_root = Path(project).resolve()
+    rdir = proj_root / "report"
+    if rdir.is_symlink() or not rdir.is_dir():
+        return None
+    try:
+        rdir_res = rdir.resolve(strict=True)
+    except OSError:
+        return None
+    if rdir_res != rdir:
+        return None
+    cand = rdir / name
+    if cand.is_symlink():
+        return None
+    try:
+        fp = cand.resolve(strict=True)
+    except OSError:
+        return None
+    if fp.parent != rdir_res or not fp.is_file():
+        return None
+    return fp
+
+
+def _report_blocks(md_text: str) -> list[str]:
+    """Split report Markdown into blocks while preserving fenced code blocks intact."""
+    blocks: list[str] = []
+    buf: list[str] = []
+    fence: tuple[str, int] | None = None
+
+    def flush() -> None:
+        if buf:
+            blocks.append("\n".join(buf))
+            buf.clear()
+
+    for line in md_text.replace("\r", "").split("\n"):
+        if fence is not None:
+            buf.append(line)
+            if re.match(rf"^{re.escape(fence[0])}{{{fence[1]},}}\s*$", line):
+                flush()
+                fence = None
+            continue
+        fm = re.match(r"^(`{3,}(?!.*`)|~{3,})", line)
+        if fm:
+            flush()
+            fence = (fm.group(1)[0], len(fm.group(1)))
+            buf.append(line)
+            continue
+        if not line.strip():
+            flush()
+        elif (
+            re.match(r"^#{1,6}\s", line)
+            or re.match(r"^!\[[^\]]*\]\([^)]+\)\s*$", line)
+            or re.match(r"^<!--\s*(?:AGENT|refs):.*?-->\s*$", line)
+        ):
+            flush()
+            blocks.append(line.strip() if line.lstrip().startswith(("![", "<!--")) else line)
+        else:
+            buf.append(line)
+    flush()
+    return blocks
+
+
+def report_detail(project) -> dict:
+    """Structured report payload for the in-notebook report reader."""
+    from .project import read_meta, topic_id
+
+    project = Path(project)
+    tid = topic_id(project)
+    rf = _safe_report_file(project, "report.md")
+    exports = [ext for ext in REPORT_EXPORT_FORMATS if _safe_report_file(project, f"report.{ext}") is not None]
+    has_pandoc = bool(shutil.which("pandoc"))
+    has_draft_alt = _safe_report_file(project, "report.draft.md") is not None
+    if rf is None:
+        return {
+            "project": tid,
+            "exists": False,
+            "exports": exports,
+            "pandoc": has_pandoc,
+            "has_draft_alt": has_draft_alt,
+        }
+    text = rf.read_text(encoding="utf-8")
+    blocks = _report_blocks(text)
+    title = ""
+    headings: list[dict] = []
+    for idx, b in enumerate(blocks):
+        if "\n" in b:
+            continue
+        if not title:
+            tm = re.match(r"^#\s+(.+)$", b)
+            if tm:
+                title = tm.group(1).strip()
+                continue
+        hm = re.match(r"^(#{2,3})\s+(.+)$", b)
+        if hm:
+            headings.append({"idx": idx, "level": len(hm.group(1)), "text": hm.group(2).strip()})
+    if not title:
+        title = read_meta(project).get("topic", tid)
+    st = rf.stat()
+    updated = datetime.fromtimestamp(st.st_mtime, ZoneInfo(TZ)).strftime("%Y-%m-%d %H:%M")
+    from . import refs
+    try:
+        ref_info = refs.summary(project, text)
+    except (OSError, ValueError, KeyError):
+        ref_info = {"cited": [], "entries": []}
+    agent_items = sum(
+        len(re.findall(r"<!--\s*AGENT:", b))
+        for b in blocks
+        if not re.match(r"^(?:`{3,}(?!.*`)|~{3,})", b)
+    )
+    return {
+        "project": tid,
+        "exists": True,
+        "title": title,
+        "updated": updated,
+        "bytes": st.st_size,
+        "blocks": blocks,
+        "headings": headings,
+        "agent_items": agent_items,
+        "exports": exports,
+        "pandoc": has_pandoc,
+        "has_draft_alt": has_draft_alt,
+        "refs": ref_info,
+    }

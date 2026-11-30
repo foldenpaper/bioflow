@@ -139,12 +139,42 @@ def _step_status(proj, dataset: str, step: str) -> str:
 
 
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9._~-]{4,128}$")
+_REPORT_MIME = {
+    "md": "text/markdown; charset=utf-8",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pdf": "application/pdf",
+    "html": "text/html; charset=utf-8",
+}
 
 
 def _validate_token(token: str) -> str:
     if not isinstance(token, str) or not _TOKEN_RE.fullmatch(token):
         raise ValueError("invalid token: use 4-128 URL-safe characters [A-Za-z0-9._~-]")
     return token
+
+
+def _sanitize_error(err: Exception | str, base: Path | None = None, proj: Path | None = None) -> str:
+    """Strip host filesystem paths from error messages before returning them over HTTP."""
+    if isinstance(err, subprocess.CalledProcessError):
+        detail = err.stderr or err.stdout or ""
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", errors="replace")
+        detail = detail.strip()
+        msg = f"pandoc export failed ({err.returncode})" + (f": {detail}" if detail else "")
+    elif isinstance(err, FileNotFoundError) and getattr(err, "filename", None):
+        msg = f"missing file: {Path(str(err.filename)).name}"
+    else:
+        msg = str(err)
+    for root in (proj, base):
+        if root is None:
+            continue
+        label = "<project>" if root is proj else "<base>"
+        for cand in (str(root), str(root.resolve())):
+            if cand:
+                msg = msg.replace(cand, label)
+    msg = re.sub(r"[A-Za-z]:[\\/][^\s'\",;)\]]+", "<path>", msg)
+    msg = re.sub(r"/(?:Users|home|tmp|var|private|Volumes|mnt|root|opt|srv|etc)/[^\s'\",;)\]]+", "<path>", msg)
+    return msg[-300:] if len(msg) > 300 else msg
 
 
 def make_handler(base: Path, *, token: str | None = None, readonly: bool = False):
@@ -188,7 +218,8 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     "<h3>需要访问口令</h3><p>请使用终端打印的带 <code>?token=...</code> 的完整链接打开项目笔记本。</p></body>")
             return self._send(401, html, "text/html; charset=utf-8")
 
-        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        def _send(self, code, body, ctype="application/json; charset=utf-8",
+                  headers: dict[str, str] | None = None):
             if isinstance(body, (dict, list)):
                 body = json.dumps(body, ensure_ascii=False).encode("utf-8")
             elif isinstance(body, str):
@@ -196,6 +227,8 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -306,6 +339,39 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                         return self._send(200, {"exists": False, "has_report": (proj / "report" / "report.md").exists()})
                     return self._send(200, dict(paper.state(proj, q.get("v") or None, q.get("compare") or None),
                                                 exists=True))
+                if path == "/api/report":
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    return self._send(200, nb.report_detail(proj))
+                if path == "/api/report/check":
+                    from . import report as rp
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    if nb._safe_report_file(proj, "report.md") is None:
+                        return self._send(404, {"error": "report/report.md not found"})
+                    res = rp.check_all(proj)
+                    n_issues = sum(len(v) for v in res.values())
+                    return self._send(200, {"ok": n_issues == 0, "n_issues": n_issues, "checks": res})
+                if path == "/api/report/download":
+                    from .project import topic_id
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    fmt = (q.get("fmt") or "md").strip().lower()
+                    if fmt not in nb.REPORT_DOWNLOAD_FORMATS:
+                        return self._send(400, {"error": "unsupported format"})
+                    proj = self._project(q["project"])
+                    fp = nb._safe_report_file(proj, f"report.{fmt}")
+                    if fp is None:
+                        return self._send(404, {"error": "not found"})
+                    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", topic_id(proj)).strip("._") or "bioflow"
+                    return self._send(
+                        200,
+                        fp.read_bytes(),
+                        _REPORT_MIME[fmt],
+                        headers={
+                            "Content-Disposition": f'attachment; filename="{safe}_report.{fmt}"',
+                            "X-Content-Type-Options": "nosniff",
+                        },
+                    )
                 if path == "/api/version":
                     return self._send(200, {"version": nb.snapshot(base)["version"], "stale": _stale()})
                 if path.startswith("/fig/"):
@@ -371,6 +437,7 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 return self._send(415, {"error": "Content-Type must be application/json"})
             if readonly:
                 return self._send(403, {"error": "只读模式（--readonly），不能修改"})
+            proj: Path | None = None
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 req = json.loads(self.rfile.read(n) or b"{}")
@@ -432,6 +499,39 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 proj = self._project(req["project"])
                 if path.startswith("/api/paper/"):
                     return self._send(200, self._paper(proj, path, req))
+                if path == "/api/report/draft":
+                    from . import draft
+                    rdir = proj.resolve() / "report"
+                    if (
+                        rdir.is_symlink()
+                        or (rdir.exists() and (rdir.resolve() != rdir or not rdir.is_dir()))
+                        or (rdir / "report.md").is_symlink()
+                        or (rdir / "report.draft.md").is_symlink()
+                    ):
+                        return self._send(400, {"error": "invalid report path"})
+                    has_import = (proj / "import_manifest.json").is_file()
+                    has_plan = (proj / "plan.yaml").is_file()
+                    has_sums = any((proj / "results" / "summary").glob("*.json"))
+                    if not (has_import or (has_plan and has_sums)):
+                        return self._send(409, {"error": "还没有完成分析的结果（需先确认 plan.yaml 并运行 bioflow run）"})
+                    out = draft.draft_report(proj)
+                    edits.record(proj, "报告", "", f"生成 {out.name}", "起草", f"report/{out.name}", by="user")
+                    return self._send(200, {"ok": True, "file": out.name,
+                                            "report": nb.report_detail(proj), "state": _state(base, readonly=readonly)})
+                if path == "/api/report/export":
+                    from . import draft
+                    fmt = str(req.get("to") or "docx").strip().lower()
+                    if fmt not in nb.REPORT_EXPORT_FORMATS:
+                        return self._send(400, {"error": "to must be docx, pdf, or html"})
+                    if nb._safe_report_file(proj, "report.md") is None:
+                        return self._send(404, {"error": "report/report.md not found"})
+                    try:
+                        out = draft.export(proj, to=fmt)
+                    except (RuntimeError, subprocess.CalledProcessError) as e:
+                        return self._send(400, {"error": _sanitize_error(e, base, proj)})
+                    edits.record(proj, "报告", "", f"导出 {out.name}", "导出", f"report/{out.name}", by="user")
+                    return self._send(200, {"ok": True, "file": out.name, "fmt": fmt,
+                                            "report": nb.report_detail(proj), "state": _state(base, readonly=readonly)})
                 if path == "/api/todo":
                     act = req["action"]
                     if act == "add":
@@ -502,9 +602,9 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     return self._send(404, {"error": "not found"})
                 return self._send(200 if ok else 409, {"ok": ok, "state": _state(base, readonly=readonly)})
             except (KeyError, ValueError, FileNotFoundError, FileExistsError, json.JSONDecodeError) as e:
-                return self._send(400, {"error": str(e)})
+                return self._send(400, {"error": _sanitize_error(e, base, proj)})
             except Exception as e:  # noqa: BLE001  (colab CLI failures)
-                return self._send(502, {"error": str(e)[-300:]})
+                return self._send(502, {"error": _sanitize_error(e, base, proj)})
 
     return H
 

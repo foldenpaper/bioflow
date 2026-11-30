@@ -20,7 +20,7 @@
 *{box-sizing:border-box}
 /* paper */
 .paper{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:22px;align-items:start}
-.ms{padding:34px 48px 40px;font-family:var(--serif);font-size:15.5px;line-height:1.85}
+.ms{padding:34px 48px 40px;font-family:var(--serif);font-size:15.5px;line-height:1.85;overflow-wrap:anywhere}
 .ms .md{font-size:inherit;line-height:inherit}.ms .md p{margin:0}
 .ms .md h2.mdh{font-size:26px;margin:0}.ms .md h3.mdh{font-size:20px;margin:0}.ms .md h4.mdh{font-size:17px;margin:0}
 .pp{position:relative;padding:6px 10px;margin:0 -10px 10px;border-radius:8px;border-left:3px solid transparent}
@@ -56,6 +56,22 @@
 .cform input{width:100%;font:13px var(--sans);border:1px solid var(--line);border-radius:8px;padding:6px 9px;background:var(--card)}
 .selbtn{position:absolute;z-index:20;border:0;background:var(--accent);color:#fff;border-radius:8px;padding:4px 10px;font-size:12.5px;cursor:pointer;box-shadow:0 6px 16px -6px rgba(0,0,0,.35)}
 @media (max-width:1000px){.paper{grid-template-columns:1fr}.pside{position:static;max-height:none}.ms{padding:20px}}
+/* report reader */
+.chip-link{text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s}
+.chip-link:hover{background:var(--soft);border-color:var(--accent)}
+.btn.sm{height:32px;padding:0 12px;font-size:13px;display:inline-flex;align-items:center;text-decoration:none;gap:5px}
+.ractions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.rfig{margin:16px 0;text-align:center}
+.rfig figcaption{font-family:var(--sans);font-size:12px;color:var(--muted);margin-top:6px}
+.toc{list-style:none;margin:0;padding:0}
+.toc li{margin:2px 0}
+.toc button{background:none;border:0;padding:4px 8px;border-radius:7px;text-align:left;width:100%;cursor:pointer;font-size:13px;color:var(--ink)}
+.toc button:hover{background:var(--soft)}
+.toc .l3{padding-left:20px;font-size:12.5px;color:var(--muted)}
+.rcheck .ok{color:var(--ok);font-weight:600}
+.rcheck .bad{color:var(--bad);font-weight:600}
+.rcheck ul{margin:6px 0 0;padding-left:18px;font-size:12.5px;color:var(--bad)}
+[id^="rpt-h-"]{scroll-margin-top:76px}
 /* edit log */
 .ed{list-style:none;margin:0;padding:0}
 .ed li{padding:9px 0;border-top:1px dashed var(--line);font-size:13px}
@@ -626,7 +642,7 @@ function project(p){
       ${p.status?`<span class="chip">${esc(PROJ_ZH[p.status]||p.status)}</span>`:""}
       <span class="chip" title="课题目录">📁 ${esc(p.name)}</span>
       <span class="chip" style="${p.has_plan?"":"opacity:.45"}">plan.md ${p.has_plan?"✓":"未生成"}</span>
-      <span class="chip" style="${p.has_report?"":"opacity:.45"}">report ${p.has_report?"✓":"未生成"}</span>
+      <a class="chip chip-link" href="#/p/${encodeURIComponent(p.name)}/report" style="${p.has_report?"":"opacity:.65"}" title="打开分析报告">${p.has_report?"report ✓ · 查看":"report 未生成"}</a>
       ${p.created?`<span class="chip">创建 ${esc(p.created.slice(0,10))}</span>`:""}</div></div></section>`;
   h += colabPanel(p.name);
   h += decisionPanel(p);
@@ -643,6 +659,7 @@ function project(p){
 
   h += `<div class="cols"><div>${progressSection(p)}</div><div>${todoSection(p)}</div></div>`;
   h += planSection(p);
+  h += reportCard(p);
   h += paperCard(p);
   h += ledgerSection(p);
   h += decisionLog(p);
@@ -799,9 +816,9 @@ function logSection(p){
 
 /* ---------------- render + events ---------------- */
 function route(){ const g = location.hash.match(/^#\/g\/([^/]+)$/); if (g) return {prog: decodeURIComponent(g[1])};
-  const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+)|\/(paper)|\/run\/([^/]+)|\/trace\/([^/]+))?$/);
-  return m ? {name: decodeURIComponent(m[1]), ds: m[2] && decodeURIComponent(m[2]), step: m[3], paper: !!m[4],
-              run: m[5] && decodeURIComponent(m[5]), trace: m[6] && decodeURIComponent(m[6])} : {}; }
+  const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+)|\/(paper)|\/(report)|\/run\/([^/]+)|\/trace\/([^/]+))?$/);
+  return m ? {name: decodeURIComponent(m[1]), ds: m[2] && decodeURIComponent(m[2]), step: m[3], paper: !!m[4], report: !!m[5],
+              run: m[6] && decodeURIComponent(m[6]), trace: m[7] && decodeURIComponent(m[7])} : {}; }
 function current(){ if (!S) return null; const r = route(); return r.name ? S.projects.find(p=>p.name===r.name) : null; }
 function render(){
   if (!S) return;
@@ -811,6 +828,7 @@ function render(){
   const rt = route();
   if (p && rt.step){ stepPage(p, rt.ds, rt.step); return; }
   if (p && rt.paper){ paperPage(p); return; }
+  if (p && rt.report){ reportPage(p); return; }
   if (p && rt.run){ runPage(p, rt.run); return; }
   if (p && rt.trace){ tracePage(p, rt.trace); return; }
   const g = rt.prog ? prog(rt.prog) : null;
@@ -875,6 +893,182 @@ document.addEventListener("submit", async e => {
 });
 window.addEventListener("hashchange", () => { render(); scrollTo(0,0); });
 
+/* ---------------- report viewer ---------------- */
+let RV = {key:"", ver:null, check:null, checking:false, req:0, checkReq:0}, REPORT = null;
+function reportCard(p){
+  const ex = (p.report_exports||[]).map(x=>`<span class="chip" style="margin-left:6px">${esc(x.toUpperCase())}</span>`).join("");
+  return `<section class="card sec"><div class="hd"><h2>分析报告 <small>report/report.md</small></h2></div>
+    <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
+      <span class="sub">${p.has_report?`已生成图文报告，支持在线阅读、数值与统计核验及文件下载。${ex}`:"还没有 report/report.md，可进入报告页一键起草或运行 <code>bioflow draft</code>。"}</span>
+      <a class="btn sm" href="#/p/${encodeURIComponent(p.name)}/report">${p.has_report?"打开报告":"进入报告页"}</a>
+    </div></section>`;
+}
+async function reportFetch(p){
+  try{
+    const r = await fetch(`/api/report?project=${encodeURIComponent(p.name)}`);
+    if (!r.ok){ const e = await r.json().catch(()=>({})); return {error: e.error || `HTTP ${r.status}`}; }
+    return await r.json();
+  } catch(err){
+    return {error: "网络请求失败"};
+  }
+}
+function replaceAgent(src){
+  if (/^(`{3,}(?!.*`)|~{3,})/.test(src)) return src;
+  return String(src ?? "").split(/(`[^`]+`)/g).map((seg, idx) => idx % 2 ? seg : seg.replace(/<!--\s*AGENT:\s*([\s\S]*?)\s*-->/g, "［待补：$1］")).join("");
+}
+function reportBlockHtml(p, b, idx){
+  if (idx === 0 && /^#\s+/.test(b)) return "";
+  const ag = b.match(/^<!--\s*AGENT:\s*([\s\S]*?)\s*-->$/);
+  if (ag) return `<div class="pp"><div class="agent">待 AI 补写：${esc(ag[1])}</div></div>`;
+  if (/^<!--\s*refs:/.test(b)) return `<div class="pp">${refListHtml(REPORT && REPORT.refs)}</div>`;
+  const img = b.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+  if (img){
+    const alt = img[1], src = img[2], fname = src.split("/").pop();
+    if (/\.png$/i.test(fname) && !/^https?:/i.test(src)){
+      const u = `/fig/${encodeURIComponent(p.name)}/${encodeURIComponent(fname)}`;
+      const tr = `#/p/${encodeURIComponent(p.name)}/trace/${encodeURIComponent("results/figures/"+fname)}`;
+      return `<figure class="rfig"><a href="${u}" target="_blank" rel="noopener noreferrer"><img class="pfig" loading="lazy" alt="${esc(alt)}" src="${u}"></a>
+        <figcaption>${esc(alt||fname)} · <a href="${tr}">溯源</a></figcaption></figure>`;
+    }
+    return `<div class="pp"><div class="agent">图片引用：${esc(alt||src)}（${esc(src)}）</div></div>`;
+  }
+  if (/^(`{3,}(?!.*`)|~{3,})/.test(b)) return md(b);
+  const body = citeHtml(md(replaceAgent(b)), REPORT && REPORT.refs);
+  return /^#{2,3}\s+/.test(b) ? `<div id="rpt-h-${idx}">${body}</div>` : body;
+}
+function renderReportCheck(){
+  if (RV.checking) return `<div class="sub">正在运行核验（numerical / direction / units / gate）…</div>`;
+  if (!RV.check) return `<div class="sub">点击上方“核验报告”，实时对照结果表校验数字、基因方向、样本单位与质控门控。</div>`;
+  if (RV.check.error) return `<div class="bad">核验失败：${esc(RV.check.error)}</div>`;
+  const labels = {numbers:"数值核对", directions:"上下调方向", units:"统计单位", "result checks":"结果质控"};
+  const entries = Object.entries(RV.check.checks || {});
+  return `<div class="${RV.check.ok?"ok":"bad"}" style="margin-bottom:8px">${RV.check.ok?"✓ 全部核验通过（0 项问题）":`发现 ${RV.check.n_issues} 项问题`}</div>` +
+    entries.map(([k, list]) => `<div style="margin-top:6px;font-size:12.5px"><b>${esc(labels[k]||k)}</b>：${list.length?`<span class="bad">${list.length} 项</span><ul>${list.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:`<span class="ok">OK</span>`}</div>`).join("");
+}
+async function reportPage(p){
+  const key = p.name, ver = S && S.version;
+  $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / <a href="#/g/${encodeURIComponent(p.program)}">${esc(p.program)}</a> / <a href="#/p/${encodeURIComponent(p.name)}">${esc(p.kind==="main"?"主课题":p.folder)}</a> / 报告`;
+  document.title = `报告 · ${p.topic} · BioFlow`;
+  if (STATIC){ $("#app").innerHTML = `<div class="card sec empty">只读快照没有报告详情页，请用 python -m bioflow notebook 打开。</div>`; return; }
+  if (RV.key !== key || RV.ver !== ver || !REPORT){
+    const switched = RV.key !== key;
+    if (switched){
+      REPORT = null; RV.check = null; RV.checking = false; RV.key = ""; RV.ver = null; ++RV.checkReq;
+    } else if (RV.ver !== ver){
+      RV.check = null;
+    }
+    if (!REPORT) $("#app").innerHTML = `<section class="phead"><div><a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a><h1 style="margin-top:12px">加载中…</h1></div></section>`;
+    const req = ++RV.req;
+    const data = await reportFetch(p);
+    const rt = route();
+    if (req !== RV.req || !rt.report || rt.name !== key) return;
+    REPORT = data;
+    if (!data.error){ RV.key = key; RV.ver = ver; } else { RV.key = ""; RV.ver = null; }
+  }
+  const rtNow = route();
+  if (!rtNow.report || rtNow.name !== key) return;
+  const back = `<a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a>`;
+  if (!REPORT || REPORT.error){
+    $("#app").innerHTML = `<section class="phead"><div>${back}<h1 style="margin-top:12px">分析报告</h1></div></section>
+      <section class="card sec empty">读取报告失败：${esc((REPORT && REPORT.error) || "未知错误")}</section>`;
+    return;
+  }
+  if (!REPORT.exists){
+    const ro = S && S.readonly;
+    $("#app").innerHTML = `<section class="phead"><div>${back}<h1 style="margin-top:12px">分析报告</h1></div></section>
+      <section class="card sec"><p>还没有生成 <code>report/report.md</code>。完成分析后可运行 <code>python -m bioflow draft ${esc(p.name)}</code>，或直接在此生成初稿。</p>
+      ${REPORT.has_draft_alt?`<p class="sub">检测到 <code>report/report.draft.md</code>，但主报告 <code>report/report.md</code> 不存在。</p>`:""}
+      ${ro?`<div class="sub">当前为只读模式，不能新建草稿。</div>`:`<button class="btn" style="height:36px" data-report="draft">生成报告草稿</button>`}</section>`;
+    return;
+  }
+  const ro = !!(S && S.readonly);
+  const metaSpans = [
+    REPORT.updated ? `<span>更新 <b>${esc(REPORT.updated)}</b></span>` : "",
+    REPORT.bytes != null ? `<span>大小 <b>${fsize(REPORT.bytes)}</b></span>` : "",
+    REPORT.agent_items ? `<span style="color:var(--accent)">待 AI 补写 <b>${REPORT.agent_items}</b> 处</span>` : "",
+    REPORT.has_draft_alt ? `<span>另存有 <code>report.draft.md</code></span>` : "",
+  ].filter(Boolean).join("");
+  const dlBtns = ["md", ...(REPORT.exports || [])].map(fmt =>
+    `<a class="btn ghost sm" href="/api/report/download?project=${encodeURIComponent(p.name)}&fmt=${encodeURIComponent(fmt)}">下载 ${esc(fmt.toUpperCase())}</a>`
+  ).join("");
+  const exportBtn = (!ro && REPORT.pandoc)
+    ? `<button class="btn ghost sm" data-report="export" data-fmt="docx">导出 DOCX</button>` : "";
+  const tocHtml = (REPORT.headings || []).length
+    ? `<ul class="toc">${REPORT.headings.map(x => `<li><button type="button" class="l${x.level}" data-rscroll="rpt-h-${x.idx}">${esc(x.text)}</button></li>`).join("")}</ul>`
+    : `<div class="sub">没有二级标题</div>`;
+  const bodyHtml = (REPORT.blocks || []).map((b, i) => reportBlockHtml(p, b, i)).join("");
+
+  $("#app").innerHTML = `<section class="phead"><div style="flex:1;min-width:280px">${back}
+      <div class="eyebrow" style="margin-top:14px">report/report.md · 分析报告</div>
+      <h1>${esc(REPORT.title || p.topic)}</h1>
+      <div class="meta">${metaSpans}</div>
+      <div class="ractions">
+        <button class="btn sm" data-report="check" ${RV.checking?"disabled":""}>${RV.checking?"核验中…":"核验报告"}</button>
+        ${dlBtns}
+        ${exportBtn}
+        <a class="btn ghost sm" href="#/p/${encodeURIComponent(p.name)}/paper">${p.paper?"打开论文":"从报告起草论文"}</a>
+      </div></div></section>
+    <div class="paper">
+      <article class="card ms">${bodyHtml || `<div class="empty">report.md 内容为空</div>`}</article>
+      <aside class="pside">
+        <section class="card sec"><div class="hd"><h2>目录</h2></div>${tocHtml}</section>
+        <section class="card sec rcheck"><div class="hd"><h2>报告核验 <small>bioflow report --check</small></h2></div>${renderReportCheck()}</section>
+        <section class="card sec"><div class="hd"><h2>文件与导出</h2></div>
+          <div class="sub" style="font-size:12.5px;line-height:1.7">主文件：<code>report/report.md</code><br>已导出：${(REPORT.exports||[]).length?(REPORT.exports.map(x=>`<code>report.${esc(x)}</code>`).join(" · ")):"暂无"}
+          ${REPORT.pandoc?"":`<br>未检测到 <code>pandoc</code>，如需导出 DOCX/PDF 请先安装 pandoc（或在 Colab 跑 <code>bioflow export --to docx</code>）。`}</div>
+        </section>
+      </aside>
+    </div>`;
+}
+document.addEventListener("click", async e => {
+  const sc = e.target.closest("[data-rscroll]");
+  if (sc){ const el = document.getElementById(sc.dataset.rscroll); if (el) el.scrollIntoView({behavior:"smooth", block:"start"}); return; }
+  const b = e.target.closest("[data-report]"); if (!b || b.disabled) return;
+  const p = current(); if (!p) return;
+  const act = b.dataset.report;
+  if (act === "check"){
+    const checkKey = p.name, checkReq = ++RV.checkReq;
+    RV.checking = true; reportPage(p);
+    try{
+      const r = await fetch(`/api/report/check?project=${encodeURIComponent(checkKey)}`);
+      const j = await r.json().catch(()=>({error:`HTTP ${r.status}`}));
+      const rt = route();
+      if (checkReq !== RV.checkReq || !rt.report || rt.name !== checkKey) return;
+      RV.check = r.ok ? j : {error: j.error || `HTTP ${r.status}`};
+      toast(r.ok ? (j.ok ? "核验通过（0 项问题）" : `发现 ${j.n_issues} 项问题`) : ("核验失败：" + RV.check.error));
+    } catch(err){
+      const rt = route();
+      if (checkReq !== RV.checkReq || !rt.report || rt.name !== checkKey) return;
+      RV.check = {error: "请求失败"}; toast("核验请求失败");
+    } finally {
+      if (checkReq === RV.checkReq){
+        RV.checking = false;
+        const rt = route();
+        if (rt.report && rt.name === checkKey){ const curP = current(); if (curP) reportPage(curP); }
+      }
+    }
+    return;
+  }
+  if (STATIC || (S && S.readonly)){ toast("只读模式，不能修改"); return; }
+  b.disabled = true;
+  try{
+    const body = act === "export" ? {project:p.name, to:b.dataset.fmt||"docx"} : {project:p.name};
+    const r = await fetch("/api/report/" + act, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+    const j = await r.json().catch(()=>({}));
+    if (!r.ok){ toast((act==="draft"?"起草失败：":"导出失败：") + (j.error || r.status)); return; }
+    if (j.state) S = j.state;
+    const rt = route();
+    if (j.report && rt.report && rt.name === p.name){ REPORT = j.report; RV.key = p.name; RV.ver = S.version; RV.check = null; }
+    else if (rt.report && rt.name === p.name){ RV.check = null; }
+    toast(act === "draft" ? `已生成 ${j.file||"report.md"}` : `已导出 ${j.file||"docx"}`);
+    render();
+  } catch(err){
+    toast("操作失败");
+  } finally {
+    b.disabled = false;
+  }
+});
+
 /* ---------------- paper: draft, comments, revisions ---------------- */
 let PV = {key:"", v:null, cmp:null, sel:null, edit:null, closed:false}, PAPER = null;
 function paperCard(p){
@@ -899,13 +1093,33 @@ async function paperPost(p, act, body){
 }
 const V3 = v => "v" + String(v).padStart(3, "0");
 const ST = {verified:"已核实", unchecked:"未核实", mismatch:"信息不符", not_found:"查无此文", missing:"不在文献库"};
-function citeHtml(h){
-  const R = (PAPER && PAPER.refs && PAPER.refs.cited) || [], by = {}; R.forEach(r => by[r.key] = r);
-  return h.replace(/\[(@[^\[\]]+?)\]/g, (m, g) => {
+function citeHtml(h, refsObj = PAPER && PAPER.refs){
+  const R = (refsObj && refsObj.cited) || [], by = {}; R.forEach(r => by[r.key] = r);
+  const rep = s => s.replace(/\[(@[^\[\]]+?)\]/g, (m, g) => {
     const ks = [...g.matchAll(/@([A-Za-z0-9_:\-.]+[A-Za-z0-9_])/g)].map(x => x[1]); if (!ks.length) return m;
     const rs = ks.map(k => by[k]).filter(Boolean), bad = rs.some(r => r.status !== "verified") || rs.length < ks.length;
     const tip = ks.map(k => by[k] ? `[${by[k].n}] ${by[k].text}` : `@${k}`).join("\n");
-    return `<span class="cite ${bad?"bad":""}" title="${tip.replace(/"/g,"&quot;")}">[${ks.map(k => by[k] ? by[k].n : "?").join(",")}]</span>`; });
+    return `<span class="cite ${bad?"bad":""}" title="${esc(tip)}">[${ks.map(k => by[k] ? by[k].n : "?").join(",")}]</span>`; });
+  let out = "", i = 0, m;
+  const tagRe = /<code\b[^>]*>[\s\S]*?<\/code>|<div\b[^>]*\bclass="[^"]*\bcode\b[^"]*"[^>]*>|<[^>]+>/gi;
+  while ((m = tagRe.exec(h))){
+    out += rep(h.slice(i, m.index));
+    if (/^<div\b[^>]*\bclass="[^"]*\bcode\b/i.test(m[0])){
+      let depth = 1, pos = tagRe.lastIndex, dm;
+      const divRe = /<\/?div\b[^>]*>/gi; divRe.lastIndex = pos;
+      while ((dm = divRe.exec(h))){
+        depth += /^<\//.test(dm[0]) ? -1 : 1;
+        pos = divRe.lastIndex;
+        if (depth === 0) break;
+      }
+      out += h.slice(m.index, pos);
+      tagRe.lastIndex = pos;
+    } else {
+      out += m[0];
+    }
+    i = tagRe.lastIndex;
+  }
+  return out + rep(h.slice(i));
 }
 function supportChip(r){
   const s = r.support || {}, n = Object.values(s).reduce((a,b)=>a+b,0);
@@ -914,10 +1128,10 @@ function supportChip(r){
   if (s.unjudged) return `<span class="st judge" title="AI 还没读摘要判断这篇是否支持引用它的句子">${s.unjudged}/${n} 处待判断</span>`;
   return n ? `<span class="st verified">支持原句</span>` : "";
 }
-function refListHtml(){
-  const R = (PAPER && PAPER.refs && PAPER.refs.cited) || [];
+function refListHtml(refsObj = PAPER && PAPER.refs){
+  const R = (refsObj && refsObj.cited) || [];
   if (!R.length) return `<div class="agent">参考文献按正文里的 [@key] 引用自动编号。还没有引用：选中一句话点“＋ 引用”。</div>`;
-  return `<ol class="reflist">${R.map(r => `<li>${esc(r.text.replace(/ UNVERIFIED.*$/,""))}<span class="st ${r.status}" title="${esc(r.notes||"")}">${ST[r.status]||r.status}</span>${supportChip(r)}</li>`).join("")}</ol>`;
+  return `<ol class="reflist">${R.map(r => `<li>${esc(r.text.replace(/ UNVERIFIED.*$/,""))}<span class="st ${esc(r.status)}" title="${esc(r.notes||"")}">${esc(ST[r.status]||r.status)}</span>${supportChip(r)}</li>`).join("")}</ol>`;
 }
 function paraHtml(p, t, marks){
   const ag = t.match(/^<!-- AGENT: ([\s\S]*?) -->$/);
@@ -925,7 +1139,7 @@ function paraHtml(p, t, marks){
   const img = t.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
   if (img){ const f = img[2].split("/").pop(); return `<img class="pfig" alt="${esc(img[1])}" src="/fig/${encodeURIComponent(p.name)}/${encodeURIComponent(f)}">`; }
   if (/^<!-- refs:/.test(t)) return refListHtml();
-  let h = md(t.replace(/<!-- AGENT: ([\s\S]*?) -->/g, "［待补：$1］"));
+  let h = md(replaceAgent(t));
   for (const q of marks){ const e = esc(q); if (e && h.includes(e)) h = h.replace(e, `<mark>${e}</mark>`); }
   return citeHtml(h);
 }
@@ -1238,6 +1452,13 @@ async function stepPage(p, ds, step){
     <div class="eyebrow" style="margin-top:14px">${esc(ds)} · 步骤 ${row.step.slice(0,2)}</div><h1>${esc(row.label)}</h1>
     <div class="stbar">${["done","running","waiting","todo","failed","skip"].map(s=>`<button class="${s===row.status?"on":""}" data-setstatus="${s}" data-ds="${esc(ds)}" data-step="${row.step}"><i class="cell s-${s}" style="height:10px;width:10px;border-radius:3px;cursor:pointer"></i>${STEP_STATUS_ZH[s]}</button>`).join("")}</div>
     <div class="meta" style="margin-top:12px">${row.updated?`<span>更新 <b>${esc(row.updated)}</b></span>`:""}${row.method?`<span>方法 <b>${esc(row.method)}</b></span>`:""}${row.note?`<span>备注 <b>${esc(row.note)}</b></span>`:""}</div></div></section>`;
+  if (row.step === "10_report"){
+    h += `<section class="card sec"><div class="hd"><h2>分析报告 <small>report/report.md</small></h2></div>
+      <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
+        <span class="sub">${p.has_report?"已生成完整分析报告，支持在线图文阅读、数值/方向/单位核验与文件下载。":"还没有生成 report/report.md，可在报告页起草或运行 <code>bioflow draft</code>。"}</span>
+        <a class="btn sm" href="#/p/${encodeURIComponent(p.name)}/report">${p.has_report?"查看分析报告":"前往报告页起草"}</a>
+      </div></section>`;
+  }
   if (!d.cards.length) h += `<div class="card sec">${d.other_methods.length
       ? `这一步用的是 <b>${esc(d.other_methods.join("、"))}</b>，不是方法卡片，没有登记阈值和代码。具体做法写在分析脚本里（notebooks/ 或 results/figures/scripts/），备注见上。`
       : `这一步还没有运行记录。跑过方法卡片后，这里会显示它的阈值、适用条件、注意事项和代码。`}</div>`;
@@ -1430,12 +1651,19 @@ let KB = null, KBM = {}, kbFilter = {mod:"", status:""};
 const STATUS_ZH = {verified:"已验证", contract:"已写代码未验证", draft:"仅想法"};
 function md(src){
   const lines = src.replace(/\r/g,"").split("\n"); let out = "", i = 0;
-  const inline = t => esc(t).replace(/`([^`]+)`/g,"<code>$1</code>").replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>")
-    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(m,a,b)=>/^https?:/.test(b)?`<a href="${b}" target="_blank">${a}</a>`:`<span class="lk">${a}</span>`);
+  const inline = t => String(t ?? "").split(/(`[^`]+`)/g).map((seg, idx) => idx % 2 ? `<code>${esc(seg.slice(1, -1))}</code>` :
+    esc(seg).replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>")
+      .replace(/\*([^\s*](?:[^*\n]*?[^\s*])?)\*/g,"<em>$1</em>")
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(m,a,b)=>/^https?:/.test(b)?`<a href="${b}" target="_blank" rel="noopener noreferrer">${a}</a>`:`<span class="lk">${a}</span>`)
+  ).join("");
   while (i < lines.length){
     let l = lines[i];
-    if (/^```/.test(l)){ const buf=[]; i++; while(i<lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++;
-      out += `<div class="code" style="max-height:none;margin:10px 0">${hl(buf.join("\n"))}</div>`; continue; }
+    const fm = l.match(/^(`{3,}(?!.*`)|~{3,})/);
+    if (fm){
+      const ch = fm[1][0], n = fm[1].length, closeRe = new RegExp(`^${ch}{${n},}\\s*$`);
+      const buf=[]; i++; while(i<lines.length && !closeRe.test(lines[i])) buf.push(lines[i++]); i++;
+      out += `<div class="code" style="max-height:none;margin:10px 0">${hl(buf.join("\n"))}</div>`; continue;
+    }
     if (/^<!--/.test(l)){ while(i<lines.length && !/-->/.test(lines[i])) i++; i++; continue; }
     let m = l.match(/^(#{1,4})\s+(.*)/);
     if (m){ out += `<h${m[1].length+1} class="mdh">${inline(m[2])}</h${m[1].length+1}>`; i++; continue; }
@@ -1449,7 +1677,7 @@ function md(src){
     if (/^>\s?/.test(l)){ const b=[]; while(i<lines.length && /^>\s?/.test(lines[i])) b.push(lines[i++].replace(/^>\s?/,""));
       out += `<blockquote class="mdq">${inline(b.join(" "))}</blockquote>`; continue; }
     if (!l.trim()){ i++; continue; }
-    const p=[]; while(i<lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\||\s*([-*]|\d+\.)\s|>)/.test(lines[i])) p.push(lines[i++]);
+    const p=[]; while(i<lines.length && lines[i].trim() && !/^(#{1,4}\s|`{3,}(?!.*`)|~{3,}|\||\s*([-*]|\d+\.)\s|>)/.test(lines[i])) p.push(lines[i++]);
     out += `<p>${inline(p.join(" "))}</p>`;
   }
   return `<div class="md">${out}</div>`;
