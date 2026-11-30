@@ -341,7 +341,7 @@ def summarize(project) -> dict:
     done = sum(r["status"] == "done" for r in rows)
     mtimes = [(project / f).stat().st_mtime for f in FILES + ("project.json",)
               if (project / f).exists()]
-    mtimes += [(project / f).stat().st_mtime for f in ("decisions.yaml", "plan.yaml", "paper/paper.json", "paper/comments.json") if (project / f).exists()]
+    mtimes += [(project / f).stat().st_mtime for f in ("decisions.yaml", "plan.yaml", "import_manifest.json", "paper/paper.json", "paper/comments.json") if (project / f).exists()]
     if (project / "results" / "runs").exists():  # a new run appears in the page
         mtimes.append((project / "results" / "runs").stat().st_mtime)
     if ledger_path(project).exists():
@@ -383,6 +383,7 @@ def summarize(project) -> dict:
         "gate": gates,
         "plan": plan,
         "has_report": (project / "report" / "report.md").exists(),
+        "imported": _imported_summary(project),
         "runs": _runs(project),
         "edits": _ed.recent(project),
         "paper": _paper_summary(project),
@@ -401,6 +402,25 @@ def summarize(project) -> dict:
         },
         "updated": datetime.fromtimestamp(max(mtimes)).strftime("%Y-%m-%d %H:%M") if mtimes else "",
         "mtime": max(mtimes) if mtimes else 0,
+    }
+
+
+def _imported_summary(project: Path) -> dict | None:
+    f = project / "import_manifest.json"
+    if not f.exists():
+        return None
+    try:
+        m = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    s = m.get("summary") or {}
+    return {
+        "source_root": m.get("source_root"),
+        "baidu_archive": m.get("baidu_archive"),
+        "imported_at": m.get("imported_at"),
+        "copied_count": s.get("copied_count", 0),
+        "pointer_count": s.get("pointer_count", 0),
+        "pointer_mb": s.get("pointer_mb", 0),
     }
 
 
@@ -653,8 +673,21 @@ def step_detail(project, dataset: str, step: str) -> dict:
         outputs = []
     for c in out_cards:
         c["outputs_written"] = [o for o in outputs if o["card"] == c["id"]]
+    imported_tables = []
+    if not out_cards and (project / "import_manifest.json").exists():
+        try:
+            man = json.loads((project / "import_manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            man = {}
+        for rec in man.get("copied") or []:
+            if rec.get("role") == "table" and rec.get("step") == step:
+                fp = project / rec["target_rel"]
+                if fp.suffix.lower() == ".csv" and fp.is_file():
+                    imported_tables.append(_table_preview(fp))
+            if len(imported_tables) >= 4:
+                break
     return {"project": project.name, "dataset": dataset, "row": row, "cards": out_cards,
-            "other_methods": others, "runs": runs[-10:]}
+            "other_methods": others, "runs": runs[-10:], "imported_tables": imported_tables}
 
 
 def _bench_detail(c: dict) -> dict:

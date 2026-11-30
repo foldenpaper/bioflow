@@ -299,13 +299,88 @@ def _top_bulk(project: Path, ds: str, n=5, padj=0.05, lfc=1.0):
             list(sig[sig.log2FoldChange < 0].nsmallest(n, "padj")["gene"]))
 
 
+def _draft_imported_report(project: Path, title: str | None = None) -> Path:
+    from . import notebook as nb
+
+    meta = json.loads((project / "project.json").read_text(encoding="utf-8")) if (project / "project.json").exists() else {}
+    man = json.loads((project / "import_manifest.json").read_text(encoding="utf-8"))
+    datasets = nb.read_datasets(project)
+    prog = nb.read_progress(project)
+    topic = title or meta.get("topic") or project.name
+    summ = man.get("summary") or {}
+    L = [
+        f"# {topic}", "",
+        f"Topic: {meta.get('topic', project.name)} · Date: {date.today().isoformat()} · BioFlow {__version__} · "
+        f"Imported manifest: `import_manifest.json`", "",
+        "## Summary",
+        "<!-- AGENT: 3–5 sentences: question, data, main findings from legacy results/tables and legacy_notes, implication. -->",
+        "",
+        "## 1. Background",
+        "<!-- AGENT: short, summarize background from literature/legacy_notes and cite verified PMID/DOI. -->",
+        "",
+        "## 2. Data", "",
+        "| Dataset | Modality | Organism | Source | Notes |",
+        "|---|---|---|---|---|",
+    ]
+    for d in datasets:
+        L.append(f"| {d.get('id')} | {d.get('modality', '')} | {d.get('organism', '')} | "
+                 f"{d.get('source', '')} | {d.get('notes', '')} |")
+    if not datasets:
+        L.append(f"| {man.get('dataset', project.name)} | mixed | | legacy_import | {man.get('source_root', '')} |")
+    L += [
+        "", "## 3. Methods", "",
+        f"- Imported from legacy directory `{man.get('source_root', '')}` "
+        f"({summ.get('copied_count', 0)} lightweight files copied; "
+        f"{summ.get('pointer_count', 0)} pointer files totaling {summ.get('pointer_mb', 0)} MB kept external).",
+    ]
+    if man.get("baidu_archive"):
+        L.append(f"- Baidu Netdisk archive root: `{man['baidu_archive']}`.")
+    for ds_id, rows in (prog.get("datasets") or {}).items():
+        for r in rows:
+            if r.get("status") == "done":
+                L.append(f"- {ds_id} · {r['step']} ({r['label']}): {r.get('method', '')} — {r.get('note', '')}")
+    L += [
+        "<!-- AGENT: summarize statistical methods and exact thresholds from literature/legacy_notes and legacy_scripts/. -->",
+        "", "## 4. Results", "",
+        "<!-- AGENT: synthesize key results from results/tables/ and literature/legacy_notes/; every number must exist in results/tables/. -->",
+        "",
+    ]
+    figs = sorted((project / "results" / "figures").glob("*.png")) if (project / "results" / "figures").exists() else []
+    for idx, fig in enumerate(figs, 1):
+        cap = fig.with_suffix(".caption.md")
+        cap_txt = cap.read_text(encoding="utf-8").strip() if cap.exists() else fig.stem
+        L += [f"![Figure {idx}](../results/figures/{fig.name})", "", f"*Figure {idx}.* {cap_txt}", ""]
+    L += [
+        "## 5. Key findings and candidate targets", "",
+        "| Rank | Gene / pathway / cell state | Evidence | Strength |",
+        "|---|---|---|---|",
+        "<!-- AGENT: summarize top genes/pathways from imported DE and enrichment tables. -->", "",
+        "## 6. Limitations",
+        "<!-- AGENT: note sample size, method caveats, and any external pointer-only objects. -->", "",
+        "## 7. Suggested next steps",
+        "<!-- AGENT: follow-up experiments or BioFlow sub-topics. -->", "",
+        "## Decision log", "",
+        decisions.report_section(project) or "_No decisions recorded._", "",
+        "## References",
+        "<!-- AGENT: numbered, verified (PMID or DOI); unverified marked UNVERIFIED. -->", "",
+    ]
+    out = project / "report" / "report.md"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists() and "<!-- AGENT" not in out.read_text(encoding="utf-8"):
+        out = out.with_name("report.draft.md")
+    out.write_text("\n".join(L) + "\n", encoding="utf-8")
+    return out
+
+
 def draft_report(project, title: str | None = None) -> Path:
     from .plan import load
 
     project = Path(project)
-    plan = load(project)
     sums = {p.stem: json.loads(p.read_text(encoding="utf-8"))
             for p in sorted((project / "results" / "summary").glob("*.json"))}
+    if not sums and (project / "import_manifest.json").exists():
+        return _draft_imported_report(project, title)
+    plan = load(project)
     blocks = [d for d in plan["datasets"] if d["id"] in sums]
     L = [f"# {title or plan.get('topic', project.name)}", "",
          f"Topic: {plan.get('topic')} · Date: {date.today().isoformat()} · BioFlow {__version__} · "

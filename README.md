@@ -79,6 +79,8 @@ Colab 跑完后用 `python -m bioflow note sync <解压目录>` 取回结果：�
 
 若需把百度网盘的旧数据或大文件 **0 本地流量**直拉到 Google Drive（经由 Colab CPU 中转），可使用 `python -m bioflow baidu check|setup|ls|pull`，详见 `skills/baidu.md`。
 
+若要把之前做好的不规则旧项目（本地 R/Seurat/bulk 结果等）兼容接管进 BioFlow，由 AI 直接按 `skills/import.md` 精选主图、结果表与 `.md` 笔记并生成 `import_manifest.json` 即可接通报告核查与论文批注（大文件保留外部/百度网盘指针）。
+
 R 方法预留了 `run.R` 位置，运行器暂未实现。
 
 设计借鉴 Cortex（跨 agent 路由、方法卡片、审美锁、出图审计），针对 Colab 和课题驱动的用法做了精简。
