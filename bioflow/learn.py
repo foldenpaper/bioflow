@@ -625,6 +625,16 @@ def accept(kind: str, item_id: str, by: str = "user", note: str = "", root: Path
         x = next((i for i in items if i["id"] == item_id and i.get("state") == "pending"), None)
         if x is None:
             raise KeyError(item_id)
+        if x.get("action") == "prune":
+            target = (x.get("lesson_line") or "").strip()
+            lines = P["LESSONS"].read_text(encoding="utf-8").splitlines()
+            kept = [l for l in lines if l.strip() != target]
+            if len(kept) == len(lines):
+                raise ValueError(f"lesson line not found in LESSONS.md for {item_id}")
+            P["LESSONS"].write_text("\n".join(kept) + "\n", encoding="utf-8")
+            _write_lessons(root, [i for i in items if i["id"] != item_id])
+            _log(root, action="accept", kind="lesson", id=item_id, by=by, note=note, pruned_line=target)
+            return "LESSONS.md"
         origin = x.get("origin") or "literature watch"
         line = (f"- [{today} · {origin}] {x['text']}. Why: {x['why']} ({x['source']}). "
                 f"Applies to: {x['applies_to']}.")
@@ -652,7 +662,8 @@ def reject(kind: str, item_id: str, reason: str = "", by: str = "user", root: Pa
         x = next((i for i in items if i["id"] == item_id), None)
         if x is None:
             raise KeyError(item_id)
-        _mark_seen(root, [x["source"]], "rejected", f"lesson:{item_id}")
+        if x.get("action") != "prune":
+            _mark_seen(root, [x["source"]], "rejected", f"lesson:{item_id}")
         _write_lessons(root, [i for i in items if i["id"] != item_id])
     else:
         raise ValueError(f"unknown kind {kind!r}")
