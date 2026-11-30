@@ -120,6 +120,31 @@ def make_handler(base: Path):
                     from . import knowledge
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                     return self._send(200, knowledge.method(base, q["id"]))
+                if path == "/api/memory/search":
+                    from urllib.parse import parse_qs
+                    from . import memory
+                    q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    hits = memory.search(
+                        q.get("q", ""),
+                        kind=q.get("kind") or None,
+                        project=q.get("project") or None,
+                        limit=int(q.get("limit") or 12),
+                        base=base,
+                        log_lesson_hits=False,
+                    )
+                    return self._send(200, {"hits": hits, "status": memory.status()})
+                if path == "/api/memory/card":
+                    from urllib.parse import parse_qs
+                    from . import memory
+                    q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    return self._send(200, memory.card_profile(q["id"], base=base))
+                if path == "/api/memory/lessons":
+                    from urllib.parse import parse_qs
+                    from . import memory
+                    q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    days = int(q.get("days") or 90)
+                    return self._send(200, {"lessons": memory.lesson_usage(base=base, stale_days=days),
+                                            "stale_days": days})
                 if path == "/api/step":
                     from urllib.parse import parse_qs
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -221,6 +246,15 @@ def make_handler(base: Path):
                         return self._send(400, {"error": "action must be accept or reject"})
                     return self._send(200, {"ok": True, "written": out, "inbox": learn.inbox(),
                                             "kb": knowledge.index(base)})
+                if path == "/api/memory/index":
+                    from . import memory
+                    info = memory.build_index(base=base)
+                    return self._send(200, {"ok": True, **info})
+                if path == "/api/memory/prune":
+                    from . import learn, memory
+                    days = int(req.get("days") or 90)
+                    proposed = memory.propose_prune_lessons(base=base, stale_days=days)
+                    return self._send(200, {"ok": True, "proposed": len(proposed), "inbox": learn.inbox()})
                 if path == "/api/topic":
                     from .project import new_topic
                     prog = self._project(req["program"])
