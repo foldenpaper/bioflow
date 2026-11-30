@@ -167,7 +167,8 @@ def test_web_view_topics(tmp_path):
     url = f"http://127.0.0.1:{srv.server_address[1]}"
 
     def post(path, body):
-        req = urllib.request.Request(url + path, method="POST", data=json.dumps(body).encode())
+        req = urllib.request.Request(url + path, method="POST", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json"})
         return json.load(urllib.request.urlopen(req))
     try:
         st = post("/api/todo", {"project": "ir/a", "action": "add", "text": "sub todo"})["state"]

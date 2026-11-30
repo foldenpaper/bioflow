@@ -67,9 +67,14 @@ def main(argv=None):
     a.add_argument("--title")
     a.add_argument("--check", action="store_true")
 
-    a = sub.add_parser("notebook", help="open the project notebook web view (localhost)")
+    a = sub.add_parser("notebook", help="open the project notebook web view (localhost or Tailscale)")
     a.add_argument("--base", default=None, help="projects folder (default: $BIOFLOW_PROJECTS, Drive, ~/bioflow_projects)")
     a.add_argument("--port", type=int, default=8765)
+    a.add_argument("--host", default="127.0.0.1", help="bind address: 127.0.0.1 (default), tailscale, 0.0.0.0, or an IP")
+    a.add_argument("--tailscale", action="store_true", help="bind Tailscale IPv4 (+ localhost) for phone access without exposing LAN")
+    a.add_argument("--token", nargs="?", const="auto", default=None, help="require an access token (non-loopback defaults to auto; pass SECRET to customize)")
+    a.add_argument("--no-token", action="store_true", help="allow unauthenticated access on non-loopback host (not recommended)")
+    a.add_argument("--readonly", action="store_true", help="disable all edits (POST returns 403)")
     a.add_argument("--no-open", action="store_true", help="do not open a browser")
     a.add_argument("--export", metavar="HTML", help="write a read-only single-file snapshot instead")
 
@@ -724,7 +729,9 @@ def main(argv=None):
         if args.export:
             print(notebook_server.export_html(args.base or default_base(), args.export))
         else:
-            notebook_server.serve(args.base, args.port, not args.no_open)
+            notebook_server.serve(args.base, args.port, not args.no_open, host=args.host,
+                                  tailscale=args.tailscale, token=args.token, readonly=args.readonly,
+                                  no_token=args.no_token)
         return
     if args.cmd == "note":
         from . import notebook as nb
