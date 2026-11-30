@@ -30,6 +30,10 @@ BAIDUPCS_URL = (
     "v4.0.2/BaiduPCS-Go-v4.0.2-linux-amd64.zip"
 )
 RCLONE_URL = "https://downloads.rclone.org/rclone-current-linux-amd64.zip"
+RCLONE_FALLBACK_URL = (
+    "https://github.com/rclone/rclone/releases/download/"
+    "v1.73.0/rclone-v1.73.0-linux-amd64.zip"
+)
 
 CONFIG_DIR = Path.home() / ".config" / "bioflow"
 BAIDU_CFG = CONFIG_DIR / "baidu.json"
@@ -331,8 +335,8 @@ def _same_size(baidu_size: int, gsize: int) -> bool:
     return abs(gsize - baidu_size) <= max(1024, baidu_size // 100)
 
 
-def plan_batches(files: list[dict], batch_gb: float = 15.0) -> list[list[dict]]:
-    """Group files into staging batches bounded by batch_gb (always >=1 file per batch)."""
+def plan_batches(files: list[dict], batch_gb: float = 15.0, max_files: int = 250) -> list[list[dict]]:
+    """Group files into staging batches bounded by batch_gb and max_files (always >=1 file per batch)."""
     if not files:
         return []
     limit = max(1, int(batch_gb * (1024**3)))
@@ -341,7 +345,7 @@ def plan_batches(files: list[dict], batch_gb: float = 15.0) -> list[list[dict]]:
     cur_bytes = 0
     for f in files:
         sz = max(0, int(f.get("size_bytes") or 0))
-        if cur and cur_bytes + sz > limit:
+        if cur and (cur_bytes + sz > limit or (max_files > 0 and len(cur) >= max_files)):
             batches.append(cur)
             cur = []
             cur_bytes = 0
@@ -354,20 +358,24 @@ def plan_batches(files: list[dict], batch_gb: float = 15.0) -> list[list[dict]]:
 
 _COMMON_REMOTE_HELPERS = r'''
 import base64
+import codecs
 import fnmatch
 import json
 import os
 import posixpath
 import re
+import selectors
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 from pathlib import Path
 
 BAIDUPCS_URL = "https://github.com/qjfoidnh/BaiduPCS-Go/releases/download/v4.0.2/BaiduPCS-Go-v4.0.2-linux-amd64.zip"
 RCLONE_URL = "https://downloads.rclone.org/rclone-current-linux-amd64.zip"
+RCLONE_FALLBACK_URL = "https://github.com/rclone/rclone/releases/download/v1.73.0/rclone-v1.73.0-linux-amd64.zip"
 BAIDU_CRED = Path("/tmp/.bioflow_baidu.json")
 RCLONE_CRED = Path("/tmp/.bioflow_rclone.conf")
 STAGE_DIR = Path("/content/_baidu_stage")
@@ -382,7 +390,10 @@ _LS_ROW_RE = re.compile(r"^\s*\d+\s+(\S+)\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{
 _SIZE_RE = re.compile(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]*)\s*$")
 
 
-def _install_zip_binary(url: str, bin_name: str) -> str:
+def _install_zip_binary(url: str, bin_name: str, fallback_urls: tuple[str, ...] = ()) -> str:
+    existing = shutil.which(bin_name)
+    if existing:
+        return existing
     dest = Path("/usr/local/bin") / bin_name
     if dest.exists() and os.access(dest, os.X_OK):
         return str(dest)
@@ -390,16 +401,43 @@ def _install_zip_binary(url: str, bin_name: str) -> str:
     shutil.rmtree(tmp_dir, ignore_errors=True)
     tmp_dir.mkdir(parents=True, exist_ok=True)
     zip_path = tmp_dir / f"{bin_name}.zip"
+    curl_bin = shutil.which("curl")
+    errors = []
     try:
-        urllib.request.urlretrieve(url, zip_path)
-        with zipfile.ZipFile(zip_path) as zf:
-            zf.extractall(tmp_dir / "ext")
-        found = next((p for p in (tmp_dir / "ext").rglob(bin_name) if p.is_file()), None)
-        if not found:
-            raise FileNotFoundError(f"{bin_name} binary not found in archive")
-        shutil.copy2(found, dest)
-        os.chmod(dest, 0o755)
-        return str(dest)
+        for cand in (url, *fallback_urls):
+            if zip_path.exists():
+                zip_path.unlink()
+            try:
+                if curl_bin:
+                    r = subprocess.run(
+                        [
+                            curl_bin, "-fsSL",
+                            "--connect-timeout", "20",
+                            "--max-time", "120",
+                            "--retry", "3",
+                            "-o", str(zip_path), cand,
+                        ],
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=420,
+                    )
+                    if r.returncode != 0:
+                        raise RuntimeError(((r.stdout or "") + (r.stderr or "")).strip()[-240:] or f"curl exit {r.returncode}")
+                else:
+                    req = urllib.request.Request(cand, headers={"User-Agent": "curl/8.5.0"})
+                    with urllib.request.urlopen(req, timeout=120) as resp, open(zip_path, "wb") as out:
+                        shutil.copyfileobj(resp, out)
+                with zipfile.ZipFile(zip_path) as zf:
+                    zf.extractall(tmp_dir / "ext")
+                found = next((p for p in (tmp_dir / "ext").rglob(bin_name) if p.is_file()), None)
+                if not found:
+                    raise FileNotFoundError(f"{bin_name} binary not found in archive")
+                shutil.copy2(found, dest)
+                os.chmod(dest, 0o755)
+                return str(dest)
+            except Exception as exc:
+                errors.append(f"{cand}: {exc}")
+                shutil.rmtree(tmp_dir / "ext", ignore_errors=True)
+        raise RuntimeError(f"Failed to install {bin_name}: " + "; ".join(errors))
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -461,6 +499,10 @@ def main():
             print(r.stderr.rstrip(), file=sys.stderr)
         if r.returncode != 0:
             sys.exit(r.returncode)
+    except BaseException as exc:
+        if not isinstance(exc, SystemExit) or exc.code not in (0, None):
+            print(f"__BIOFLOW_BAIDU_ERROR__: {type(exc).__name__}: {exc}", flush=True)
+        raise
     finally:
         _cleanup_secrets(include_rclone=False)
 
@@ -543,14 +585,14 @@ def should_skip_existing(rel_path: str, baidu_size: int, gdrive_files: dict[str,
     return abs(gsize - baidu_size) <= max(1024, baidu_size // 100)
 
 
-def plan_batches(files: list[dict], batch_gb: float) -> list[list[dict]]:
+def plan_batches(files: list[dict], batch_gb: float, max_files: int = 250) -> list[list[dict]]:
     if not files:
         return []
     limit = max(1, int(batch_gb * (1024**3)))
     batches, cur, cur_bytes = [], [], 0
     for f in files:
         sz = max(0, int(f.get("size_bytes") or 0))
-        if cur and cur_bytes + sz > limit:
+        if cur and (cur_bytes + sz > limit or (max_files > 0 and len(cur) >= max_files)):
             batches.append(cur)
             cur, cur_bytes = [], 0
         cur.append(f)
@@ -568,12 +610,26 @@ def _run_checked(cmd: list[str], desc: str) -> str:
     return r.stdout or ""
 
 
+def _run_checked_all(cmd: list[str], desc: str) -> str:
+    r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    combined = ((r.stdout or "") + "\n" + (r.stderr or "")).strip()
+    if r.returncode != 0:
+        raise RuntimeError(f"{desc} failed (exit {r.returncode}): {combined[-500:]}")
+    return combined
+
+
+def _run_pcs_config(pcs: str, *args: str) -> None:
+    cfg_out = _run_checked_all([pcs, "config", "set", *args], "BaiduPCS-Go config")
+    if any(k in cfg_out for k in ("Incorrect Usage", "flag provided but not defined")):
+        raise RuntimeError(f"BaiduPCS-Go config set error: {cfg_out[-300:]}")
+
+
 def _inspect_source(pcs: str, src: str) -> tuple[bool, list[dict]]:
     meta = subprocess.run([pcs, "meta", src], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
     meta_out = (meta.stdout or "") + "\n" + (meta.stderr or "")
     if meta.returncode != 0:
         raise RuntimeError(f"BaiduPCS-Go meta failed for {src}: {meta_out.strip()[-300:]}")
-    is_file = bool(re.search(r"类型\s+文件|Type\s+file", meta_out, re.I)) and not bool(re.search(r"类型\s+目录|Type\s+dir", meta_out, re.I))
+    is_file = bool(re.search(r"类型[:：]?\s+文件|Type:?\s+file", meta_out, re.I)) and not bool(re.search(r"类型[:：]?\s+目录|Type:?\s+dir", meta_out, re.I))
     if is_file:
         sz_m = re.search(r"(?:大小|Size)\s+([0-9]+(?:\.[0-9]+)?\s*[A-Za-z]*)", meta_out)
         sz = parse_human_size(sz_m.group(1)) if sz_m else -1
@@ -604,13 +660,15 @@ def _existing_gdrive_files(rclone: str, remote: str, dst: str, is_single_file: b
         raise RuntimeError("Missing /tmp/.bioflow_rclone.conf inside Colab VM")
     _run_checked([rclone, "--config", str(RCLONE_CRED), "lsd", f"{remote}:"], f"rclone remote {remote}")
     target = f"{remote}:{dst}" if dst else f"{remote}:"
-    if is_single_file and dst.endswith("/" + src_name):
+    if is_single_file and src_name and (dst == src_name or dst.endswith("/" + src_name)):
         r = subprocess.run([rclone, "--config", str(RCLONE_CRED), "lsjson", target],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             return {}
         rows = json.loads(r.stdout or "[]")
-        return {src_name: int(row.get("Size", 0))} if rows else {}
+        if len(rows) == 1 and not rows[0].get("IsDir") and rows[0].get("Name", src_name) == src_name:
+            return {src_name: int(rows[0].get("Size", 0))}
+        return {}
     r = subprocess.run([rclone, "--config", str(RCLONE_CRED), "lsjson", "-R", "--files-only", target],
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
@@ -619,17 +677,163 @@ def _existing_gdrive_files(rclone: str, remote: str, dst: str, is_single_file: b
     return {row["Path"].replace("\\", "/").lstrip("/"): int(row.get("Size", 0)) for row in rows if not row.get("IsDir")}
 
 
+def _count_staged_files(root: Path) -> int:
+    return sum(
+        1 for p in root.rglob("*")
+        if p.is_file() and not p.name.endswith(".BaiduPCS-Go-downloading")
+    )
+
+
+def _download_batch_stream(pcs: str, cmd: list[str], stage_root: Path, expected: int) -> None:
+    t0 = time.monotonic()
+    last_print = t0
+    banner_printed = False
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=False,
+        bufsize=0,
+    )
+    assert proc.stdout is not None
+    tail: list[str] = []
+    buf = ""
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def _emit_line(raw: str) -> None:
+        nonlocal banner_printed
+        line = raw.strip()
+        if not line:
+            return
+        tail.append(line)
+        if len(tail) > 30:
+            tail.pop(0)
+        if not banner_printed and "提示:" in line:
+            print(f"  {line}", flush=True)
+            banner_printed = True
+        elif any(k in line.lower() for k in ("失败", "错误", "incorrect usage", "panic", "error:", "errno")):
+            print(f"  [BaiduPCS-Go] {line}", flush=True)
+
+    def _consume_bytes(raw_bytes: bytes) -> None:
+        nonlocal buf
+        buf += decoder.decode(raw_bytes, final=False)
+        parts = re.split(r"[\r\n]+", buf)
+        buf = parts.pop()
+        for raw in parts:
+            _emit_line(raw)
+
+    fd = None
+    try:
+        fd = proc.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        fd = None
+    sel = None
+    if fd is not None:
+        try:
+            sel = selectors.DefaultSelector()
+            sel.register(fd, selectors.EVENT_READ)
+        except (OSError, ValueError, KeyError):
+            if sel is not None:
+                try:
+                    sel.close()
+                except OSError:
+                    pass
+                sel = None
+
+    try:
+        if sel is not None:
+            while True:
+                wait_s = max(0.1, 15.0 - (time.monotonic() - last_print))
+                events = sel.select(timeout=wait_s)
+                if events:
+                    raw_bytes = os.read(fd, 4096)
+                    if not raw_bytes:
+                        break
+                    _consume_bytes(raw_bytes)
+                now_t = time.monotonic()
+                if not events or now_t - last_print >= 15:
+                    print(f"  [batch] {_count_staged_files(stage_root)}/{expected} files on disk ({now_t - t0:.0f}s)...", flush=True)
+                    last_print = now_t
+        else:
+            while True:
+                raw_bytes = os.read(fd, 4096) if fd is not None else proc.stdout.read(4096)
+                if not raw_bytes:
+                    break
+                _consume_bytes(raw_bytes)
+                now_t = time.monotonic()
+                if now_t - last_print >= 15:
+                    print(f"  [batch] {_count_staged_files(stage_root)}/{expected} files on disk ({now_t - t0:.0f}s)...", flush=True)
+                    last_print = now_t
+        buf += decoder.decode(b"", final=True)
+        if buf.strip():
+            _emit_line(buf)
+        rc = proc.wait()
+    finally:
+        if sel is not None:
+            try:
+                sel.close()
+            except OSError:
+                pass
+        poll = getattr(proc, "poll", None)
+        if poll is not None and poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        stdout = getattr(proc, "stdout", None)
+        if stdout is not None and hasattr(stdout, "close"):
+            try:
+                stdout.close()
+            except OSError:
+                pass
+    if rc != 0:
+        raise RuntimeError(f"BaiduPCS-Go batch download failed (exit {rc}): " + " | ".join(tail[-8:]))
+
+
+def _locate_upload_root(batch_stage: Path, src: str, src_name: str, batch: list[dict]) -> Path:
+    cands: list[Path] = []
+
+    def _add(p: Path) -> None:
+        if p.is_dir() and p not in cands:
+            cands.append(p)
+
+    if src_name:
+        _add(batch_stage / src.lstrip("/"))
+        _add(batch_stage / src_name)
+        for p in sorted(batch_stage.rglob("*")):
+            if p.name == src_name:
+                _add(p)
+    else:
+        for p in sorted(batch_stage.iterdir()):
+            _add(p)
+        for p in sorted(batch_stage.rglob("*")):
+            _add(p)
+    _add(batch_stage)
+
+    best = batch_stage
+    best_hits = 0
+    for cand in cands:
+        hits = sum(1 for f in batch if (cand / f["rel_path"]).is_file())
+        if hits > best_hits:
+            best_hits = hits
+            best = cand
+    return best
+
+
 def main():
     try:
         pcs = _install_zip_binary(BAIDUPCS_URL, "BaiduPCS-Go")
-        rclone = _install_zip_binary(RCLONE_URL, "rclone")
+        rclone = _install_zip_binary(RCLONE_URL, "rclone", (RCLONE_FALLBACK_URL,))
         _baidu_login(pcs)
-        _run_checked([
-            pcs, "config", "set",
+        _run_pcs_config(
+            pcs,
             "-max_parallel", str(PARAMS["parallel"]),
             "-max_download_load", str(PARAMS["max_load"]),
-            "-no_check", "true",
-        ], "BaiduPCS-Go config")
+            "-cache_size", "256KB",
+        )
 
         is_single, all_files = _inspect_source(pcs, PARAMS["src"])
         src_name = posixpath.basename(PARAMS["src"])
@@ -656,22 +860,67 @@ def main():
             print("Nothing to transfer.")
             return
 
-        batches = plan_batches(pending, PARAMS["batch_gb"])
+        t_all = time.monotonic()
         dst_spec = f"{PARAMS['remote']}:{PARAMS['dst']}" if PARAMS["dst"] else f"{PARAMS['remote']}:"
+        batches = plan_batches(pending, PARAMS["batch_gb"], max_files=250)
         for idx, batch in enumerate(batches, 1):
-            shutil.rmtree(STAGE_DIR, ignore_errors=True)
-            STAGE_DIR.mkdir(parents=True, exist_ok=True)
-            print(f"=== Batch {idx}/{len(batches)} ({len(batch)} file(s)) ===")
-            for f in batch:
-                parent_rel = posixpath.dirname(f["rel_path"])
-                stage_sub = STAGE_DIR / parent_rel if parent_rel else STAGE_DIR
-                stage_sub.mkdir(parents=True, exist_ok=True)
+            t_b = time.monotonic()
+            batch_stage = STAGE_DIR / f"b{idx}"
+            shutil.rmtree(batch_stage, ignore_errors=True)
+            batch_stage.mkdir(parents=True, exist_ok=True)
+            batch_mb = sum(max(0, f["size_bytes"]) for f in batch) / (1024**2)
+            print(
+                f"=== Batch {idx}/{len(batches)} ({len(batch)} file(s), ~{batch_mb:.1f} MB, p={PARAMS['parallel']}, l={PARAMS['max_load']}) ===",
+                flush=True,
+            )
+            if is_single:
                 _run_checked(
-                    [pcs, "download", "--saveto", str(stage_sub), "--ow", "--retry", "3", f["remote_path"]],
-                    f"download {f['rel_path']}",
+                    [pcs, "download", "--saveto", str(batch_stage), "--ow", "--nocheck", "--retry", "3", "-p", str(PARAMS["parallel"]), "-l", "1", batch[0]["remote_path"]],
+                    f"download {batch[0]['rel_path']}",
                 )
-            if is_single and len(batch) == 1 and PARAMS["dst"].endswith("/" + src_name):
-                local_file = STAGE_DIR / batch[0]["rel_path"]
+                upload_root = batch_stage
+                if not (upload_root / batch[0]["rel_path"]).is_file():
+                    upload_root = next(
+                        (p.parent for p in sorted(batch_stage.rglob("*")) if p.is_file() and p.name == src_name),
+                        batch_stage,
+                    )
+                if not (upload_root / batch[0]["rel_path"]).is_file():
+                    raise RuntimeError(f"Downloaded file missing from staging: {batch[0]['rel_path']}")
+            else:
+                _run_pcs_config(pcs, "-savedir", str(batch_stage))
+                _download_batch_stream(
+                    pcs,
+                    [
+                        pcs, "download", "--saveto", str(batch_stage), "--fullpath", "--ow", "--nocheck", "--retry", "3",
+                        "-p", str(PARAMS["parallel"]), "-l", str(PARAMS["max_load"]),
+                        *[f["remote_path"] for f in batch],
+                    ],
+                    batch_stage,
+                    len(batch),
+                )
+                upload_root = _locate_upload_root(batch_stage, PARAMS["src"], src_name, batch)
+                if not any((upload_root / f["rel_path"]).is_file() for f in batch):
+                    upload_root = STAGE_DIR / f"b{idx}_retry"
+                    shutil.rmtree(upload_root, ignore_errors=True)
+                    upload_root.mkdir(parents=True, exist_ok=True)
+                missing = [f for f in batch if not (upload_root / f["rel_path"]).is_file()]
+                if missing:
+                    print(f"  retrying {len(missing)} missing file(s)...", flush=True)
+                    for f in missing:
+                        parent_rel = posixpath.dirname(f["rel_path"])
+                        stage_sub = (upload_root / parent_rel) if parent_rel else upload_root
+                        stage_sub.mkdir(parents=True, exist_ok=True)
+                        _run_checked(
+                            [pcs, "download", "--saveto", str(stage_sub), "--ow", "--nocheck", "--retry", "3", "-p", str(PARAMS["parallel"]), "-l", "1", f["remote_path"]],
+                            f"retry {f['rel_path']}",
+                        )
+                    still_missing = [f for f in missing if not (upload_root / f["rel_path"]).is_file()]
+                    if still_missing:
+                        raise RuntimeError(
+                            f"Downloaded file(s) missing from staging: {[f['rel_path'] for f in still_missing[:10]]}"
+                        )
+            if is_single and len(batch) == 1 and src_name and (PARAMS["dst"] == src_name or PARAMS["dst"].endswith("/" + src_name)):
+                local_file = upload_root / batch[0]["rel_path"]
                 up_cmd = [
                     rclone, "--config", str(RCLONE_CRED), "copyto",
                     str(local_file), dst_spec, "--stats", "15s", "--stats-one-line", "--stats-log-level", "NOTICE",
@@ -679,14 +928,22 @@ def main():
             else:
                 up_cmd = [
                     rclone, "--config", str(RCLONE_CRED), "copy",
-                    str(STAGE_DIR), dst_spec, "--transfers", "8", "--checkers", "16",
+                    str(upload_root), dst_spec, "--exclude", "*.BaiduPCS-Go-downloading",
+                    "--transfers", "8", "--checkers", "16",
                     "--stats", "15s", "--stats-one-line", "--stats-log-level", "NOTICE",
                 ]
             r = subprocess.run(up_cmd, stdin=subprocess.DEVNULL)
             if r.returncode != 0:
                 raise RuntimeError(f"rclone upload failed in batch {idx} (exit {r.returncode})")
-            shutil.rmtree(STAGE_DIR, ignore_errors=True)
-        print("Transfer complete.")
+            shutil.rmtree(batch_stage, ignore_errors=True)
+            if upload_root != batch_stage:
+                shutil.rmtree(upload_root, ignore_errors=True)
+            print(f"  batch {idx} done in {time.monotonic() - t_b:.1f}s", flush=True)
+        print(f"Transfer complete in {time.monotonic() - t_all:.1f}s.")
+    except BaseException as exc:
+        if not isinstance(exc, SystemExit) or exc.code not in (0, None):
+            print(f"__BIOFLOW_BAIDU_ERROR__: {type(exc).__name__}: {exc}", flush=True)
+        raise
     finally:
         _cleanup_secrets(include_rclone=True)
 
@@ -695,6 +952,10 @@ if __name__ == "__main__":
     main()
 '''
     )
+
+
+def _utf8_env() -> dict[str, str]:
+    return {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
 
 
 def _colab_run(*args, timeout: int = 180) -> subprocess.CompletedProcess:
@@ -709,14 +970,18 @@ def _colab_run(*args, timeout: int = 180) -> subprocess.CompletedProcess:
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        env=_utf8_env(),
     )
 
 
 def _exec_streaming(cmd: list[str], log: str | None = None) -> int:
-    if not log:
-        return subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode
-    Path(log).parent.mkdir(parents=True, exist_ok=True)
-    with open(log, "w", encoding="utf-8") as fh:
+    saw_error = False
+    proc = None
+    fh = None
+    if log:
+        Path(log).parent.mkdir(parents=True, exist_ok=True)
+        fh = open(log, "w", encoding="utf-8")
+    try:
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.DEVNULL,
@@ -725,14 +990,49 @@ def _exec_streaming(cmd: list[str], log: str | None = None) -> int:
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=_utf8_env(),
         )
         assert proc.stdout is not None
         for line in proc.stdout:
+            if line.lstrip().startswith("__BIOFLOW_BAIDU_ERROR__:"):
+                saw_error = True
             sys.stdout.write(line)
             sys.stdout.flush()
-            fh.write(line)
-            fh.flush()
-        return proc.wait()
+            if fh is not None:
+                fh.write(line)
+                fh.flush()
+        rc = proc.wait()
+        return rc if rc != 0 else (1 if saw_error else 0)
+    finally:
+        if proc is not None:
+            poll = getattr(proc, "poll", None)
+            if poll is not None and poll() is None:
+                pid = getattr(proc, "pid", None)
+                killed_tree = False
+                if sys.platform == "win32" and pid:
+                    try:
+                        tk = subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(pid)],
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+                        )
+                        killed_tree = tk.returncode == 0
+                    except (OSError, subprocess.SubprocessError):
+                        killed_tree = False
+                if not killed_tree:
+                    proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+            stdout = getattr(proc, "stdout", None)
+            if stdout is not None and hasattr(stdout, "close"):
+                try:
+                    stdout.close()
+                except OSError:
+                    pass
+        if fh is not None:
+            fh.close()
 
 
 def ls_baidu(path: str = "/", session: str = "bf_baidu", keep: bool = False) -> int:
@@ -757,10 +1057,9 @@ def ls_baidu(path: str = "/", session: str = "bf_baidu", keep: bool = False) -> 
             up = _colab_run("upload", "-s", session, str(cred_file), "/tmp/.bioflow_baidu.json", timeout=120)
             if up.returncode != 0:
                 raise RuntimeError(((up.stdout or "") + (up.stderr or "")).strip()[-400:])
-            return subprocess.run(
+            return _exec_streaming(
                 [exe, "exec", "-s", session, "-f", str(script_file), "--timeout", "300"],
-                stdin=subprocess.DEVNULL,
-            ).returncode
+            )
         finally:
             if not keep:
                 _colab_run("stop", "-s", session, timeout=120)
@@ -797,7 +1096,7 @@ def pull_to_gdrive(
     final_dst = (dst if dst is not None else f"{dest_root}/{norm_src.lstrip('/')}").strip("/")
     use_svip = bool(bcfg.get("svip", False)) if svip is None else bool(svip)
     eff_parallel = parallel if parallel is not None else (10 if use_svip else 1)
-    eff_load = max_load if max_load is not None else (2 if use_svip else 1)
+    eff_load = max_load if max_load is not None else (5 if use_svip else 1)
 
     remote_script = render_remote_pull_script({
         "src": norm_src,
