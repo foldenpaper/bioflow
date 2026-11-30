@@ -28,7 +28,7 @@ pitfalls:
 - Report cells before and after QC per sample.
 - Hepatocytes, cardiomyocytes and colon epithelium have naturally high mt fraction (median 20-40 %
   in GSE347015 colon); a fixed 8-20 % cap removed up to 90 % of a sample. Use max_pct_mt=auto
-  (median + 3 MAD over all cells, clipped to 10-50 %) unless the tissue is known, and read the
+  (median + 3 MAD over all cells, clipped to 10-50 %; the default since v0.17.1) unless the tissue is known, and read the
   qc_summary 'flag' column (more than 30 % of a sample removed; also logged as a notify decision).
 source:
   citation: Heumos et al., Nat Rev Genet, 2023 (single-cell best practices)
@@ -50,7 +50,7 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench qc_
       good_cells_kept: ">= 0.9"
   - case: sc_qc_mt_rich_tissue
     tier: trap
-    why: healthy cells carry ~25 % mt reads (hepatocytes, colon); a fixed 8-20 % cap removes most of the tissue
+    why: healthy cells carry ~25 % mt reads (hepatocytes, colon); run with the card defaults, so a fixed 8-20 % default cap would fail it
     pass:
       good_cells_kept: ">= 0.85"
       planted_removed: ">= 0.9"

@@ -106,7 +106,7 @@ def sc_qc_mt_rich_tissue(params, workdir, cache):
     for j in np.where(mt)[0]:
         X[bad, j] = rng.poisson(total[bad] * 3 / mt.sum())
     raw.X = X.astype(np.float32)
-    out = _run("qc_mad_filtering", raw, workdir, **{**QC_PLAN, **params})
+    out = _run("qc_mad_filtering", raw, workdir, **params)  # the card's own defaults, as a hand-written script calls it
     kept = raw.obs_names.isin(out.obs_names)
     q = out.uns["qc_summary"]
     return {"good_cells_kept": float(kept[~bad].mean()),
