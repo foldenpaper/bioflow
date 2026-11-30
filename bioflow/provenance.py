@@ -609,6 +609,14 @@ def load_run(project, rid: str) -> dict:
     r["inputs"] = _jsonl(d / "inputs.jsonl")
     r["steps"] = _jsonl(d / "steps.jsonl")
     r["outputs"] = _jsonl(d / "outputs.jsonl")
+    rf = d / "reflection.json"
+    if rf.exists():
+        try:
+            r["reflection"] = json.loads(rf.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            r["reflection"] = None
+    else:
+        r["reflection"] = None
     r["files"] = sorted(p.name for p in d.iterdir() if p.is_file())
     return r
 

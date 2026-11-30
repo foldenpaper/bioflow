@@ -373,6 +373,7 @@ def _draft_imported_report(project: Path, title: str | None = None) -> Path:
 
 
 def draft_report(project, title: str | None = None) -> Path:
+    from . import reflect
     from .plan import load
 
     project = Path(project)
@@ -381,7 +382,7 @@ def draft_report(project, title: str | None = None) -> Path:
     if not sums and (project / "import_manifest.json").exists():
         return _draft_imported_report(project, title)
     plan = load(project)
-    blocks = [d for d in plan["datasets"] if d["id"] in sums]
+    blocks = [reflect.effective_dataset(project, d, sums.get(d["id"])) for d in plan["datasets"] if d["id"] in sums]
     L = [f"# {title or plan.get('topic', project.name)}", "",
          f"Topic: {plan.get('topic')} · Date: {date.today().isoformat()} · BioFlow {__version__} · "
          f"Run manifest: `results/run_manifest.json`", "",
@@ -413,7 +414,14 @@ def draft_report(project, title: str | None = None) -> Path:
                      if not (c == "harmony_integration" and p.get("integrate") != "harmony")
                      and not (c == "doublet_scrublet" and not p.get("doublets", True))
                      and not (c == "pseudobulk_deseq2" and p.get("de") is None)]
+        for st in d.get("steps") or []:
+            if st.get("card") == "adhoc":
+                sname = st.get("step", "step")
+                L.append(f"- {d['modality']}: step `{sname}` used temporary ad-hoc code (unverified) "
+                         f"in `adhoc/{sname}/run.py`.")
         for cid in cards:
+            if cid == "adhoc":
+                continue
             if cid not in METHOD_TEXT:
                 L.append(f"- {d['modality']}: card `{cid}`{_cite(cid)}.")
                 continue
@@ -500,10 +508,15 @@ def draft_report(project, title: str | None = None) -> Path:
                     L.append(f"- {d['id']}: sample {r.sample} {r.flag.removeprefix('check: ')} "
                              f"(median mt {r.median_pct_mt}%, cap {r.max_pct_mt_used}%, "
                              f"{r.n_cells_before} → {r.n_cells_after} cells).")
-    from . import gate
+    from . import gate, reflect
     L += gate.limitations(project)  # warnings from the result checks before each figure
+    if any(st.get("card") == "adhoc" for d in blocks for st in d.get("steps") or []):
+        L.append("- Temporary ad-hoc code (unverified) was used for one or more steps; promote to a benchmarked card before reuse.")
     if any(d["recipe"] in ("sc_condition", "spatial_condition") for d in blocks):
         L.append("- Cell types are named from marker scores; check `cluster_annotation.csv` before strong claims.")
+    att = reflect.attempts_report_section(project)
+    if att:
+        L += ["", *att]
     L += [
           "<!-- AGENT: model mismatch, technical caveats, what was not tested. -->", "",
           "## 7. Suggested next steps",

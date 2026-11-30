@@ -417,7 +417,8 @@ def recheck(project, ds: str | None = None) -> list[dict]:
             summary = json.loads(old.read_text(encoding="utf-8")).get("summary", {})
         else:
             continue
-        issues = _honor(project, d["id"], check(project, d, summary))
+        eff_d = summary.get("effective_plan") if isinstance(summary.get("effective_plan"), dict) else d
+        issues = _honor(project, d["id"], check(project, eff_d, summary))
         write(project, d["id"], issues, summary)
         out.append({"dataset": d["id"], "status": status_of(issues), "issues": issues})
     return out

@@ -364,6 +364,7 @@ def summarize(project) -> dict:
                              for d in raw.get("datasets", [])]}
     figs = sorted(p.name for p in (project / "results" / "figures").glob("*.png")) \
         if (project / "results" / "figures").exists() else []
+    from . import adhoc as _ad
     sub = is_subtopic(project)
     return {
         "name": topic_id(project),
@@ -378,6 +379,7 @@ def summarize(project) -> dict:
         "progress": prog,
         "todos": todos,
         "figures": figs,
+        "adhoc": _ad.list_steps(project),
         "has_plan": (project / "plan.md").exists() or (project / "plan.yaml").exists(),
         "decisions": dec,
         "gate": gates,
