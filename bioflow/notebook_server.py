@@ -139,6 +139,12 @@ def _step_status(proj, dataset: str, step: str) -> str:
 
 
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9._~-]{4,128}$")
+_REPORT_MIME = {
+    "md": "text/markdown; charset=utf-8",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "pdf": "application/pdf",
+    "html": "text/html; charset=utf-8",
+}
 
 
 def _validate_token(token: str) -> str:
@@ -188,7 +194,8 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     "<h3>需要访问口令</h3><p>请使用终端打印的带 <code>?token=...</code> 的完整链接打开项目笔记本。</p></body>")
             return self._send(401, html, "text/html; charset=utf-8")
 
-        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+        def _send(self, code, body, ctype="application/json; charset=utf-8",
+                  headers: dict[str, str] | None = None):
             if isinstance(body, (dict, list)):
                 body = json.dumps(body, ensure_ascii=False).encode("utf-8")
             elif isinstance(body, str):
@@ -196,6 +203,8 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Cache-Control", "no-store")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -306,6 +315,39 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                         return self._send(200, {"exists": False, "has_report": (proj / "report" / "report.md").exists()})
                     return self._send(200, dict(paper.state(proj, q.get("v") or None, q.get("compare") or None),
                                                 exists=True))
+                if path == "/api/report":
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    return self._send(200, nb.report_detail(proj))
+                if path == "/api/report/check":
+                    from . import report as rp
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    if not (proj / "report" / "report.md").is_file():
+                        return self._send(404, {"error": "report/report.md not found"})
+                    res = rp.check_all(proj)
+                    n_issues = sum(len(v) for v in res.values())
+                    return self._send(200, {"ok": n_issues == 0, "n_issues": n_issues, "checks": res})
+                if path == "/api/report/download":
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    fmt = (q.get("fmt") or "md").strip().lower()
+                    if fmt not in nb.REPORT_DOWNLOAD_FORMATS:
+                        return self._send(400, {"error": "unsupported format"})
+                    proj = self._project(q["project"])
+                    rdir = (proj / "report").resolve()
+                    fp = (rdir / f"report.{fmt}").resolve()
+                    if fp.parent != rdir or not fp.is_file():
+                        return self._send(404, {"error": "not found"})
+                    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", proj.name).strip("._") or "bioflow"
+                    return self._send(
+                        200,
+                        fp.read_bytes(),
+                        _REPORT_MIME[fmt],
+                        headers={
+                            "Content-Disposition": f'attachment; filename="{safe}_report.{fmt}"',
+                            "X-Content-Type-Options": "nosniff",
+                        },
+                    )
                 if path == "/api/version":
                     return self._send(200, {"version": nb.snapshot(base)["version"], "stale": _stale()})
                 if path.startswith("/fig/"):
@@ -432,6 +474,26 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 proj = self._project(req["project"])
                 if path.startswith("/api/paper/"):
                     return self._send(200, self._paper(proj, path, req))
+                if path == "/api/report/draft":
+                    from . import draft
+                    out = draft.draft_report(proj)
+                    edits.record(proj, "报告", "", f"生成 {out.name}", "起草", f"report/{out.name}", by="user")
+                    return self._send(200, {"ok": True, "file": out.name,
+                                            "report": nb.report_detail(proj), "state": _state(base, readonly=readonly)})
+                if path == "/api/report/export":
+                    from . import draft
+                    fmt = str(req.get("to") or "docx").strip().lower()
+                    if fmt not in nb.REPORT_EXPORT_FORMATS:
+                        return self._send(400, {"error": "to must be docx, pdf, or html"})
+                    if not (proj / "report" / "report.md").is_file():
+                        return self._send(404, {"error": "report/report.md not found"})
+                    try:
+                        out = draft.export(proj, to=fmt)
+                    except (RuntimeError, subprocess.CalledProcessError) as e:
+                        return self._send(400, {"error": str(e)})
+                    edits.record(proj, "报告", "", f"导出 {out.name}", "导出", f"report/{out.name}", by="user")
+                    return self._send(200, {"ok": True, "file": out.name, "fmt": fmt,
+                                            "report": nb.report_detail(proj), "state": _state(base, readonly=readonly)})
                 if path == "/api/todo":
                     act = req["action"]
                     if act == "add":
