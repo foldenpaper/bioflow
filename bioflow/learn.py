@@ -529,15 +529,23 @@ def _write_lessons(root: Path, items: list[dict]) -> None:
 
 def _mark_seen(root: Path, evidence: list[str], state: str, what: str) -> None:
     seen = Seen(root)
+    changed = False
     for e in evidence:
         e = str(e).strip()
-        if e.lower().startswith("pmid:") or e.isdigit():
-            p = {"pmid": e.lower().removeprefix("pmid:")}
-        else:
+        if not e:
+            continue
+        low = e.lower()
+        if low.startswith("pmid:") or e.isdigit():
+            p = {"pmid": low.removeprefix("pmid:")}
+        elif low.startswith("doi:") or low.startswith("10."):
             p = {"doi": e}
+        else:
+            continue  # non-literature evidence (e.g. adhoc:) never pollutes seen.json
         k = seen.add(p, state)
         seen.d[k]["state"], seen.d[k]["as"] = state, what
-    seen.save()
+        changed = True
+    if changed:
+        seen.save()
 
 
 # ---------------- 3. review ----------------

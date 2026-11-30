@@ -147,6 +147,20 @@ def _design_choice(project, ds: str) -> str | None:
     return d.get("chosen") if d and d.get("status") == "resolved" else None
 
 
+def run_adhoc_steps(project, d: dict, adata, skip_steps=()):
+    """Run any `card: adhoc` steps in plan.yaml (never condition DE) under provenance and notify."""
+    from . import adhoc
+    ds = d["id"]
+    p = d.get("params") or {}
+    ran = []
+    for st in d.get("steps") or []:
+        sname = st.get("step")
+        if st.get("card") == "adhoc" and sname not in skip_steps:
+            adata = adhoc.run(project, sname, adata, dataset=ds, **(p.get(sname) or {}))
+            ran.append(sname)
+    return adata, ran
+
+
 def _de_counts(de: dict, padj=0.05, lfc=1.0) -> dict:
     return {ct: {"up": int(((d.padj < padj) & (d.log2FoldChange > lfc)).sum()),
                  "down": int(((d.padj < padj) & (d.log2FoldChange < -lfc)).sum()),
@@ -211,6 +225,7 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
                             reference=c["reference"], condition_key=c.get("key", "condition"), **de_p)
     else:
         _step(project, ds, "04", "skip", "", "descriptive only (too few replicates, see plan steps)")
+    adata, adhoc_ran = run_adhoc_steps(project, d, adata)
     de = adata.uns.get("pseudobulk_de", {})
     counts = _de_counts(de)
     order = sorted(counts, key=lambda k: counts[k]["up"] + counts[k]["down"], reverse=True)
@@ -221,7 +236,8 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
                "n_genes": int(adata.n_vars), "replicates": reps,
                "cell_types": adata.obs["cell_type"].value_counts().to_dict(),
                "mean_fraction": frac.to_dict(), "de": counts, "de_order": order,
-               "contrast": c, "excluded": d.get("excluded", [])}
+               "contrast": c, "excluded": d.get("excluded", []),
+               **({"adhoc_steps": adhoc_ran} if adhoc_ran else {})}
     ctx.setdefault("adata", {})[ds] = adata
     ctx.setdefault("de", {})[ds] = de
     ctx.setdefault("contrast", {})[ds] = c
@@ -375,6 +391,9 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
                                         "treated": ctx.get("contrast", {}).get(src, c)["treated"],
                                         "by_condition": per.groupby("condition")["mean_score"].mean()
                                         .round(4).to_dict()}
+    st, adhoc_ran = run_adhoc_steps(project, d, st)
+    if adhoc_ran:
+        summary["adhoc_steps"] = adhoc_ran
     ctx.setdefault("adata", {})[ds] = st
     return gate.guard(project, d, summary, spatial_figure)  # result checks first (bioflow.gate)
 

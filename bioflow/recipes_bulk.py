@@ -16,7 +16,7 @@ import pandas as pd
 from . import decisions, gate, io, methods, notebook as nb, rules
 from .decisions import DecisionPending
 from .figures import layout, save_figure
-from .recipes import _de_counts, _design_choice, _step, _tables, user_excluded
+from .recipes import _de_counts, _design_choice, _step, _tables, run_adhoc_steps, user_excluded
 
 
 def load_bulk(project, d: dict, data_dir: Path, quick: bool = False, seed: int = 0):
@@ -114,6 +114,9 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
                                         "n_genes": a.uns["deconvolution"]["n_genes"]}
     else:
         _step(project, ds, "12", "skip", "", "no matched single-cell reference")
+    a, adhoc_ran = run_adhoc_steps(project, d, a)
+    if adhoc_ran:
+        summary["adhoc_steps"] = adhoc_ran
     ctx.setdefault("adata", {})[ds] = a
     ctx.setdefault("de", {})[ds] = {"all": de} if de is not None else {}
     ctx.setdefault("contrast", {})[ds] = c

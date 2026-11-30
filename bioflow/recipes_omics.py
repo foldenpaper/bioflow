@@ -13,7 +13,7 @@ import pandas as pd
 from . import decisions, gate, io, methods, notebook as nb, rules
 from .decisions import DecisionPending
 from .figures import layout, save_figure
-from .recipes import _de_counts, _design_choice, _step, user_excluded
+from .recipes import _de_counts, _design_choice, _step, run_adhoc_steps, user_excluded
 
 
 def load_omics(project, d: dict, data_dir: Path):
@@ -104,6 +104,9 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
                                 "up": list(label[sig.score > 0].head(5)), "down": list(label[sig.score < 0].head(5))}
     else:
         _step(project, ds, "11", "skip", "", "no enrichment step in the plan")
+    a, adhoc_ran = run_adhoc_steps(project, d, a)
+    if adhoc_ran:
+        summary["adhoc_steps"] = adhoc_ran
     ctx.setdefault("adata", {})[ds] = a
     ctx.setdefault("de", {})[ds] = {"all": de} if de is not None else {}
     ctx.setdefault("contrast", {})[ds] = c
