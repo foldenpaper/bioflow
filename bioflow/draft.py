@@ -20,6 +20,7 @@ import json
 import re
 import shutil
 import subprocess
+import tempfile
 from datetime import date
 from pathlib import Path
 
@@ -561,11 +562,27 @@ def export(project, to: str = "docx", report=None) -> Path:
     if to == "html":
         cmd += ["--embed-resources", "--standalone"]
     text = src.read_text(encoding="utf-8")
-    tmp = src.with_name(src.stem + ".export.md")  # drop agent placeholders from the shared file
     if refs.CITE.search(text):  # [@key] citations -> [n] and a numbered reference list
         text = refs.render(text, refs.library(project))
-    tmp.write_text(re.sub(r"<!-- (?:AGENT|refs): .*? -->\n?", "", text), encoding="utf-8")
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        dir=src.parent,
+        prefix=f".{src.stem}.export.",
+        suffix=".md",
+        delete=False,
+    ) as fh:
+        # Drop agent placeholders from a unique temp file rather than mutating report.md.
+        fh.write(re.sub(r"<!-- (?:AGENT|refs): .*? -->\n?", "", text))
+        tmp = Path(fh.name)
     cmd[1] = tmp.name
-    subprocess.run(cmd, cwd=src.parent, check=True)
-    tmp.unlink()
+    try:
+        res = subprocess.run(cmd, cwd=src.parent, capture_output=True, text=True)
+    finally:
+        tmp.unlink(missing_ok=True)
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip()
+        if len(detail) > 400:
+            detail = detail[-400:]
+        raise RuntimeError(f"pandoc export failed ({res.returncode})" + (f": {detail}" if detail else ""))
     return out

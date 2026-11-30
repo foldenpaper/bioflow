@@ -411,6 +411,7 @@ def test_report_detail_and_live_mtime(tmp_path):
 
     d = nb.report_detail(p)
     assert d["exists"] is True
+    assert d["project"] == p.name
     assert d["title"] == "Test Study Report"
     assert d["agent_items"] == 1
     assert d["exports"] == ["docx"]
@@ -427,6 +428,89 @@ def test_report_detail_and_live_mtime(tmp_path):
     os.utime(rf, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
     v2 = nb.snapshot(tmp_path)["version"]
     assert v2 != v1
+
+    draft_alt = rdir / "report.draft.md"
+    st_alt = draft_alt.stat()
+    os.utime(draft_alt, ns=(st_alt.st_atime_ns, st_alt.st_mtime_ns + 4_000_000_000))
+    v3 = nb.snapshot(tmp_path)["version"]
+    assert v3 != v2
+
+
+def test_report_blocks_fences_and_crlf():
+    md_text = (
+        "# Title\r\n\r\n"
+        "~~~r\r\n"
+        "# heading inside tilde fence\r\n\r\n"
+        "x <- 1\r\n"
+        "~~~\r\n\r\n"
+        "````markdown\r\n"
+        "```\r\n"
+        "inner fence\r\n"
+        "```\r\n"
+        "````\r\n\r\n"
+        "```inline``` leading prose\r\n\r\n"
+        "## Real Heading\r\n"
+    )
+    blocks = nb._report_blocks(md_text)
+    assert any("~~~r\n# heading inside tilde fence\n\nx <- 1\n~~~" == b for b in blocks)
+    assert any("````markdown\n```\ninner fence\n```\n````" == b for b in blocks)
+    assert "## Real Heading" in blocks
+    assert any(b.startswith("```inline``` leading prose") for b in blocks)
+
+
+def test_draft_export_temp_cleanup_and_stderr(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+    import pytest
+    from bioflow import draft
+
+    p = _proj(tmp_path)
+    rdir = p / "report"
+    rdir.mkdir()
+    (rdir / "report.md").write_text("# Report\n\nBody.\n", encoding="utf-8")
+
+    monkeypatch.setattr(shutil, "which", lambda exe: "/usr/bin/pandoc" if exe == "pandoc" else None)
+
+    def fail_rc(cmd, cwd=None, capture_output=False, text=False):
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="pandoc: unknown option --bad")
+
+    monkeypatch.setattr(subprocess, "run", fail_rc)
+    with pytest.raises(RuntimeError, match="unknown option --bad"):
+        draft.export(p, to="docx")
+    assert not list(rdir.glob("*.export.*.md"))
+
+    def fail_exc(cmd, cwd=None, capture_output=False, text=False):
+        raise subprocess.CalledProcessError(2, cmd, stderr="fatal error")
+
+    monkeypatch.setattr(subprocess, "run", fail_exc)
+    with pytest.raises(subprocess.CalledProcessError):
+        draft.export(p, to="docx")
+    assert not list(rdir.glob("*.export.*.md"))
+
+
+def test_safe_report_file_symlink_guards(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    p = _proj(tmp_path)
+    rdir = p / "report"
+    rdir.mkdir()
+    (rdir / "report.md").write_text("# Report\n", encoding="utf-8")
+    (rdir / "report.pdf").write_bytes(b"%PDF-1.4\n")
+
+    assert nb._safe_report_file(p, "report.md") == (rdir / "report.md").resolve()
+
+    # Simulated file symlink -> rejected everywhere
+    orig_is_symlink = Path.is_symlink
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == "report.pdf" or orig_is_symlink(self))
+    assert nb._safe_report_file(p, "report.pdf") is None
+    assert "pdf" not in nb.report_detail(p)["exports"]
+    assert "pdf" not in nb.summarize(p)["report_exports"]
+
+    # Simulated report/ directory symlink -> rejected everywhere
+    monkeypatch.setattr(Path, "is_symlink", lambda self: self.name == "report" or orig_is_symlink(self))
+    assert nb._safe_report_file(p, "report.md") is None
+    assert nb.report_detail(p)["exists"] is False
+    assert nb.summarize(p)["has_report"] is False
 
 
 def test_notebook_server_report_endpoints(tmp_path, monkeypatch):
@@ -445,11 +529,20 @@ def test_notebook_server_report_endpoints(tmp_path, monkeypatch):
     (sub / "report").mkdir(exist_ok=True)
     (sub / "report" / "report.md").write_text("# Sub Report\n\n## Results\nSub body.\n", encoding="utf-8")
 
-    # Outside file used to verify symlink traversal guard
+    # Outside file & dir used to verify symlink traversal guards
     secret = tmp_path / "secret.pdf"
     secret.write_bytes(b"%PDF-1.4\nsecret")
+    outside_dir = tmp_path / "outside_report"
+    outside_dir.mkdir()
+    (outside_dir / "report.md").write_text("# Secret Outside Report\n", encoding="utf-8")
+    (outside_dir / "report.pdf").write_bytes(b"%PDF-1.4\noutside-dir")
+    p_dirsym = _proj(tmp_path, name="p_dirsym")
+    p_mdsym = _proj(tmp_path, name="p_mdsym")
+    (p_mdsym / "report").mkdir()
     try:
         os.symlink(secret, p / "report" / "report.pdf")
+        os.symlink(outside_dir, p_dirsym / "report", target_is_directory=True)
+        os.symlink(outside_dir / "report.md", p_mdsym / "report" / "report.md")
         has_symlink = True
     except (OSError, NotImplementedError):
         has_symlink = False
@@ -462,24 +555,33 @@ def test_notebook_server_report_endpoints(tmp_path, monkeypatch):
     threading.Thread(target=srv_ro.serve_forever, daemon=True).start()
 
     try:
-        # 1. Missing token -> 401 on report endpoints
+        # 1. Missing token -> 401 on report endpoints (GET and POST)
         for ep in (f"/api/report?project={p.name}", f"/api/report/check?project={p.name}",
                    f"/api/report/download?project={p.name}&fmt=md"):
             with pytest.raises(HTTPError) as ei:
                 urlopen(f"http://127.0.0.1:{port}{ep}")
             assert ei.value.code == 401
+        for ep in ("/api/report/draft", "/api/report/export"):
+            with pytest.raises(HTTPError) as ei_post:
+                urlopen(Request(
+                    f"http://127.0.0.1:{port}{ep}",
+                    data=json.dumps({"project": p.name}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                ))
+            assert ei_post.value.code == 401
 
         hdr = {"X-BioFlow-Token": "tok123"}
 
         # 2. Main topic & sub-topic GET /api/report
         main_rep = json.loads(urlopen(Request(f"http://127.0.0.1:{port}/api/report?project={p.name}", headers=hdr)).read())
-        assert main_rep["exists"] is True and main_rep["title"] == "Main Report"
+        assert main_rep["exists"] is True and main_rep["project"] == p.name and main_rep["title"] == "Main Report"
         assert main_rep["headings"] == [{"idx": 1, "level": 2, "text": "Summary"}]
 
         sub_rep = json.loads(urlopen(Request(
             f"http://127.0.0.1:{port}/api/report?project={p.name}/subq", headers=hdr
         )).read())
-        assert sub_rep["exists"] is True and sub_rep["title"] == "Sub Report"
+        assert sub_rep["exists"] is True and sub_rep["project"] == f"{p.name}/subq" and sub_rep["title"] == "Sub Report"
 
         # 3. GET /api/report/check works in both normal and --readonly mode
         chk = json.loads(urlopen(Request(f"http://127.0.0.1:{port}/api/report/check?project={p.name}", headers=hdr)).read())
@@ -487,11 +589,16 @@ def test_notebook_server_report_endpoints(tmp_path, monkeypatch):
         chk_ro = json.loads(urlopen(Request(f"http://127.0.0.1:{port_ro}/api/report/check?project={p.name}", headers=hdr)).read())
         assert chk_ro["ok"] is True
 
-        # 4. GET /api/report/download security & formats
+        # 4. GET /api/report/download security & formats (including sub-topic filename)
         resp = urlopen(Request(f"http://127.0.0.1:{port}/api/report/download?project={p.name}&fmt=md", headers=hdr))
         assert resp.read() == (p / "report" / "report.md").read_bytes()
         assert "attachment;" in (resp.headers.get("Content-Disposition") or "")
         assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+
+        sub_dl = urlopen(Request(
+            f"http://127.0.0.1:{port}/api/report/download?project={p.name}/subq&fmt=md", headers=hdr
+        ))
+        assert f'filename="{p.name}_subq_report.md"' in (sub_dl.headers.get("Content-Disposition") or "")
 
         with pytest.raises(HTTPError) as ei_fmt:
             urlopen(Request(f"http://127.0.0.1:{port}/api/report/download?project={p.name}&fmt=txt", headers=hdr))
@@ -502,11 +609,55 @@ def test_notebook_server_report_endpoints(tmp_path, monkeypatch):
         assert ei_miss.value.code == 404
 
         if has_symlink:
+            assert "pdf" not in main_rep["exports"]
+            assert "pdf" not in nb.summarize(p)["report_exports"]
             with pytest.raises(HTTPError) as ei_sym:
                 urlopen(Request(f"http://127.0.0.1:{port}/api/report/download?project={p.name}&fmt=pdf", headers=hdr))
             assert ei_sym.value.code == 404
 
-        # 5. POST /api/report/draft -> 200 on normal (with import_manifest), 403 on readonly & cross-origin
+            for sym_proj in (p_dirsym.name, p_mdsym.name):
+                sym_rep = json.loads(urlopen(Request(
+                    f"http://127.0.0.1:{port}/api/report?project={sym_proj}", headers=hdr
+                )).read())
+                assert sym_rep["exists"] is False and sym_rep["exports"] == []
+                assert nb.summarize(tmp_path / sym_proj)["has_report"] is False
+                for ep in (f"/api/report/check?project={sym_proj}", f"/api/report/download?project={sym_proj}&fmt=md"):
+                    with pytest.raises(HTTPError) as ei_s:
+                        urlopen(Request(f"http://127.0.0.1:{port}{ep}", headers=hdr))
+                    assert ei_s.value.code == 404
+                with pytest.raises(HTTPError) as ei_se:
+                    urlopen(Request(
+                        f"http://127.0.0.1:{port}/api/report/export",
+                        data=json.dumps({"project": sym_proj, "to": "docx"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", **hdr},
+                        method="POST",
+                    ))
+                assert ei_se.value.code == 404
+
+        # 5. POST /api/report/draft -> 409 pre-run (plan without summaries, or intake-only), 200 with import_manifest, 403 readonly & cross-origin
+        p_prerun = _proj(tmp_path, name="p_prerun")
+        (p_prerun / "plan.yaml").write_text("topic: Test\ndatasets: []\n", encoding="utf-8")
+        with pytest.raises(HTTPError) as ei_pre:
+            urlopen(Request(
+                f"http://127.0.0.1:{port}/api/report/draft",
+                data=json.dumps({"project": p_prerun.name}).encode("utf-8"),
+                headers={"Content-Type": "application/json", **hdr},
+                method="POST",
+            ))
+        assert ei_pre.value.code == 409
+        assert not (p_prerun / "report" / "report.md").exists()
+
+        p_intake = _proj(tmp_path, name="p_intake")
+        with pytest.raises(HTTPError) as ei_int:
+            urlopen(Request(
+                f"http://127.0.0.1:{port}/api/report/draft",
+                data=json.dumps({"project": p_intake.name}).encode("utf-8"),
+                headers={"Content-Type": "application/json", **hdr},
+                method="POST",
+            ))
+        assert ei_int.value.code == 409
+        assert str(tmp_path) not in ei_int.value.read().decode("utf-8")
+
         p_empty = _proj(tmp_path, name="p_empty")
         (p_empty / "import_manifest.json").write_text('{"source_root": "/legacy", "copied": []}', encoding="utf-8")
         draft_res = json.loads(urlopen(Request(
@@ -557,6 +708,25 @@ def test_notebook_server_report_endpoints(tmp_path, monkeypatch):
                 method="POST",
             ))
         assert ei_pd.value.code == 400
+
+        def fail_pandoc_cpe(project, to="docx", report=None):
+            import subprocess
+            raise subprocess.CalledProcessError(
+                2, ["pandoc", "report.md", "--resource-path", str(tmp_path / p.name / "report")],
+                stderr=f"bad file at {tmp_path / p.name / 'report'}",
+            )
+
+        monkeypatch.setattr(draft, "export", fail_pandoc_cpe)
+        with pytest.raises(HTTPError) as ei_cpe:
+            urlopen(Request(
+                f"http://127.0.0.1:{port}/api/report/export",
+                data=json.dumps({"project": p.name, "to": "docx"}).encode("utf-8"),
+                headers={"Content-Type": "application/json", **hdr},
+                method="POST",
+            ))
+        assert ei_cpe.value.code == 400
+        err_body = ei_cpe.value.read().decode("utf-8")
+        assert str(tmp_path) not in err_body and "pandoc export failed (2)" in err_body
 
         def ok_export(project, to="docx", report=None):
             out = project / "report" / f"report.{to}"

@@ -153,6 +153,30 @@ def _validate_token(token: str) -> str:
     return token
 
 
+def _sanitize_error(err: Exception | str, base: Path | None = None, proj: Path | None = None) -> str:
+    """Strip host filesystem paths from error messages before returning them over HTTP."""
+    if isinstance(err, subprocess.CalledProcessError):
+        detail = err.stderr or err.stdout or ""
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", errors="replace")
+        detail = detail.strip()
+        msg = f"pandoc export failed ({err.returncode})" + (f": {detail}" if detail else "")
+    elif isinstance(err, FileNotFoundError) and getattr(err, "filename", None):
+        msg = f"missing file: {Path(str(err.filename)).name}"
+    else:
+        msg = str(err)
+    for root in (proj, base):
+        if root is None:
+            continue
+        label = "<project>" if root is proj else "<base>"
+        for cand in (str(root), str(root.resolve())):
+            if cand:
+                msg = msg.replace(cand, label)
+    msg = re.sub(r"[A-Za-z]:[\\/][^\s'\",;)\]]+", "<path>", msg)
+    msg = re.sub(r"/(?:Users|home|tmp|var|private|Volumes|mnt|root|opt|srv|etc)/[^\s'\",;)\]]+", "<path>", msg)
+    return msg[-300:] if len(msg) > 300 else msg
+
+
 def make_handler(base: Path, *, token: str | None = None, readonly: bool = False):
     if token is not None:
         token = _validate_token(token)
@@ -323,22 +347,22 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     from . import report as rp
                     q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
                     proj = self._project(q["project"])
-                    if not (proj / "report" / "report.md").is_file():
+                    if nb._safe_report_file(proj, "report.md") is None:
                         return self._send(404, {"error": "report/report.md not found"})
                     res = rp.check_all(proj)
                     n_issues = sum(len(v) for v in res.values())
                     return self._send(200, {"ok": n_issues == 0, "n_issues": n_issues, "checks": res})
                 if path == "/api/report/download":
+                    from .project import topic_id
                     q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
                     fmt = (q.get("fmt") or "md").strip().lower()
                     if fmt not in nb.REPORT_DOWNLOAD_FORMATS:
                         return self._send(400, {"error": "unsupported format"})
                     proj = self._project(q["project"])
-                    rdir = (proj / "report").resolve()
-                    fp = (rdir / f"report.{fmt}").resolve()
-                    if fp.parent != rdir or not fp.is_file():
+                    fp = nb._safe_report_file(proj, f"report.{fmt}")
+                    if fp is None:
                         return self._send(404, {"error": "not found"})
-                    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", proj.name).strip("._") or "bioflow"
+                    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", topic_id(proj)).strip("._") or "bioflow"
                     return self._send(
                         200,
                         fp.read_bytes(),
@@ -413,6 +437,7 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 return self._send(415, {"error": "Content-Type must be application/json"})
             if readonly:
                 return self._send(403, {"error": "只读模式（--readonly），不能修改"})
+            proj: Path | None = None
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 req = json.loads(self.rfile.read(n) or b"{}")
@@ -476,6 +501,19 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     return self._send(200, self._paper(proj, path, req))
                 if path == "/api/report/draft":
                     from . import draft
+                    rdir = proj.resolve() / "report"
+                    if (
+                        rdir.is_symlink()
+                        or (rdir.exists() and (rdir.resolve() != rdir or not rdir.is_dir()))
+                        or (rdir / "report.md").is_symlink()
+                        or (rdir / "report.draft.md").is_symlink()
+                    ):
+                        return self._send(400, {"error": "invalid report path"})
+                    has_import = (proj / "import_manifest.json").is_file()
+                    has_plan = (proj / "plan.yaml").is_file()
+                    has_sums = any((proj / "results" / "summary").glob("*.json"))
+                    if not (has_import or (has_plan and has_sums)):
+                        return self._send(409, {"error": "还没有完成分析的结果（需先确认 plan.yaml 并运行 bioflow run）"})
                     out = draft.draft_report(proj)
                     edits.record(proj, "报告", "", f"生成 {out.name}", "起草", f"report/{out.name}", by="user")
                     return self._send(200, {"ok": True, "file": out.name,
@@ -485,12 +523,12 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     fmt = str(req.get("to") or "docx").strip().lower()
                     if fmt not in nb.REPORT_EXPORT_FORMATS:
                         return self._send(400, {"error": "to must be docx, pdf, or html"})
-                    if not (proj / "report" / "report.md").is_file():
+                    if nb._safe_report_file(proj, "report.md") is None:
                         return self._send(404, {"error": "report/report.md not found"})
                     try:
                         out = draft.export(proj, to=fmt)
                     except (RuntimeError, subprocess.CalledProcessError) as e:
-                        return self._send(400, {"error": str(e)})
+                        return self._send(400, {"error": _sanitize_error(e, base, proj)})
                     edits.record(proj, "报告", "", f"导出 {out.name}", "导出", f"report/{out.name}", by="user")
                     return self._send(200, {"ok": True, "file": out.name, "fmt": fmt,
                                             "report": nb.report_detail(proj), "state": _state(base, readonly=readonly)})
@@ -564,9 +602,9 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     return self._send(404, {"error": "not found"})
                 return self._send(200 if ok else 409, {"ok": ok, "state": _state(base, readonly=readonly)})
             except (KeyError, ValueError, FileNotFoundError, FileExistsError, json.JSONDecodeError) as e:
-                return self._send(400, {"error": str(e)})
+                return self._send(400, {"error": _sanitize_error(e, base, proj)})
             except Exception as e:  # noqa: BLE001  (colab CLI failures)
-                return self._send(502, {"error": str(e)[-300:]})
+                return self._send(502, {"error": _sanitize_error(e, base, proj)})
 
     return H
 

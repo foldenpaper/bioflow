@@ -20,7 +20,7 @@
 *{box-sizing:border-box}
 /* paper */
 .paper{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:22px;align-items:start}
-.ms{padding:34px 48px 40px;font-family:var(--serif);font-size:15.5px;line-height:1.85}
+.ms{padding:34px 48px 40px;font-family:var(--serif);font-size:15.5px;line-height:1.85;overflow-wrap:anywhere}
 .ms .md{font-size:inherit;line-height:inherit}.ms .md p{margin:0}
 .ms .md h2.mdh{font-size:26px;margin:0}.ms .md h3.mdh{font-size:20px;margin:0}.ms .md h4.mdh{font-size:17px;margin:0}
 .pp{position:relative;padding:6px 10px;margin:0 -10px 10px;border-radius:8px;border-left:3px solid transparent}
@@ -71,6 +71,7 @@
 .rcheck .ok{color:var(--ok);font-weight:600}
 .rcheck .bad{color:var(--bad);font-weight:600}
 .rcheck ul{margin:6px 0 0;padding-left:18px;font-size:12.5px;color:var(--bad)}
+[id^="rpt-h-"]{scroll-margin-top:76px}
 /* edit log */
 .ed{list-style:none;margin:0;padding:0}
 .ed li{padding:9px 0;border-top:1px dashed var(--line);font-size:13px}
@@ -893,7 +894,7 @@ document.addEventListener("submit", async e => {
 window.addEventListener("hashchange", () => { render(); scrollTo(0,0); });
 
 /* ---------------- report viewer ---------------- */
-let RV = {key:"", ver:null, check:null, checking:false}, REPORT = null;
+let RV = {key:"", ver:null, check:null, checking:false, req:0, checkReq:0}, REPORT = null;
 function reportCard(p){
   const ex = (p.report_exports||[]).map(x=>`<span class="chip" style="margin-left:6px">${esc(x.toUpperCase())}</span>`).join("");
   return `<section class="card sec"><div class="hd"><h2>分析报告 <small>report/report.md</small></h2></div>
@@ -903,9 +904,17 @@ function reportCard(p){
     </div></section>`;
 }
 async function reportFetch(p){
-  const r = await fetch(`/api/report?project=${encodeURIComponent(p.name)}`);
-  if (!r.ok){ const e = await r.json().catch(()=>({})); REPORT = {error: e.error || `HTTP ${r.status}`}; return; }
-  REPORT = await r.json();
+  try{
+    const r = await fetch(`/api/report?project=${encodeURIComponent(p.name)}`);
+    if (!r.ok){ const e = await r.json().catch(()=>({})); return {error: e.error || `HTTP ${r.status}`}; }
+    return await r.json();
+  } catch(err){
+    return {error: "网络请求失败"};
+  }
+}
+function replaceAgent(src){
+  if (/^(`{3,}(?!.*`)|~{3,})/.test(src)) return src;
+  return String(src ?? "").split(/(`[^`]+`)/g).map((seg, idx) => idx % 2 ? seg : seg.replace(/<!--\s*AGENT:\s*([\s\S]*?)\s*-->/g, "［待补：$1］")).join("");
 }
 function reportBlockHtml(p, b, idx){
   if (idx === 0 && /^#\s+/.test(b)) return "";
@@ -923,7 +932,8 @@ function reportBlockHtml(p, b, idx){
     }
     return `<div class="pp"><div class="agent">图片引用：${esc(alt||src)}（${esc(src)}）</div></div>`;
   }
-  const body = citeHtml(md(b.replace(/<!-- AGENT: ([\s\S]*?) -->/g, "［待补：$1］")), REPORT && REPORT.refs);
+  if (/^(`{3,}(?!.*`)|~{3,})/.test(b)) return md(b);
+  const body = citeHtml(md(replaceAgent(b)), REPORT && REPORT.refs);
   return /^#{2,3}\s+/.test(b) ? `<div id="rpt-h-${idx}">${body}</div>` : body;
 }
 function renderReportCheck(){
@@ -936,17 +946,27 @@ function renderReportCheck(){
     entries.map(([k, list]) => `<div style="margin-top:6px;font-size:12.5px"><b>${esc(labels[k]||k)}</b>：${list.length?`<span class="bad">${list.length} 项</span><ul>${list.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:`<span class="ok">OK</span>`}</div>`).join("");
 }
 async function reportPage(p){
-  const key = p.name;
+  const key = p.name, ver = S && S.version;
   $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / <a href="#/g/${encodeURIComponent(p.program)}">${esc(p.program)}</a> / <a href="#/p/${encodeURIComponent(p.name)}">${esc(p.kind==="main"?"主课题":p.folder)}</a> / 报告`;
   document.title = `报告 · ${p.topic} · BioFlow`;
   if (STATIC){ $("#app").innerHTML = `<div class="card sec empty">只读快照没有报告详情页，请用 python -m bioflow notebook 打开。</div>`; return; }
-  if (RV.key !== key || RV.ver !== S.version || !REPORT){
-    const switched = RV.key !== key || RV.ver !== S.version;
-    RV.key = key; RV.ver = S.version;
-    if (switched) RV.check = null;
+  if (RV.key !== key || RV.ver !== ver || !REPORT){
+    const switched = RV.key !== key;
+    if (switched){
+      REPORT = null; RV.check = null; RV.checking = false; RV.key = ""; RV.ver = null; ++RV.checkReq;
+    } else if (RV.ver !== ver){
+      RV.check = null;
+    }
     if (!REPORT) $("#app").innerHTML = `<section class="phead"><div><a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a><h1 style="margin-top:12px">加载中…</h1></div></section>`;
-    await reportFetch(p);
+    const req = ++RV.req;
+    const data = await reportFetch(p);
+    const rt = route();
+    if (req !== RV.req || !rt.report || rt.name !== key) return;
+    REPORT = data;
+    if (!data.error){ RV.key = key; RV.ver = ver; } else { RV.key = ""; RV.ver = null; }
   }
+  const rtNow = route();
+  if (!rtNow.report || rtNow.name !== key) return;
   const back = `<a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a>`;
   if (!REPORT || REPORT.error){
     $("#app").innerHTML = `<section class="phead"><div>${back}<h1 style="margin-top:12px">分析报告</h1></div></section>
@@ -1007,16 +1027,25 @@ document.addEventListener("click", async e => {
   const p = current(); if (!p) return;
   const act = b.dataset.report;
   if (act === "check"){
+    const checkKey = p.name, checkReq = ++RV.checkReq;
     RV.checking = true; reportPage(p);
     try{
-      const r = await fetch(`/api/report/check?project=${encodeURIComponent(p.name)}`);
+      const r = await fetch(`/api/report/check?project=${encodeURIComponent(checkKey)}`);
       const j = await r.json().catch(()=>({error:`HTTP ${r.status}`}));
+      const rt = route();
+      if (checkReq !== RV.checkReq || !rt.report || rt.name !== checkKey) return;
       RV.check = r.ok ? j : {error: j.error || `HTTP ${r.status}`};
       toast(r.ok ? (j.ok ? "核验通过（0 项问题）" : `发现 ${j.n_issues} 项问题`) : ("核验失败：" + RV.check.error));
     } catch(err){
+      const rt = route();
+      if (checkReq !== RV.checkReq || !rt.report || rt.name !== checkKey) return;
       RV.check = {error: "请求失败"}; toast("核验请求失败");
     } finally {
-      RV.checking = false; reportPage(p);
+      if (checkReq === RV.checkReq){
+        RV.checking = false;
+        const rt = route();
+        if (rt.report && rt.name === checkKey){ const curP = current(); if (curP) reportPage(curP); }
+      }
     }
     return;
   }
@@ -1028,8 +1057,9 @@ document.addEventListener("click", async e => {
     const j = await r.json().catch(()=>({}));
     if (!r.ok){ toast((act==="draft"?"起草失败：":"导出失败：") + (j.error || r.status)); return; }
     if (j.state) S = j.state;
-    if (j.report){ REPORT = j.report; RV.key = p.name; RV.ver = S.version; }
-    RV.check = null;
+    const rt = route();
+    if (j.report && rt.report && rt.name === p.name){ REPORT = j.report; RV.key = p.name; RV.ver = S.version; RV.check = null; }
+    else if (rt.report && rt.name === p.name){ RV.check = null; }
     toast(act === "draft" ? `已生成 ${j.file||"report.md"}` : `已导出 ${j.file||"docx"}`);
     render();
   } catch(err){
@@ -1065,11 +1095,31 @@ const V3 = v => "v" + String(v).padStart(3, "0");
 const ST = {verified:"已核实", unchecked:"未核实", mismatch:"信息不符", not_found:"查无此文", missing:"不在文献库"};
 function citeHtml(h, refsObj = PAPER && PAPER.refs){
   const R = (refsObj && refsObj.cited) || [], by = {}; R.forEach(r => by[r.key] = r);
-  return h.replace(/\[(@[^\[\]]+?)\]/g, (m, g) => {
+  const rep = s => s.replace(/\[(@[^\[\]]+?)\]/g, (m, g) => {
     const ks = [...g.matchAll(/@([A-Za-z0-9_:\-.]+[A-Za-z0-9_])/g)].map(x => x[1]); if (!ks.length) return m;
     const rs = ks.map(k => by[k]).filter(Boolean), bad = rs.some(r => r.status !== "verified") || rs.length < ks.length;
     const tip = ks.map(k => by[k] ? `[${by[k].n}] ${by[k].text}` : `@${k}`).join("\n");
-    return `<span class="cite ${bad?"bad":""}" title="${tip.replace(/"/g,"&quot;")}">[${ks.map(k => by[k] ? by[k].n : "?").join(",")}]</span>`; });
+    return `<span class="cite ${bad?"bad":""}" title="${esc(tip)}">[${ks.map(k => by[k] ? by[k].n : "?").join(",")}]</span>`; });
+  let out = "", i = 0, m;
+  const tagRe = /<code\b[^>]*>[\s\S]*?<\/code>|<div\b[^>]*\bclass="[^"]*\bcode\b[^"]*"[^>]*>|<[^>]+>/gi;
+  while ((m = tagRe.exec(h))){
+    out += rep(h.slice(i, m.index));
+    if (/^<div\b[^>]*\bclass="[^"]*\bcode\b/i.test(m[0])){
+      let depth = 1, pos = tagRe.lastIndex, dm;
+      const divRe = /<\/?div\b[^>]*>/gi; divRe.lastIndex = pos;
+      while ((dm = divRe.exec(h))){
+        depth += /^<\//.test(dm[0]) ? -1 : 1;
+        pos = divRe.lastIndex;
+        if (depth === 0) break;
+      }
+      out += h.slice(m.index, pos);
+      tagRe.lastIndex = pos;
+    } else {
+      out += m[0];
+    }
+    i = tagRe.lastIndex;
+  }
+  return out + rep(h.slice(i));
 }
 function supportChip(r){
   const s = r.support || {}, n = Object.values(s).reduce((a,b)=>a+b,0);
@@ -1081,7 +1131,7 @@ function supportChip(r){
 function refListHtml(refsObj = PAPER && PAPER.refs){
   const R = (refsObj && refsObj.cited) || [];
   if (!R.length) return `<div class="agent">参考文献按正文里的 [@key] 引用自动编号。还没有引用：选中一句话点“＋ 引用”。</div>`;
-  return `<ol class="reflist">${R.map(r => `<li>${esc(r.text.replace(/ UNVERIFIED.*$/,""))}<span class="st ${r.status}" title="${esc(r.notes||"")}">${ST[r.status]||r.status}</span>${supportChip(r)}</li>`).join("")}</ol>`;
+  return `<ol class="reflist">${R.map(r => `<li>${esc(r.text.replace(/ UNVERIFIED.*$/,""))}<span class="st ${esc(r.status)}" title="${esc(r.notes||"")}">${esc(ST[r.status]||r.status)}</span>${supportChip(r)}</li>`).join("")}</ol>`;
 }
 function paraHtml(p, t, marks){
   const ag = t.match(/^<!-- AGENT: ([\s\S]*?) -->$/);
@@ -1089,7 +1139,7 @@ function paraHtml(p, t, marks){
   const img = t.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
   if (img){ const f = img[2].split("/").pop(); return `<img class="pfig" alt="${esc(img[1])}" src="/fig/${encodeURIComponent(p.name)}/${encodeURIComponent(f)}">`; }
   if (/^<!-- refs:/.test(t)) return refListHtml();
-  let h = md(t.replace(/<!-- AGENT: ([\s\S]*?) -->/g, "［待补：$1］"));
+  let h = md(replaceAgent(t));
   for (const q of marks){ const e = esc(q); if (e && h.includes(e)) h = h.replace(e, `<mark>${e}</mark>`); }
   return citeHtml(h);
 }
@@ -1608,8 +1658,12 @@ function md(src){
   ).join("");
   while (i < lines.length){
     let l = lines[i];
-    if (/^```/.test(l)){ const buf=[]; i++; while(i<lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]); i++;
-      out += `<div class="code" style="max-height:none;margin:10px 0">${hl(buf.join("\n"))}</div>`; continue; }
+    const fm = l.match(/^(`{3,}(?!.*`)|~{3,})/);
+    if (fm){
+      const ch = fm[1][0], n = fm[1].length, closeRe = new RegExp(`^${ch}{${n},}\\s*$`);
+      const buf=[]; i++; while(i<lines.length && !closeRe.test(lines[i])) buf.push(lines[i++]); i++;
+      out += `<div class="code" style="max-height:none;margin:10px 0">${hl(buf.join("\n"))}</div>`; continue;
+    }
     if (/^<!--/.test(l)){ while(i<lines.length && !/-->/.test(lines[i])) i++; i++; continue; }
     let m = l.match(/^(#{1,4})\s+(.*)/);
     if (m){ out += `<h${m[1].length+1} class="mdh">${inline(m[2])}</h${m[1].length+1}>`; i++; continue; }
@@ -1623,7 +1677,7 @@ function md(src){
     if (/^>\s?/.test(l)){ const b=[]; while(i<lines.length && /^>\s?/.test(lines[i])) b.push(lines[i++].replace(/^>\s?/,""));
       out += `<blockquote class="mdq">${inline(b.join(" "))}</blockquote>`; continue; }
     if (!l.trim()){ i++; continue; }
-    const p=[]; while(i<lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\||\s*([-*]|\d+\.)\s|>)/.test(lines[i])) p.push(lines[i++]);
+    const p=[]; while(i<lines.length && lines[i].trim() && !/^(#{1,4}\s|`{3,}(?!.*`)|~{3,}|\||\s*([-*]|\d+\.)\s|>)/.test(lines[i])) p.push(lines[i++]);
     out += `<p>${inline(p.join(" "))}</p>`;
   }
   return `<div class="md">${out}</div>`;
