@@ -59,6 +59,9 @@ def test_filters_skip_existing_and_batches():
     ]
     batches = bs.plan_batches(files, batch_gb=15.0)
     assert [[f["rel_path"] for f in b] for b in batches] == [["a"], ["b"], ["huge"], ["c"]]
+    small_files = [{"rel_path": f"f{i}", "size_bytes": 100} for i in range(5)]
+    capped_batches = bs.plan_batches(small_files, batch_gb=15.0, max_files=2)
+    assert [[f["rel_path"] for f in b] for b in capped_batches] == [["f0", "f1"], ["f2", "f3"], ["f4"]]
 
 
 def test_config_masking_and_check_setup(tmp_path, monkeypatch):
@@ -106,6 +109,19 @@ def test_remote_script_compiles_without_leaking_secrets():
     ls_src = bs.render_remote_ls_script("/小鼠肝损伤bulk")
     compile(ls_src, "<remote_ls>", "exec")
     assert "/tmp/.bioflow_baidu.json" in src and "/tmp/.bioflow_rclone.conf" in src
+    assert bs.RCLONE_FALLBACK_URL in src and "__BIOFLOW_BAIDU_ERROR__" in src
+    assert "Downloaded file(s) missing from staging" in src
+    assert "-no_check" not in src
+    assert all(tok in src for tok in ("--nocheck", "--fullpath", '"-l"', '"-p"', "_count_staged_files", "_locate_upload_root"))
+
+
+class _FakePopen:
+    def __init__(self, lines, returncode=0):
+        self.stdout = iter(lines)
+        self._rc = returncode
+
+    def wait(self):
+        return self._rc
 
 
 def test_pull_orchestrator_preflight_and_cleanup(tmp_path, monkeypatch):
@@ -123,6 +139,12 @@ def test_pull_orchestrator_preflight_and_cleanup(tmp_path, monkeypatch):
     assert calls == []
 
     # Happy path: CPU VM (`colab new -s bf_baidu` without --gpu/--tpu), uploads, exec, stop
+    popen_calls = []
+    monkeypatch.setattr(
+        bs.subprocess,
+        "Popen",
+        lambda cmd, **kw: popen_calls.append(cmd) or _FakePopen(["Transfer complete.\n"], 0),
+    )
     bs.save_baidu_config(bduss="my_bduss_secret_12345", stoken="STOKEN_ABC", path=tmp_path / "baidu.json")
     rc = bs.pull_to_gdrive("/小鼠肝损伤bulk", dry_run=True)
     assert rc == 0
@@ -130,21 +152,47 @@ def test_pull_orchestrator_preflight_and_cleanup(tmp_path, monkeypatch):
     assert "--gpu" not in calls[0] and "--tpu" not in calls[0]
     assert calls[1][:2] == ["colab", "upload"] and calls[1][-1] == "/tmp/.bioflow_baidu.json"
     assert calls[2][:2] == ["colab", "upload"] and calls[2][-1] == "/tmp/.bioflow_rclone.conf"
-    assert calls[3][:2] == ["colab", "exec"] and "--timeout" in calls[3]
-    assert calls[4][:3] == ["colab", "stop", "-s"]
+    assert popen_calls[0][:2] == ["colab", "exec"] and "--timeout" in popen_calls[0]
+    assert calls[3][:3] == ["colab", "stop", "-s"]
 
     # Always stops VM even if `colab exec` fails
     calls.clear()
-
-    def run_fail(cmd, **kw):
-        calls.append(cmd)
-        if cmd[1] == "exec":
-            return subprocess.CompletedProcess(cmd, 2, "", "boom")
-        return subprocess.CompletedProcess(cmd, 0, "", "")
-
-    monkeypatch.setattr(bs.subprocess, "run", run_fail)
+    popen_calls.clear()
+    monkeypatch.setattr(
+        bs.subprocess,
+        "Popen",
+        lambda cmd, **kw: popen_calls.append(cmd) or _FakePopen(["boom\n"], 2),
+    )
     assert bs.pull_to_gdrive("/小鼠肝损伤bulk") == 2
     assert calls[-1][:3] == ["colab", "stop", "-s"]
+
+    # Remote exception marker forces non-zero exit code even when `colab exec` exits 0
+    calls.clear()
+    popen_calls.clear()
+    monkeypatch.setattr(
+        bs.subprocess,
+        "Popen",
+        lambda cmd, **kw: popen_calls.append(cmd) or _FakePopen(["__BIOFLOW_BAIDU_ERROR__: HTTPError: 403\n"], 0),
+    )
+    assert bs.pull_to_gdrive("/小鼠肝损伤bulk") == 1
+    assert calls[-1][:3] == ["colab", "stop", "-s"]
+
+    # SVIP defaults to parallel=10, max_load=5
+    captured_params = []
+    orig_render = bs.render_remote_pull_script
+
+    def spy_render(params):
+        captured_params.append(params)
+        return orig_render(params)
+
+    monkeypatch.setattr(bs, "render_remote_pull_script", spy_render)
+    monkeypatch.setattr(
+        bs.subprocess,
+        "Popen",
+        lambda cmd, **kw: _FakePopen(["Transfer complete.\n"], 0),
+    )
+    assert bs.pull_to_gdrive("/小鼠肝损伤bulk", svip=True, dry_run=True) == 0
+    assert captured_params[-1]["parallel"] == 10 and captured_params[-1]["max_load"] == 5
 
 
 def test_cli_baidu_setup_and_check(tmp_path, monkeypatch, capsys):
@@ -207,3 +255,55 @@ def test_new_timeout_releases_runtime(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="colab new"):
         bs.ls_baidu("/")
     assert calls[-1][:3] == ["colab", "stop", "-s"] and released == [True]
+
+
+def test_remote_locate_root_config_stderr_single_check_and_stream_cleanup(tmp_path, monkeypatch):
+    # 1. _locate_upload_root handles root src="/" (src_name == "") without rglob("") error
+    src = bs.render_remote_pull_script({"src": "/", "dst": "d", "remote": "gdrive"})
+    ns = {}
+    exec(compile(src.split("\nif __name__")[0], "<remote>", "exec"), ns)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    (stage / "top.csv").write_text("a,b\n", encoding="utf-8")
+    root = ns["_locate_upload_root"](stage, "/", "", [{"rel_path": "top.csv"}])
+    assert root == stage
+
+    # 2. _run_pcs_config catches "Incorrect Usage" in stderr as well as stdout
+    def fake_stderr_cfg(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, "", "Incorrect Usage: flag provided but not defined: -foo\n")
+
+    monkeypatch.setattr(ns["subprocess"], "run", fake_stderr_cfg)
+    with pytest.raises(RuntimeError, match="BaiduPCS-Go config set error"):
+        ns["_run_pcs_config"]("BaiduPCS-Go", "-foo", "1")
+
+    # 3. Single-file verification present in rendered remote script
+    assert "Downloaded file missing from staging:" in src
+
+    # 4. _exec_streaming terminates live subprocess if reading stdout raises
+    events = []
+
+    class _InterruptPopen:
+        def __init__(self):
+            def _gen():
+                yield "line1\n"
+                raise OSError("stream broken")
+
+            self.stdout = _gen()
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            events.append("terminate")
+
+        def wait(self, timeout=None):
+            events.append(("wait", timeout))
+            return 0
+
+        def kill(self):
+            events.append("kill")
+
+    monkeypatch.setattr(bs.subprocess, "Popen", lambda *a, **kw: _InterruptPopen())
+    with pytest.raises(OSError, match="stream broken"):
+        bs._exec_streaming(["colab", "exec"])
+    assert events == ["terminate", ("wait", 5)]
