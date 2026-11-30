@@ -74,7 +74,7 @@ Every older project is a big project whose own plan is its main topic; nothing i
 ## Project notebook (keep it current)
 
 Every project folder holds three plain-text files that the user reads in a local web view
-(`python -m bioflow notebook`, http://127.0.0.1:8765). They are the shared record across agents:
+(`python -m bioflow notebook`, http://127.0.0.1:8765; or `--tailscale [--token] [--readonly]` for mobile access over Tailscale). They are the shared record across agents:
 
 - `datasets.yaml`: dataset ledger (id, title, modality, organism, samples, design, source, url,
   role, status = candidate/downloaded/analyzing/done/excluded, notes). `intake` fills candidates.

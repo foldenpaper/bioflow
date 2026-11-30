@@ -415,6 +415,15 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
   padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;transition:all .25s;pointer-events:none}
 .toast.on{opacity:1;transform:translateX(-50%)}
 @media (max-width:1000px){.cols{grid-template-columns:1fr}.kpis{grid-template-columns:1fr 1fr}.kb{grid-template-columns:1fr 1fr}}
+@media (max-width:680px){
+  .wrap{padding:0 14px 48px}
+  .top .wrap{height:auto;flex-wrap:wrap;padding:8px 14px;gap:8px 12px}
+  .hero{padding:20px 0 14px}.hero h1{font-size:24px}
+  .tabs{overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch}
+  .ptab,.steps{display:block;overflow-x:auto;max-width:100%}
+  .mgrid,.figs{grid-template-columns:1fr}
+  .pp:focus-within .ptools{display:flex}
+}
 </style>
 </head>
 <body>
@@ -461,7 +470,7 @@ async function load(){
   const r = await fetch("/api/state"); S = await r.json(); applyStyle(S.style); render(); synced();
 }
 function synced(){ $("#dot").classList.remove("off");
-  $("#syncText").textContent = "实时同步 · " + new Date().toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"}); }
+  $("#syncText").textContent = (S&&S.readonly?"只读同步 · ":"实时同步 · ") + new Date().toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"}); }
 async function poll(){
   try{ const j = await (await fetch("/api/version")).json(), v = j.version;
     if (j.stale && !window.__staleShown){ window.__staleShown = 1; const d = document.createElement("div");
@@ -475,6 +484,7 @@ async function poll(){
 }
 async function post(url, body){
   if (STATIC){ toast("只读快照，不能修改"); return; }
+  if (S && S.readonly){ toast("只读模式，不能修改"); return; }
   const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
   const j = await r.json();
   if (j.state){ S = j.state; render(); }

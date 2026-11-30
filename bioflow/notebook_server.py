@@ -1,21 +1,29 @@
-"""Local web view of the project notebook: python -m bioflow notebook [--port 8765].
+"""Local and Tailscale web view of the project notebook: python -m bioflow notebook [--port 8765].
 
 Standard library only. Reads <base>/<project>/{datasets.yaml,progress.md,todo.md} on every
 request, so edits by any agent, by hand, or by results synced back from Colab appear in the
-open page within a few seconds (it polls /api/version). Binds to 127.0.0.1 only.
+open page within a few seconds (it polls /api/version). Defaults to 127.0.0.1; pass
+--tailscale (or --host 0.0.0.0) with optional --token / --readonly for mobile access.
 """
 from __future__ import annotations
 
 import errno
+import hmac
+import ipaddress
 import json
 import mimetypes
 import re
+import secrets
+import shutil
+import socket
+import subprocess
 import sys
 import threading
 import webbrowser
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 from . import edits, notebook as nb
 from .project import ROOT, default_base
@@ -28,7 +36,7 @@ def _style() -> dict:
     return {"palettes": s.get("palettes", {})}
 
 
-def _state(base: Path) -> dict:
+def _state(base: Path, readonly: bool = False) -> dict:
     snap = nb.snapshot(base)
     shown = str(base.resolve())
     if "/CloudStorage/GoogleDrive-" in shown and "/" in shown.split("/CloudStorage/GoogleDrive-", 1)[1]:
@@ -38,7 +46,56 @@ def _state(base: Path) -> dict:
     snap["steps"] = nb.STEPS
     snap["step_status"] = nb.STEP_STATUS
     snap["dataset_status"] = nb.DATASET_STATUS
+    snap["readonly"] = bool(readonly)
     return snap
+
+
+def tailscale_ip() -> str | None:
+    """Return this machine's Tailscale IPv4 address (100.64.0.0/10) if active, else None."""
+    candidates = [
+        shutil.which("tailscale"),
+        r"C:\Program Files\Tailscale\tailscale.exe",
+        "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+    ]
+    for exe in candidates:
+        if not exe or not Path(exe).exists():
+            continue
+        try:
+            out = subprocess.check_output([exe, "ip", "-4"], text=True, timeout=3, stderr=subprocess.DEVNULL)
+            for line in out.splitlines():
+                line = line.strip()
+                if line:
+                    ip = ipaddress.IPv4Address(line)
+                    return str(ip)
+        except Exception:  # noqa: BLE001
+            continue
+    cgnat = ipaddress.IPv4Network("100.64.0.0/10")
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addr = info[4][0]
+            try:
+                if ipaddress.IPv4Address(addr) in cgnat:
+                    return addr
+            except ValueError:
+                continue
+    except OSError:
+        pass
+    return None
+
+
+def lan_ip() -> str | None:
+    """Best-effort LAN IPv4 address (excluding loopback and common proxy TUN ranges)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        if ip.startswith(("127.", "198.18.", "198.19.")):
+            return None
+        return ip
+    except OSError:
+        return None
+    finally:
+        s.close()
 
 
 def _stale() -> str:
@@ -71,10 +128,43 @@ def _step_status(proj, dataset: str, step: str) -> str:
     return next((r["status"] for r in rows if r["step"][:2] == str(step)[:2]), "")
 
 
-def make_handler(base: Path):
+def make_handler(base: Path, *, token: str | None = None, readonly: bool = False):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):  # quiet
             pass
+
+        def _check_auth(self) -> tuple[bool, str | None]:
+            if not token:
+                return True, None
+            parsed = urlparse(self.path)
+            q_tok = (parse_qs(parsed.query).get("token") or [None])[0]
+            if q_tok and hmac.compare_digest(q_tok, token):
+                return True, "set_cookie"
+            raw_cookie = self.headers.get("Cookie", "")
+            if raw_cookie:
+                c = SimpleCookie()
+                try:
+                    c.load(raw_cookie)
+                except Exception:  # noqa: BLE001
+                    c = None
+                if c and "bioflow_token" in c and hmac.compare_digest(c["bioflow_token"].value, token):
+                    return True, None
+            hdr = self.headers.get("X-BioFlow-Token") or ""
+            if not hdr:
+                auth = self.headers.get("Authorization") or ""
+                if auth.lower().startswith("bearer "):
+                    hdr = auth[7:].strip()
+            if hdr and hmac.compare_digest(hdr, token):
+                return True, None
+            return False, None
+
+        def _reject_unauth(self, path: str) -> None:
+            if path.startswith("/api/"):
+                return self._send(401, {"error": "unauthorized"})
+            html = ("<!DOCTYPE html><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<body style='font-family:sans-serif;padding:28px;background:#F4F1EC;color:#24364F'>"
+                    "<h3>需要访问口令</h3><p>请使用终端打印的带 <code>?token=...</code> 的完整链接打开项目笔记本。</p></body>")
+            return self._send(401, html, "text/html; charset=utf-8")
 
         def _send(self, code, body, ctype="application/json; charset=utf-8"):
             if isinstance(body, (dict, list)):
@@ -100,12 +190,28 @@ def make_handler(base: Path):
             raise KeyError(name)
 
         def do_GET(self):
-            path = unquote(urlparse(self.path).path)
+            parsed = urlparse(self.path)
+            path = unquote(parsed.path)
+            ok, act = self._check_auth()
+            if not ok:
+                return self._reject_unauth(path)
+            if act == "set_cookie":
+                q = parse_qs(parsed.query, keep_blank_values=True)
+                q.pop("token", None)
+                clean_q = urlencode(q, doseq=True)
+                loc = parsed.path + (f"?{clean_q}" if clean_q else "")
+                self.send_response(302)
+                self.send_header("Location", loc or "/")
+                self.send_header("Set-Cookie", f"bioflow_token={token}; Path=/; HttpOnly; SameSite=Lax")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             try:
                 if path in ("/", "/index.html"):
                     return self._send(200, PAGE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
                 if path == "/api/state":
-                    return self._send(200, _state(base))
+                    return self._send(200, _state(base, readonly=readonly))
                 if path == "/api/colab":
                     from . import colab_monitor
                     return self._send(200, colab_monitor.status(base))
@@ -116,16 +222,13 @@ def make_handler(base: Path):
                     from . import learn
                     return self._send(200, learn.inbox())
                 if path == "/api/method":
-                    from urllib.parse import parse_qs
                     from . import knowledge
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                     return self._send(200, knowledge.method(base, q["id"]))
                 if path == "/api/step":
-                    from urllib.parse import parse_qs
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                     return self._send(200, nb.step_detail(self._project(q["project"]), q["dataset"], q["step"]))
                 if path in ("/api/run", "/api/trace"):
-                    from urllib.parse import parse_qs
                     from . import provenance as pv
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                     proj = self._project(q["project"])
@@ -133,7 +236,6 @@ def make_handler(base: Path):
                         return self._send(200, pv.trace(proj, q["file"]))
                     return self._send(200, pv.run_page(proj, q["id"]))
                 if path == "/api/paper":
-                    from urllib.parse import parse_qs
                     from . import paper
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                     proj = self._project(q["project"])
@@ -193,6 +295,11 @@ def make_handler(base: Path):
 
         def do_POST(self):
             path = urlparse(self.path).path
+            ok, _ = self._check_auth()
+            if not ok:
+                return self._send(401, {"error": "unauthorized"})
+            if readonly:
+                return self._send(403, {"error": "只读模式（--readonly），不能修改"})
             try:
                 n = int(self.headers.get("Content-Length", 0))
                 req = json.loads(self.rfile.read(n) or b"{}")
@@ -230,7 +337,7 @@ def make_handler(base: Path):
                     from .project import topic_id
                     edits.record(t, "小课题", "", str(req["question"]).strip(), "新建",
                                  where=f"topics/{t.name}", note=str(req.get("note", "")))
-                    return self._send(200, {"ok": True, "id": topic_id(t), "state": _state(base)})
+                    return self._send(200, {"ok": True, "id": topic_id(t), "state": _state(base, readonly=readonly)})
                 proj = self._project(req["project"])
                 if path.startswith("/api/paper/"):
                     return self._send(200, self._paper(proj, path, req))
@@ -302,7 +409,7 @@ def make_handler(base: Path):
                     ok = True
                 else:
                     return self._send(404, {"error": "not found"})
-                return self._send(200 if ok else 409, {"ok": ok, "state": _state(base)})
+                return self._send(200 if ok else 409, {"ok": ok, "state": _state(base, readonly=readonly)})
             except (KeyError, ValueError, FileNotFoundError, FileExistsError, json.JSONDecodeError) as e:
                 return self._send(400, {"error": str(e)})
             except Exception as e:  # noqa: BLE001  (colab CLI failures)
@@ -311,10 +418,9 @@ def make_handler(base: Path):
     return H
 
 
-def serve(base=None, port: int = 8765, open_browser: bool = True) -> None:
-    base = Path(base) if base else default_base()
+def _bind_server(addr: str, port: int, handler) -> ThreadingHTTPServer:
     try:
-        srv = ThreadingHTTPServer(("127.0.0.1", port), make_handler(base))
+        return ThreadingHTTPServer((addr, port), handler)
     except OSError as e:
         if e.errno in (errno.EADDRINUSE, 48, 98, 10048):  # address in use (macOS, Linux, Windows)
             kill_hint = (
@@ -327,11 +433,60 @@ def serve(base=None, port: int = 8765, open_browser: bool = True) -> None:
                              f"关掉它：{kill_hint}  然后重新打开；"
                              f"或者换个端口：python -m bioflow notebook --port {port + 1}")
         raise
-    url = f"http://127.0.0.1:{port}/"
-    print(f"BioFlow 项目笔记本: {url}  (课题目录 {base}; Ctrl+C 退出)")
+
+
+def serve(base=None, port: int = 8765, open_browser: bool = True, host: str = "127.0.0.1",
+          tailscale: bool = False, token: str | None = None, readonly: bool = False) -> None:
+    base = Path(base) if base else default_base()
+    if token == "auto":
+        token = secrets.token_urlsafe(12)
+    handler = make_handler(base, token=token, readonly=readonly)
+    qs = f"?token={token}" if token else ""
+    local_srv = None
+
+    if tailscale or host == "tailscale":
+        ts_ip = tailscale_ip()
+        if not ts_ip:
+            raise SystemExit("未检测到 Tailscale IPv4：请先打开并登录 Tailscale，或改用 --host 0.0.0.0")
+        srv = _bind_server(ts_ip, port, handler)
+        try:
+            local_srv = ThreadingHTTPServer(("127.0.0.1", port), handler)
+            threading.Thread(target=local_srv.serve_forever, daemon=True).start()
+        except OSError:
+            local_srv = None
+        open_url = f"http://127.0.0.1:{port}/{qs}" if local_srv else f"http://{ts_ip}:{port}/{qs}"
+        print(f"BioFlow 项目笔记本（Tailscale 模式，不对公共 Wi-Fi 开放）")
+        print(f"  手机 / Tailscale: http://{ts_ip}:{port}/{qs}")
+        if local_srv:
+            print(f"  本机浏览器:       http://127.0.0.1:{port}/{qs}")
+        print(f"  课题目录: {base}" + (" · 只读模式（--readonly）" if readonly else "") + " · Ctrl+C 退出")
+        if sys.platform == "win32":
+            print(f"  若手机打不开，请在管理员 PowerShell 放行端口: New-NetFirewallRule "
+                  f'-DisplayName "BioFlow Notebook (Tailscale)" -Direction Inbound -Protocol TCP '
+                  f"-LocalPort {port} -LocalAddress {ts_ip} -Action Allow")
+    else:
+        srv = _bind_server(host, port, handler)
+        open_url = f"http://127.0.0.1:{port}/{qs}" if host in ("0.0.0.0", "") else f"http://{host}:{port}/{qs}"
+        print(f"BioFlow 项目笔记本: {open_url}  (课题目录 {base}"
+              + (" · 只读模式" if readonly else "") + "; Ctrl+C 退出)")
+        if host == "0.0.0.0":
+            ts_ip = tailscale_ip()
+            lip = lan_ip()
+            if ts_ip:
+                print(f"  Tailscale 访问: http://{ts_ip}:{port}/{qs}")
+            if lip:
+                print(f"  局域网访问:    http://{lip}:{port}/{qs}")
+            if not token:
+                print("  提示: 监听 0.0.0.0 未设访问口令，如在公共网络建议加 --token 或改用 --tailscale")
+
     if open_browser:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+        threading.Timer(0.6, lambda: webbrowser.open(open_url)).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        if local_srv is not None:
+            local_srv.shutdown()
+            local_srv.server_close()
+        srv.server_close()
