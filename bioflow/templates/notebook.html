@@ -1302,6 +1302,15 @@ async function runPage(p, rid){
   const outs = r.outputs||[];
   h += `<section class="card sec"><div class="hd"><h2>产出 <small>${outs.length} 个文件</small></h2></div>${outs.length?`<table class="ptab"><thead><tr><th>文件</th><th>类型</th><th>数据集</th><th>sha256</th></tr></thead><tbody>
     ${outs.map(o=>`<tr><td class="k"><a href="${link(o.path)}">${esc(o.path.replace(/^results\//,""))}</a></td><td>${esc(KIND_ZH[o.kind]||o.kind)}</td><td>${esc(o.dataset)}</td><td class="v">${esc(o.sha256.slice(0,12))}…</td></tr>`).join("")}</tbody></table>`:`<div class="empty">没有记录到产出。</div>`}</section>`;
+  const rf = r.reflection;
+  if (rf && ((rf.entries||[]).length || (rf.attempts||[]).length)){
+    const es = rf.entries||[], at = rf.attempts||[];
+    h += `<section class="card sec"><div class="hd"><h2>反思与重试 <small>${esc(rf.reviewer||"bioflow.reflect")}</small></h2></div>`;
+    if (es.length) h += `<table class="ptab"><thead><tr><th>数据集</th><th>类别</th><th>问题与原因</th><th>处理与结果</th></tr></thead><tbody>
+      ${es.map(x=>`<tr><td>${esc(x.dataset)}</td><td>${esc(x.category)}</td><td><b>${esc(x.cause_key)}</b><div class="sub" style="font-size:12px">${esc(x.issue)}</div></td><td>${esc(x.action)}<div class="sub" style="font-size:12px">${esc(x.outcome)}${x.retry_used?` · 重试 ${x.retry_used} 次`:""}${x.helped===true?" · 已改善":x.helped===false?" · 未改善":""}</div></td></tr>`).join("")}</tbody></table>`;
+    if (at.length) h += `<div class="sub" style="font-size:12px;margin-top:8px">本次尝试记录：${at.map(a=>`#${a.attempt} ${esc(a.dataset)} (${esc(a.trigger)} → ${esc(a.outcome)})`).join("；")}</div>`;
+    h += `</section>`;
+  }
   $("#app").innerHTML = h;
 }
 function traceNode(p, n, top){
@@ -1488,8 +1497,9 @@ function kbSkills(){
 }
 let LR = null;
 const MOD_ZH = {"scRNA-seq":"单细胞","snRNA-seq":"单细胞核","spatial":"空转","bulk":"bulk","proteomics":"蛋白组","metabolomics":"代谢组","multiomics":"多组学","docking":"分子对接"};
-function evLink(e){ e = String(e); const d = e.replace(/^doi:/i,""); if (/^pmid:/i.test(e) || /^\d+$/.test(e)){ const p = e.replace(/^pmid:/i,""); return `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p)}/" target="_blank">PMID ${esc(p)}</a>`; }
-  return `<a href="https://doi.org/${esc(d)}" target="_blank">doi ${esc(d)}</a>`; }
+function evLink(e){ e = String(e||""); const d = e.replace(/^doi:/i,""); if (/^pmid:/i.test(e) || /^\d+$/.test(e)){ const p = e.replace(/^pmid:/i,""); return `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p)}/" target="_blank">PMID ${esc(p)}</a>`; }
+  if (/^(doi:)?10\./i.test(e)) return `<a href="https://doi.org/${esc(d)}" target="_blank">doi ${esc(d)}</a>`;
+  return `<code>${esc(e)}</code>`; }
 function kbReview(){
   const ib = LR, L = ib.last_digest || {};
   let h = `<section class="card sec"><div class="hd"><h2>文献追踪 <small>${L.date?`上次 ${esc(L.date)} · 近 ${L.window_days} 天 · 筛了 ${L.n_screened} 篇 · ${L.n_candidates} 篇候选${L.found_by?` · ${esc(L.found_by)} 搜索，交叉核对补漏 ${L.n_missed} 篇`:""}`:"还没有运行过"}</small></h2></div>

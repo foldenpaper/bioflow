@@ -97,6 +97,16 @@ def main(argv=None):
     a.add_argument("--quick", action="store_true", help="subsample cells for a smoke test")
     a.add_argument("--force", action="store_true", help="run a plan that is not approved yet (tests)")
     a.add_argument("--report", action="store_true", help="draft report.md afterwards")
+    a.add_argument("--no-reflect", action="store_true", help="skip post-run reflection and auto-retry")
+
+    a = sub.add_parser("reflect", help="independent post-run reflection, quality review, and recurring-lesson proposals")
+    a.add_argument("project", nargs="?", help="project folder (omit when using --propose across --base)")
+    a.add_argument("--dataset", default=None)
+    a.add_argument("--run", dest="run_id", default=None)
+    a.add_argument("--propose", action="store_true", help="propose recurring causes (>=2 projects) to learn/inbox/")
+    a.add_argument("--base", default=None, help="projects base folder for --propose")
+    a.add_argument("--reviewer", default="bioflow.reflect")
+    a.add_argument("--json", action="store_true")
 
     a = sub.add_parser("draft", help="draft report.md from a finished run")
     a.add_argument("project")
@@ -566,7 +576,7 @@ def main(argv=None):
     if args.cmd == "run":
         from . import plan as pl, recipes
         res = recipes.run_plan(args.project, pl.load(args.project), args.data, args.only,
-                               args.quick, args.force)
+                               args.quick, args.force, reflect=not args.no_reflect)
         print(json.dumps({k: {kk: v.get(kk) for kk in ("n_cells", "n_spots", "de_order")}
                           for k, v in res.items()}, indent=2, default=str))
         if args.report:
@@ -574,6 +584,29 @@ def main(argv=None):
             print(draft.draft_report(args.project))
             if dc.pending(args.project):
                 print("report drafted with a 'waiting for decisions' banner; answer them and re-run")
+        return
+    if args.cmd == "reflect":
+        from . import reflect as rf
+        from .project import default_base
+        if args.propose:
+            base = args.base or default_base()
+            items = rf.promote_recurring(base)
+            if args.json:
+                print(json.dumps(items, indent=2, ensure_ascii=False))
+            else:
+                print(f"proposed {len(items)} lesson(s)" if items else "no new recurring causes (>= 2 projects)")
+                for x in items:
+                    print(f"  - {x['id']}: {x['text']}")
+            return
+        if not args.project:
+            sys.exit("project is required unless --propose is set")
+        res = rf.review_project(args.project, dataset=args.dataset, run_id=args.run_id, reviewer=args.reviewer)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"reflect {res['project']} ({res['run_id']}): {len(res['entries'])} finding(s)")
+            for e in res["entries"]:
+                print(f"  [{e['category']}] {e['dataset']} · {e['cause_key']} ({e['outcome']}): {e['issue']}")
         return
     if args.cmd == "notebook":
         from . import notebook_server
