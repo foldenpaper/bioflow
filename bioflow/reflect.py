@@ -536,6 +536,10 @@ def _detect_failed_step(project: Path, ds: str, d: dict, exc: BaseException,
     if "adhoc:" in msg.lower():
         return None
     rows = nb.read_progress(project).get("datasets", {}).get(ds, [])
+    running_rows = [r for r in rows if r.get("status") == "running"]
+    active_non_card = any(str(r.get("method") or "").startswith("bioflow.") for r in running_rows)
+    if active_non_card:
+        return None
     new_failed = [
         r for r in rows
         if r.get("status") == "failed" and (
@@ -551,17 +555,14 @@ def _detect_failed_step(project: Path, ds: str, d: dict, exc: BaseException,
         for st in steps:
             if st.get("card") and st["card"] == fc:
                 return None if st["card"] == "adhoc" else st["step"]
-    running_rows = [r for r in rows if r.get("status") == "running"]
-    active_non_card = any(str(r.get("method") or "").startswith("bioflow.") for r in running_rows)
     for st in steps:
         cid = st.get("card")
         if cid and cid in msg:
             return None if cid == "adhoc" else st["step"]
-    if not active_non_card:
-        for st in steps:
-            sname = st.get("step")
-            if sname and re.search(rf"\b{re.escape(str(sname))}\b", msg.lower()):
-                return None if st.get("card") == "adhoc" else sname
+    for st in steps:
+        sname = st.get("step")
+        if sname and re.search(rf"\b{re.escape(str(sname))}\b", msg.lower()):
+            return None if st.get("card") == "adhoc" else sname
     return None
 
 
