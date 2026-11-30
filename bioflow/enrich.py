@@ -74,3 +74,83 @@ def de_tables(adata, de_key: str) -> dict:
     if de is None:
         raise ValueError(f"uns['{de_key}'] has no DE result; run a DE card first")
     return dict(de) if isinstance(de, dict) else {"": de}
+
+
+def _sorted_stats(stats: pd.Series) -> pd.Series:
+    s = pd.to_numeric(pd.Series(stats), errors="coerce").dropna()
+    s.index = s.index.astype(str)
+    s = s[~s.index.duplicated(keep="first")]
+    order = np.argsort(-s.to_numpy(dtype=float), kind="mergesort")
+    return s.iloc[order]
+
+
+def running_enrichment(stats: pd.Series, genes, weight: float = 1.0) -> dict:
+    """Exact Subramanian weighted KS running enrichment score, curve vertices, hit ticks, and leading edge."""
+    s = _sorted_stats(stats)
+    n = len(s)
+    in_set = {str(g) for g in genes}
+    hits = np.flatnonzero(s.index.isin(in_set))
+    if n == 0 or len(hits) == 0 or len(hits) == n:
+        ranks = [0, n] if n > 0 else [0]
+        es_vals = [0.0] * len(ranks)
+        return {
+            "es": 0.0,
+            "n_genes": int(len(hits)),
+            "n_total": int(n),
+            "leading_edge": [],
+            "curve": pd.DataFrame({"rank": ranks, "es": es_vals}),
+            "ticks": (hits + 1).astype(int),
+        }
+    vals_arr = np.abs(s.to_numpy(dtype=float)[hits]) ** float(weight)
+    nr = float(vals_arr.sum())
+    p_hit = vals_arr / nr if nr > 0 else np.full(len(hits), 1.0 / len(hits), dtype=float)
+    miss_step = 1.0 / (n - len(hits))
+    cum_hit = np.cumsum(p_hit)
+    cum_hit_before = np.concatenate(([0.0], cum_hit[:-1]))
+    misses_before = hits - np.arange(len(hits))
+    es_before = cum_hit_before - misses_before * miss_step
+    es_after = cum_hit - misses_before * miss_step
+
+    i_pos = int(np.argmax(es_after))
+    max_pos = float(es_after[i_pos])
+    i_neg = int(np.argmin(es_before))
+    min_neg = float(es_before[i_neg])
+    if max_pos >= abs(min_neg):
+        es = max_pos
+        leading_edge = s.index[hits[: i_pos + 1]].tolist()
+    else:
+        es = min_neg
+        leading_edge = s.index[hits[i_neg:]][::-1].tolist()
+
+    ranks, curve_es, last = [0], [0.0], 0
+    for i, h in enumerate(hits):
+        r_prev, r_cur = int(h), int(h) + 1
+        if r_prev > last:
+            ranks.append(r_prev)
+            curve_es.append(float(es_before[i]))
+        ranks.append(r_cur)
+        curve_es.append(float(es_after[i]))
+        last = r_cur
+    if last < n:
+        ranks.append(n)
+        curve_es.append(0.0)
+    return {
+        "es": float(es),
+        "n_genes": int(len(hits)),
+        "n_total": int(n),
+        "leading_edge": leading_edge,
+        "curve": pd.DataFrame({"rank": ranks, "es": curve_es}),
+        "ticks": (hits + 1).astype(int),
+    }
+
+
+def rank_profile(stats: pd.Series, n_bins: int = 200) -> pd.DataFrame:
+    """Binned descending gene-ranking statistics for GSEA rank gradient bars."""
+    s = _sorted_stats(stats)
+    n = len(s)
+    if n == 0:
+        return pd.DataFrame(columns=["rank", "stat", "n_genes"])
+    k = min(max(int(n_bins), 2), n)
+    vals = s.to_numpy(dtype=float)
+    rows = [(float(idx.mean() + 1.0), float(vals[idx].mean()), int(n)) for idx in np.array_split(np.arange(n), k)]
+    return pd.DataFrame(rows, columns=["rank", "stat", "n_genes"])

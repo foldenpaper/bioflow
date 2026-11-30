@@ -22,8 +22,8 @@ inputs:
 - AnnData whose uns[de_key] holds a DE table (gene, stat) or a dict of them (pseudobulk per cell type)
 - "gene_sets: 'hallmark' (decoupler/OmniPath download, human or mouse via orthologs) or {set: [genes]}"
 outputs:
-- results/tables/gsea[_<group>].csv (set, score = NES, pvalue, padj, n_genes)
-- plot data gsea[_<group>] (top sets)
+- results/tables/<prefix>[_<group>].csv (set, score = NES, pvalue, padj, n_genes, es, n_leading_edge, leading_edge)
+- plot data <prefix>[_<group>] (top sets) and <prefix>_{stats,curves,ticks,ranks} for plots.gsea_running_curves
 pitfalls:
 - The Hallmark download needs internet (OmniPath); on Colab it works, offline pass a dict.
 - Mouse gene sets are translated from human orthologs; say so in the methods.
