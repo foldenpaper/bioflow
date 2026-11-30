@@ -541,7 +541,8 @@ def spatial_figure(project, d: dict, summary: dict, name: str | None = None) -> 
 RECIPES = {"sc_condition": sc_condition, "spatial_condition": spatial_condition}
 
 
-def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=False) -> dict:
+def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=False,
+             reflect: bool = True) -> dict:
     """Execute every dataset block of an approved plan; sc blocks first (spatial may use them)."""
     from . import provenance
     from .plan import check
@@ -561,7 +562,7 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,
                                extra={"quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
     try:
-        out = _run_blocks(project, plan, blocks, ctx, only)
+        out = _run_blocks(project, plan, blocks, ctx, only, reflect=reflect, run_id=rid)
     except BaseException:
         provenance.finish_run(project, "failed")
         raise
@@ -575,21 +576,26 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     return out
 
 
-def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only) -> dict:
+def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only,
+                reflect: bool = True, run_id: str | None = None) -> dict:
     from . import provenance
     out = {}
     for d in blocks:
         if only and d["id"] not in only:
             continue
         with provenance.dataset(d["id"]):
-            res = _run_block(project, plan, d, ctx)
+            if reflect:
+                from . import reflect as rf
+                res = rf.run_block_with_reflection(project, plan, d, ctx, _run_block_inner, run_id or "")
+            else:
+                res = _run_block(project, plan, d, ctx)
         if res is not None:
             out[d["id"]] = res
     return out
 
 
-def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
-    """One dataset: its recipe, summary and hypothesis check; every file it wrote is recorded."""
+def _run_block_inner(project: Path, plan: dict, d: dict, ctx: dict):
+    """Execute one dataset block without swallowing unexpected exceptions (for reflection retry)."""
     from . import provenance
     tb = time.time()
     try:
@@ -598,11 +604,7 @@ def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
                           url=source_url(d["gse"]),
                           design=f"{d['contrast']['treated']} vs {d['contrast']['reference']}")
         provenance.set_seeds(ctx["seed"])  # per dataset, so --only gives the same numbers as a full run
-        try:
-            res = RECIPES[d["recipe"]](project, d, ctx)
-        except DecisionPending as e:
-            _paused(project, d["id"], e.decision)
-            return None
+        res = RECIPES[d["recipe"]](project, d, ctx)
         if res.get("dropped"):
             return None
         nb.upsert_dataset(project, d["id"], status="analyzing")
@@ -617,6 +619,15 @@ def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
         return res
     finally:
         provenance.sweep(project, since=tb, dataset_id=d["id"])
+
+
+def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
+    """One dataset: its recipe, summary and hypothesis check; every file it wrote is recorded."""
+    try:
+        return _run_block_inner(project, plan, d, ctx)
+    except DecisionPending as e:
+        _paused(project, d["id"], e.decision)
+        return None
 
 
 STEP_OF = {"design": "00", "report": "10"}
