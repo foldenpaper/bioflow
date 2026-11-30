@@ -39,3 +39,11 @@ receipts:
   test: tests/test_bulk.py::test_deconvolution_recovers_fractions
   verified_on: '2026-11-29: Python 3.13 (scipy), toy bulk mixtures of the toy single-cell types'
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bulk_deconvolution_nnls
+  - case: bulk_deconvolution_planted_fractions
+    tier: toy
+    why: bulk samples mixed from the toy cell types with known fractions; IR gains neutrophils
+    pass:
+      fraction_correlation: ">= 0.95"
+      fraction_mean_abs_error: "<= 0.03"
+      neutrophil_shift_found: "== 1"

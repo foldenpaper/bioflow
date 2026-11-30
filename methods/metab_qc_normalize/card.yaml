@@ -35,3 +35,11 @@ receipts:
   test: tests/test_omics.py::test_metabolomics_pipeline_recovers_planted
   verified_on: "2026-11-29: Python 3.13, toy LC-MS table with dilution, unstable features and pooled QC"
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench metab_qc_normalize
+  - case: metab_unstable_and_dilution
+    tier: toy
+    why: 20 features unstable in pooled QC injections; samples diluted 0.5-2x (log2 spread ~1.7 before)
+    pass:
+      unstable_removed: ">= 0.85"
+      qc_injections_out: "== 1"
+      dilution_spread_after: "<= 0.3"

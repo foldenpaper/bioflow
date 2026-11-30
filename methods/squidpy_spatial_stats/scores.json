@@ -1,0 +1,45 @@
+{
+ "card": "squidpy_spatial_stats",
+ "latest": {
+  "spatial_domains_and_svg": {
+   "case": "spatial_domains_and_svg",
+   "tier": "toy",
+   "why": "Visium-like grid with a pericentral and a periportal half and 8 zonation genes",
+   "metrics": {
+    "domain_purity": {
+     "value": 1.0,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "zonation_genes_in_top8_moran": {
+     "value": 1.0,
+     "rule": ">= 0.75",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 3.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:53:26+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-11-30T01:53:26+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "spatial_domains_and_svg": "pass"
+   }
+  },
+  {
+   "date": "2026-11-30T01:51:21+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "spatial_domains_and_svg": "pass"
+   }
+  }
+ ]
+}

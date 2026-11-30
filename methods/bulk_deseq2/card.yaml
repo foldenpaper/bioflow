@@ -39,3 +39,21 @@ receipts:
   verified_on: '2026-11-29: Python 3.13 (pydeseq2 0.7), toy bulk data with planted up/down genes and a
     balanced batch'
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bulk_deseq2
+  - case: bulk_planted_de
+    tier: toy
+    why: 4 vs 4 animals, 30 genes up and 30 down by log2 1.5
+    pass:
+      planted_recall: ">= 0.9"
+      median_lfc_error: "<= 0.3"
+      background_false_positive_share: "<= 0.05"
+  - case: bulk_null
+    tier: trap
+    why: no planted change, only the cell mixture varies between animals
+    pass:
+      false_positive_share: "<= 0.01"
+  - case: bulk_reversed
+    tier: trap
+    why: condition labels swapped; planted up genes must now test down (evidence-reversal check)
+    pass:
+      reversed_effects_followed: ">= 0.9"

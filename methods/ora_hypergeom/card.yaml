@@ -34,3 +34,10 @@ receipts:
   test: tests/test_omics.py::test_metabolomics_pipeline_recovers_planted
   verified_on: "2026-11-29: Python 3.13 (scipy), toy metabolite sets with one planted pathway"
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench ora_hypergeom
+  - case: ora_planted_pathway
+    tier: toy
+    why: metabolomics DE where the purine pathway is enriched among the up features
+    pass:
+      planted_pathway_top: "== 1"
+      random_pathway_called: "== 0"

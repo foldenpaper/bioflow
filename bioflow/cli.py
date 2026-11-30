@@ -40,6 +40,12 @@ def main(argv=None):
     a.add_argument("--status", choices=["draft", "contract", "verified"])
     a.add_argument("--check", action="store_true", help="validate all cards")
 
+    a = sub.add_parser("bench", help="score method cards on data with a known answer (methods/<id>/scores.json)")
+    a.add_argument("cards", nargs="*", help="card ids (default: every card with a benchmark)")
+    a.add_argument("--tier", default="toy,trap", help="comma list of toy, trap, public (public downloads data: Colab)")
+    a.add_argument("--list", action="store_true", help="show each card's benchmark coverage and latest grade")
+    a.add_argument("--dry", action="store_true", help="run but do not write scores.json")
+
     a = sub.add_parser("report", help="create report.md or check its numbers")
     a.add_argument("project")
     a.add_argument("--title")
@@ -612,6 +618,28 @@ def main(argv=None):
         for c in methods.search(args.modality, args.slot, args.keyword, args.status):
             star = "*" if c.get("default") else " "
             print(f"{c['slot']}\t{star} {c['id']}\t{c['status']}\t{c['title']}")
+    elif args.cmd == "bench":
+        from . import bench
+        if args.list:
+            for r in bench.coverage():
+                if r["status"] != "verified" and not r["cases"]:
+                    continue
+                star = "*" if r["default"] else " "
+                tiers = "+".join(r["tiers"]) or "-"
+                score = f"{r['passed']}/{r['total']}" if r["total"] else "-"
+                print(f"{star} {r['card']:<32}{r['status']:<9}{tiers:<15}{r['grade']:<9}{score:<6}{r['date']}")
+            return
+        tiers = tuple(t.strip() for t in args.tier.split(",") if t.strip())
+        bad = [t for t in tiers if t not in bench.TIERS]
+        if bad:
+            sys.exit(f"unknown tier {bad}; use {', '.join(bench.TIERS)}")
+        res = bench.run(args.cards or None, tiers=tiers, write=not args.dry)
+        run_ = [r for r in res if not r.get("skipped")]
+        failed = [r for r in run_ if not r["ok"]]
+        print(f"{len(run_) - len(failed)}/{len(run_)} cases passed"
+              + (f", {len(res) - len(run_)} skipped" if len(res) > len(run_) else "")
+              + ("" if args.dry else "; scores in methods/<id>/scores.json"))
+        sys.exit(1 if failed else 0)
     elif args.cmd == "report":
         if args.check:
             res = report.check_all(args.project)

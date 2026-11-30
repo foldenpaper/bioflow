@@ -64,7 +64,7 @@ Colab 跑完后用 `python -m bioflow note sync <解压目录>` 取回结果：�
 | `notebooks/` | `00` 安装和课题拆解，`01` 在 Colab 上验证单细胞和空转流程 |
 | `tests/` | `python -m pytest -q` |
 
-方法卡片状态：`draft` 只有想法；`contract` 已按官方 API 写好 run.py 但未实跑；`verified` 已在合成数据上跑通并找回预设答案（见 `tests/test_methods.py`）。目前 5 张 verified：QC、标准化降维、聚类注释、伪批量差异分析、空间统计。
+方法卡片状态：`draft` 只有想法；`contract` 已按官方 API 写好 run.py 但未实跑；`verified` 已在合成数据上跑通并找回预设答案（见 `tests/test_methods.py`）。目前 16 张 verified，每张都配了基准用例（玩具数据 + 陷阱数据，`python -m bioflow bench`，结果在 `methods/<id>/scores.json`，笔记本知识库里显示“基准 x/y”）。
 
 课题目录放在工具仓外面：`$BIOFLOW_PROJECTS`，Colab 上默认是 `MyDrive/bioflow_projects`。
 

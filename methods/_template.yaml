@@ -31,3 +31,9 @@ receipts:                          # filled when status becomes verified
   test: ""                         # e.g. tests/test_methods.py::test_sc_pipeline
   verified_on: ""
   versions: {}
+benchmark: []                      # data with a known answer, run by `python -m bioflow bench <id>` (bioflow/bench.py). Each item:
+#  - case: name_in_bioflow_bench_cases  # a function registered in bioflow/bench_cases.py
+#    tier: toy                          # toy (planted truth) | trap (must refuse, flag or stay calibrated) | public (Colab)
+#    why: what the data tests
+#    params: {}                         # card parameters for this case, as a recipe passes them
+#    pass: {some_metric: ">= 0.9"}      # every rule must hold; never loosen a rule to make a card pass

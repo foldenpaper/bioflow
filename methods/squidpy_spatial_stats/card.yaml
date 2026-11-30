@@ -34,3 +34,10 @@ receipts:
     Python 3.12 (scanpy 1.12, anndata 0.12, pandas 2.2.2, numpy 2.0.2, pydeseq2 0.5.4); real Colab run
     of notebooks/01 passed'
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench squidpy_spatial_stats
+  - case: spatial_domains_and_svg
+    tier: toy
+    why: Visium-like grid with a pericentral and a periportal half and 8 zonation genes
+    pass:
+      domain_purity: ">= 0.95"
+      zonation_genes_in_top8_moran: ">= 0.75"

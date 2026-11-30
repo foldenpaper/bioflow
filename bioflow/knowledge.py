@@ -19,7 +19,16 @@ def _summary(c: dict) -> dict:
     return {"id": c["id"], "title": c.get("title"), "slot": c.get("slot"), "modalities": c.get("modalities") or [],
             "status": c.get("status"), "default": bool(c.get("default")), "language": c.get("language"),
             "when_to_use": c.get("when_to_use"), "citation": src.get("citation"), "doi": src.get("doi"),
-            "from_literature": (c.get("review") or {}).get("state") == "accepted"}
+            "from_literature": (c.get("review") or {}).get("state") == "accepted",
+            "bench": _bench(c)}
+
+
+def _bench(c: dict) -> dict:
+    from . import bench
+    try:
+        return bench.summary(c)
+    except Exception:  # a broken scores.json must not break the page
+        return {"grade": "untested", "passed": 0, "total": 0, "date": "", "failed": []}
 
 
 def usage(base, card_id: str) -> list[dict]:
@@ -82,9 +91,17 @@ def method(base, card_id: str) -> dict:
     d = _summary(c)
     d.update({"when_not_to_use": c.get("when_not_to_use"), "pitfalls": c.get("pitfalls") or [],
               "requires": c.get("requires") or {}, "inputs": c.get("inputs") or [], "outputs": c.get("outputs") or [],
-              "source": c.get("source") or {}, "review": c.get("review") or {}, "receipts": c.get("receipts") or {}, "defaults": defaults,
+              "source": c.get("source") or {}, "review": c.get("review") or {}, "receipts": c.get("receipts") or {}, "benchmark": _bench_detail(c), "defaults": defaults,
               "default_notes": notes, "code": code,
               "code_path": str(code_f.relative_to(ROOT)) if code_f.exists() else "",
               "card_yaml": (c["_dir"] / "card.yaml").read_text(encoding="utf-8"),
               "used": None, "tables": [], "usage": usage(base, card_id)})
     return d
+
+
+def _bench_detail(c: dict) -> dict:
+    from . import bench
+    try:
+        return bench.detail(c)
+    except Exception:
+        return {"grade": "untested", "cases": []}

@@ -1,0 +1,89 @@
+{
+ "card": "qc_mad_filtering",
+ "latest": {
+  "sc_qc_planted_low_quality": {
+   "case": "sc_qc_planted_low_quality",
+   "tier": "toy",
+   "why": "40 planted dying cells among 1,800; run with plan parameters (max_pct_mt auto)",
+   "metrics": {
+    "planted_removed": {
+     "value": 1.0,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "good_cells_kept": {
+     "value": 0.9568,
+     "rule": ">= 0.9",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.5,
+   "error": "",
+   "skipped": "",
+   "info": {
+    "mt_cap_used": 10.0
+   },
+   "date": "2026-11-30T02:02:48+00:00"
+  },
+  "sc_qc_mt_rich_tissue": {
+   "case": "sc_qc_mt_rich_tissue",
+   "tier": "trap",
+   "why": "healthy cells carry ~25 % mt reads (hepatocytes, colon); run with the card defaults, so a fixed 8-20 % default cap would fail it",
+   "metrics": {
+    "good_cells_kept": {
+     "value": 0.9568,
+     "rule": ">= 0.85",
+     "ok": true
+    },
+    "planted_removed": {
+     "value": 1.0,
+     "rule": ">= 0.9",
+     "ok": true
+    },
+    "max_sample_loss": {
+     "value": 0.09,
+     "rule": "<= 0.3",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.1,
+   "error": "",
+   "skipped": "",
+   "info": {
+    "mt_cap_used": 34.4
+   },
+   "date": "2026-11-30T02:02:48+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-11-30T02:02:48+00:00",
+   "bioflow": "0.17.1",
+   "commit": "9fbdb5dd262732213620c61ff4458ac0ff939e28",
+   "cases": {
+    "sc_qc_planted_low_quality": "pass",
+    "sc_qc_mt_rich_tissue": "pass"
+   }
+  },
+  {
+   "date": "2026-11-30T01:53:26+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "sc_qc_planted_low_quality": "pass",
+    "sc_qc_mt_rich_tissue": "pass"
+   }
+  },
+  {
+   "date": "2026-11-30T01:51:21+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "sc_qc_planted_low_quality": "pass",
+    "sc_qc_mt_rich_tissue": "pass"
+   }
+  }
+ ]
+}

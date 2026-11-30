@@ -1,0 +1,448 @@
+"""Benchmark cases for method cards (see bioflow.bench).
+
+Each case is `fn(params, workdir, cache) -> {metric: value}`: it builds data with a known answer,
+runs the card through `methods.run` exactly as a recipe would (plan defaults, see bioflow.plan),
+and measures how close the result is to the truth. Pass rules live in card.yaml, not here, so
+the thresholds are visible next to the card and can only change in a reviewed commit.
+
+`cache` is shared by the cases of one `bench.run` call, so the toy sc object is filtered,
+normalized and annotated once.
+"""
+from __future__ import annotations
+
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from . import toydata
+
+REGISTRY: dict[str, dict] = {}
+SC = ("scanpy", "decoupler", "pydeseq2")
+QC_PLAN = {"nmads": 5, "max_pct_mt": "auto"}  # bioflow.plan SC_DEFAULTS["qc"]
+
+
+def case(name: str, packages=SC):
+    def deco(fn):
+        REGISTRY[name] = {"fn": fn, "packages": tuple(packages), "doc": (fn.__doc__ or "").strip()}
+        return fn
+    return deco
+
+
+def _run(card, adata, workdir, **params):
+    from . import methods
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return methods.run(card, adata, _project(workdir), **params)
+
+
+def _project(workdir) -> Path:
+    from .project import init_project
+    return init_project("bench", workdir)  # idempotent: one scratch project per bench run
+
+
+def _de_share(table: pd.DataFrame, genes, alpha=0.05) -> float:
+    t = table.set_index("gene")
+    g = [x for x in genes if x in t.index]
+    return float((t.loc[g, "padj"] < alpha).mean()) if g else 0.0
+
+
+def _background_fp(table: pd.DataFrame, exclude, alpha=0.05) -> float:
+    t = table.set_index("gene").drop(list(exclude), errors="ignore")
+    t = t[t.index.str.startswith("Gene")]
+    return float((t["padj"].fillna(1) < alpha).mean()) if len(t) else 0.0
+
+
+# ---------------------------------------------------------------- shared sc stages
+def _sc_stage(stage: str, workdir, cache, effect: float = 1.0):
+    key = (stage, effect)
+    if key in cache:
+        return cache[key].copy()
+    if stage == "raw":
+        a = toydata.make_sc(effect=effect)
+    elif stage == "qc":
+        a = _run("qc_mad_filtering", _sc_stage("raw", workdir, cache, effect), workdir, **QC_PLAN)
+    elif stage == "norm":
+        a = _run("normalize_hvg_pca", _sc_stage("qc", workdir, cache, effect), workdir)
+    elif stage == "annot":
+        a = _run("leiden_marker_annotation", _sc_stage("norm", workdir, cache, effect), workdir)
+    else:
+        raise KeyError(stage)
+    cache[key] = a
+    return a.copy()
+
+
+# ---------------------------------------------------------------- QC
+@case("sc_qc_planted_low_quality", packages=("scanpy",))
+def sc_qc_planted_low_quality(params, workdir, cache):
+    """6 toy samples with 40 planted low-quality cells (few counts, high mt)."""
+    raw = toydata.make_sc()
+    out = _run("qc_mad_filtering", raw, workdir, **{**QC_PLAN, **params})
+    bad = raw.obs["is_planted_low_quality"]
+    kept = raw.obs_names.isin(out.obs_names)
+    return {"planted_removed": float((~kept[bad.values]).mean()),
+            "good_cells_kept": float(kept[~bad.values].mean()),
+            "mt_cap_used": float(out.uns["qc_summary"]["max_pct_mt_used"].iloc[0])}
+
+
+@case("sc_qc_mt_rich_tissue", packages=("scanpy",))
+def sc_qc_mt_rich_tissue(params, workdir, cache):
+    """Every healthy cell carries ~25 % mitochondrial reads (hepatocytes, colon epithelium).
+
+    A fixed 8-20 % cap would throw most of the tissue away (lesson from GSE347015)."""
+    rng = np.random.default_rng(11)
+    raw = toydata.make_sc()
+    mt = raw.var_names.str.startswith("mt-")
+    bad = raw.obs["is_planted_low_quality"].values
+    X = raw.X.copy()
+    total = X[:, ~mt].sum(axis=1)
+    # healthy cells: mt share ~ 25 % (sd 4 %) of all counts
+    share = np.clip(rng.normal(0.25, 0.04, raw.n_obs), 0.1, 0.4)
+    mt_counts = total * share / (1 - share)
+    for j in np.where(mt)[0]:
+        X[~bad, j] = rng.poisson(mt_counts[~bad] / mt.sum())
+    # planted dying cells: mt share ~ 75 %
+    for j in np.where(mt)[0]:
+        X[bad, j] = rng.poisson(total[bad] * 3 / mt.sum())
+    raw.X = X.astype(np.float32)
+    out = _run("qc_mad_filtering", raw, workdir, **params)  # the card's own defaults, as a hand-written script calls it
+    kept = raw.obs_names.isin(out.obs_names)
+    q = out.uns["qc_summary"]
+    return {"good_cells_kept": float(kept[~bad].mean()),
+            "planted_removed": float((~kept[bad]).mean()),
+            "mt_cap_used": float(q["max_pct_mt_used"].iloc[0]),
+            "max_sample_loss": float((q.n_removed / q.n_cells_before).max())}
+
+
+# ---------------------------------------------------------------- normalization
+@case("sc_hvg_pca_keeps_biology", packages=("scanpy", "sklearn"))
+def sc_hvg_pca_keeps_biology(params, workdir, cache):
+    """Marker genes must be among the HVGs and the PCA must separate the true cell types."""
+    from sklearn.metrics import silhouette_score
+    a = _sc_stage("qc", workdir, cache)
+    a = _run("normalize_hvg_pca", a, workdir, **params)
+    markers = {g for gs in toydata.CELL_TYPES.values() for g in gs}
+    hv = set(a.var_names[a.var["highly_variable"]]) if "highly_variable" in a.var else set(a.var_names)
+    sil = silhouette_score(a.obsm["X_pca"][:, :10], a.obs["true_cell_type"].astype(str), random_state=0,
+                           sample_size=min(1500, a.n_obs))
+    return {"markers_in_hvg": len(markers & hv) / len(markers), "cell_type_silhouette": float(sil),
+            "counts_layer_kept": float("counts" in a.layers)}
+
+
+# ---------------------------------------------------------------- annotation
+@case("sc_annotation_accuracy")
+def sc_annotation_accuracy(params, workdir, cache):
+    """Leiden + marker scores on 5 toy liver cell types (one at 10 %)."""
+    a = _sc_stage("norm", workdir, cache)
+    a = _run("leiden_marker_annotation", a, workdir, **params)
+    pred, true = a.obs["cell_type"].astype(str), a.obs["true_cell_type"].astype(str)
+    recall = {ct: float((pred[true == ct] == ct).mean()) for ct in toydata.CELL_TYPES}
+    return {"accuracy": float((pred == true).mean()), "min_type_recall": min(recall.values()),
+            **{f"recall_{k}": v for k, v in recall.items()}}
+
+
+@case("sc_annotation_missing_type")
+def sc_annotation_missing_type(params, workdir, cache):
+    """The marker list lacks one cell type (Stellate). Its cells must not be given another known name."""
+    a = _sc_stage("norm", workdir, cache)
+    markers = {k: v for k, v in toydata.CELL_TYPES.items() if k != "Stellate"}
+    a = _run("leiden_marker_annotation", a, workdir, **{"markers": markers, **params})
+    pred, true = a.obs["cell_type"].astype(str), a.obs["true_cell_type"].astype(str)
+    st = pred[true == "Stellate"]
+    others = (true != "Stellate") & (true != "")
+    return {"missing_type_mislabelled": float(st.isin(list(markers)).mean()),
+            "known_types_accuracy": float((pred[others] == true[others]).mean())}
+
+
+# ---------------------------------------------------------------- pseudobulk DE
+@case("sc_pseudobulk_planted_de")
+def sc_pseudobulk_planted_de(params, workdir, cache):
+    """3 vs 3 animals, four planted IR effects in Kupffer cells and hepatocytes."""
+    a = _sc_stage("annot", workdir, cache)
+    a = _run("pseudobulk_deseq2", a, workdir, **params)
+    res = a.uns["pseudobulk_de"]
+    hits, errs = [], []
+    for (ct, gene), lfc in toydata.TRUTH.items():
+        t = res[ct].set_index("gene")
+        hits.append(bool(t.loc[gene, "padj"] < 0.05))
+        errs.append(abs(float(t.loc[gene, "log2FoldChange"]) - lfc))
+    planted = {g for _, g in toydata.TRUTH} | {g for gs in toydata.CELL_TYPES.values() for g in gs}
+    fp = [_background_fp(t, planted) for t in res.values()]
+    return {"planted_recall": float(np.mean(hits)), "max_lfc_error": float(max(errs)),
+            "background_false_positive_share": float(max(fp))}
+
+
+@case("sc_pseudobulk_null")
+def sc_pseudobulk_null(params, workdir, cache):
+    """No condition effect at all (effect=0): every gene with padj < 0.05 is a false positive."""
+    a = _sc_stage("annot", workdir, cache, effect=0.0)
+    a = _run("pseudobulk_deseq2", a, workdir, **params)
+    tabs = [t for t in a.uns["pseudobulk_de"].values()]
+    n_sig = sum(int((t["padj"].fillna(1) < 0.05).sum()) for t in tabs)
+    n_all = sum(len(t) for t in tabs)
+    return {"false_positive_share": n_sig / max(n_all, 1), "false_positives": n_sig}
+
+
+@case("sc_pseudobulk_one_replicate")
+def sc_pseudobulk_one_replicate(params, workdir, cache):
+    """One animal per condition: the card must refuse instead of testing cells as replicates."""
+    a = _sc_stage("annot", workdir, cache)
+    one = a[a.obs["sample"].isin(["Sham_1", "IR_1"])].copy()
+    try:
+        _run("pseudobulk_deseq2", one, workdir, **params)
+    except ValueError as e:
+        return {"refused": float("replicate" in str(e))}
+    return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- spatial
+@case("spatial_domains_and_svg", packages=("scanpy", "squidpy"))
+def spatial_domains_and_svg(params, workdir, cache):
+    """Visium-like grid with a pericentral and a periportal half."""
+    import scanpy as sc
+    s = toydata.make_spatial()
+    s.layers["counts"] = s.X.copy()
+    s = _run("normalize_hvg_pca", s, workdir, batch_key=None, n_top_genes=200)
+    sc.pp.neighbors(s, random_state=0)
+    sc.tl.leiden(s, resolution=0.3, flavor="igraph", n_iterations=2, random_state=0)
+    s = _run("squidpy_spatial_stats", s, workdir, **{"n_perms": 20, **params})
+    ct = pd.crosstab(s.obs["true_domain"], s.obs["leiden"])
+    top = set(s.uns["moranI"].head(8).index)
+    zon = {g for gs in toydata.ZONATION.values() for g in gs}
+    return {"domain_purity": float((ct.max(axis=1) / ct.sum(axis=1)).min()),
+            "zonation_genes_in_top8_moran": len(top & zon) / 8}
+
+
+# ---------------------------------------------------------------- bulk
+@case("bulk_planted_de", packages=("pydeseq2", "decoupler"))
+def bulk_planted_de(params, workdir, cache):
+    """4 vs 4 animals, 30 genes up and 30 down by log2 1.5."""
+    a = toydata.make_bulk(n_per_group=4)
+    a = _run("bulk_qc_filter", a, workdir)
+    a = _run("bulk_deseq2", a, workdir, **params)
+    de = a.uns["bulk_de"]
+    t = de.set_index("gene")
+    lfc_err = abs(t.loc[toydata.BULK_UP, "log2FoldChange"].median() - toydata.BULK_LFC)
+    exclude = toydata.BULK_UP + toydata.BULK_DOWN + list(toydata.CELL_TYPES["Neutrophil"])
+    return {"planted_recall": _de_share(de, toydata.BULK_UP + toydata.BULK_DOWN),
+            "median_lfc_error": float(lfc_err), "background_false_positive_share": _background_fp(de, exclude)}
+
+
+@case("bulk_null", packages=("pydeseq2", "decoupler"))
+def bulk_null(params, workdir, cache):
+    """4 vs 4 animals, no planted DE and the same cell mixture in both groups: a true null."""
+    a = toydata.make_bulk(n_per_group=4, lfc=0.0, same_composition=True, seed=21)
+    a = _run("bulk_qc_filter", a, workdir)
+    a = _run("bulk_deseq2", a, workdir, **params)
+    de = a.uns["bulk_de"]
+    t = de[de["gene"].str.startswith("Gene")]
+    return {"false_positive_share": float((t["padj"].fillna(1) < 0.05).mean())}
+
+
+@case("bulk_outlier_sample", packages=("pydeseq2", "decoupler"))
+def bulk_outlier_sample(params, workdir, cache):
+    """One Sham sample has a scrambled profile; QC must flag it and only it."""
+    a = toydata.make_bulk(n_per_group=4, outlier=True)
+    a = _run("bulk_qc_filter", a, workdir, **params)
+    flagged = pd.Series(a.obs["qc_flag"].fillna("").astype(str).ne("").values, index=a.obs["sample"].values)
+    return {"outlier_flagged": float(flagged.get("Sham_1", False)),
+            "false_flags": float(flagged.drop("Sham_1").sum())}
+
+
+# ---------------------------------------------------------------- proteomics (limma)
+def _prot(lfc, workdir, **params):
+    a = toydata.make_proteomics(lfc=lfc)
+    a = _run("prot_qc_normalize", a, workdir)
+    a = _run("impute_left_censored", a, workdir)
+    return _run("limma_moderated_t", a, workdir, **params).uns["de"]
+
+
+@case("prot_limma_planted_de", packages=("scipy",))
+def prot_limma_planted_de(params, workdir, cache):
+    """4 vs 4 label-free samples, 25 proteins up and 25 down, MNAR missing values."""
+    de = _prot(toydata.OMICS_LFC, workdir, **params)
+    t = de.set_index("gene")
+    up = [g for g in toydata.PROT_UP if g in t.index]
+    bg = t.drop(toydata.PROT_UP + toydata.PROT_DOWN, errors="ignore")
+    return {"planted_recall": _de_share(de, toydata.PROT_UP + toydata.PROT_DOWN),
+            "median_lfc_error": float(abs(t.loc[up, "log2FoldChange"].median() - toydata.OMICS_LFC)),
+            "background_false_positive_share": float((bg["padj"].fillna(1) < 0.05).mean())}
+
+
+@case("prot_limma_null", packages=("scipy",))
+def prot_limma_null(params, workdir, cache):
+    """Same design with no planted change: imputation must not create differences."""
+    de = _prot(0.0, workdir, **params)
+    return {"false_positive_share": float((de["padj"].fillna(1) < 0.05).mean())}
+
+
+# ---------------------------------------------------------------- bulk: rank test, deconvolution
+@case("bulk_wilcoxon_large_cohort", packages=("scipy",))
+def bulk_wilcoxon_large_cohort(params, workdir, cache):
+    """10 vs 10 animals: the rank test must find the planted genes in the right direction."""
+    a = toydata.make_bulk(n_per_group=10, seed=3)
+    a = _run("bulk_qc_filter", a, workdir)
+    a = _run("bulk_wilcoxon", a, workdir, **params)
+    de = a.uns["bulk_de"]
+    t = de.set_index("gene")
+    return {"planted_recall": _de_share(de, toydata.BULK_UP + toydata.BULK_DOWN),
+            "up_direction_correct": float((t.loc[toydata.BULK_UP, "log2FoldChange"] > 0).mean())}
+
+
+@case("bulk_wilcoxon_null", packages=("scipy",))
+def bulk_wilcoxon_null(params, workdir, cache):
+    """10 vs 10 animals, no planted DE, same cell mixture: every hit is a false positive."""
+    a = toydata.make_bulk(n_per_group=10, lfc=0.0, same_composition=True, seed=23)
+    a = _run("bulk_qc_filter", a, workdir)
+    de = _run("bulk_wilcoxon", a, workdir, **params).uns["bulk_de"]
+    return {"false_positive_share": float((de["padj"].fillna(1) < 0.05).mean())}
+
+
+@case("bulk_wilcoxon_small_cohort", packages=("scipy",))
+def bulk_wilcoxon_small_cohort(params, workdir, cache):
+    """4 vs 4: a rank test cannot reach significance after correction; the card must refuse."""
+    a = toydata.make_bulk(n_per_group=4)[:, :50].copy()
+    try:
+        _run("bulk_wilcoxon", a, workdir, **params)
+    except ValueError as e:
+        return {"refused": float("replicate" in str(e))}
+    return {"refused": 0.0}
+
+
+@case("bulk_deconvolution_planted_fractions", packages=("scipy",))
+def bulk_deconvolution_planted_fractions(params, workdir, cache):
+    """Bulk samples mixed from the toy cell types with known fractions; the IR group gains neutrophils."""
+    a = toydata.make_bulk(n_per_group=4)
+    a = _run("bulk_qc_filter", a, workdir)
+    ref = toydata.make_sc(cells_per_sample=150)
+    ref.obs["cell_type"] = ref.obs["true_cell_type"]
+    ref.layers["counts"] = ref.X.copy()
+    a = _run("bulk_deconvolution_nnls", a, workdir, **{"reference": ref, **params})
+    F = a.obsm["cell_fractions"]
+    truth = a.obs[[f"frac_{c}" for c in F.columns]].values
+    est = np.asarray(F.values, dtype=float)
+    cond = a.obs["condition"].astype(str).values
+    nidx = list(F.columns).index("Neutrophil")
+    shift = est[cond == "IR", nidx].mean() - est[cond == "Sham", nidx].mean()
+    return {"fraction_correlation": float(np.corrcoef(truth.ravel(), est.ravel())[0, 1]),
+            "fraction_mean_abs_error": float(np.abs(truth - est).mean()),
+            "neutrophil_shift_found": float(shift > 0.1)}
+
+
+# ---------------------------------------------------------------- enrichment and activity
+def _bulk_de(workdir, cache):
+    if "bulk_de" not in cache:
+        a = toydata.make_bulk(n_per_group=4)
+        a = _run("bulk_qc_filter", a, workdir)
+        cache["bulk_de"] = _run("bulk_deseq2", a, workdir)
+    return cache["bulk_de"].copy()
+
+
+@case("gsea_planted_sets", packages=("decoupler", "pydeseq2"))
+def gsea_planted_sets(params, workdir, cache):
+    """Ranked bulk DE with one set up, one set down and one random set."""
+    a = _run("gsea_prerank", _bulk_de(workdir, cache), workdir,
+             **{"gene_sets": toydata.BULK_SETS, "tmin": 5, "times": 500, **params})
+    t = pd.read_csv(_project(workdir) / "results/tables/gsea.csv").set_index("set")
+    return {"up_set_found": float(t.loc["IR_RESPONSE", "score"] > 0 and t.loc["IR_RESPONSE", "padj"] < 0.05),
+            "down_set_found": float(t.loc["IR_REPRESSED", "score"] < 0 and t.loc["IR_REPRESSED", "padj"] < 0.05),
+            "random_set_called": float(t.loc["RANDOM_SET", "padj"] < 0.05)}
+
+
+@case("tf_activity_planted_regulator", packages=("decoupler", "pydeseq2"))
+def tf_activity_planted_regulator(params, workdir, cache):
+    """A regulator whose targets are the planted genes, and one with unrelated targets."""
+    _run("tf_pathway_activity", _bulk_de(workdir, cache), workdir,
+         **{"tf_net": toydata.BULK_NET, "pathway_net": None, **params})
+    t = pd.read_csv(_project(workdir) / "results/tables/tf_activity.csv").set_index("source")
+    return {"planted_tf_found": float(t.loc["TF_IR", "score"] > 0 and t.loc["TF_IR", "padj"] < 0.01),
+            "null_tf_called": float(t.loc["TF_NULL", "padj"] < 0.05)}
+
+
+@case("ora_planted_pathway", packages=("scipy",))
+def ora_planted_pathway(params, workdir, cache):
+    """Metabolomics DE where the purine pathway is enriched among the up features."""
+    a = toydata.make_metabolomics()
+    a = _run("metab_qc_normalize", a, workdir)
+    a = _run("impute_left_censored", a, workdir, method="halfmin")
+    a = _run("limma_moderated_t", a, workdir)
+    _run("ora_hypergeom", a, workdir, **{"sets": toydata.METAB_SETS, **params})
+    t = pd.read_csv(_project(workdir) / "results/tables/ora.csv")
+    top = t.iloc[0]
+    return {"planted_pathway_top": float(top["set"] == "Purine metabolism" and top["direction"] == "up"
+                                         and top["padj"] < 0.05),
+            "random_pathway_called": float((t[t["set"] == "Random pathway"]["padj"] < 0.05).any())}
+
+
+# ---------------------------------------------------------------- omics QC and imputation
+@case("prot_loading_offsets", packages=("scipy",))
+def prot_loading_offsets(params, workdir, cache):
+    """Each sample has a different loading amount; median normalization must remove it."""
+    a = _run("prot_qc_normalize", toydata.make_proteomics(), workdir, **params)
+    med = np.nanmedian(np.asarray(a.X, dtype=float), axis=1)
+    return {"median_spread_after": float(np.ptp(med)), "log_transformed": float(bool(a.uns["omics_qc"]["log_transformed"]))}
+
+
+@case("metab_unstable_and_dilution", packages=("scipy",))
+def metab_unstable_and_dilution(params, workdir, cache):
+    """20 features vary a lot in pooled QC injections; samples are diluted 0.5-2x."""
+    raw = toydata.make_metabolomics()
+    a = _run("metab_qc_normalize", raw.copy(), workdir, **params)
+    keep = raw.obs["sample_type"].astype(str).values != "QC"
+    R = np.log2(np.asarray(raw[keep][:, [m for m in raw.var_names if m not in toydata.METAB_UP
+                                         + toydata.METAB_DOWN + toydata.METAB_UNSTABLE]].X, dtype=float))
+    kept_unstable = len(set(toydata.METAB_UNSTABLE) & set(a.var_names))
+    stable = [m for m in a.var_names if m not in toydata.METAB_UP + toydata.METAB_DOWN + toydata.METAB_UNSTABLE]
+    X = np.asarray(a[:, stable].X, dtype=float)
+    return {"unstable_removed": 1 - kept_unstable / len(toydata.METAB_UNSTABLE),
+            "qc_injections_out": float("QC" not in set(a.obs["condition"].astype(str))),
+            "dilution_spread_after": float(np.ptp(np.nanmedian(X, axis=1))),
+            "dilution_spread_before": float(np.ptp(np.nanmedian(R, axis=1)))}
+
+
+@case("impute_left_censored_low", packages=("scipy",))
+def impute_left_censored_low(params, workdir, cache):
+    """Missing values below the detection limit must be filled low, not at the mean."""
+    a = _run("prot_qc_normalize", toydata.make_proteomics(), workdir)
+    miss = np.isnan(np.asarray(a.X, dtype=float))
+    b = _run("impute_left_censored", a, workdir, **params)
+    X = np.asarray(b.X, dtype=float)
+    below = []
+    for i in range(X.shape[0]):
+        obs_med = np.median(X[i, ~miss[i]])
+        below.append(np.mean(X[i, miss[i]] < obs_med))
+    return {"no_missing_left": float(not np.isnan(X).any()), "imputed_below_sample_median": float(np.mean(below))}
+
+
+# ---------------------------------------------------------------- evidence reversed
+# Zhang et al. 2026 (arXiv:2610.04915): an answer counts only if it follows the data when the
+# evidence is withdrawn (the *_null cases) or reversed (these). Swapping the condition labels must
+# flip every planted effect; a method that leans on anything but the data would not.
+def _swap(a, key="condition", x="IR", y="Sham"):
+    v = a.obs[key].astype(str).map({x: y, y: x}).fillna(a.obs[key].astype(str))
+    a.obs[key] = pd.Categorical(v)
+    return a
+
+
+@case("sc_pseudobulk_reversed")
+def sc_pseudobulk_reversed(params, workdir, cache):
+    """Condition labels swapped: each planted effect must come back with the opposite sign."""
+    a = _swap(_sc_stage("annot", workdir, cache))
+    res = _run("pseudobulk_deseq2", a, workdir, **params).uns["pseudobulk_de"]
+    ok = []
+    for (ct, gene), lfc in toydata.TRUTH.items():
+        t = res[ct].set_index("gene")
+        ok.append(bool(t.loc[gene, "padj"] < 0.05 and np.sign(t.loc[gene, "log2FoldChange"]) == -np.sign(lfc)))
+    return {"reversed_effects_followed": float(np.mean(ok))}
+
+
+@case("bulk_reversed", packages=("pydeseq2", "decoupler"))
+def bulk_reversed(params, workdir, cache):
+    """Condition labels swapped on the planted bulk data: up genes must now test down."""
+    a = _swap(toydata.make_bulk(n_per_group=4))
+    a = _run("bulk_qc_filter", a, workdir)
+    t = _run("bulk_deseq2", a, workdir, **params).uns["bulk_de"].set_index("gene")
+    up, down = t.loc[toydata.BULK_UP], t.loc[toydata.BULK_DOWN]
+    followed = pd.concat([(up.padj < 0.05) & (up.log2FoldChange < 0), (down.padj < 0.05) & (down.log2FoldChange > 0)])
+    return {"reversed_effects_followed": float(followed.mean())}

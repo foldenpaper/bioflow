@@ -1,0 +1,76 @@
+{
+ "card": "leiden_marker_annotation",
+ "latest": {
+  "sc_annotation_accuracy": {
+   "case": "sc_annotation_accuracy",
+   "tier": "toy",
+   "why": "5 toy liver cell types, the rarest at 10 %",
+   "metrics": {
+    "accuracy": {
+     "value": 1.0,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "min_type_recall": {
+     "value": 1.0,
+     "rule": ">= 0.9",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 11.1,
+   "error": "",
+   "skipped": "",
+   "info": {
+    "recall_Hepatocyte": 1.0,
+    "recall_Kupffer": 1.0,
+    "recall_LSEC": 1.0,
+    "recall_Stellate": 1.0,
+    "recall_Neutrophil": 1.0
+   },
+   "date": "2026-11-30T01:53:26+00:00"
+  },
+  "sc_annotation_missing_type": {
+   "case": "sc_annotation_missing_type",
+   "tier": "trap",
+   "why": "the marker list lacks Stellate cells; they must stay Unassigned, not get another name",
+   "metrics": {
+    "missing_type_mislabelled": {
+     "value": 0.0,
+     "rule": "<= 0.1",
+     "ok": true
+    },
+    "known_types_accuracy": {
+     "value": 1.0,
+     "rule": ">= 0.95",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.7,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:53:26+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-11-30T01:53:26+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "sc_annotation_accuracy": "pass",
+    "sc_annotation_missing_type": "pass"
+   }
+  },
+  {
+   "date": "2026-11-30T01:51:21+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "sc_annotation_accuracy": "pass",
+    "sc_annotation_missing_type": "pass"
+   }
+  }
+ ]
+}

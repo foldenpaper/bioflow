@@ -36,3 +36,10 @@ receipts:
   test: tests/test_omics.py::test_proteomics_pipeline_recovers_planted
   verified_on: "2026-11-29: Python 3.13, toy proteomics with loading offsets and MNAR missingness"
   versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench prot_qc_normalize
+  - case: prot_loading_offsets
+    tier: toy
+    why: each sample has a different loading amount; median normalization must remove it
+    pass:
+      median_spread_after: "<= 0.001"
+      log_transformed: "== 1"

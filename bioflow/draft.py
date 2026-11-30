@@ -348,7 +348,7 @@ def draft_report(project, title: str | None = None) -> Path:
             seen.add(key)
             qc = p.get("qc") or {}
             ann = p.get("annotation") or p.get("domains") or {}
-            mt = qc.get("max_pct_mt", 8)
+            mt = qc.get("max_pct_mt", "auto")  # the card default since v0.17.1
             mt = ("median + 3 MAD of all cells, clipped to 10–50%" if mt == "auto" else f"{mt}%")
             summ = sums.get(d["id"], {})
             gs = (p.get("enrichment") or {}).get("gene_sets", "hallmark")

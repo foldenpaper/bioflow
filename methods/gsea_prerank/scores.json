@@ -1,0 +1,42 @@
+{
+ "card": "gsea_prerank",
+ "latest": {
+  "gsea_planted_sets": {
+   "case": "gsea_planted_sets",
+   "tier": "toy",
+   "why": "ranked bulk DE with one set up, one set down and one random set that must not be called",
+   "metrics": {
+    "up_set_found": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "down_set_found": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "random_set_called": {
+     "value": 0.0,
+     "rule": "== 0",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:53:26+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-11-30T01:53:26+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "gsea_planted_sets": "pass"
+   }
+  }
+ ]
+}

@@ -1,0 +1,42 @@
+{
+ "card": "bulk_deconvolution_nnls",
+ "latest": {
+  "bulk_deconvolution_planted_fractions": {
+   "case": "bulk_deconvolution_planted_fractions",
+   "tier": "toy",
+   "why": "bulk samples mixed from the toy cell types with known fractions; IR gains neutrophils",
+   "metrics": {
+    "fraction_correlation": {
+     "value": 0.9956,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "fraction_mean_abs_error": {
+     "value": 0.0132,
+     "rule": "<= 0.03",
+     "ok": true
+    },
+    "neutrophil_shift_found": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-11-30T01:53:26+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-11-30T01:53:26+00:00",
+   "bioflow": "0.16.0",
+   "commit": "f6c2c1fb485c354e8852f30609fb258cc3dffc3b",
+   "cases": {
+    "bulk_deconvolution_planted_fractions": "pass"
+   }
+  }
+ ]
+}

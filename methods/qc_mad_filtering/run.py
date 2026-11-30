@@ -8,10 +8,12 @@ from scipy.stats import median_abs_deviation
 
 from bioflow.project import table_path
 
-DEFAULTS = dict(sample_key="sample", nmads=5, nmads_mt=3, max_pct_mt=8.0, min_cells_per_gene=3,
+DEFAULTS = dict(sample_key="sample", nmads=5, nmads_mt=3, max_pct_mt="auto", min_cells_per_gene=3,
                 mt_prefixes=("MT-", "mt-"), auto_mt_floor=10.0, auto_mt_ceiling=50.0,
                 warn_removed_frac=0.3)
-# max_pct_mt="auto": cap = median + 3 MAD of mt % over all cells, clipped to [floor, ceiling]
+# max_pct_mt="auto" (default since v0.17.1): cap = median + 3 MAD of mt % over all cells, clipped to
+# [floor, ceiling]; pass a number (e.g. 5.0 for nuclei) only when the tissue is known. A fixed 8 % cap
+# removed every healthy cell of an mt-rich tissue in the sc_qc_mt_rich_tissue benchmark.
 
 
 def _outlier(x: pd.Series, n: float) -> pd.Series:

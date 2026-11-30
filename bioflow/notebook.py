@@ -639,7 +639,8 @@ def step_detail(project, dataset: str, step: str) -> dict:
             "when_to_use": c.get("when_to_use"), "when_not_to_use": c.get("when_not_to_use"),
             "pitfalls": c.get("pitfalls") or [], "requires": c.get("requires") or {},
             "inputs": c.get("inputs") or [], "outputs": c.get("outputs") or [], "source": c.get("source") or {},
-            "receipts": c.get("receipts") or {}, "defaults": defaults, "default_notes": notes,
+            "receipts": c.get("receipts") or {}, "benchmark": _bench_detail(c), "defaults": defaults,
+            "default_notes": notes,
             "used": (last or {}).get("params"), "used_time": (last or {}).get("time"),
             "code": code, "code_path": str(code_f.relative_to(M.ROOT)) if code_f.exists() else "",
             "tables": tables,
@@ -654,3 +655,12 @@ def step_detail(project, dataset: str, step: str) -> dict:
         c["outputs_written"] = [o for o in outputs if o["card"] == c["id"]]
     return {"project": project.name, "dataset": dataset, "row": row, "cards": out_cards,
             "other_methods": others, "runs": runs[-10:]}
+
+
+def _bench_detail(c: dict) -> dict:
+    """A card's benchmark cases and latest scores (bioflow.bench) for the step page."""
+    from . import bench
+    try:
+        return bench.detail(c)
+    except Exception:
+        return {"grade": "untested", "cases": []}

@@ -18,8 +18,13 @@ ENRICH_ORGANISMS = ("homo sapiens", "mus musculus", "human", "mouse", "rattus no
 
 
 def _step(step, card, why, alternatives=()):
-    return {"step": step, "card": card, "why": why,
-            "alternatives": [{"card": c, "when": w} for c, w in alternatives]}
+    out = {"step": step, "card": card, "why": why,
+           "alternatives": [{"card": c, "when": w} for c, w in alternatives]}
+    from . import bench
+    b = bench.short(card)
+    if b:  # the card's latest score on data with a known answer (bioflow.bench), shown with the plan
+        out["benchmark"] = b
+    return out
 
 
 def _de(f, unit, group_word):
