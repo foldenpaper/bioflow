@@ -307,3 +307,397 @@ def test_remote_locate_root_config_stderr_single_check_and_stream_cleanup(tmp_pa
     with pytest.raises(OSError, match="stream broken"):
         bs._exec_streaming(["colab", "exec"])
     assert events == ["terminate", ("wait", 5)]
+
+
+def _load_remote_ns(params: dict | None = None) -> dict:
+    p = {"src": "/proj/data", "dst": "bioflow_baidu/proj/data", "remote": "gdrive"}
+    if params:
+        p.update(params)
+    src = bs.render_remote_pull_script(p)
+    ns: dict = {}
+    exec(compile(src.split("\nif __name__")[0], "<remote>", "exec"), ns)
+    return ns
+
+
+def test_existing_gdrive_files_and_single_file_copyto(tmp_path, monkeypatch):
+    ns = _load_remote_ns({"src": "/sub/report.rds", "dst": "report.rds"})
+    rclone_cred = tmp_path / "rclone.conf"
+    rclone_cred.write_text("[gdrive]\ntype = drive\n", encoding="utf-8")
+    monkeypatch.setitem(ns, "RCLONE_CRED", rclone_cred)
+
+    # 1. dst == src_name returns size from rows[0] without NameError
+    def fake_run_file(cmd, **kw):
+        if "lsd" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "0 2026-01-01 dir\n", "")
+        if "lsjson" in cmd and "-R" not in cmd:
+            assert cmd[-1] == "gdrive:report.rds"
+            return subprocess.CompletedProcess(
+                cmd, 0, json.dumps([{"Name": "report.rds", "Size": 12345, "IsDir": False}]), ""
+            )
+        raise AssertionError(f"unexpected cmd: {cmd}")
+
+    monkeypatch.setattr(ns["subprocess"], "run", fake_run_file)
+    assert ns["_existing_gdrive_files"]("rclone", "gdrive", "report.rds", True, "report.rds") == {"report.rds": 12345}
+
+    # 2. dst.endswith("/" + src_name) also works; IsDir=True returns {}
+    def fake_run_dir(cmd, **kw):
+        if "lsd" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(
+            cmd, 0, json.dumps([{"Name": "report.rds", "Size": 0, "IsDir": True}]), ""
+        )
+
+    monkeypatch.setattr(ns["subprocess"], "run", fake_run_dir)
+    assert ns["_existing_gdrive_files"]("rclone", "gdrive", "bioflow/report.rds", True, "report.rds") == {}
+
+    # 3. Single-file fallback discovers file under <stage>/<uid>_<user>/<src_name> and uses `rclone copyto` for dst == src_name
+    stage_dir = tmp_path / "stage"
+    baidu_cred = tmp_path / "baidu.json"
+    baidu_cred.write_text('{"bduss":"x"}', encoding="utf-8")
+    monkeypatch.setitem(ns, "STAGE_DIR", stage_dir)
+    monkeypatch.setitem(ns, "BAIDU_CRED", baidu_cred)
+    monkeypatch.setitem(ns, "_install_zip_binary", lambda url, name, fb=(): name)
+    monkeypatch.setitem(ns, "_baidu_login", lambda pcs: None)
+    monkeypatch.setitem(ns, "_run_pcs_config", lambda pcs, *a: None)
+    monkeypatch.setitem(ns, "_inspect_source", lambda pcs, s: (True, [{"remote_path": s, "rel_path": "report.rds", "size_bytes": 42}]))
+    monkeypatch.setitem(ns, "_existing_gdrive_files", lambda *a: {})
+
+    rclone_cmds = []
+
+    def fake_main_run(cmd, **kw):
+        if cmd[0] == "BaiduPCS-Go" and cmd[1] == "download":
+            saveto = Path(cmd[cmd.index("--saveto") + 1])
+            nested = saveto / "12345_user"
+            nested.mkdir(parents=True, exist_ok=True)
+            (nested / "report.rds").write_bytes(b"ok")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[0] == "rclone":
+            rclone_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(ns["subprocess"], "run", fake_main_run)
+    ns["main"]()
+    assert rclone_cmds and "copyto" in rclone_cmds[0]
+    assert rclone_cmds[0][rclone_cmds[0].index("copyto") + 2] == "gdrive:report.rds"
+
+
+def test_locate_upload_root_fullpath_and_retry_staging(tmp_path, monkeypatch):
+    ns = _load_remote_ns({"src": "/", "dst": "drive_root"})
+
+    # 1. src="/" with <uid>_<user> subdirectory
+    stage1 = tmp_path / "stage1"
+    user_dir = stage1 / "12345_user"
+    user_dir.mkdir(parents=True)
+    (user_dir / "top.csv").write_text("a,b\n", encoding="utf-8")
+    assert ns["_locate_upload_root"](stage1, "/", "", [{"rel_path": "top.csv"}]) == user_dir
+
+    # 2. batch[:25] failed while batch[25:] succeeded under <uid>_<user>/proj/data
+    stage2 = tmp_path / "stage2"
+    data_dir = stage2 / "12345_user" / "proj" / "data"
+    data_dir.mkdir(parents=True)
+    batch = [{"rel_path": f"f{i:02d}.txt"} for i in range(30)]
+    (data_dir / "f28.txt").write_text("ok", encoding="utf-8")
+    assert ns["_locate_upload_root"](stage2, "/proj/data", "data", batch) == data_dir
+
+    # 3. best_hits == 0 stages retries into clean b1_retry dir & rclone copy passes --exclude *.BaiduPCS-Go-downloading
+    stage_dir = tmp_path / "stage_main"
+    baidu_cred = tmp_path / "baidu.json"
+    rclone_cred = tmp_path / "rclone.conf"
+    baidu_cred.write_text('{"bduss":"x"}', encoding="utf-8")
+    rclone_cred.write_text("[gdrive]\ntype = drive\n", encoding="utf-8")
+    monkeypatch.setitem(ns, "STAGE_DIR", stage_dir)
+    monkeypatch.setitem(ns, "BAIDU_CRED", baidu_cred)
+    monkeypatch.setitem(ns, "RCLONE_CRED", rclone_cred)
+    monkeypatch.setitem(ns, "_install_zip_binary", lambda url, name, fb=(): name)
+    monkeypatch.setitem(ns, "_baidu_login", lambda pcs: None)
+    monkeypatch.setitem(ns, "_run_pcs_config", lambda pcs, *a: None)
+    monkeypatch.setitem(
+        ns,
+        "_inspect_source",
+        lambda pcs, s: (False, [{"remote_path": "/a.csv", "rel_path": "a.csv", "size_bytes": 10}]),
+    )
+    monkeypatch.setitem(ns, "_existing_gdrive_files", lambda *a: {})
+
+    def fake_stream(pcs, cmd, bstage, expected):
+        # Simulate failed fullpath batch leaving only a partial .BaiduPCS-Go-downloading file
+        partial = bstage / "12345_user"
+        partial.mkdir(parents=True, exist_ok=True)
+        (partial / "a.csv.BaiduPCS-Go-downloading").write_bytes(b"partial")
+
+    monkeypatch.setitem(ns, "_download_batch_stream", fake_stream)
+    retry_saveto = []
+    rclone_cmds = []
+
+    def fake_run(cmd, **kw):
+        if cmd[0] == "BaiduPCS-Go" and cmd[1] == "download":
+            saveto = Path(cmd[cmd.index("--saveto") + 1])
+            retry_saveto.append(saveto)
+            (saveto / "a.csv").write_text("clean", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[0] == "rclone":
+            rclone_cmds.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(ns["subprocess"], "run", fake_run)
+    ns["main"]()
+    assert retry_saveto == [stage_dir / "b1_retry"]
+    assert rclone_cmds and "--exclude" in rclone_cmds[0]
+    idx = rclone_cmds[0].index("--exclude")
+    assert rclone_cmds[0][idx + 1] == "*.BaiduPCS-Go-downloading"
+    assert str(stage_dir / "b1_retry") in rclone_cmds[0]
+    assert not (stage_dir / "b1_retry").exists()
+
+
+def test_download_batch_stream_unbuffered_selector_trailing_error_and_cleanup(tmp_path, monkeypatch, capsys):
+    ns = _load_remote_ns()
+    events: list = []
+    # Split a 3-byte UTF-8 character ("失") across chunks and omit trailing newline on final error
+    chunks = iter([
+        "提示: 开始下载\n".encode("utf-8"),
+        b"\xe5\xa4",          # first 2 bytes of '失'
+        b"\xb1\xe8\xb4\xa5: network reset",  # remaining byte + '败: network reset' without \n
+        b"",
+    ])
+    t_now = [0.0]
+    monkeypatch.setattr(ns["time"], "monotonic", lambda: t_now[0])
+
+    class _FakeStdout:
+        def fileno(self):
+            return 77
+
+        def close(self):
+            events.append("stdout.close")
+
+    class _FakeProc:
+        def __init__(self, rc=0):
+            self.stdout = _FakeStdout()
+            self._rc = rc
+
+        def poll(self):
+            return self._rc
+
+        def wait(self, timeout=None):
+            return self._rc
+
+        def terminate(self):
+            events.append("terminate")
+
+        def kill(self):
+            events.append("kill")
+
+    class _FakeSelector:
+        def __init__(self):
+            self._step = 0
+
+        def register(self, fd, ev):
+            events.append(("register", fd))
+
+        def select(self, timeout=None):
+            self._step += 1
+            if self._step == 1:
+                # First call: silent timeout at 15s triggers heartbeat
+                t_now[0] = 15.0
+                return []
+            return [(None, 1)]
+
+        def close(self):
+            events.append("sel.close")
+
+    monkeypatch.setattr(ns["selectors"], "DefaultSelector", _FakeSelector)
+    monkeypatch.setattr(ns["os"], "read", lambda fd, n: next(chunks))
+    monkeypatch.setattr(ns["subprocess"], "Popen", lambda *a, **kw: _FakeProc(rc=0))
+
+    (tmp_path / "f1.csv").write_text("x", encoding="utf-8")
+    ns["_download_batch_stream"]("BaiduPCS-Go", ["BaiduPCS-Go", "download"], tmp_path, 2)
+    out = capsys.readouterr().out
+    assert "提示: 开始下载" in out
+    assert "[batch] 1/2 files on disk (15s)..." in out
+    assert "[BaiduPCS-Go] 失败: network reset" in out
+    assert "sel.close" in events and "stdout.close" in events
+
+    # Error exit includes tail and terminates live child on exception
+    class _BrokenSelector(_FakeSelector):
+        def select(self, timeout=None):
+            raise OSError("poll failed")
+
+    events.clear()
+
+    class _LiveProc(_FakeProc):
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            events.append(("wait", timeout))
+            return 1
+
+    monkeypatch.setattr(ns["selectors"], "DefaultSelector", _BrokenSelector)
+    monkeypatch.setattr(ns["subprocess"], "Popen", lambda *a, **kw: _LiveProc(rc=1))
+    with pytest.raises(OSError, match="poll failed"):
+        ns["_download_batch_stream"]("BaiduPCS-Go", ["BaiduPCS-Go", "download"], tmp_path, 1)
+    assert "terminate" in events and "stdout.close" in events and "sel.close" in events
+
+    # Fallback reader when selector cannot register pipe (e.g. Windows) + non-zero exit raises RuntimeError with tail
+    import io
+
+    class _UnsupportedSelector:
+        def register(self, fd, ev):
+            raise OSError("not a socket")
+
+        def close(self):
+            pass
+
+    class _FallbackProc(_FakeProc):
+        def __init__(self):
+            super().__init__(rc=2)
+            self.stdout = io.BytesIO("line1\nerror: denied\n".encode("utf-8"))
+
+    monkeypatch.setattr(ns["selectors"], "DefaultSelector", _UnsupportedSelector)
+    monkeypatch.setattr(ns["subprocess"], "Popen", lambda *a, **kw: _FallbackProc())
+    with pytest.raises(RuntimeError, match="exit 2.*error: denied"):
+        ns["_download_batch_stream"]("BaiduPCS-Go", ["BaiduPCS-Go", "download"], tmp_path, 1)
+
+
+def test_install_zip_binary_curl_timeouts_and_fallback(tmp_path, monkeypatch):
+    import io
+    import zipfile
+
+    ns = _load_remote_ns()
+    monkeypatch.setattr(ns["shutil"], "which", lambda name: "/usr/bin/curl" if name == "curl" else None)
+    dest_dir = tmp_path / "bin"
+    dest_dir.mkdir()
+    # Patch Path inside remote ns only for /usr/local/bin and /tmp/_install_rclone by overriding dest check via monkeypatch
+    orig_path = ns["Path"]
+    fake_tmp = tmp_path / "tmp_install"
+
+    def patched_path(arg):
+        if arg == "/usr/local/bin":
+            return dest_dir
+        if str(arg).startswith("/tmp/_install_"):
+            return fake_tmp
+        return orig_path(arg)
+
+    monkeypatch.setitem(ns, "Path", patched_path)
+    monkeypatch.setattr(ns["os"], "chmod", lambda p, mode: None)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("rclone-v1.73.0/rclone", b"#!/bin/sh\n")
+    zip_bytes = buf.getvalue()
+
+    curl_calls = []
+
+    def fake_run(cmd, **kw):
+        curl_calls.append((cmd, kw.get("timeout")))
+        url = cmd[-1]
+        if url == ns["RCLONE_URL"]:
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+        out_path = orig_path(cmd[cmd.index("-o") + 1])
+        out_path.write_bytes(zip_bytes)
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(ns["subprocess"], "run", fake_run)
+    installed = ns["_install_zip_binary"](ns["RCLONE_URL"], "rclone", (ns["RCLONE_FALLBACK_URL"],))
+    assert installed == str(dest_dir / "rclone")
+    assert orig_path(installed).is_file()
+    assert len(curl_calls) == 2
+    assert "--connect-timeout" in curl_calls[0][0] and "20" in curl_calls[0][0]
+    assert "--max-time" in curl_calls[0][0] and "120" in curl_calls[0][0]
+    assert curl_calls[0][1] == 420
+    assert curl_calls[1][0][-1] == ns["RCLONE_FALLBACK_URL"]
+
+
+def test_exec_streaming_marker_match_stdout_close_and_win32_taskkill(tmp_path, monkeypatch):
+    monkeypatch.setattr(bs, "BAIDU_CFG", tmp_path / "baidu.json")
+    bs.save_baidu_config(bduss="my_bduss_secret_12345", path=tmp_path / "baidu.json")
+    monkeypatch.setattr(bs.cm, "colab_bin", lambda: "colab")
+    monkeypatch.setattr(bs, "_new_runtime", lambda s: None)
+    monkeypatch.setattr(bs, "_colab_run", lambda *a, **kw: subprocess.CompletedProcess([], 0, "", ""))
+
+    closed = []
+
+    class _TrackedStdout:
+        def __init__(self, lines):
+            self._it = iter(lines)
+
+        def __iter__(self):
+            return self._it
+
+        def close(self):
+            closed.append(True)
+
+    class _Proc:
+        def __init__(self, lines, rc=0):
+            self.stdout = _TrackedStdout(lines)
+            self._rc = rc
+
+        def poll(self):
+            return self._rc
+
+        def wait(self, timeout=None):
+            return self._rc
+
+    # Filename containing __BIOFLOW_BAIDU_ERROR__ in `ls` table does NOT trigger failure
+    monkeypatch.setattr(
+        bs.subprocess,
+        "Popen",
+        lambda *a, **kw: _Proc(["  0  10B  2026-11-28 12:00:00  __BIOFLOW_BAIDU_ERROR__.txt\n"], 0),
+    )
+    assert bs.ls_baidu("/") == 0
+    assert closed == [True]
+
+    # Indented or leading marker line DOES trigger exit code 1
+    closed.clear()
+    monkeypatch.setattr(
+        bs.subprocess,
+        "Popen",
+        lambda *a, **kw: _Proc(["  __BIOFLOW_BAIDU_ERROR__: RuntimeError: bad\n"], 0),
+    )
+    assert bs.ls_baidu("/") == 1
+    assert closed == [True]
+
+    # On win32, interrupting a live process with a pid calls taskkill /F /T /PID and closes stdout
+    tk_calls = []
+    closed.clear()
+
+    class _WinLiveProc:
+        def __init__(self):
+            self.pid = 4321
+
+            def _gen():
+                yield "ok\n"
+                raise OSError("boom")
+
+            self._gen = _gen()
+            self.stdout = self
+
+        def __iter__(self):
+            return self._gen
+
+        def close(self):
+            closed.append(True)
+
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            return 1
+
+        def terminate(self):
+            raise AssertionError("terminate should not run when taskkill succeeds")
+
+        def kill(self):
+            raise AssertionError("kill should not run when wait succeeds")
+
+    monkeypatch.setattr(bs.sys, "platform", "win32")
+    monkeypatch.setattr(bs.subprocess, "Popen", lambda *a, **kw: _WinLiveProc())
+    monkeypatch.setattr(
+        bs.subprocess,
+        "run",
+        lambda cmd, **kw: tk_calls.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""),
+    )
+    with pytest.raises(OSError, match="boom"):
+        bs._exec_streaming(["colab.cmd", "exec"])
+    assert tk_calls == [["taskkill", "/F", "/T", "/PID", "4321"]]
+    assert closed == [True]

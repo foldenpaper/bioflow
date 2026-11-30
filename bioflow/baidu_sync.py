@@ -358,11 +358,13 @@ def plan_batches(files: list[dict], batch_gb: float = 15.0, max_files: int = 250
 
 _COMMON_REMOTE_HELPERS = r'''
 import base64
+import codecs
 import fnmatch
 import json
 import os
 import posixpath
 import re
+import selectors
 import shutil
 import subprocess
 import sys
@@ -408,8 +410,15 @@ def _install_zip_binary(url: str, bin_name: str, fallback_urls: tuple[str, ...] 
             try:
                 if curl_bin:
                     r = subprocess.run(
-                        [curl_bin, "-fsSL", "--retry", "3", "-o", str(zip_path), cand],
-                        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                        [
+                            curl_bin, "-fsSL",
+                            "--connect-timeout", "20",
+                            "--max-time", "120",
+                            "--retry", "3",
+                            "-o", str(zip_path), cand,
+                        ],
+                        stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                        encoding="utf-8", errors="replace", timeout=420,
                     )
                     if r.returncode != 0:
                         raise RuntimeError(((r.stdout or "") + (r.stderr or "")).strip()[-240:] or f"curl exit {r.returncode}")
@@ -651,13 +660,15 @@ def _existing_gdrive_files(rclone: str, remote: str, dst: str, is_single_file: b
         raise RuntimeError("Missing /tmp/.bioflow_rclone.conf inside Colab VM")
     _run_checked([rclone, "--config", str(RCLONE_CRED), "lsd", f"{remote}:"], f"rclone remote {remote}")
     target = f"{remote}:{dst}" if dst else f"{remote}:"
-    if is_single_file and dst.endswith("/" + src_name):
+    if is_single_file and src_name and (dst == src_name or dst.endswith("/" + src_name)):
         r = subprocess.run([rclone, "--config", str(RCLONE_CRED), "lsjson", target],
                            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
         if r.returncode != 0:
             return {}
         rows = json.loads(r.stdout or "[]")
-        return {src_name: int(row.get("Size", 0))} if rows else {}
+        if len(rows) == 1 and not rows[0].get("IsDir") and rows[0].get("Name", src_name) == src_name:
+            return {src_name: int(rows[0].get("Size", 0))}
+        return {}
     r = subprocess.run([rclone, "--config", str(RCLONE_CRED), "lsjson", "-R", "--files-only", target],
                        stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:
@@ -682,60 +693,130 @@ def _download_batch_stream(pcs: str, cmd: list[str], stage_root: Path, expected:
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        text=False,
+        bufsize=0,
     )
     assert proc.stdout is not None
     tail: list[str] = []
     buf = ""
-    while True:
-        chunk = proc.stdout.read(4096)
-        if not chunk:
-            break
-        buf += chunk
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    def _emit_line(raw: str) -> None:
+        nonlocal banner_printed
+        line = raw.strip()
+        if not line:
+            return
+        tail.append(line)
+        if len(tail) > 30:
+            tail.pop(0)
+        if not banner_printed and "提示:" in line:
+            print(f"  {line}", flush=True)
+            banner_printed = True
+        elif any(k in line.lower() for k in ("失败", "错误", "incorrect usage", "panic", "error:", "errno")):
+            print(f"  [BaiduPCS-Go] {line}", flush=True)
+
+    def _consume_bytes(raw_bytes: bytes) -> None:
+        nonlocal buf
+        buf += decoder.decode(raw_bytes, final=False)
         parts = re.split(r"[\r\n]+", buf)
         buf = parts.pop()
         for raw in parts:
-            line = raw.strip()
-            if not line:
-                continue
-            tail.append(line)
-            if len(tail) > 30:
-                tail.pop(0)
-            if not banner_printed and "提示:" in line:
-                print(f"  {line}", flush=True)
-                banner_printed = True
-            elif any(k in line.lower() for k in ("失败", "错误", "incorrect usage", "panic", "error:", "errno")):
-                print(f"  [BaiduPCS-Go] {line}", flush=True)
-            now_t = time.monotonic()
-            if now_t - last_print >= 15:
-                print(f"  [batch] {_count_staged_files(stage_root)}/{expected} files on disk ({now_t - t0:.0f}s)...", flush=True)
-                last_print = now_t
-    if buf.strip():
-        tail.append(buf.strip())
-    rc = proc.wait()
+            _emit_line(raw)
+
+    fd = None
+    try:
+        fd = proc.stdout.fileno()
+    except (AttributeError, OSError, ValueError):
+        fd = None
+    sel = None
+    if fd is not None:
+        try:
+            sel = selectors.DefaultSelector()
+            sel.register(fd, selectors.EVENT_READ)
+        except (OSError, ValueError, KeyError):
+            if sel is not None:
+                try:
+                    sel.close()
+                except OSError:
+                    pass
+                sel = None
+
+    try:
+        if sel is not None:
+            while True:
+                wait_s = max(0.1, 15.0 - (time.monotonic() - last_print))
+                events = sel.select(timeout=wait_s)
+                if events:
+                    raw_bytes = os.read(fd, 4096)
+                    if not raw_bytes:
+                        break
+                    _consume_bytes(raw_bytes)
+                now_t = time.monotonic()
+                if not events or now_t - last_print >= 15:
+                    print(f"  [batch] {_count_staged_files(stage_root)}/{expected} files on disk ({now_t - t0:.0f}s)...", flush=True)
+                    last_print = now_t
+        else:
+            while True:
+                raw_bytes = os.read(fd, 4096) if fd is not None else proc.stdout.read(4096)
+                if not raw_bytes:
+                    break
+                _consume_bytes(raw_bytes)
+                now_t = time.monotonic()
+                if now_t - last_print >= 15:
+                    print(f"  [batch] {_count_staged_files(stage_root)}/{expected} files on disk ({now_t - t0:.0f}s)...", flush=True)
+                    last_print = now_t
+        buf += decoder.decode(b"", final=True)
+        if buf.strip():
+            _emit_line(buf)
+        rc = proc.wait()
+    finally:
+        if sel is not None:
+            try:
+                sel.close()
+            except OSError:
+                pass
+        poll = getattr(proc, "poll", None)
+        if poll is not None and poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        stdout = getattr(proc, "stdout", None)
+        if stdout is not None and hasattr(stdout, "close"):
+            try:
+                stdout.close()
+            except OSError:
+                pass
     if rc != 0:
         raise RuntimeError(f"BaiduPCS-Go batch download failed (exit {rc}): " + " | ".join(tail[-8:]))
 
 
 def _locate_upload_root(batch_stage: Path, src: str, src_name: str, batch: list[dict]) -> Path:
     cands: list[Path] = []
-    raw_cands = [batch_stage / src.lstrip("/"), batch_stage]
-    if src_name:
-        raw_cands.insert(1, batch_stage / src_name)
-    for p in raw_cands:
+
+    def _add(p: Path) -> None:
         if p.is_dir() and p not in cands:
             cands.append(p)
+
     if src_name:
-        for p in batch_stage.rglob(src_name):
-            if p.is_dir() and p not in cands:
-                cands.append(p)
-    sample = batch[:25]
-    best = cands[0] if cands else batch_stage
-    best_hits = -1
+        _add(batch_stage / src.lstrip("/"))
+        _add(batch_stage / src_name)
+        for p in sorted(batch_stage.rglob("*")):
+            if p.name == src_name:
+                _add(p)
+    else:
+        for p in sorted(batch_stage.iterdir()):
+            _add(p)
+        for p in sorted(batch_stage.rglob("*")):
+            _add(p)
+    _add(batch_stage)
+
+    best = batch_stage
+    best_hits = 0
     for cand in cands:
-        hits = sum(1 for f in sample if (cand / f["rel_path"]).is_file())
+        hits = sum(1 for f in batch if (cand / f["rel_path"]).is_file())
         if hits > best_hits:
             best_hits = hits
             best = cand
@@ -799,7 +880,10 @@ def main():
                 )
                 upload_root = batch_stage
                 if not (upload_root / batch[0]["rel_path"]).is_file():
-                    upload_root = _locate_upload_root(batch_stage, PARAMS["src"], src_name, batch)
+                    upload_root = next(
+                        (p.parent for p in sorted(batch_stage.rglob("*")) if p.is_file() and p.name == src_name),
+                        batch_stage,
+                    )
                 if not (upload_root / batch[0]["rel_path"]).is_file():
                     raise RuntimeError(f"Downloaded file missing from staging: {batch[0]['rel_path']}")
             else:
@@ -815,6 +899,10 @@ def main():
                     len(batch),
                 )
                 upload_root = _locate_upload_root(batch_stage, PARAMS["src"], src_name, batch)
+                if not any((upload_root / f["rel_path"]).is_file() for f in batch):
+                    upload_root = STAGE_DIR / f"b{idx}_retry"
+                    shutil.rmtree(upload_root, ignore_errors=True)
+                    upload_root.mkdir(parents=True, exist_ok=True)
                 missing = [f for f in batch if not (upload_root / f["rel_path"]).is_file()]
                 if missing:
                     print(f"  retrying {len(missing)} missing file(s)...", flush=True)
@@ -831,7 +919,7 @@ def main():
                         raise RuntimeError(
                             f"Downloaded file(s) missing from staging: {[f['rel_path'] for f in still_missing[:10]]}"
                         )
-            if is_single and len(batch) == 1 and PARAMS["dst"].endswith("/" + src_name):
+            if is_single and len(batch) == 1 and src_name and (PARAMS["dst"] == src_name or PARAMS["dst"].endswith("/" + src_name)):
                 local_file = upload_root / batch[0]["rel_path"]
                 up_cmd = [
                     rclone, "--config", str(RCLONE_CRED), "copyto",
@@ -840,13 +928,16 @@ def main():
             else:
                 up_cmd = [
                     rclone, "--config", str(RCLONE_CRED), "copy",
-                    str(upload_root), dst_spec, "--transfers", "8", "--checkers", "16",
+                    str(upload_root), dst_spec, "--exclude", "*.BaiduPCS-Go-downloading",
+                    "--transfers", "8", "--checkers", "16",
                     "--stats", "15s", "--stats-one-line", "--stats-log-level", "NOTICE",
                 ]
             r = subprocess.run(up_cmd, stdin=subprocess.DEVNULL)
             if r.returncode != 0:
                 raise RuntimeError(f"rclone upload failed in batch {idx} (exit {r.returncode})")
             shutil.rmtree(batch_stage, ignore_errors=True)
+            if upload_root != batch_stage:
+                shutil.rmtree(upload_root, ignore_errors=True)
             print(f"  batch {idx} done in {time.monotonic() - t_b:.1f}s", flush=True)
         print(f"Transfer complete in {time.monotonic() - t_all:.1f}s.")
     except BaseException as exc:
@@ -903,7 +994,7 @@ def _exec_streaming(cmd: list[str], log: str | None = None) -> int:
         )
         assert proc.stdout is not None
         for line in proc.stdout:
-            if "__BIOFLOW_BAIDU_ERROR__" in line:
+            if line.lstrip().startswith("__BIOFLOW_BAIDU_ERROR__:"):
                 saw_error = True
             sys.stdout.write(line)
             sys.stdout.flush()
@@ -916,12 +1007,30 @@ def _exec_streaming(cmd: list[str], log: str | None = None) -> int:
         if proc is not None:
             poll = getattr(proc, "poll", None)
             if poll is not None and poll() is None:
-                proc.terminate()
+                pid = getattr(proc, "pid", None)
+                killed_tree = False
+                if sys.platform == "win32" and pid:
+                    try:
+                        tk = subprocess.run(
+                            ["taskkill", "/F", "/T", "/PID", str(pid)],
+                            stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+                        )
+                        killed_tree = tk.returncode == 0
+                    except (OSError, subprocess.SubprocessError):
+                        killed_tree = False
+                if not killed_tree:
+                    proc.terminate()
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
+            stdout = getattr(proc, "stdout", None)
+            if stdout is not None and hasattr(stdout, "close"):
+                try:
+                    stdout.close()
+                except OSError:
+                    pass
         if fh is not None:
             fh.close()
 
