@@ -303,7 +303,13 @@ def check(plan: dict, project=None) -> list[str]:
             if st.get("card") == "adhoc":
                 from . import adhoc
                 sname = st.get("step", "")
-                g_errs = adhoc.check_guardrails(sname, st.get("slot"))
+                meta = adhoc.load_meta(project, sname) if project is not None else {}
+                plan_slot = st.get("slot")
+                meta_slot = meta.get("slot") if isinstance(meta, dict) else None
+                eff_slot = plan_slot or meta_slot
+                g_errs = adhoc.check_guardrails(sname, eff_slot, require_slot=True)
+                if plan_slot and meta_slot and str(plan_slot) != str(meta_slot):
+                    g_errs.append(f"ad-hoc step {sname!r} slot mismatch: plan has {plan_slot!r}, meta.yaml has {meta_slot!r}")
                 out.extend(f"{i}: {e}" for e in g_errs)
                 if project is not None and not g_errs:
                     rf = adhoc.step_dir(project, sname) / "run.py"
@@ -311,7 +317,7 @@ def check(plan: dict, project=None) -> list[str]:
                         out.append(f"{i}: ad-hoc step {sname!r} missing {rf}")
                     else:
                         out.extend(f"{i}: {e}" for e in adhoc.check_guardrails(
-                            sname, st.get("slot"), rf.read_text(encoding="utf-8")))
+                            sname, eff_slot, rf.read_text(encoding="utf-8"), require_slot=True))
     return out
 
 

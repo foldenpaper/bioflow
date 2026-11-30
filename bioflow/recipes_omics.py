@@ -13,7 +13,7 @@ import pandas as pd
 from . import decisions, gate, io, methods, notebook as nb, rules
 from .decisions import DecisionPending
 from .figures import layout, save_figure
-from .recipes import _de_counts, _design_choice, _step, run_adhoc_steps, user_excluded
+from .recipes import _de_counts, _design_choice, _step, run_adhoc_steps, run_step_card, user_excluded
 
 
 def load_omics(project, d: dict, data_dir: Path):
@@ -38,6 +38,8 @@ def load_omics(project, d: dict, data_dir: Path):
 
 
 def _flags(project, ds, a):
+    if "qc_flag" not in a.obs:
+        return
     for s, flag in a.obs["qc_flag"].items():
         if flag:
             decisions.notify(project, f"{ds}:qc:{s}", f"Sample {s}: {flag}",
@@ -57,12 +59,23 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
     a = load_omics(project, d, ctx["data_dir"])
     prot = d["modality"] == "proteomics"
     qc_card = rules.card_for(d.get("steps"), "qc", "prot_qc_normalize" if prot else "metab_qc_normalize")
-    a = methods.run(qc_card, a, project, dataset=ds, **(p.get("qc") or {}))
+    ran_built = []
+    if qc_card:
+        a = run_step_card(project, d, "qc", qc_card, a, ds, **(p.get("qc") or {}))
+        if qc_card == "adhoc":
+            ran_built.append("qc")
     _flags(project, ds, a)
-    if rules.card_for(d.get("steps"), "impute", "impute_left_censored"):
-        a = methods.run("impute_left_censored", a, project, dataset=ds, seed=ctx.get("seed", 0),
-                        **(p.get("impute") or {}))
+    imp_card = rules.card_for(d.get("steps"), "impute", "impute_left_censored")
+    if imp_card:
+        ikw = dict(p.get("impute") or {})
+        if imp_card != "adhoc":
+            ikw["seed"] = ctx.get("seed", 0)
+        a = run_step_card(project, d, "impute", imp_card, a, ds, **ikw)
+        if imp_card == "adhoc":
+            ran_built.append("impute")
     de_card = rules.card_for(d.get("steps"), "de", "limma_moderated_t")
+    if de_card == "adhoc":
+        raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
         de_p = dict(p.get("de") or {})
         if de_card != "limma_moderated_t":
@@ -72,13 +85,14 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
     else:
         _step(project, ds, "04", "skip", "", "descriptive only")
     de = a.uns.get("de")
-    q = a.uns["omics_qc"]
+    q = a.uns.get("omics_qc") or {}
+    flagged = {s: f for s, f in a.obs["qc_flag"].items() if f} if "qc_flag" in a.obs else {}
     summary = {"id": ds, "modality": d["modality"], "n_samples": int(a.n_obs), "n_features": int(a.n_vars),
-               "features_before_filter": q["features_before"], "pct_missing": q["pct_missing"],
+               "features_before_filter": q.get("features_before", int(a.n_vars)), "pct_missing": q.get("pct_missing"),
                "rsd_removed": q.get("rsd_removed"), "qc_injections": q.get("qc_injections"),
                "imputation": a.uns.get("imputation"),
                "replicates": a.obs.groupby("condition", observed=True)["sample"].nunique().to_dict(),
-               "pc_variance": q["pc_variance"][:2], "flagged": {s: f for s, f in a.obs["qc_flag"].items() if f},
+               "pc_variance": (q.get("pc_variance") or [])[:2], "flagged": flagged,
                "contrast": c, "de_card": de_card, "design": a.uns.get("de_design")}
     if de is not None:
         summary["de"] = _de_counts({"all": de})["all"]
@@ -90,7 +104,11 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
     if de is not None and enr:
         kw = dict(p.get("enrichment") or {})
         try:
-            a = methods.run(enr, a, project, dataset=ds, de_key="de", organism=d.get("organism"), **kw)
+            if enr != "adhoc":
+                kw.update(de_key="de", organism=d.get("organism"))
+            a = run_step_card(project, d, "enrichment", enr, a, ds, **kw)
+            if enr == "adhoc":
+                ran_built.append("enrichment")
         except Exception as e:  # noqa: BLE001  network or id mismatch: DE stands
             _step(project, ds, "11", "failed", enr, f"{type(e).__name__}: {str(e)[:120]}")
             decisions.notify(project, f"{ds}:enrichment:failed", f"{enr} failed, run went on", str(e)[:200],
@@ -104,7 +122,8 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
                                 "up": list(label[sig.score > 0].head(5)), "down": list(label[sig.score < 0].head(5))}
     else:
         _step(project, ds, "11", "skip", "", "no enrichment step in the plan")
-    a, adhoc_ran = run_adhoc_steps(project, d, a)
+    a, adhoc_ran = run_adhoc_steps(project, d, a, skip_steps=("qc", "impute", "de", "enrichment"),
+                                   executed_steps=ran_built)
     if adhoc_ran:
         summary["adhoc_steps"] = adhoc_ran
     ctx.setdefault("adata", {})[ds] = a

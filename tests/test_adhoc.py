@@ -224,3 +224,99 @@ def test_cli_adhoc_commands(tmp_path, capsys):
     main(["adhoc", "list", str(proj)])
     items = json.loads(capsys.readouterr().out)
     assert items[0]["step"] == "norm_extra" and items[0]["smoke_ok"] is True
+
+
+def test_builtin_step_adhoc_dispatch_guardrails_and_promote_receipts(tmp_path, monkeypatch):
+    from bioflow import recipes_omics
+
+    proj = _make_adhoc_project(tmp_path, name="proj_builtin")
+    sdir = adhoc.init(proj, "qc", "01_qc_preprocessing", ["scRNA-seq"], title="Custom QC")
+    (sdir / "run.py").write_text(
+        '''DEFAULTS = {"min_expr": 1.0}
+def run(adata, project=None, min_expr=1.0, **params):
+    adata.uns["adhoc_qc_used"] = float(min_expr)
+    return adata
+''',
+        encoding="utf-8",
+    )
+    meta = yaml.safe_load((sdir / "meta.yaml").read_text(encoding="utf-8"))
+    meta.update({"requires": {"obs": ["sample"], "packages": []}, "inputs": ["Raw AnnData"],
+                 "outputs": ["QC AnnData"], "pitfalls": ["Check sample counts"]})
+    (sdir / "meta.yaml").write_text(yaml.safe_dump(meta, sort_keys=False), encoding="utf-8")
+
+    P = pl.load(proj)
+    d = P["datasets"][0]
+    sig_before = recipes.prefix_settings(proj, d, {"seed": 0})
+    assert "qc" in sig_before.get("adhoc_sha", {})
+
+    # run_step_card dispatches adhoc without KeyError and injects DEFAULTS
+    a0 = adhoc._make_toy_input("scRNA-seq")
+    out = recipes.run_step_card(proj, d, "qc", "adhoc", a0, "GSE1_scRNA")
+    assert out.uns["adhoc_qc_used"] == 1.0
+
+    # run_step_card also works in omics_condition without calling prot_qc_normalize
+    monkeypatch.setattr(recipes_omics, "load_omics", lambda p, dd, data_dir: adhoc._make_toy_input("scRNA-seq"))
+    monkeypatch.setattr(recipes_omics, "_flags", lambda p, ds, a: None)
+    d_om = {
+        "id": "PXD1", "modality": "proteomics", "recipe": "omics_condition",
+        "contrast": {"key": "condition", "reference": "Ctrl", "treated": "Trt"},
+        "steps": [{"step": "qc", "card": "adhoc"}, {"step": "impute", "card": None},
+                  {"step": "de", "card": None}, {"step": "enrichment", "card": None}],
+        "params": {},
+    }
+    monkeypatch.setattr(recipes_omics.gate, "guard", lambda p, dd, summary, fn: summary)
+    om_out = recipes_omics.omics_condition(proj, d_om, {"seed": 0, "data_dir": tmp_path})
+    assert om_out["adhoc_steps"] == ["qc"]
+
+    # Case-insensitive & methods/ write guardrails + de*.csv write block + missing slot fail-closed
+    assert any("LESSONS.md" in e for e in adhoc.check_guardrails("qc", "01_qc_preprocessing",
+                                                                 'def run(adata, project=None):\n    x = f"dir/lessons.md"\n    return adata\n'))
+    assert any("methods/" in e for e in adhoc.check_guardrails("qc", "01_qc_preprocessing",
+                                                               'def run(adata, project=None):\n    x = "methods\\\\foo"\n    return adata\n'))
+
+    de_dir = adhoc.init(proj, "bad_writer", "03_annotation", ["scRNA-seq"], plan_attach=False)
+    (de_dir / "run.py").write_text(
+        '''def run(adata, project=None, **params):
+    if project is not None:
+        from bioflow.project import table_path
+        import pandas as pd
+        p = table_path(project, "de_fake")
+        pd.DataFrame({"gene": ["G1"]}).to_csv(p, index=False)
+    return adata
+''',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="de\\*.csv"):
+        adhoc.run(proj, "bad_writer", adhoc._make_toy_input("scRNA-seq"), dataset="GSE1_scRNA", smoke_first=False)
+
+    # verify_benchmark requires callable fn (never falls back to bench_cases.REGISTRY)
+    bres_nocall = adhoc.verify_benchmark(proj, "qc", [{"case": "sc_qc_toy", "tier": "toy", "pass": {"min": ">= 1"}}])
+    assert not bres_nocall["ok"] and "callable fn" in bres_nocall["cases"][0]["error"]
+
+    # promote copies bench_check.py and preserves meta + benchmark_receipt
+    root = tmp_path / "repo2"
+    shutil.copytree(ROOT / "methods", root / "methods")
+    shutil.copy(ROOT / "LESSONS.md", root / "LESSONS.md")
+    (root / "learn").mkdir()
+    shutil.copy(ROOT / "learn" / "watch.yaml", root / "learn" / "watch.yaml")
+    (sdir / "bench_check.py").write_text(
+        '''from bioflow import adhoc
+def check_fn(run_fn, workdir):
+    out = run_fn(adhoc._make_toy_input("scRNA-seq"), project=workdir)
+    return {"used": float(out.uns["adhoc_qc_used"])}
+CASES = [{"case": "qc_toy", "tier": "toy", "why": "check", "pass": {"used": "== 1.0"}, "fn": check_fn}]
+''',
+        encoding="utf-8",
+    )
+    inbox_dir = adhoc.promote(proj, "qc", card_id="custom_qc_card", root=root)
+    assert (inbox_dir / "bench_check.py").exists()
+    card = yaml.safe_load((inbox_dir / "card.yaml").read_text(encoding="utf-8"))
+    assert card["inputs"] == ["Raw AnnData"] and card["outputs"] == ["QC AnnData"]
+    assert "Check sample counts" in card["pitfalls"]
+    assert card["review"]["benchmark_receipt"]["cases"][0]["case"] == "qc_toy"
+
+    # multi-dataset without dataset= raises if ambiguous
+    P["datasets"].append({**P["datasets"][0], "id": "GSE2_scRNA"})
+    (proj / "plan.yaml").write_text(yaml.safe_dump(P, sort_keys=False), encoding="utf-8")
+    with pytest.raises(ValueError, match="multiple datasets"):
+        adhoc.init(proj, "extra_step", "03_annotation", ["scRNA-seq"])

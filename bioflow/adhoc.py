@@ -20,7 +20,39 @@ from .project import ROOT, output_group
 DIR = "adhoc"
 FORBIDDEN_STEPS = {"de", "differential", "04_differential"}
 FORBIDDEN_SLOTS = {"04_differential"}
-FORBIDDEN_WRITE_TARGETS = ("rules.py", "LESSONS.md")
+FORBIDDEN_WRITE_TARGETS = ("rules.py", "LESSONS.md", "methods/", "learn/inbox")
+
+
+def _repo_guard_snapshot(root: Path) -> dict[str, tuple[int, int]]:
+    """Snapshot protected repo rule/method/inbox paths to detect runtime writes during ad-hoc tests."""
+    snap: dict[str, tuple[int, int]] = {}
+    if not root.exists():
+        return snap
+    for rel in ("bioflow/rules.py", "LESSONS.md"):
+        p = root / rel
+        if p.exists():
+            st = p.stat()
+            snap[rel] = (st.st_mtime_ns, st.st_size)
+    for folder in ("methods", "learn/inbox"):
+        d = root / folder
+        if d.exists():
+            for p in sorted(d.rglob("*")):
+                if p.is_file():
+                    st = p.stat()
+                    snap[p.relative_to(root).as_posix()] = (st.st_mtime_ns, st.st_size)
+    return snap
+
+
+def _de_table_snapshot(project: Path) -> dict[str, tuple[int, int]]:
+    troot = Path(project) / "results" / "tables"
+    if not troot.exists():
+        return {}
+    snap: dict[str, tuple[int, int]] = {}
+    for p in sorted(troot.rglob("de*.csv")):
+        if p.is_file():
+            st = p.stat()
+            snap[p.relative_to(project).as_posix()] = (st.st_mtime_ns, st.st_size)
+    return snap
 
 
 def _now() -> str:
@@ -96,13 +128,26 @@ def _docstring_nodes(tree: ast.AST) -> set[int]:
     return ids
 
 
-def check_guardrails(step: str, slot: str | None = None, code: str | None = None) -> list[str]:
+def _string_nodes_text(node: ast.AST) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts = [v.value for v in node.values if isinstance(v, ast.Constant) and isinstance(v.value, str)]
+        return "".join(parts)
+    return None
+
+
+def check_guardrails(step: str, slot: str | None = None, code: str | None = None,
+                     require_slot: bool = False) -> list[str]:
     """Verify ad-hoc step obeys hard BioFlow guardrails."""
     errs = []
     if str(step).strip().lower() in FORBIDDEN_STEPS:
         errs.append(f"ad-hoc code is forbidden for condition DE step {step!r}; use a pseudobulk/sample-level card")
-    if slot and str(slot).strip() in FORBIDDEN_SLOTS:
-        errs.append(f"ad-hoc code is forbidden for slot {slot!r}; condition DE must use a verified card")
+    slot_s = str(slot or "").strip()
+    if slot_s in FORBIDDEN_SLOTS:
+        errs.append(f"ad-hoc code is forbidden for slot {slot_s!r}; condition DE must use a verified card")
+    elif (require_slot and not slot_s) or (slot_s and slot_s not in methods.SLOTS):
+        errs.append(f"unknown or missing slot {slot!r}; choose from {sorted(methods.SLOTS)}")
     if code is not None:
         try:
             tree = ast.parse(code)
@@ -114,9 +159,11 @@ def check_guardrails(step: str, slot: str | None = None, code: str | None = None
             errs.append("run.py must define top-level def run(adata, project=None, **params)")
         docs = _docstring_nodes(tree)
         for node in ast.walk(tree):
-            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docs:
+            txt = _string_nodes_text(node)
+            if txt is not None and id(node) not in docs:
+                norm = txt.replace("\\", "/").lower()
                 for target in FORBIDDEN_WRITE_TARGETS:
-                    if target in node.value:
+                    if target.lower() in norm:
                         errs.append(f"ad-hoc code cannot reference or modify {target}")
                         break
     return errs
@@ -239,7 +286,16 @@ def init(project, step: str, slot: str, modalities: list[str] | str, title: str 
     if plan_attach and plan_f.exists():
         plan = yaml.safe_load(plan_f.read_text(encoding="utf-8")) or {}
         ds_list = plan.get("datasets") or []
-        target = next((x for x in ds_list if dataset is None or x.get("id") == dataset), None)
+        if dataset is not None:
+            target = next((x for x in ds_list if x.get("id") == dataset), None)
+        elif len(ds_list) <= 1:
+            target = ds_list[0] if ds_list else None
+        else:
+            matches = [x for x in ds_list if x.get("modality") in mods]
+            if len(matches) == 1:
+                target = matches[0]
+            else:
+                raise ValueError("plan.yaml has multiple datasets; specify dataset= explicitly")
         if target is not None:
             steps = target.setdefault("steps", [])
             entry = {
@@ -280,21 +336,26 @@ def smoke_test(project, step: str, modality: str | None = None, params: dict | N
     sha = code_sha256(run_f)
     mod_name = modality or ((meta.get("modalities") or ["scRNA-seq"])[0])
     rcpt = load_receipt(project, step)
-    with tempfile.TemporaryDirectory(prefix="bioflow_adhoc_smoke_") as tmp:
-        try:
+    before_repo = _repo_guard_snapshot(ROOT)
+    try:
+        with tempfile.TemporaryDirectory(prefix="bioflow_adhoc_smoke_", ignore_cleanup_errors=True) as tmp:
             adata = _make_toy_input(mod_name)
             mod = _load_module(run_f, f"bioflow_adhoc_smoke_{_safe_step(step)}")
-            out = mod.run(adata, project=Path(tmp), **(params or {}))
+            used = {**getattr(mod, "DEFAULTS", {}), **(params or {})}
+            out = mod.run(adata, project=Path(tmp), **used)
             if out is None:
                 raise RuntimeError("run() returned None instead of an AnnData")
-            rcpt.update({"smoke_ok": True, "code_sha256": sha, "smoke_time": _now(), "error": ""})
-            _save_receipt(project, step, rcpt)
-            return {"ok": True, "code_sha256": sha, "error": ""}
-        except Exception as exc:  # noqa: BLE001
-            err = f"{type(exc).__name__}: {exc}"[:300]
-            rcpt.update({"smoke_ok": False, "code_sha256": sha, "smoke_time": _now(), "error": err})
-            _save_receipt(project, step, rcpt)
-            return {"ok": False, "code_sha256": sha, "error": err}
+            after_repo = _repo_guard_snapshot(ROOT)
+            if after_repo != before_repo:
+                raise ValueError("ad-hoc code modified protected repo paths (rules.py / LESSONS.md / methods / inbox)")
+        rcpt.update({"smoke_ok": True, "code_sha256": sha, "smoke_time": _now(), "error": ""})
+        _save_receipt(project, step, rcpt)
+        return {"ok": True, "code_sha256": sha, "error": ""}
+    except Exception as exc:  # noqa: BLE001
+        err = f"{type(exc).__name__}: {exc}"[:300]
+        rcpt.update({"smoke_ok": False, "code_sha256": sha, "smoke_time": _now(), "error": err})
+        _save_receipt(project, step, rcpt)
+        return {"ok": False, "code_sha256": sha, "error": err}
 
 
 def run(project, step: str, adata, dataset: str | None = None, smoke_first: bool = True, **params):
@@ -305,9 +366,9 @@ def run(project, step: str, adata, dataset: str | None = None, smoke_first: bool
     if not run_f.exists():
         raise FileNotFoundError(f"no ad-hoc script at {run_f}")
     meta = load_meta(project, step)
-    slot = meta.get("slot") or "03_annotation"
+    slot = meta.get("slot")
     code = run_f.read_text(encoding="utf-8")
-    errs = check_guardrails(step, slot, code)
+    errs = check_guardrails(step, slot, code, require_slot=True)
     if errs:
         raise ValueError("; ".join(errs))
 
@@ -334,9 +395,14 @@ def run(project, step: str, adata, dataset: str | None = None, smoke_first: bool
     used = {**getattr(mod, "DEFAULTS", {}), **params}
     synth_card = {"id": f"adhoc:{step}", "slot": slot, "status": "adhoc_unverified", "_dir": sdir}
     sid = provenance.begin_step(project, synth_card, dataset, used)
+    de_before = _de_table_snapshot(project)
     try:
         with output_group(dataset), provenance.dataset(dataset):
-            out = mod.run(adata, project=project, **params)
+            out = mod.run(adata, project=project, **used)
+        if out is None:
+            raise RuntimeError(f"ad-hoc step {step!r} returned None instead of an AnnData")
+        if _de_table_snapshot(project) != de_before:
+            raise ValueError("ad-hoc code is forbidden from writing or modifying condition DE tables (de*.csv)")
     except Exception as exc:
         nb.record_method_run(project, synth_card, dataset, "failed", f"{type(exc).__name__}: {exc}"[:160])
         provenance.end_step(project, sid, "failed", f"{type(exc).__name__}: {exc}"[:300])
@@ -382,8 +448,7 @@ def verify_benchmark(project, step: str, benchmark_specs: list[dict] | None = No
 
     sha = code_sha256(run_f)
     results = []
-    cache: dict = {}
-    with tempfile.TemporaryDirectory(prefix="bioflow_adhoc_bench_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="bioflow_adhoc_bench_", ignore_cleanup_errors=True) as tmp:
         for spec in specs:
             name = spec.get("case", "unnamed")
             tier = spec.get("tier")
@@ -397,12 +462,9 @@ def verify_benchmark(project, step: str, benchmark_specs: list[dict] | None = No
 
             fn = spec.get("fn")
             try:
-                if callable(fn):
-                    vals = fn(mod.run, Path(tmp))
-                elif name in bench_cases.REGISTRY:
-                    vals = bench_cases.REGISTRY[name]["fn"](dict(spec.get("params") or {}), Path(tmp), cache)
-                else:
-                    raise ValueError(f"benchmark case {name!r} has no callable fn and is not in bench_cases.REGISTRY")
+                if not callable(fn):
+                    raise ValueError(f"benchmark case {name!r} must provide a callable fn(run_fn, workdir) testing mod.run")
+                vals = fn(mod.run, Path(tmp))
                 metrics = {}
                 case_ok = True
                 for m, rule in rules_map.items():
@@ -427,6 +489,8 @@ def promote(project, step: str, card_id: str | None = None, why: str = "", citat
             doi: str = "", pmid: str = "", repo: str = "", benchmark_specs: list[dict] | None = None,
             by: str = "agent", root: Path = ROOT) -> Path:
     """Promote a passing, benchmarked ad-hoc script into learn/inbox/<card_id>/ as status: draft."""
+    import shutil
+
     project = Path(project)
     sdir = step_dir(project, step)
     run_f = sdir / "run.py"
@@ -435,7 +499,7 @@ def promote(project, step: str, card_id: str | None = None, why: str = "", citat
     meta = load_meta(project, step)
     slot = meta.get("slot") or ""
     code = run_f.read_text(encoding="utf-8")
-    errs = check_guardrails(step, slot, code)
+    errs = check_guardrails(step, slot, code, require_slot=True)
     if errs:
         raise ValueError("; ".join(errs))
 
@@ -450,14 +514,30 @@ def promote(project, step: str, card_id: str | None = None, why: str = "", citat
         if not bres["ok"]:
             failed = [c["case"] for c in bres["cases"] if not c["ok"]]
             raise ValueError(f"ad-hoc benchmark failed ({', '.join(failed)}); cannot promote")
+        rcpt = load_receipt(project, step)
+
+    specs_source = list(benchmark_specs or [])
+    if not specs_source and (sdir / "bench_check.py").exists():
+        bmod = _load_module(sdir / "bench_check.py", f"bioflow_adhoc_bchk_{_safe_step(step)}")
+        specs_source = list(getattr(bmod, "CASES", []) or [])
 
     cid = card_id or re.sub(r"[^a-z0-9]+", "_", step.lower()).strip("_")
     bench_decl = []
-    for s in (benchmark_specs or []):
+    local_specs = []
+    for s in specs_source:
+        spec_meta = {
+            "case": s.get("case"), "tier": s.get("tier"), "why": s.get("why", ""), "pass": dict(s.get("pass") or {}),
+        }
+        local_specs.append(spec_meta)
         if s.get("case") in bench_cases.REGISTRY:
-            bench_decl.append({
-                "case": s["case"], "tier": s["tier"], "why": s.get("why", ""), "pass": s["pass"],
-            })
+            bench_decl.append(spec_meta)
+
+    reqs = meta.get("requires") if isinstance(meta.get("requires"), dict) else {}
+    reqs = {"obs": list(reqs.get("obs") or ["sample"]), "packages": list(reqs.get("packages") or []),
+            **{k: v for k, v in reqs.items() if k not in ("obs", "packages")}}
+    pitfalls = list(meta.get("pitfalls") or [])
+    if "Promoted from project ad-hoc script; add a tests/ toy-data test before marking verified." not in pitfalls:
+        pitfalls.append("Promoted from project ad-hoc script; add a tests/ toy-data test before marking verified.")
 
     card = {
         "id": cid,
@@ -469,10 +549,10 @@ def promote(project, step: str, card_id: str | None = None, why: str = "", citat
         "language": "python",
         "when_to_use": meta.get("when_to_use") or f"Use for {step}.",
         "when_not_to_use": meta.get("when_not_to_use") or "Do not use outside tested conditions.",
-        "requires": {"obs": ["sample"], "packages": []},
-        "inputs": ["AnnData"],
-        "outputs": ["Updated AnnData / results/tables"],
-        "pitfalls": ["Promoted from project ad-hoc script; add a tests/ toy-data test before marking verified."],
+        "requires": reqs,
+        "inputs": list(meta.get("inputs") or ["AnnData"]),
+        "outputs": list(meta.get("outputs") or ["Updated AnnData / results/tables"]),
+        "pitfalls": pitfalls,
         "source": {
             "citation": citation or f"Promoted from ad-hoc step {step} in {project.name}",
             "doi": doi,
@@ -491,7 +571,17 @@ def promote(project, step: str, card_id: str | None = None, why: str = "", citat
         by=by,
         root=root,
     )
-    rcpt = load_receipt(project, step)
+    if (sdir / "bench_check.py").exists():
+        shutil.copy2(sdir / "bench_check.py", inbox_dir / "bench_check.py")
+    card_f = inbox_dir / "card.yaml"
+    stored = yaml.safe_load(card_f.read_text(encoding="utf-8"))
+    stored.setdefault("review", {})["benchmark_receipt"] = {
+        "code_sha256": rcpt.get("bench_sha256") or sha,
+        "bench_time": rcpt.get("bench_time") or _now(),
+        "cases": rcpt.get("bench_cases") or local_specs,
+        "local_specs": local_specs,
+    }
+    card_f.write_text(yaml.safe_dump(stored, sort_keys=False, allow_unicode=True, width=100), encoding="utf-8")
     rcpt["promoted_id"] = cid
     _save_receipt(project, step, rcpt)
     return inbox_dir
