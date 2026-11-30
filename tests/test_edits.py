@@ -24,7 +24,8 @@ def _program(tmp_path, name="ir"):
 
 
 def _post(url, path, body):
-    req = urllib.request.Request(url + path, method="POST", data=json.dumps(body).encode())
+    req = urllib.request.Request(url + path, method="POST", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
     try:
         return json.load(urllib.request.urlopen(req))
     except urllib.error.HTTPError as e:

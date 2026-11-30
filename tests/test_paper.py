@@ -127,7 +127,8 @@ def test_paper_web_and_cli(tmp_path, monkeypatch, capsys):
     url = f"http://127.0.0.1:{srv.server_address[1]}"
 
     def post(path, body):
-        req = urllib.request.Request(url + path, method="POST", data=json.dumps(dict(project="dss", **body)).encode())
+        req = urllib.request.Request(url + path, method="POST", data=json.dumps(dict(project="dss", **body)).encode(),
+                                     headers={"Content-Type": "application/json"})
         try:
             return json.load(urllib.request.urlopen(req))
         except urllib.error.HTTPError as e:

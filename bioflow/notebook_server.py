@@ -51,7 +51,7 @@ def _state(base: Path, readonly: bool = False) -> dict:
 
 
 def tailscale_ip() -> str | None:
-    """Return this machine's Tailscale IPv4 address (100.64.0.0/10) if active, else None."""
+    """Return this machine's Tailscale IPv4 address (100.64.0.0/10) only when Tailscale is active."""
     candidates = [
         shutil.which("tailscale"),
         r"C:\Program Files\Tailscale\tailscale.exe",
@@ -61,7 +61,28 @@ def tailscale_ip() -> str | None:
         if not exe or not Path(exe).exists():
             continue
         try:
-            out = subprocess.check_output([exe, "ip", "-4"], text=True, timeout=3, stderr=subprocess.DEVNULL)
+            st_out = subprocess.check_output(
+                [exe, "status", "--json"], text=True, encoding="utf-8", errors="replace",
+                timeout=3, stderr=subprocess.DEVNULL,
+            )
+            data = json.loads(st_out)
+            if isinstance(data, dict) and "BackendState" in data:
+                if data.get("BackendState") != "Running":
+                    return None
+                for raw in (data.get("Self") or {}).get("TailscaleIPs") or []:
+                    try:
+                        ip = ipaddress.IPv4Address(str(raw).strip())
+                        return str(ip)
+                    except ValueError:
+                        continue
+                return None
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            out = subprocess.check_output(
+                [exe, "ip", "-4"], text=True, encoding="utf-8", errors="replace",
+                timeout=3, stderr=subprocess.DEVNULL,
+            )
             for line in out.splitlines():
                 line = line.strip()
                 if line:
@@ -69,17 +90,6 @@ def tailscale_ip() -> str | None:
                     return str(ip)
         except Exception:  # noqa: BLE001
             continue
-    cgnat = ipaddress.IPv4Network("100.64.0.0/10")
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            addr = info[4][0]
-            try:
-                if ipaddress.IPv4Address(addr) in cgnat:
-                    return addr
-            except ValueError:
-                continue
-    except OSError:
-        pass
     return None
 
 
@@ -128,7 +138,19 @@ def _step_status(proj, dataset: str, step: str) -> str:
     return next((r["status"] for r in rows if r["step"][:2] == str(step)[:2]), "")
 
 
+_TOKEN_RE = re.compile(r"^[A-Za-z0-9._~-]{4,128}$")
+
+
+def _validate_token(token: str) -> str:
+    if not isinstance(token, str) or not _TOKEN_RE.fullmatch(token):
+        raise ValueError("invalid token: use 4-128 URL-safe characters [A-Za-z0-9._~-]")
+    return token
+
+
 def make_handler(base: Path, *, token: str | None = None, readonly: bool = False):
+    if token is not None:
+        token = _validate_token(token)
+
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):  # quiet
             pass
@@ -199,10 +221,16 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 q = parse_qs(parsed.query, keep_blank_values=True)
                 q.pop("token", None)
                 clean_q = urlencode(q, doseq=True)
-                loc = parsed.path + (f"?{clean_q}" if clean_q else "")
+                clean_path = "/" + parsed.path.lstrip("/")
+                loc = clean_path + (f"?{clean_q}" if clean_q else "")
+                sc = SimpleCookie()
+                sc["bioflow_token"] = token
+                sc["bioflow_token"]["path"] = "/"
+                sc["bioflow_token"]["httponly"] = True
+                sc["bioflow_token"]["samesite"] = "Lax"
                 self.send_response(302)
                 self.send_header("Location", loc or "/")
-                self.send_header("Set-Cookie", f"bioflow_token={token}; Path=/; HttpOnly; SameSite=Lax")
+                self.send_header("Set-Cookie", sc["bioflow_token"].OutputString())
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
@@ -298,6 +326,14 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
             ok, _ = self._check_auth()
             if not ok:
                 return self._send(401, {"error": "unauthorized"})
+            origin = self.headers.get("Origin")
+            if origin:
+                host_hdr = (self.headers.get("Host") or "").strip().lower()
+                if urlparse(origin).netloc.lower() != host_hdr:
+                    return self._send(403, {"error": "cross-origin POST forbidden"})
+            ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if ctype != "application/json":
+                return self._send(415, {"error": "Content-Type must be application/json"})
             if readonly:
                 return self._send(403, {"error": "只读模式（--readonly），不能修改"})
             try:
@@ -436,10 +472,16 @@ def _bind_server(addr: str, port: int, handler) -> ThreadingHTTPServer:
 
 
 def serve(base=None, port: int = 8765, open_browser: bool = True, host: str = "127.0.0.1",
-          tailscale: bool = False, token: str | None = None, readonly: bool = False) -> None:
+          tailscale: bool = False, token: str | None = None, readonly: bool = False,
+          no_token: bool = False) -> None:
     base = Path(base) if base else default_base()
+    is_non_loopback = bool(tailscale or host not in ("127.0.0.1", "localhost", "::1"))
+    if is_non_loopback and token is None and not no_token:
+        token = "auto"
     if token == "auto":
-        token = secrets.token_urlsafe(12)
+        token = secrets.token_urlsafe(18)
+    elif token is not None:
+        token = _validate_token(token)
     handler = make_handler(base, token=token, readonly=readonly)
     qs = f"?token={token}" if token else ""
     local_srv = None
@@ -447,18 +489,22 @@ def serve(base=None, port: int = 8765, open_browser: bool = True, host: str = "1
     if tailscale or host == "tailscale":
         ts_ip = tailscale_ip()
         if not ts_ip:
-            raise SystemExit("未检测到 Tailscale IPv4：请先打开并登录 Tailscale，或改用 --host 0.0.0.0")
+            raise SystemExit("未检测到运行中的 Tailscale IPv4：请先打开并登录 Tailscale，或改用 --host 0.0.0.0")
         srv = _bind_server(ts_ip, port, handler)
+        local_err = ""
         try:
             local_srv = ThreadingHTTPServer(("127.0.0.1", port), handler)
             threading.Thread(target=local_srv.serve_forever, daemon=True).start()
-        except OSError:
+        except OSError as e:
             local_srv = None
+            local_err = str(e)
         open_url = f"http://127.0.0.1:{port}/{qs}" if local_srv else f"http://{ts_ip}:{port}/{qs}"
-        print(f"BioFlow 项目笔记本（Tailscale 模式，不对公共 Wi-Fi 开放）")
+        print("BioFlow 项目笔记本（Tailscale 模式，不对公共 Wi-Fi 开放）")
         print(f"  手机 / Tailscale: http://{ts_ip}:{port}/{qs}")
         if local_srv:
             print(f"  本机浏览器:       http://127.0.0.1:{port}/{qs}")
+        elif local_err:
+            print(f"  提示: 本机 127.0.0.1:{port} 绑定失败 ({local_err})，请使用上方 Tailscale 地址打开")
         print(f"  课题目录: {base}" + (" · 只读模式（--readonly）" if readonly else "") + " · Ctrl+C 退出")
         if sys.platform == "win32":
             print(f"  若手机打不开，请在管理员 PowerShell 放行端口: New-NetFirewallRule "

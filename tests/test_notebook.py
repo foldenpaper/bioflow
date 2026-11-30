@@ -86,7 +86,8 @@ def test_web_view(tmp_path):
         st = json.load(urllib.request.urlopen(url + "/api/state"))
         assert st["projects"][0]["topic"] == "Liver IR" and st["style"]["palettes"]["categorical"]
         req = urllib.request.Request(url + "/api/todo", method="POST", data=json.dumps(
-            {"project": "p", "action": "add", "text": "from web"}).encode())
+            {"project": "p", "action": "add", "text": "from web"}).encode(),
+            headers={"Content-Type": "application/json"})
         st = json.load(urllib.request.urlopen(req))["state"]
         assert st["projects"][0]["todos"][0]["text"] == "from web"
         assert b"BioFlow" in urllib.request.urlopen(url + "/").read()
@@ -275,3 +276,109 @@ def test_cli_notebook_mobile_args(monkeypatch, tmp_path):
     assert captured["tailscale"] is True
     assert captured["token"] == "auto"
     assert captured["readonly"] is True
+    assert captured["no_token"] is False
+
+    captured.clear()
+    main(["notebook", "--base", str(tmp_path), "--host", "0.0.0.0", "--no-token", "--no-open"])
+    assert captured["no_token"] is True
+
+
+def test_notebook_security_cgnat_redirect_csrf_and_bat(tmp_path, monkeypatch):
+    import socket
+    import threading
+    from http.server import ThreadingHTTPServer
+    from urllib.error import HTTPError
+    from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+    import pytest
+    from bioflow import notebook_server
+
+    # 1. CGNAT getaddrinfo fallback must NOT be trusted when Tailscale CLI unavailable or Stopped
+    with monkeypatch.context() as mp:
+        mp.setattr(notebook_server.shutil, "which", lambda n: None)
+        mp.setattr(notebook_server.Path, "exists", lambda self: False)
+        mp.setattr(socket, "getaddrinfo",
+                   lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("100.64.1.99", 0))])
+        assert notebook_server.tailscale_ip() is None
+
+        mp.setattr(notebook_server.shutil, "which", lambda n: "/usr/bin/tailscale")
+        mp.setattr(notebook_server.Path, "exists", lambda self: True)
+        mp.setattr(
+            notebook_server.subprocess, "check_output",
+            lambda *a, **k: json.dumps({"BackendState": "Stopped", "Self": {"TailscaleIPs": ["100.116.70.114"]}}),
+        )
+        assert notebook_server.tailscale_ip() is None
+        mp.setattr(
+            notebook_server.subprocess, "check_output",
+            lambda *a, **k: json.dumps({"BackendState": "Running", "Self": {"TailscaleIPs": ["fd7a:115c::1", "100.116.70.114"]}}),
+        )
+        assert notebook_server.tailscale_ip() == "100.116.70.114"
+
+    # 2. Non-loopback defaults to auto token unless no_token=True, and invalid tokens are rejected
+    with pytest.raises(ValueError, match="invalid token"):
+        notebook_server.make_handler(tmp_path, token="bad;token")
+    with pytest.raises(ValueError, match="invalid token"):
+        notebook_server.make_handler(tmp_path, token="ab")
+
+    created_tokens = []
+
+    class _DummySrv:
+        def serve_forever(self):
+            raise KeyboardInterrupt()
+
+        def server_close(self):
+            pass
+
+    with monkeypatch.context() as mp:
+        mp.setattr(notebook_server, "_bind_server", lambda addr, port, handler: _DummySrv())
+        mp.setattr(notebook_server, "make_handler",
+                   lambda base, token=None, readonly=False: created_tokens.append(token) or (lambda *a: None))
+        notebook_server.serve(tmp_path, open_browser=False, host="0.0.0.0")
+        assert created_tokens[-1] and len(created_tokens[-1]) >= 16
+        notebook_server.serve(tmp_path, open_browser=False, host="0.0.0.0", no_token=True)
+        assert created_tokens[-1] is None
+
+    # 3. Protocol-relative open redirect stripped + Origin / Content-Type enforced on POST
+    p = _proj(tmp_path)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), notebook_server.make_handler(tmp_path, token="secret123"))
+    port = srv.server_address[1]
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        class _NoRedir(HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                return None
+
+        opener = build_opener(_NoRedir)
+        with pytest.raises(HTTPError) as ei:
+            opener.open(f"http://127.0.0.1:{port}///evil.com?token=secret123")
+        assert ei.value.code == 302
+        assert ei.value.headers.get("Location") == "/evil.com"
+
+        with pytest.raises(HTTPError) as ei_ori:
+            urlopen(Request(
+                f"http://127.0.0.1:{port}/api/todo",
+                data=json.dumps({"project": p.name, "action": "add", "text": "x"}).encode("utf-8"),
+                headers={"X-BioFlow-Token": "secret123", "Origin": f"http://127.0.0.1:{port + 1}",
+                         "Content-Type": "application/json"},
+                method="POST",
+            ))
+        assert ei_ori.value.code == 403
+
+        with pytest.raises(HTTPError) as ei_ct:
+            urlopen(Request(
+                f"http://127.0.0.1:{port}/api/todo",
+                data=b"project=p",
+                headers={"X-BioFlow-Token": "secret123", "Content-Type": "application/x-www-form-urlencoded"},
+                method="POST",
+            ))
+        assert ei_ct.value.code == 415
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+    # 4. Windows Tailscale launcher is pure ASCII with chcp 65001 before invocation
+    from pathlib import Path
+    bat = Path(__file__).resolve().parent.parent / "打开项目笔记本_手机Tailscale.bat"
+    raw = bat.read_bytes()
+    text = raw.decode("ascii")
+    assert "chcp 65001" in text and "--tailscale" in text and b"\r\n" in raw
