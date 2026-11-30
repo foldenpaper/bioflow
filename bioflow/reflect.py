@@ -97,6 +97,10 @@ def attempt_counts(project) -> dict[tuple[str, str], list[dict]]:
     return grouped
 
 
+def _md_cell(val) -> str:
+    return re.sub(r"\s+", " ", str(val if val is not None else "")).strip().replace("|", "\\|")
+
+
 def attempts_report_section(project) -> list[str]:
     """Disclose all attempts in the report when a (dataset, contrast) has >= 3 attempts."""
     flagged = [(k, rows) for k, rows in attempt_counts(project).items()
@@ -113,8 +117,9 @@ def attempts_report_section(project) -> list[str]:
         for r in rows:
             ch = "; ".join(r.get("changes") or []) or "initial settings"
             lines.append(
-                f"| {ds} | {contrast} | {r.get('attempt')} | `{r.get('run_id') or '-'}` | "
-                f"{r.get('trigger', '')} | {ch} | {r.get('outcome', '')} |"
+                f"| {_md_cell(ds)} | {_md_cell(contrast)} | {r.get('attempt')} | "
+                f"`{_md_cell(r.get('run_id') or '-')}` | "
+                f"{_md_cell(r.get('trigger', ''))} | {_md_cell(ch)} | {_md_cell(r.get('outcome', ''))} |"
             )
     lines.append("")
     return lines
@@ -282,16 +287,18 @@ def review_dataset(project, d: dict, summary: dict | None = None, run_id: str | 
 
     # 2. Gate checks (replicates, batch, multiple testing, pseudoreplication)
     issues = gate.check(project, d, summary) if summary or (project / "results" / "tables" / ds).exists() else []
+    de_card = next((s.get("card") for s in d.get("steps") or [] if s.get("step") == "de"), None)
     for i in issues:
         iid = i["id"]
-        if iid == "batch_not_modelled" and d.get("recipe") in ("bulk_condition", "omics_condition"):
+        if (iid == "batch_not_modelled" and d.get("recipe") in ("bulk_condition", "omics_condition")
+                and de_card in ("bulk_deseq2", "limma_moderated_t", None)):
             covs = list(((d.get("params") or {}).get("de") or {}).get("covariates") or [])
             if "batch" not in covs:
                 out.append(_entry(
                     project, ds, contrast, run_id, "quality", "batch_not_modelled",
                     i["en"], "Multi-batch balanced design without batch covariate in DE model",
                     "Add 'batch' to params.de.covariates and rerun",
-                    card=(d.get("steps") or [{}])[-1].get("card"),
+                    card=de_card,
                     outcome="repair_suggested",
                     repair={"kind": "add_covariate", "covariate": "batch"},
                 ))
@@ -318,7 +325,7 @@ def review_dataset(project, d: dict, summary: dict | None = None, run_id: str | 
             total = sum(counts.values())
             unassigned = counts.get("Unassigned", 0)
             if total > 0 and unassigned / total > UNASSIGNED_MAX:
-                cur = float(((d.get("params") or {}).get(blk) or {}).get("min_score", 0.2 if blk == "annotation" else 0.1))
+                cur = float(((d.get("params") or {}).get(blk) or {}).get("min_score", 0.5))
                 repair = None
                 action = f"Unassigned share is {unassigned / total:.1%}, already at min_score floor ({cur})."
                 if cur > MIN_SCORE_FLOOR:
@@ -341,19 +348,23 @@ def review_dataset(project, d: dict, summary: dict | None = None, run_id: str | 
             qdf = pd.read_csv(qc_f)
         except Exception:
             qdf = pd.DataFrame()
-        if "flag" in qdf.columns:
+        high_loss = False
+        if {"n_removed", "n_cells_before"} <= set(qdf.columns):
+            ratio = qdf["n_removed"].astype(float) / qdf["n_cells_before"].astype(float).clip(lower=1.0)
+            high_loss = bool((ratio > 0.30).any())
+        if not high_loss and "flag" in qdf.columns:
             flags = [str(x) for x in qdf["flag"].fillna("") if str(x).strip()]
-            high_loss = any(("30" in fl or "removed" in fl.lower()) for fl in flags)
-            cur_mt = ((d.get("params") or {}).get("qc") or {}).get("max_pct_mt", "auto")
-            if high_loss and cur_mt != "auto":
-                out.append(_entry(
-                    project, ds, contrast, run_id, "quality", "qc_fixed_mt_high_loss",
-                    f"QC flagged >30% cell loss with fixed max_pct_mt={cur_mt}",
-                    "Fixed mitochondrial cutoff removed >30% of a sample; adaptive MAD cap avoids tissue bias",
-                    f"Switch params.qc.max_pct_mt from {cur_mt} to 'auto' and rerun",
-                    card="qc_mad_filtering", outcome="repair_suggested",
-                    repair={"kind": "tune_param", "block": "qc", "param": "max_pct_mt", "from": cur_mt, "to": "auto"},
-                ))
+            high_loss = any((">30%" in fl.replace(" ", "") or "removed" in fl.lower()) for fl in flags)
+        cur_mt = ((d.get("params") or {}).get("qc") or {}).get("max_pct_mt", "auto")
+        if high_loss and cur_mt != "auto":
+            out.append(_entry(
+                project, ds, contrast, run_id, "quality", "qc_fixed_mt_high_loss",
+                f"QC flagged >30% cell loss with fixed max_pct_mt={cur_mt}",
+                "Fixed mitochondrial cutoff removed >30% of a sample; adaptive MAD cap avoids tissue bias",
+                f"Switch params.qc.max_pct_mt from {cur_mt} to 'auto' and rerun",
+                card="qc_mad_filtering", outcome="repair_suggested",
+                repair={"kind": "tune_param", "block": "qc", "param": "max_pct_mt", "from": cur_mt, "to": "auto"},
+            ))
 
     if d.get("recipe") == "sc_condition" and not (d.get("features") or {}).get("batch_confounded"):
         int_step = next((s for s in d.get("steps") or [] if s.get("step") == "integration"), None)
@@ -409,6 +420,51 @@ def review_dataset(project, d: dict, summary: dict | None = None, run_id: str | 
     return out
 
 
+def effective_dataset(project, d: dict, summary: dict | None = None) -> dict:
+    """Return the executed/repaired dataset block stored for `d` if present, else `d`."""
+    s = summary if summary is not None else _load_summary(Path(project), d["id"])
+    eff = s.get("effective_plan") if isinstance(s, dict) else None
+    return eff if isinstance(eff, dict) and eff.get("id") == d.get("id") else d
+
+
+def _persist_effective_block(project: Path, plan: dict, cur_d: dict, run_id: str) -> None:
+    """Record the actual executed/repaired dataset block in summary/<ds>.json and runs/<run_id>/plan.yaml."""
+    import hashlib
+    import yaml
+
+    ds = cur_d["id"]
+    snap = copy.deepcopy(cur_d)
+    sf = project / "results" / "summary" / f"{ds}.json"
+    if sf.exists():
+        try:
+            sdata = json.loads(sf.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            sdata = None
+        if isinstance(sdata, dict):
+            sdata["effective_plan"] = snap
+            sf.write_text(json.dumps(sdata, indent=2, default=str, ensure_ascii=False), encoding="utf-8")
+    if run_id:
+        rdir = project / "results" / "runs" / Path(run_id).name
+        pf = rdir / "plan.yaml"
+        if pf.exists():
+            try:
+                rplan = yaml.safe_load(pf.read_text(encoding="utf-8")) or {}
+            except Exception:
+                rplan = None
+            if isinstance(rplan, dict):
+                rplan["datasets"] = [snap if x.get("id") == ds else x for x in rplan.get("datasets") or []]
+                txt = yaml.safe_dump(rplan, allow_unicode=True, sort_keys=False)
+                pf.write_text(txt, encoding="utf-8")
+                rj = rdir / "run.json"
+                if rj.exists():
+                    try:
+                        rec = json.loads(rj.read_text(encoding="utf-8"))
+                        rec["plan_sha256"] = hashlib.sha256(txt.encode("utf-8")).hexdigest()
+                        rj.write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+                    except (OSError, ValueError):
+                        pass
+
+
 def review_project(project, dataset: str | None = None, run_id: str | None = None,
                    reviewer: str = "bioflow.reflect", write: bool = True) -> dict:
     """Run independent reflection over a finished project (from disk) and optionally write reflection.json."""
@@ -423,7 +479,8 @@ def review_project(project, dataset: str | None = None, run_id: str | None = Non
     for d in plan.get("datasets") or []:
         if dataset and d.get("id") != dataset:
             continue
-        entries.extend(review_dataset(project, d, summary=None, run_id=run_id, reviewer=reviewer))
+        eff_d = effective_dataset(project, d)
+        entries.extend(review_dataset(project, eff_d, summary=None, run_id=run_id, reviewer=reviewer))
     path = None
     if write:
         path = write_reflection(project, run_id, entries, reviewer=reviewer)
@@ -465,37 +522,66 @@ def _card_available(card_id: str | None) -> tuple[bool, str]:
     return True, ""
 
 
-def _detect_failed_step(project: Path, ds: str, d: dict, exc: BaseException) -> str | None:
+def _failed_snapshot(project: Path, ds: str) -> set[tuple[str, str, str]]:
     rows = nb.read_progress(project).get("datasets", {}).get(ds, [])
-    failed_cards = [r.get("method", "").strip() for r in rows if r.get("status") == "failed"]
+    return {
+        (str(r.get("step") or ""), str(r.get("updated") or ""), str(r.get("method") or "").strip())
+        for r in rows if r.get("status") == "failed"
+    }
+
+
+def _detect_failed_step(project: Path, ds: str, d: dict, exc: BaseException,
+                        prev_failed: set[tuple[str, str, str]] | None = None) -> str | None:
+    msg = str(exc)
+    if "adhoc:" in msg.lower():
+        return None
+    rows = nb.read_progress(project).get("datasets", {}).get(ds, [])
+    new_failed = [
+        r for r in rows
+        if r.get("status") == "failed" and (
+            prev_failed is None
+            or (str(r.get("step") or ""), str(r.get("updated") or ""), str(r.get("method") or "").strip()) not in prev_failed
+        )
+    ]
     steps = d.get("steps") or []
-    for fc in reversed(failed_cards):
+    for r in reversed(new_failed):
+        fc = str(r.get("method") or "").strip()
+        if fc.startswith("adhoc:"):
+            return None
         for st in steps:
             if st.get("card") and st["card"] == fc:
-                return st["step"]
-    msg = str(exc)
+                return None if st["card"] == "adhoc" else st["step"]
+    running_rows = [r for r in rows if r.get("status") == "running"]
+    active_non_card = any(str(r.get("method") or "").startswith("bioflow.") for r in running_rows)
     for st in steps:
         cid = st.get("card")
         if cid and cid in msg:
-            return st["step"]
-        if st.get("step") and st["step"] in msg.lower():
-            return st["step"]
+            return None if cid == "adhoc" else st["step"]
+    if not active_non_card:
+        for st in steps:
+            sname = st.get("step")
+            if sname and re.search(rf"\b{re.escape(str(sname))}\b", msg.lower()):
+                return None if st.get("card") == "adhoc" else sname
     return None
 
 
 def plan_error_repair(d: dict, exc: BaseException, failed_step: str | None = None,
                       tried: set[tuple[str, str | None]] | None = None) -> dict | None:
     """Pick the next valid alternative ONLY from plan.yaml's step alternatives."""
+    if failed_step is None:
+        return None
     tried = tried or set()
     steps = d.get("steps") or []
-    candidates = [st for st in steps if failed_step is None or st.get("step") == failed_step]
-    if failed_step is not None and not candidates:
+    candidates = [st for st in steps if st.get("step") == failed_step]
+    if not candidates:
         return None
     for st in candidates:
         sname = st.get("step")
+        if st.get("card") == "adhoc":
+            return None
         for alt in st.get("alternatives") or []:
             ac = alt.get("card")
-            if ac is None and sname in CORE_STEPS:
+            if ac is None and (st.get("card") is not None or sname in CORE_STEPS):
                 continue
             if (sname, ac) in tried:
                 continue
@@ -560,11 +646,14 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
     cur_d = copy.deepcopy(d)
     error_retries = 0
     quality_retries = 0
-    tried_repairs: set[tuple[str, str | None]] = set()
+    tried_repairs: set[tuple[str, str | None]] = {
+        (st.get("step"), st.get("card")) for st in cur_d.get("steps") or [] if st.get("step")
+    }
     entries: list[dict] = []
     pending_changes: list[str] = []
 
     while True:
+        prev_failed = _failed_snapshot(project, ds)
         try:
             res = runner(project, plan, cur_d, ctx)
             break
@@ -578,12 +667,13 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
             err_txt = f"{type(exc).__name__}: {exc}"[:240]
             record_attempt(project, run_id, ds, contrast, "error_retry" if pending_changes else "initial",
                            pending_changes, f"failed: {err_txt}")
-            failed_step = _detect_failed_step(project, ds, cur_d, exc)
+            failed_step = _detect_failed_step(project, ds, cur_d, exc, prev_failed=prev_failed)
             repair = (plan_error_repair(cur_d, exc, failed_step=failed_step, tried=tried_repairs)
                       if error_retries < MAX_ERROR_RETRIES else None)
             cause_key = f"error:{type(exc).__name__}:{failed_step or 'run'}"
             if repair is not None:
                 error_retries += 1
+                tried_repairs.add((repair["step"], repair.get("from")))
                 tried_repairs.add((repair["step"], repair["to"]))
                 note = _repair_note(repair)
                 pending_changes = [note]
@@ -647,7 +737,14 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
     record_attempt(project, run_id, ds, contrast, "error_retry" if error_retries else "initial",
                    pending_changes, "ok", summary=res)
     found = review_dataset(project, cur_d, summary=res, run_id=run_id)
-    q_repair_entry = next((e for e in found if e.get("category") == "quality" and e.get("repair")), None)
+    has_sci_or_ask = (
+        any(e.get("category") == "scientific" or e.get("outcome") == "escalated_ask" for e in found)
+        or any(q.get("dataset") == ds for q in decisions.pending(project))
+    )
+    q_repair_entry = (
+        None if has_sci_or_ask
+        else next((e for e in found if e.get("category") == "quality" and e.get("repair")), None)
+    )
 
     if q_repair_entry and quality_retries < MAX_QUALITY_RETRIES:
         quality_retries += 1
@@ -674,30 +771,55 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
         except Exception as exc:
             err_txt = f"{type(exc).__name__}: {exc}"[:240]
             record_attempt(project, run_id, ds, contrast, "quality_retry", [note], f"failed: {err_txt}")
+            (project / "results" / "summary" / f"{ds}.json").unlink(missing_ok=True)
             q_repair_entry["retry_used"] = 1
             q_repair_entry["helped"] = False
-            q_repair_entry["outcome"] = "retry_failed"
+            q_repair_entry["outcome"] = "escalated_ask"
             entries.extend(found)
             write_reflection(project, run_id, entries)
-            return res
+            q = decisions.record(
+                project, f"{ds}:reflect:quality_retry_error", "ask",
+                "Quality auto-retry failed",
+                err_txt, dataset=ds, step=repair.get("step") or "09",
+                options=[
+                    {"id": "fix", "label": "Fix the plan or data and rerun",
+                     "consequence": "The dataset waits until the issue is fixed."},
+                    {"id": "drop", "label": "Drop this dataset",
+                     "consequence": "It stays in the ledger as excluded."},
+                ],
+                recommended="fix",
+            )
+            recipes._paused(project, ds, q)
+            return None
 
-        if res2 is not None and not res2.get("dropped"):
-            record_attempt(project, run_id, ds, contrast, "quality_retry", [note], "ok", summary=res2)
-            found2 = review_dataset(project, cur_d2, summary=res2, run_id=run_id)
-            still_present = any(x.get("cause_key") == q_repair_entry["cause_key"] for x in found2)
+        if res2 is None or res2.get("dropped"):
+            outcome2 = "dropped" if (res2 and res2.get("dropped")) else "paused"
+            record_attempt(project, run_id, ds, contrast, "quality_retry", [note], outcome2)
             q_repair_entry["retry_used"] = 1
-            q_repair_entry["helped"] = not still_present
-            q_repair_entry["outcome"] = "improved" if not still_present else "unchanged"
-            q_repair_entry["action"] = f"Applied {note}; issue {'resolved' if not still_present else 'persisted'}"
-            entries.append(q_repair_entry)
-            seen_keys = {q_repair_entry["cause_key"]}
-            for x in found2:
-                if x["cause_key"] not in seen_keys:
-                    seen_keys.add(x["cause_key"])
-                    entries.append(x)
+            q_repair_entry["helped"] = False
+            q_repair_entry["outcome"] = outcome2
+            entries.extend(found)
             write_reflection(project, run_id, entries)
             return res2
 
+        _persist_effective_block(project, plan, cur_d2, run_id)
+        record_attempt(project, run_id, ds, contrast, "quality_retry", [note], "ok", summary=res2)
+        found2 = review_dataset(project, cur_d2, summary=res2, run_id=run_id)
+        still_present = any(x.get("cause_key") == q_repair_entry["cause_key"] for x in found2)
+        q_repair_entry["retry_used"] = 1
+        q_repair_entry["helped"] = not still_present
+        q_repair_entry["outcome"] = "improved" if not still_present else "unchanged"
+        q_repair_entry["action"] = f"Applied {note}; issue {'resolved' if not still_present else 'persisted'}"
+        entries.append(q_repair_entry)
+        seen_keys = {q_repair_entry["cause_key"]}
+        for x in found2:
+            if x["cause_key"] not in seen_keys:
+                seen_keys.add(x["cause_key"])
+                entries.append(x)
+        write_reflection(project, run_id, entries)
+        return res2
+
+    _persist_effective_block(project, plan, cur_d, run_id)
     entries.extend(found)
     write_reflection(project, run_id, entries)
     return res

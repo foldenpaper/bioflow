@@ -285,3 +285,127 @@ def test_cli_reflect_command(tmp_path, capsys):
     main(["reflect", str(proj), "--run", "r_cli", "--json"])
     data = json.loads(capsys.readouterr().out)
     assert data["run_id"] == "r_cli" and (proj / "results/runs/r_cli/reflection.json").exists()
+
+
+def test_error_retry_guards_disable_unknown_step_and_prior_failed_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(reflect, "_card_available", lambda cid: (True, ""))
+    proj, plan, ds = _make_project(
+        tmp_path,
+        steps=[
+            {"step": "doublets", "card": "doublet_scrublet", "alternatives": [{"card": None, "when": "skip"}]},
+            {"step": "de", "card": "pseudobulk_deseq2", "alternatives": [{"card": None, "when": "skip"}]},
+        ],
+    )
+    d = plan["datasets"][0]
+    # 1) failed_step=None must never scan or disable other steps
+    assert reflect.plan_error_repair(d, RuntimeError("boom"), failed_step=None) is None
+    # 2) plan_error_repair must never switch a non-None card to None
+    assert reflect.plan_error_repair(d, RuntimeError("pseudobulk_deseq2 failed"), failed_step="de") is None
+    assert reflect.plan_error_repair(d, RuntimeError("doublet_scrublet failed"), failed_step="doublets") is None
+
+    # 3) An earlier caught failed row in progress.md + later bioflow.plots crash must NOT re-trigger step 01
+    nb.set_step(proj, ds, "01", "failed", "doublet_scrublet", "earlier caught warning")
+    calls = []
+
+    def plot_crash(p, pl, cur_d, ctx):
+        calls.append(1)
+        nb.set_step(p, ds, "09", "running", "bioflow.plots", "drawing qc plot")
+        raise RuntimeError("qc figure render crashed")
+
+    res = reflect.run_block_with_reflection(proj, plan, d, {}, plot_crash, "run_plot_err")
+    assert res is None
+    assert len(calls) == 1  # escalated immediately without mutating unrelated steps
+
+
+def test_quality_retry_suppressed_by_hypothesis_and_persists_effective_plan(tmp_path, monkeypatch):
+    from bioflow import gate
+
+    # 1) Hypothesis ask + quality heuristic must NOT auto-retry
+    proj_h, plan_h, ds_h = _make_project(tmp_path, name="proj_hyp_cooccur")
+    tdir_h = proj_h / "results" / "tables" / ds_h
+    tdir_h.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({
+        "gene": ["G1"], "log2FoldChange": [2.0], "pvalue": [0.001], "padj": [0.002],
+        "n_samples_treated": [2], "n_samples_reference": [2],
+    }).to_csv(tdir_h / "de.csv", index=False)
+    decisions.record(proj_h, f"{ds_h}:hypothesis:0", "ask", "Opposite direction",
+                     "Expected up; got down", dataset=ds_h, step="report",
+                     options=[{"id": "report", "label": "Report", "consequence": "ok"}], recommended="report")
+    seen_covs = []
+
+    def hyp_runner(p, pl, cur_d, ctx):
+        seen_covs.append(list(cur_d["params"]["de"]["covariates"]))
+        return {"id": ds_h, "modality": cur_d["modality"], "n_samples": 4, "n_genes": 100,
+                "replicates": {"Ctrl": 2, "Trt": 2}, "contrast": cur_d["contrast"], "de": {"up": 1, "down": 1, "tested": 10}}
+
+    reflect.run_block_with_reflection(proj_h, plan_h, plan_h["datasets"][0], {}, hyp_runner, "run_h1")
+    assert seen_covs == [[]]
+
+    # 2) Quality retry crash escalates to ask and returns None (never stale run-1 result)
+    proj_c, plan_c, ds_c = _make_project(tmp_path, name="proj_qcrash")
+    tdir_c = proj_c / "results" / "tables" / ds_c
+    tdir_c.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({
+        "gene": ["G1"], "log2FoldChange": [2.0], "pvalue": [0.001], "padj": [0.002],
+        "n_samples_treated": [2], "n_samples_reference": [2],
+    }).to_csv(tdir_c / "de.csv", index=False)
+    attempt_no = 0
+
+    def qcrash_runner(p, pl, cur_d, ctx):
+        nonlocal attempt_no
+        attempt_no += 1
+        if attempt_no == 2:
+            raise RuntimeError("cov failure")
+        return {"id": ds_c, "modality": cur_d["modality"], "n_samples": 4, "n_genes": 100,
+                "replicates": {"Ctrl": 2, "Trt": 2}, "contrast": cur_d["contrast"], "de": {"up": 1, "down": 1, "tested": 10}}
+
+    assert reflect.run_block_with_reflection(proj_c, plan_c, plan_c["datasets"][0], {}, qcrash_runner, "run_qc_err") is None
+    assert any(q["key"] == f"{ds_c}:reflect:quality_retry_error" for q in decisions.pending(proj_c))
+
+    # 3) End-to-end recipes.run_plan persists effective repaired plan into draft_report & review_project
+    monkeypatch.setattr(reflect, "_card_available", lambda cid: (True, ""))
+    proj_e, plan_e, ds_e = _make_project(
+        tmp_path,
+        name="proj_e2e",
+        steps=[
+            {"step": "qc", "card": "bulk_qc_filter", "why": "default", "alternatives": []},
+            {"step": "de", "card": "bulk_deseq2", "why": "default",
+             "alternatives": [{"card": "limma_moderated_t", "when": "fallback"}]},
+            {"step": "enrichment", "card": "ora_hypergeom", "why": "default", "alternatives": []},
+        ],
+    )
+    tdir = proj_e / "results" / "tables" / ds_e
+    tdir.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame({
+        "gene": ["G1", "G2"], "log2FoldChange": [2.0, -1.5], "pvalue": [0.001, 0.01],
+        "padj": [0.002, 0.02], "n_samples_treated": [2, 2], "n_samples_reference": [2, 2],
+    }).to_csv(tdir / "de.csv", index=False)
+
+    def fake_bulk_recipe(p, cur_d, ctx):
+        de_card = next(s["card"] for s in cur_d["steps"] if s["step"] == "de")
+        covs = cur_d["params"]["de"]["covariates"]
+        if de_card == "bulk_deseq2":
+            nb.set_step(p, ds_e, "04", "failed", "bulk_deseq2", "rank fail")
+            raise RuntimeError("bulk_deseq2 failed")
+        return {"id": ds_e, "modality": cur_d["modality"], "n_samples": 4, "n_genes": 50,
+                "genes_before_filter": 60, "replicates": {"Ctrl": 2, "Trt": 2},
+                "design": "~ batch + condition" if "batch" in covs else "~ condition",
+                "contrast": cur_d["contrast"], "de": {"up": 1, "down": 1, "tested": 2}, "de_order": ["G1"]}
+
+    monkeypatch.setitem(recipes.RECIPES, "bulk_condition", fake_bulk_recipe)
+    out = recipes.run_plan(proj_e, plan_e, data_dir=tmp_path)
+    assert ds_e in out and out[ds_e]["design"] == "~ batch + condition"
+    rpt = draft.draft_report(proj_e).read_text(encoding="utf-8")
+    assert "Card `limma_moderated_t`." in rpt and "Card `bulk_deseq2`." not in rpt
+    assert "~ batch + condition" in rpt
+    # Standalone review_project uses persisted effective plan and does not re-suggest already-applied batch repair
+    standalone = reflect.review_project(proj_e, dataset=ds_e, write=False)
+    assert not any(e["cause_key"] == "batch_not_modelled" and e["outcome"] == "repair_suggested"
+                   for e in standalone["entries"])
+    assert gate.recheck(proj_e, ds_e)[0]["status"] != "block"
+    # Markdown escaping check
+    reflect.record_attempt(proj_e, "r|1\nx", ds_e, "A|B", "retry\n1", ["x|y\nz"], "ok|done")
+    reflect.record_attempt(proj_e, "r2", ds_e, "A|B", "retry2", ["a"], "ok")
+    reflect.record_attempt(proj_e, "r3", ds_e, "A|B", "retry3", ["b"], "ok")
+    sec = "\n".join(reflect.attempts_report_section(proj_e))
+    assert "A\\|B" in sec and "x\\|y z" in sec and "r\\|1 x" in sec

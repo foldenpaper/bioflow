@@ -373,6 +373,7 @@ def _draft_imported_report(project: Path, title: str | None = None) -> Path:
 
 
 def draft_report(project, title: str | None = None) -> Path:
+    from . import reflect
     from .plan import load
 
     project = Path(project)
@@ -381,7 +382,7 @@ def draft_report(project, title: str | None = None) -> Path:
     if not sums and (project / "import_manifest.json").exists():
         return _draft_imported_report(project, title)
     plan = load(project)
-    blocks = [d for d in plan["datasets"] if d["id"] in sums]
+    blocks = [reflect.effective_dataset(project, d, sums.get(d["id"])) for d in plan["datasets"] if d["id"] in sums]
     L = [f"# {title or plan.get('topic', project.name)}", "",
          f"Topic: {plan.get('topic')} · Date: {date.today().isoformat()} · BioFlow {__version__} · "
          f"Run manifest: `results/run_manifest.json`", "",
