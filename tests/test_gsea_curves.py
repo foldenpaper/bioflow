@@ -135,3 +135,8 @@ def test_gsea_prerank_card_emits_curve_plot_data_and_renders_figures(tmp_path, m
         chk = json.loads(paths[0].with_suffix(".check.json").read_text(encoding="utf-8"))
         assert chk["ok"] is True, chk["issues"]
         assert chk["issues"] == []
+
+    import matplotlib as mpl
+    cm = mpl.colormaps["bioflow_diverging"]
+    assert cm(1.0)[0] > cm(1.0)[2]  # positive stat (+vmax, left end) is warm red
+    assert cm(0.0)[2] > cm(0.0)[0]  # negative stat (-vmin, right end) is cool blue

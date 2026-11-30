@@ -494,7 +494,7 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
     ranks_sub = ranks_df[ranks_df["comparison"].astype(str).isin(cmps)]
 
     pal = palette_lock(project, palette_key, pws)
-    div_rev_cmap = mpl.colors.LinearSegmentedColormap.from_list("bioflow_diverging_rev", L["palettes"]["diverging"][::-1])
+    div_cmap = cmap("diverging")
 
     n_cols = len(cmps)
     n_pw = len(pws)
@@ -510,7 +510,7 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
 
     raw_min = min(0.0, float(curves_sub["es"].min()) if len(curves_sub) else 0.0)
     raw_max = max(0.0, float(curves_sub["es"].max()) if len(curves_sub) else 0.0)
-    step = 0.3 if (raw_max - raw_min) > 0.75 else 0.2
+    step = 0.3 if (raw_max - raw_min) > 1.25 else 0.2
     data_ymin = float(np.floor((raw_min - 0.02) / step) * step)
     data_ymax = float(np.ceil((raw_max + 0.02) / step) * step)
     if data_ymax < step and data_ymin > -step:
@@ -520,7 +520,7 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
     span = max(data_ymax - data_ymin, 0.4)
     line_gap = span * 0.145
     ylo = data_ymin - span * 0.04
-    yhi = data_ymax + line_gap * (n_pw + 0.65)
+    yhi = data_ymax + line_gap * (n_pw + 0.25)
     spine_mid_frac = ((data_ymin + data_ymax) * 0.5 - ylo) / (yhi - ylo)
 
     curve_lw = max(float(ln["data_line_pt"]), 1.05)
@@ -549,13 +549,13 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
                 if isinstance(r_pw, pd.DataFrame):
                     r_pw = r_pw.iloc[0]
                 label_txt = f"NES = {float(r_pw['nes']):.2f}, FDR = {_fmt_fdr(float(r_pw['padj']))}"
-                y_txt = data_ymax + line_gap * (n_pw - 0.55 - j)
+                y_txt = data_ymax + line_gap * (n_pw - 0.50 - j)
                 ax_curve.text(0.5 * n_genes, y_txt, label_txt, color=pal[pw],
                               fontsize=fs["annotation"], fontweight="bold", ha="center", va="center", zorder=4)
 
         ax_curve.set_xlim(0, n_genes)
         ax_curve.set_ylim(ylo, yhi)
-        ax_curve.set_title((title_map or {}).get(cmp_name, cmp_name), fontsize=fs["title"], fontweight="bold", pad=5)
+        ax_curve.set_title((title_map or {}).get(cmp_name, cmp_name), fontsize=fs["title"], fontweight="bold", pad=4)
         ax_curve.set_xticks([])
         ax_curve.spines["top"].set_visible(False)
         ax_curve.spines["right"].set_visible(False)
@@ -586,7 +586,7 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
         ax_bar._bioflow_continuous = True
         if len(rk):
             vals = np.clip(rk["stat"].to_numpy(dtype=float), -float(stat_clamp), float(stat_clamp))
-            ax_bar.imshow(vals[None, :], aspect="auto", cmap=div_rev_cmap, vmin=-float(stat_clamp),
+            ax_bar.imshow(vals[None, :], aspect="auto", cmap=div_cmap, vmin=-float(stat_clamp),
                           vmax=float(stat_clamp), extent=[0, n_genes, 0, 1], interpolation="bilinear", zorder=1)
         left_lbl, right_lbl = bounds[cmp_name] if bounds and cmp_name in bounds else _split_bounds(cmp_name)
         ax_bar.text(0.03 * n_genes, 0.5, left_lbl, color="white", fontsize=fs["annotation"],
