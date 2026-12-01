@@ -62,6 +62,24 @@ SPATIAL_MARKERS = {
     "Immune-rich": ["Ptprc", "Lyz2", "Cd74", "S100a8", "S100a9", "C1qa"],
     "Portal/vascular": ["Dcn", "Col1a1", "Krt19", "Epcam", "Vwf", "Igfbp7"],
 }
+# CD45+ immune cells of mouse/human liver (canonical markers for this study; tune per dataset)
+LIVER_IMMUNE_MARKERS = {
+    "Kupffer": ["CLEC4F", "VSIG4", "CD5L", "TIMD4", "MARCO"],
+    "Mono/Macrophage": ["LY6C2", "CCR2", "CHIL3", "PLAC8", "F13A1"],
+    "Neutrophil": ["S100A8", "S100A9", "RETNLG", "CSF3R", "LY6G"],
+    "cDC": ["XCR1", "CLEC9A", "CD209A", "FLT3", "H2-AB1"],
+    "pDC": ["SIGLECH", "CCR9", "BST2", "CLEC12A"],
+    "B": ["CD79A", "CD79B", "MS4A1", "CD19", "EBF1"],
+    "Plasma": ["JCHAIN", "MZB1", "XBP1", "IGKC"],
+    "CD4 T": ["CD3E", "CD4", "IL7R", "CD40LG"],
+    "CD8 T": ["CD3E", "CD8A", "CD8B1", "CD8B"],
+    "NK/ILC1": ["NKG7", "KLRB1C", "NCR1", "GZMA", "PRF1"],
+    "Basophil/Mast": ["CPA3", "FCER1A", "MCPT8", "CD200R3"],
+    # non-immune cells that leak into CD45+ sorts; labelled so they can be excluded
+    "LSEC": ["KDR", "PTPRB", "DNASE1L3", "CLEC4G", "STAB2", "EHD3"],
+    "Stellate/Fibroblast": ["DCN", "COL1A2", "COL3A1", "RELN", "LRAT"],
+    "Hepatocyte": ["ALB", "APOA2", "SERPINA1C", "FABP1", "TTR"],
+}
 
 
 def step(dataset, num, status, method, note=""):
@@ -125,7 +143,7 @@ except Exception as e:  # noqa: BLE001
 adata = methods.run("normalize_hvg_pca", adata, project, dataset=SC_ID, seed=SEED)
 step(SC_ID, "02", "skip", "", "single batch (Batch 1), no integration needed")
 adata = methods.run("leiden_marker_annotation", adata, project, dataset=SC_ID,
-                    markers="liver_immune", resolution=0.8, min_score=0.2, seed=SEED)
+                    markers=LIVER_IMMUNE_MARKERS, resolution=0.8, min_score=0.2, seed=SEED)
 print(adata.obs["cell_type"].value_counts())
 
 # composition per sample (descriptive; n = 2 animals per group, no test)
@@ -135,7 +153,8 @@ with output_group(SC_ID):
     comp["fraction"] = comp["n_cells"] / comp.groupby("sample")["n_cells"].transform("sum")
     comp.to_csv(project / "results" / "tables" / SC_ID / "composition.csv", index=False)
 
-adata = methods.run("pseudobulk_deseq2", adata, project, dataset=SC_ID, min_reps=2,
+adata = methods.run("pseudobulk_deseq2", adata, project, dataset=SC_ID,
+                    treated="IR", reference="Sham", min_reps=2,
                     exclude=("Unassigned", "LSEC", "Stellate/Fibroblast", "Hepatocyte"),
                     note="2 vs 2 animals: exploratory; non-immune contaminants excluded")
 de = adata.uns["pseudobulk_de"]
@@ -178,7 +197,8 @@ with output_group(ST_ID):
                    project, "stress_by_zone")
 step(ST_ID, "06", "done", "zonation tertiles", "zone = per-section tertile of pericentral − periportal score")
 st_de = methods.run("pseudobulk_deseq2", st, project, dataset=ST_ID, group_key="zone",
-                    min_reps=2, min_cells=20, note="per zone, 2 vs 2 sections: exploratory")
+                    treated="IR", reference="Sham", min_reps=2, min_cells=20,
+                    note="per zone, 2 vs 2 sections: exploratory")
 
 # score the scRNA IR signature of the most responsive immune type on the sections
 best = max(sig, key=sig.get) if sig else None

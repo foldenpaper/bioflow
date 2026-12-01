@@ -66,7 +66,8 @@ def _sc_stage(stage: str, workdir, cache, effect: float = 1.0):
     elif stage == "norm":
         a = _run("normalize_hvg_pca", _sc_stage("qc", workdir, cache, effect), workdir)
     elif stage == "annot":
-        a = _run("leiden_marker_annotation", _sc_stage("norm", workdir, cache, effect), workdir)
+        a = _run("leiden_marker_annotation", _sc_stage("norm", workdir, cache, effect), workdir,
+                 markers=toydata.CELL_TYPES)
     else:
         raise KeyError(stage)
     cache[key] = a
@@ -135,7 +136,7 @@ def sc_hvg_pca_keeps_biology(params, workdir, cache):
 def sc_annotation_accuracy(params, workdir, cache):
     """Leiden + marker scores on 5 toy liver cell types (one at 10 %)."""
     a = _sc_stage("norm", workdir, cache)
-    a = _run("leiden_marker_annotation", a, workdir, **params)
+    a = _run("leiden_marker_annotation", a, workdir, **{"markers": toydata.CELL_TYPES, **params})
     pred, true = a.obs["cell_type"].astype(str), a.obs["true_cell_type"].astype(str)
     recall = {ct: float((pred[true == ct] == ct).mean()) for ct in toydata.CELL_TYPES}
     return {"accuracy": float((pred == true).mean()), "min_type_recall": min(recall.values()),
@@ -160,7 +161,7 @@ def sc_annotation_missing_type(params, workdir, cache):
 def sc_pseudobulk_planted_de(params, workdir, cache):
     """3 vs 3 animals, four planted IR effects in Kupffer cells and hepatocytes."""
     a = _sc_stage("annot", workdir, cache)
-    a = _run("pseudobulk_deseq2", a, workdir, **params)
+    a = _run("pseudobulk_deseq2", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
     res = a.uns["pseudobulk_de"]
     hits, errs = [], []
     for (ct, gene), lfc in toydata.TRUTH.items():
@@ -177,7 +178,7 @@ def sc_pseudobulk_planted_de(params, workdir, cache):
 def sc_pseudobulk_null(params, workdir, cache):
     """No condition effect at all (effect=0): every gene with padj < 0.05 is a false positive."""
     a = _sc_stage("annot", workdir, cache, effect=0.0)
-    a = _run("pseudobulk_deseq2", a, workdir, **params)
+    a = _run("pseudobulk_deseq2", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
     tabs = [t for t in a.uns["pseudobulk_de"].values()]
     n_sig = sum(int((t["padj"].fillna(1) < 0.05).sum()) for t in tabs)
     n_all = sum(len(t) for t in tabs)
@@ -190,7 +191,7 @@ def sc_pseudobulk_one_replicate(params, workdir, cache):
     a = _sc_stage("annot", workdir, cache)
     one = a[a.obs["sample"].isin(["Sham_1", "IR_1"])].copy()
     try:
-        _run("pseudobulk_deseq2", one, workdir, **params)
+        _run("pseudobulk_deseq2", one, workdir, **{"treated": "IR", "reference": "Sham", **params})
     except ValueError as e:
         return {"refused": float("replicate" in str(e))}
     return {"refused": 0.0}
@@ -220,7 +221,7 @@ def bulk_planted_de(params, workdir, cache):
     """4 vs 4 animals, 30 genes up and 30 down by log2 1.5."""
     a = toydata.make_bulk(n_per_group=4)
     a = _run("bulk_qc_filter", a, workdir)
-    a = _run("bulk_deseq2", a, workdir, **params)
+    a = _run("bulk_deseq2", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
     de = a.uns["bulk_de"]
     t = de.set_index("gene")
     lfc_err = abs(t.loc[toydata.BULK_UP, "log2FoldChange"].median() - toydata.BULK_LFC)
@@ -234,7 +235,7 @@ def bulk_null(params, workdir, cache):
     """4 vs 4 animals, no planted DE and the same cell mixture in both groups: a true null."""
     a = toydata.make_bulk(n_per_group=4, lfc=0.0, same_composition=True, seed=21)
     a = _run("bulk_qc_filter", a, workdir)
-    a = _run("bulk_deseq2", a, workdir, **params)
+    a = _run("bulk_deseq2", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
     de = a.uns["bulk_de"]
     t = de[de["gene"].str.startswith("Gene")]
     return {"false_positive_share": float((t["padj"].fillna(1) < 0.05).mean())}
@@ -255,7 +256,7 @@ def _prot(lfc, workdir, **params):
     a = toydata.make_proteomics(lfc=lfc)
     a = _run("prot_qc_normalize", a, workdir)
     a = _run("impute_left_censored", a, workdir)
-    return _run("limma_moderated_t", a, workdir, **params).uns["de"]
+    return _run("limma_moderated_t", a, workdir, **{"treated": "IR", "reference": "Sham", **params}).uns["de"]
 
 
 @case("prot_limma_planted_de", packages=("scipy",))
@@ -283,7 +284,7 @@ def bulk_wilcoxon_large_cohort(params, workdir, cache):
     """10 vs 10 animals: the rank test must find the planted genes in the right direction."""
     a = toydata.make_bulk(n_per_group=10, seed=3)
     a = _run("bulk_qc_filter", a, workdir)
-    a = _run("bulk_wilcoxon", a, workdir, **params)
+    a = _run("bulk_wilcoxon", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
     de = a.uns["bulk_de"]
     t = de.set_index("gene")
     return {"planted_recall": _de_share(de, toydata.BULK_UP + toydata.BULK_DOWN),
@@ -295,7 +296,7 @@ def bulk_wilcoxon_null(params, workdir, cache):
     """10 vs 10 animals, no planted DE, same cell mixture: every hit is a false positive."""
     a = toydata.make_bulk(n_per_group=10, lfc=0.0, same_composition=True, seed=23)
     a = _run("bulk_qc_filter", a, workdir)
-    de = _run("bulk_wilcoxon", a, workdir, **params).uns["bulk_de"]
+    de = _run("bulk_wilcoxon", a, workdir, **{"treated": "IR", "reference": "Sham", **params}).uns["bulk_de"]
     return {"false_positive_share": float((de["padj"].fillna(1) < 0.05).mean())}
 
 
@@ -304,7 +305,7 @@ def bulk_wilcoxon_small_cohort(params, workdir, cache):
     """4 vs 4: a rank test cannot reach significance after correction; the card must refuse."""
     a = toydata.make_bulk(n_per_group=4)[:, :50].copy()
     try:
-        _run("bulk_wilcoxon", a, workdir, **params)
+        _run("bulk_wilcoxon", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
     except ValueError as e:
         return {"refused": float("replicate" in str(e))}
     return {"refused": 0.0}
@@ -335,7 +336,7 @@ def _bulk_de(workdir, cache):
     if "bulk_de" not in cache:
         a = toydata.make_bulk(n_per_group=4)
         a = _run("bulk_qc_filter", a, workdir)
-        cache["bulk_de"] = _run("bulk_deseq2", a, workdir)
+        cache["bulk_de"] = _run("bulk_deseq2", a, workdir, treated="IR", reference="Sham")
     return cache["bulk_de"].copy()
 
 
@@ -366,7 +367,7 @@ def ora_planted_pathway(params, workdir, cache):
     a = toydata.make_metabolomics()
     a = _run("metab_qc_normalize", a, workdir)
     a = _run("impute_left_censored", a, workdir, method="halfmin")
-    a = _run("limma_moderated_t", a, workdir)
+    a = _run("limma_moderated_t", a, workdir, treated="IR", reference="Sham")
     _run("ora_hypergeom", a, workdir, **{"sets": toydata.METAB_SETS, **params})
     t = pd.read_csv(_project(workdir) / "results/tables/ora.csv")
     top = t.iloc[0]
@@ -429,7 +430,7 @@ def _swap(a, key="condition", x="IR", y="Sham"):
 def sc_pseudobulk_reversed(params, workdir, cache):
     """Condition labels swapped: each planted effect must come back with the opposite sign."""
     a = _swap(_sc_stage("annot", workdir, cache))
-    res = _run("pseudobulk_deseq2", a, workdir, **params).uns["pseudobulk_de"]
+    res = _run("pseudobulk_deseq2", a, workdir, **{"treated": "IR", "reference": "Sham", **params}).uns["pseudobulk_de"]
     ok = []
     for (ct, gene), lfc in toydata.TRUTH.items():
         t = res[ct].set_index("gene")
@@ -442,7 +443,7 @@ def bulk_reversed(params, workdir, cache):
     """Condition labels swapped on the planted bulk data: up genes must now test down."""
     a = _swap(toydata.make_bulk(n_per_group=4))
     a = _run("bulk_qc_filter", a, workdir)
-    t = _run("bulk_deseq2", a, workdir, **params).uns["bulk_de"].set_index("gene")
+    t = _run("bulk_deseq2", a, workdir, **{"treated": "IR", "reference": "Sham", **params}).uns["bulk_de"].set_index("gene")
     up, down = t.loc[toydata.BULK_UP], t.loc[toydata.BULK_DOWN]
     followed = pd.concat([(up.padj < 0.05) & (up.log2FoldChange < 0), (down.padj < 0.05) & (down.log2FoldChange > 0)])
     return {"reversed_effects_followed": float(followed.mean())}

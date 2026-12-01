@@ -5,9 +5,10 @@ import numpy as np
 import pandas as pd
 
 from bioflow.figures import save_plot_data
+from bioflow.methods import require_contrast
 from bioflow.project import table_path
 
-DEFAULTS = dict(sample_key="sample", condition_key="condition", treated="IR", reference="Sham",
+DEFAULTS = dict(sample_key="sample", condition_key="condition", treated=None, reference=None,
                 covariates=(), alpha=0.05, top_genes=8, exclude_samples=())
 
 
@@ -36,12 +37,15 @@ def subset(adata, p):
 
 
 def run(adata, project=None, **params):
+    p = {**DEFAULTS, **params}
+    p["treated"], p["reference"] = require_contrast(adata, p["condition_key"], p["treated"], p["reference"])
+    sub = subset(adata, p)
+    if p["exclude_samples"]:
+        require_contrast(sub, p["condition_key"], p["treated"], p["reference"])
     from pydeseq2.dds import DeseqDataSet
     from pydeseq2.default_inference import DefaultInference
     from pydeseq2.ds import DeseqStats
 
-    p = {**DEFAULTS, **params}
-    sub = subset(adata, p)
     counts = pd.DataFrame(np.asarray(sub.layers["counts"]).round().astype(int), index=sub.obs_names,
                           columns=sub.var_names)
     conds = set(sub.obs[p["condition_key"]].astype(str))

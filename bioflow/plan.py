@@ -25,7 +25,7 @@ SC_DEFAULTS = {
     "qc": {"nmads": 5, "max_pct_mt": "auto"},
     "doublets": True,
     "normalize": {},
-    "annotation": {"markers": "TODO: dict {cell type: [genes]} or a built-in set name",
+    "annotation": {"markers": "TODO: dict {cell type: [genes]} or library:<id>",
                    "resolution": 0.8, "min_score": 0.2},
     "de": {"min_reps": 2, "exclude": ["Unassigned"]},
 }
@@ -282,9 +282,23 @@ def check(plan: dict, project=None) -> list[str]:
                 out.append(f"{i}: only {n} replicate for '{c[k]}'; DE needs >= 2 (set the de step's "
                            "card to null for a descriptive comparison)")
         for blk in ("annotation", "domains"):
+            if blk not in p:
+                continue
             m = (p.get(blk) or {}).get("markers")
-            if blk in p and (m is None or (isinstance(m, str) and m.startswith("TODO"))):
+            if m is None or (isinstance(m, str) and m.strip().startswith("TODO")):
                 out.append(f"{i}: params.{blk}.markers not set")
+            elif isinstance(m, dict):
+                if not any(genes for genes in m.values()):
+                    out.append(f"{i}: params.{blk}.markers is empty")
+            elif isinstance(m, str):
+                ms = m.strip()
+                if not (ms.startswith(("library:", "lib:")) or Path(ms).is_file()):
+                    out.append(
+                        f"{i}: params.{blk}.markers {m!r} must be a dict {{cell_type: [genes]}}, "
+                        "a library:<id> ref, or an existing gene-set file"
+                    )
+            else:
+                out.append(f"{i}: params.{blk}.markers must be a dict, library:<id>, or file path")
         if d.get("recipe") == "omics_condition" and not (d.get("table") or {}).get("source"):
             out.append(f"{i}: no table source (table.url for PRIDE, table.study/analysis for MWB)")
         if d.get("recipe") == "omics_condition" and rules.card_for(d.get("steps"), "enrichment") == "ora_hypergeom" \

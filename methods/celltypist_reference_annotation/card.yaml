@@ -20,6 +20,7 @@ outputs:
 - obs['majority_voting'], obs['conf_score']
 pitfalls:
 - Low confidence labels should stay 'unassigned' rather than be forced.
+- Pass model explicitly for the tissue and species (no implicit immune-only default).
 source:
   citation: Dominguez Conde et al., Science, 2022
   doi: 10.1126/science.abl5197

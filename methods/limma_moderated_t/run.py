@@ -4,18 +4,22 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from bioflow import omics
+from bioflow.methods import require_contrast
 
-DEFAULTS = dict(sample_key="sample", condition_key="condition", treated="IR", reference="Sham",
+DEFAULTS = dict(sample_key="sample", condition_key="condition", treated=None, reference=None,
                 covariates=(), exclude_samples=(), top_genes=8)
 
 
 def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
+    p["treated"], p["reference"] = require_contrast(adata, p["condition_key"], p["treated"], p["reference"])
+    from bioflow import omics
     cond = adata.obs[p["condition_key"]].astype(str)
     keep = cond.isin([p["treated"], p["reference"]]) & \
         ~adata.obs[p["sample_key"]].astype(str).isin(set(map(str, p["exclude_samples"] or ())))
     sub = adata[keep.values].copy()
+    if p["exclude_samples"]:
+        require_contrast(sub, p["condition_key"], p["treated"], p["reference"])
     cond = sub.obs[p["condition_key"]].astype(str)
     cols = [np.ones(sub.n_obs), (cond == p["treated"]).astype(float).values]
     used = []

@@ -48,7 +48,7 @@ def test_confounded_plan_waits_and_method_switch(tmp_path):
         "id": "D", "recipe": "sc_condition", "modality": "scRNA-seq",
         "contrast": {"key": "condition", "reference": "A", "treated": "B"},
         "samples": [{"sample": f"s{i}", "condition": c, "batch": b} for i, (c, b) in enumerate(zip("AABB", "1122"))],
-        "features": {"batch_confounded": True}, "params": {"annotation": {"markers": "liver"}, "de": {}},
+        "features": {"batch_confounded": True}, "params": {"annotation": {"markers": {"CellA": ["Gene1", "Gene2"]}}, "de": {}},
         "steps": rules.choose(rules.features([{"condition": c, "batch": b} for c, b in zip("AABB", "1122")],
                                              "scRNA-seq"), "sc_condition")}]}
     (tmp_path / "plan.yaml").write_text(yaml.safe_dump(p), encoding="utf-8")

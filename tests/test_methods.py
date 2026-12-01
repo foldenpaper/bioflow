@@ -20,8 +20,8 @@ def sc_result(tmp_path_factory):
     a = toydata.make_sc()
     a = methods.run("qc_mad_filtering", a, proj)
     a = methods.run("normalize_hvg_pca", a, proj)
-    a = methods.run("leiden_marker_annotation", a, proj)
-    a = methods.run("pseudobulk_deseq2", a, proj)
+    a = methods.run("leiden_marker_annotation", a, proj, markers=toydata.CELL_TYPES)
+    a = methods.run("pseudobulk_deseq2", a, proj, treated="IR", reference="Sham")
     return proj, a
 
 
@@ -56,12 +56,12 @@ def test_plot_data_written(sc_result):
 def test_requires_blocks_bad_input():
     a = toydata.make_sc(cells_per_sample=50)
     with pytest.raises(ValueError, match="layers\\['counts'\\]"):
-        methods.run("pseudobulk_deseq2", a)
+        methods.run("pseudobulk_deseq2", a, treated="IR", reference="Sham")
     a.layers["counts"] = a.X.copy()
     a.obs["cell_type"] = a.obs["true_cell_type"]
     one = a[a.obs["sample"].isin(["Sham_1", "IR_1"])].copy()
     with pytest.raises(ValueError, match="replicates"):
-        methods.run("pseudobulk_deseq2", one)
+        methods.run("pseudobulk_deseq2", one, treated="IR", reference="Sham")
 
 
 def test_spatial_stats_find_domains(tmp_path):
@@ -108,10 +108,10 @@ def test_annotated_object_survives_shared_roundtrip(tmp_path):
     a = toydata.make_sc()
     a = methods.run("qc_mad_filtering", a, prog, dataset="D")
     a = methods.run("normalize_hvg_pca", a, prog, dataset="D")
-    a = methods.run("leiden_marker_annotation", a, prog, dataset="D")
+    a = methods.run("leiden_marker_annotation", a, prog, dataset="D", markers=toydata.CELL_TYPES)
     assert shared.store(prog, "D", "annotated", "s1", a, {"x": 1})
     t = new_topic(prog, "sub", slug="sub")
     b = shared.restore(t, "D", "annotated", "s1")
     assert list(b.obs["cell_type"]) == list(a.obs["cell_type"])
-    b = methods.run("pseudobulk_deseq2", b, t, dataset="D")
+    b = methods.run("pseudobulk_deseq2", b, t, dataset="D", treated="IR", reference="Sham")
     assert b.uns["pseudobulk_de"]

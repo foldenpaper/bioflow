@@ -1,46 +1,66 @@
 """Leiden clustering, cluster markers and marker-score annotation.
 
-markers: {cell_type: [genes]} or a named set ("liver", "liver_immune"). Matching is case-insensitive so the same dict works for
+markers is required: a dict {cell_type: [genes]}, a 'library:<id>[/<set>]' reference, or an
+existing .gmt/.json gene-set file path. Matching is case-insensitive so the same dict works for
 human (ALB) and mouse (Alb). Clusters whose best score is below min_score are 'Unassigned'.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
-import scanpy as sc
 
 from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
-LIVER_MARKERS = {
-    "Hepatocyte": ["ALB", "APOA1", "TTR", "SERPINA1A", "CYP2E1"],
-    "Kupffer": ["CLEC4F", "VSIG4", "MARCO", "CD5L"],
-    "LSEC": ["CLEC4G", "STAB2", "FCGR2B", "KDR"],
-    "Stellate": ["DCN", "LRAT", "PDGFRB", "RELN"],
-    "Cholangiocyte": ["KRT19", "EPCAM", "SOX9"],
-    "Neutrophil": ["S100A8", "S100A9", "CSF3R", "RETNLG"],
-}
-# CD45+ immune cells of mouse/human liver (canonical markers; tune per dataset)
-LIVER_IMMUNE_MARKERS = {
-    "Kupffer": ["CLEC4F", "VSIG4", "CD5L", "TIMD4", "MARCO"],
-    "Mono/Macrophage": ["LY6C2", "CCR2", "CHIL3", "PLAC8", "F13A1"],
-    "Neutrophil": ["S100A8", "S100A9", "RETNLG", "CSF3R", "LY6G"],
-    "cDC": ["XCR1", "CLEC9A", "CD209A", "FLT3", "H2-AB1"],
-    "pDC": ["SIGLECH", "CCR9", "BST2", "CLEC12A"],
-    "B": ["CD79A", "CD79B", "MS4A1", "CD19", "EBF1"],
-    "Plasma": ["JCHAIN", "MZB1", "XBP1", "IGKC"],
-    "CD4 T": ["CD3E", "CD4", "IL7R", "CD40LG"],
-    "CD8 T": ["CD3E", "CD8A", "CD8B1", "CD8B"],
-    "NK/ILC1": ["NKG7", "KLRB1C", "NCR1", "GZMA", "PRF1"],
-    "Basophil/Mast": ["CPA3", "FCER1A", "MCPT8", "CD200R3"],
-    # non-immune cells that leak into CD45+ sorts; labelled so they can be excluded
-    "LSEC": ["KDR", "PTPRB", "DNASE1L3", "CLEC4G", "STAB2", "EHD3"],
-    "Stellate/Fibroblast": ["DCN", "COL1A2", "COL3A1", "RELN", "LRAT"],
-    "Hepatocyte": ["ALB", "APOA2", "SERPINA1C", "FABP1", "TTR"],
-}
-NON_IMMUNE = ("LSEC", "Stellate/Fibroblast", "Hepatocyte")
-MARKER_SETS = {"liver": LIVER_MARKERS, "liver_immune": LIVER_IMMUNE_MARKERS}
 DEFAULTS = dict(resolution=0.5, n_neighbors=15, use_rep="X_pca", markers=None, min_score=0.5,
                 seed=0, key="cell_type")
+
+
+def _resolve_markers(markers) -> dict[str, list[str]]:
+    """Resolve explicit markers (dict, library:<id>, or .gmt/.json file) without any tissue default."""
+    if markers is None:
+        raise ValueError(
+            "markers is required: pass a dict {cell_type: [genes]}, a 'library:<id>[/<set>]' "
+            "reference, or a .gmt/.json gene-set file path"
+        )
+    if isinstance(markers, (str, Path)):
+        s = str(markers).strip()
+        if not s:
+            raise ValueError("markers cannot be empty")
+        from bioflow import library, provenance
+        if s.startswith(("library:", "lib:")):
+            loaded = library.load_genesets(s)
+            rid, _ = library._parse_ref(s)
+            src_file = None
+            try:
+                rdir = library._safe_resource_dir(None, rid)
+                jf = rdir / "genesets.json"
+                if jf.is_file() and not jf.is_symlink():
+                    src_file = jf
+            except (FileNotFoundError, ValueError):
+                src_file = None
+            if src_file is None:
+                src_file = library.safe_gmt_file(rid)
+            if src_file is not None:
+                provenance.note_input(src_file, url=s, resource_id=rid)
+            markers = loaded
+        else:
+            p = Path(s)
+            if p.is_file():
+                provenance.note_input(p)
+                markers = library.parse_geneset_file(p)
+            else:
+                raise ValueError(
+                    f"unknown markers {markers!r}: pass a dict {{cell_type: [genes]}}, "
+                    "a 'library:<id>' reference, or an existing .gmt/.json file path"
+                )
+    if not isinstance(markers, dict):
+        raise ValueError(f"markers must resolve to a dict {{cell_type: [genes]}}, got {type(markers).__name__}")
+    clean = {str(ct): [str(g) for g in genes] for ct, genes in markers.items() if genes}
+    if not clean:
+        raise ValueError("markers dict has no cell types with gene lists")
+    return clean
 
 
 def _dotplot_data(adata, markers, upper, key, per_type=3):
@@ -67,9 +87,9 @@ def _dotplot_data(adata, markers, upper, key, per_type=3):
 
 def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
-    markers = p["markers"] or LIVER_MARKERS
-    if isinstance(markers, str):
-        markers = MARKER_SETS[markers]
+    markers = _resolve_markers(p["markers"])
+    import scanpy as sc
+
     sc.pp.neighbors(adata, n_neighbors=p["n_neighbors"], use_rep=p["use_rep"], random_state=p["seed"])
     sc.tl.leiden(adata, resolution=p["resolution"], flavor="igraph", n_iterations=2,
                  key_added="leiden", random_state=p["seed"])
@@ -83,6 +103,11 @@ def run(adata, project=None, **params):
         col = f"score_{ct}"
         sc.tl.score_genes(adata, present, score_name=col, random_state=p["seed"])
         score_cols.append(col)
+    if not score_cols:
+        raise ValueError(
+            "none of the provided marker sets had >= 2 genes present in adata.var_names; "
+            "check gene symbols or organism"
+        )
     means = adata.obs.groupby("leiden", observed=True)[score_cols].mean()
     best = means.idxmax(axis=1).str.removeprefix("score_")
     best[means.max(axis=1) < p["min_score"]] = "Unassigned"

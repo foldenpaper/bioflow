@@ -90,7 +90,7 @@ def test_plan_draft_and_check(tmp_path):
     assert any("annotation.markers" in b for b in bad)
     assert not any("only 1 replicate" in b for b in bad)
     # filling markers and approving leaves only the real design problem (1 treated replicate)
-    sc_["params"]["annotation"]["markers"] = "liver"
+    sc_["params"]["annotation"]["markers"] = {"CellA": ["Gene1", "Gene2"]}
     next(st for st in sc_["steps"] if st["step"] == "de")["card"] = "pseudobulk_deseq2"  # flagged
     p["datasets"][1]["params"]["domains"]["markers"] = {"A": ["X", "Y"]}
     p["status"] = "approved"
@@ -100,4 +100,4 @@ def test_plan_draft_and_check(tmp_path):
     assert all("replicate" in b or b.startswith("GSE1_spatial: contrast") for b in left)
     # re-drafting keeps the edited block
     plan.draft(tmp_path, ["GSE1"], profiles={"GSE1": prof})
-    assert plan.load(tmp_path)["datasets"][0]["params"]["annotation"]["markers"] == "liver"
+    assert plan.load(tmp_path)["datasets"][0]["params"]["annotation"]["markers"] == {"CellA": ["Gene1", "Gene2"]}

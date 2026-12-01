@@ -19,7 +19,7 @@ def bulk(tmp_path_factory):
     proj = init_project("bulk", tmp_path_factory.mktemp("p"))
     a = toydata.make_bulk(n_per_group=4, outlier=True)
     a = methods.run("bulk_qc_filter", a, proj)
-    a = methods.run("bulk_deseq2", a, proj, exclude_samples=["Sham_1"])
+    a = methods.run("bulk_deseq2", a, proj, treated="IR", reference="Sham", exclude_samples=["Sham_1"])
     return proj, a
 
 
@@ -49,7 +49,7 @@ def test_bulk_deseq2_recovers_planted_de(bulk):
 def test_bulk_deseq2_with_batch_covariate(tmp_path):
     a = toydata.make_bulk(n_per_group=4, batches=True, seed=5)
     a = methods.run("bulk_qc_filter", a)
-    a = methods.run("bulk_deseq2", a, covariates=["batch"])
+    a = methods.run("bulk_deseq2", a, treated="IR", reference="Sham", covariates=["batch"])
     assert a.uns["de_design"] == "~batch + condition"
     de = a.uns["bulk_de"].set_index("gene")
     assert (de.loc[toydata.BULK_UP].padj < 0.05).mean() > 0.8
@@ -59,8 +59,9 @@ def test_bulk_wilcoxon_large_n(tmp_path):
     a = toydata.make_bulk(n_per_group=10, seed=3)
     a = methods.run("bulk_qc_filter", a)
     with pytest.raises(ValueError, match="biological replicates"):
-        methods.run("bulk_wilcoxon", toydata.make_bulk(n_per_group=4)[:, :50].copy())
-    a = methods.run("bulk_wilcoxon", a)
+        methods.run("bulk_wilcoxon", toydata.make_bulk(n_per_group=4)[:, :50].copy(),
+                    treated="IR", reference="Sham")
+    a = methods.run("bulk_wilcoxon", a, treated="IR", reference="Sham")
     de = a.uns["bulk_de"].set_index("gene")
     assert (de.loc[toydata.BULK_UP].padj < 0.05).mean() > 0.9
     assert (de.loc[toydata.BULK_UP].log2FoldChange > 0).all()

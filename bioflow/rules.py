@@ -103,7 +103,8 @@ def _bulk_steps(f: dict) -> list[dict]:
                            [("bulk_deseq2", "exploratory DE with 2 vs 2, labelled exploratory")]))
     else:
         steps.append(_step("de", None, f"{f['min_reps']} sample in the smallest group: descriptive only"))
-    known = str(f.get("organism") or "").lower() in ENRICH_ORGANISMS or not f.get("organism")
+    org_base = str(f.get("organism") or "").strip().lower().split("(")[0].strip()
+    known = org_base in ENRICH_ORGANISMS or not org_base
     if known:
         steps.append(_step("enrichment", "gsea_prerank", "pre-ranked GSEA of the Wald statistic on MSigDB Hallmark",
                            [(None, "skip")]))

@@ -21,7 +21,7 @@
    "seconds": 0.1,
    "error": "",
    "skipped": "",
-   "date": "2026-11-30T01:53:26+00:00"
+   "date": "2026-12-01T18:18:39+08:00"
   },
   "bulk_wilcoxon_null": {
    "case": "bulk_wilcoxon_null",
@@ -38,7 +38,7 @@
    "seconds": 0.1,
    "error": "",
    "skipped": "",
-   "date": "2026-11-30T01:53:26+00:00"
+   "date": "2026-12-01T18:18:39+08:00"
   },
   "bulk_wilcoxon_small_cohort": {
    "case": "bulk_wilcoxon_small_cohort",
@@ -55,10 +55,20 @@
    "seconds": 0.0,
    "error": "",
    "skipped": "",
-   "date": "2026-11-30T01:53:26+00:00"
+   "date": "2026-12-01T18:18:39+08:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-01T18:18:39+08:00",
+   "bioflow": "0.26.0",
+   "commit": "0549c797a39e2118102e7f16d389be4ff283b8fb",
+   "cases": {
+    "bulk_wilcoxon_large_cohort": "pass",
+    "bulk_wilcoxon_null": "pass",
+    "bulk_wilcoxon_small_cohort": "pass"
+   }
+  },
   {
    "date": "2026-11-30T01:53:26+00:00",
    "bioflow": "0.16.0",

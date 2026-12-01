@@ -22,8 +22,8 @@ inputs:
 outputs:
 - obsm['q05_cell_abundance_w_sf'] in spatial AnnData
 pitfalls:
-- N_cells_per_location should come from histology; liver Visium spots typically hold few large hepatocytes
-  plus small non-parenchymal cells.
+- N_cells_per_location should come from histology (cell density varies widely across tissues, from large
+  parenchymal cells to dense immune infiltrates).
 - Check training loss convergence.
 source:
   citation: Kleshchevnikov et al., Nature Biotechnology, 2022

@@ -11,7 +11,18 @@ ORGANISM = {"mus musculus": "mouse", "mouse": "mouse", "homo sapiens": "human", 
 
 
 def organism_name(org: str | None) -> str:
-    return ORGANISM.get(str(org or "human").strip().lower(), "human")
+    if org is None or not str(org).strip():
+        return "human"
+    s = str(org).strip().lower()
+    if s in ORGANISM:
+        return ORGANISM[s]
+    base = s.split("(")[0].strip()
+    if base in ORGANISM:
+        return ORGANISM[base]
+    raise ValueError(
+        f"unsupported organism {org!r} for built-in gene-set resources "
+        "(supported: human, mouse, rat; pass explicit dict, library:<id>, or .gmt for other organisms)"
+    )
 
 
 def genesets_label(gs, *, full: bool = False, base=None, sha: str | None = None) -> str:

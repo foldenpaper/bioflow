@@ -20,11 +20,12 @@ requires:
   - leidenalg
   - igraph
 inputs:
-- AnnData with neighbors graph
+- AnnData with obsm['X_pca'] and log-normalized .X
+- "markers: {cell_type: [genes]} dict, library:<id>, or .gmt/.json gene-set file (required)"
 outputs:
-- obs['leiden'], obs['cell_type'], results/tables/markers.csv
+- obs['leiden'], obs['cell_type'], results/tables/cluster_markers.csv, results/tables/cluster_annotation.csv
 pitfalls:
-- Mouse genes are title case (Alb, Clec4f).
+- Pass markers explicitly for the tissue and organism (no built-in tissue default); matching is case-insensitive across gene symbols.
 - Report the marker dotplot used for every label.
 source:
   citation: Traag et al., Scientific Reports, 2019 (Leiden)

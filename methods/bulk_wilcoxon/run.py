@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 
 from bioflow.enrich import bh
+from bioflow.methods import require_contrast
 
-DEFAULTS = dict(sample_key="sample", condition_key="condition", treated="IR", reference="Sham",
+DEFAULTS = dict(sample_key="sample", condition_key="condition", treated=None, reference=None,
                 top_genes=8, exclude_samples=(), layer="counts", normalize="cpm")
 
 
@@ -22,11 +23,14 @@ def _deseq_helpers():
 
 
 def run(adata, project=None, **params):
-    from scipy.stats import mannwhitneyu, norm
-
     p = {**DEFAULTS, **params}
+    p["treated"], p["reference"] = require_contrast(adata, p["condition_key"], p["treated"], p["reference"])
     h = _deseq_helpers()
     sub = h.subset(adata, p)
+    if p["exclude_samples"]:
+        require_contrast(sub, p["condition_key"], p["treated"], p["reference"])
+    from scipy.stats import mannwhitneyu, norm
+
     counts = p["layer"] in sub.layers
     X = np.asarray(sub.layers[p["layer"]] if counts else sub.X, dtype=float)
     if not counts:  # proteomics / metabolomics: log2 abundances in .X

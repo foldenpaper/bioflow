@@ -7,8 +7,8 @@ modalities:
 status: contract
 default: true
 language: python
-when_to_use: Continuous processes within one lineage (e.g. hepatocyte zonation, macrophage activation
-  after injury) with a biologically defensible root.
+when_to_use: Continuous processes within one lineage (e.g. differentiation, activation, or spatial/metabolic
+  gradients) with a biologically defensible root.
 when_not_to_use: Discrete unrelated cell types; time-course claims without real time points; snRNA velocity
   (unspliced fraction differs).
 requires:

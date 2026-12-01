@@ -7,24 +7,27 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import decoupler as dc
-from pydeseq2.dds import DeseqDataSet
-from pydeseq2.default_inference import DefaultInference
-from pydeseq2.ds import DeseqStats
 
 from bioflow.figures import save_plot_data
+from bioflow.methods import require_contrast
 from bioflow.project import table_path
 
 DEFAULTS = dict(sample_key="sample", group_key="cell_type", condition_key="condition",
-                treated="IR", reference="Sham", min_cells=10, min_counts=1000, min_reps=2,
+                treated=None, reference=None, min_cells=10, min_counts=1000, min_reps=2,
                 min_count=10, min_total_count=15, alpha=0.05, top_genes=12,
                 exclude=("Unassigned",))
 
 
 def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
+    p["treated"], p["reference"] = require_contrast(adata, p["condition_key"], p["treated"], p["reference"])
     if "counts" not in adata.layers:
         raise ValueError("layers['counts'] with raw counts is required")
+    import decoupler as dc
+    from pydeseq2.dds import DeseqDataSet
+    from pydeseq2.default_inference import DefaultInference
+    from pydeseq2.ds import DeseqStats
+
     pdata = dc.pp.pseudobulk(adata, sample_col=p["sample_key"], groups_col=p["group_key"],
                              layer="counts", mode="sum")
     dc.pp.filter_samples(pdata, min_cells=p["min_cells"], min_counts=p["min_counts"])

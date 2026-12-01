@@ -144,6 +144,28 @@ def check_requires(card: dict, adata, params: dict | None = None) -> list[str]:
     return missing
 
 
+def require_contrast(adata, condition_key: str, treated, reference) -> tuple[str, str]:
+    """Validate explicit two-group contrast levels against adata.obs[condition_key]."""
+    if condition_key not in adata.obs:
+        raise ValueError(f"obs['{condition_key}'] missing")
+    levels = sorted(adata.obs[condition_key].astype(str).unique())
+    if treated is None or reference is None or not str(treated).strip() or not str(reference).strip():
+        raise ValueError(
+            f"treated and reference are required for contrast on obs['{condition_key}'] "
+            f"(available levels: {levels})"
+        )
+    t, r = str(treated), str(reference)
+    if t == r:
+        raise ValueError(f"treated and reference must differ (both {t!r})")
+    missing = [x for x in (t, r) if x not in levels]
+    if missing:
+        raise ValueError(
+            f"contrast level(s) {missing} not found in obs['{condition_key}'] "
+            f"(available levels: {levels})"
+        )
+    return t, r
+
+
 def run(card_id: str, adata, project=None, force: bool = False, dataset: str | None = None,
         note: str | None = None, **params):
     """Check requirements, then call methods/<id>/run.py::run.

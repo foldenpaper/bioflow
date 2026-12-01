@@ -38,7 +38,7 @@ def test_proteomics_pipeline_recovers_planted(tmp_path):
     assert np.ptp(med) < 1e-9  # loading offsets removed
     a = methods.run("impute_left_censored", a, proj)
     assert not np.isnan(a.X).any()
-    a = methods.run("limma_moderated_t", a, proj)
+    a = methods.run("limma_moderated_t", a, proj, treated="IR", reference="Sham")
     de = pd.read_csv(proj / "results/tables/de.csv").set_index("gene")
     up = de.loc[[g for g in toydata.PROT_UP if g in de.index]]
     down = de.loc[[g for g in toydata.PROT_DOWN if g in de.index]]
@@ -62,7 +62,7 @@ def test_metabolomics_pipeline_recovers_planted(tmp_path):
     assert not set(toydata.METAB_UNSTABLE) & set(a.var_names[:0])
     assert len(set(toydata.METAB_UNSTABLE) & set(a.var_names)) <= 3
     a = methods.run("impute_left_censored", a, proj, method="halfmin")
-    a = methods.run("limma_moderated_t", a, proj)
+    a = methods.run("limma_moderated_t", a, proj, treated="IR", reference="Sham")
     de = a.uns["de"].set_index("gene")
     up = de.loc[[m for m in toydata.METAB_UP if m in de.index]]
     assert len(up) >= 10 and (up.padj < 0.05).mean() > 0.9
