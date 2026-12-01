@@ -756,3 +756,141 @@ def test_notebook_server_report_endpoints(tmp_path, monkeypatch):
         srv.server_close()
         srv_ro.shutdown()
         srv_ro.server_close()
+
+
+def test_notebook_markdown_rendering():
+    import re
+    import shutil
+    import subprocess
+    from html.parser import HTMLParser
+    import pytest
+    from bioflow import notebook_server
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not available")
+
+    html = notebook_server.PAGE.read_text(encoding="utf-8")
+    m_esc = re.search(r"^const esc = .*$", html, re.M)
+    m_hl = re.search(r"^const KW = .*?\nfunction hl\(code\)\{.*?\n\}(?=\n)", html, re.M | re.S)
+    m_md = re.search(r"^function md\(src\)\{.*?\n\}(?=\n)", html, re.M | re.S)
+    assert m_esc and m_hl and m_md
+
+    cases = {
+        "bold_code": "**`Matrix stiffness-related genes/`** — 描述",
+        "bold_mixed": "**配置 `rclone` remote**",
+        "italic_code": "*`Homo sapiens`*",
+        "link_code": "[`code`](https://example.com)",
+        "xss_tag": "<script>alert(1)</script>",
+        "xss_js_link": "[x](javascript:alert(1))",
+        "xss_backtick_url": "[x](https://example.com/`bad`)",
+        "nested_list": (
+            "1. **`A/`** — one\n"
+            "   - `a1.pdf`\n"
+            "   - `a2.xlsx`\n"
+            "2. **`B/`** — two\n"
+            "   - `b1.pdf`\n"
+            "   - `b2.xlsx`\n"
+        ),
+        "cont_and_trailing": (
+            "6. Run check:\n"
+            "   - units: P values must rest on replicates, never\n"
+            "     n = cells or spots;\n"
+            "   - result checks: none blocked.\n"
+            "   The gate's warnings are listed below.\n"
+        ),
+        "list_fenced_code": (
+            "1. **Configure**:\n"
+            "   ```bash\n"
+            "   rclone config\n"
+            "   ```\n"
+            "   Verify it works.\n"
+        ),
+        "loose_ordered": "3. a\n\n4. b",
+        "hr": "a\n\n---\n\nb",
+    }
+
+    js = "\n".join([
+        m_esc.group(0),
+        m_hl.group(0),
+        m_md.group(0),
+        "const cases = JSON.parse(process.argv[1]);",
+        "const out = {};",
+        "for (const [k, v] of Object.entries(cases)) out[k] = md(v);",
+        "process.stdout.write(JSON.stringify(out));",
+    ])
+    proc = subprocess.run(
+        [node, "-e", js, json.dumps(cases)],
+        capture_output=True, text=True, check=True,
+    )
+    rendered = json.loads(proc.stdout)
+
+    assert "<b><code>Matrix stiffness-related genes/</code></b> — 描述" in rendered["bold_code"]
+    assert "**" not in rendered["bold_code"]
+    assert "<b>配置 <code>rclone</code> remote</b>" in rendered["bold_mixed"]
+    assert "<em><code>Homo sapiens</code></em>" in rendered["italic_code"]
+    assert '<a href="https://example.com" target="_blank" rel="noopener noreferrer"><code>code</code></a>' in rendered["link_code"]
+
+    assert "<script>" not in rendered["xss_tag"]
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered["xss_tag"]
+    assert '<span class="lk">x</span>' in rendered["xss_js_link"]
+    assert "href=" not in rendered["xss_js_link"]
+    assert '<span class="lk">x</span>' in rendered["xss_backtick_url"]
+    assert "href=" not in rendered["xss_backtick_url"]
+
+    class _ListTree(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack = []
+            self.top_lists = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag in ("ol", "ul", "li"):
+                node_d = {"tag": tag, "attrs": dict(attrs), "children": [], "text": []}
+                if self.stack:
+                    self.stack[-1]["children"].append(node_d)
+                elif tag in ("ol", "ul"):
+                    self.top_lists.append(node_d)
+                self.stack.append(node_d)
+
+        def handle_endtag(self, tag):
+            if tag in ("ol", "ul", "li") and self.stack and self.stack[-1]["tag"] == tag:
+                self.stack.pop()
+
+        def handle_data(self, data):
+            if self.stack:
+                self.stack[-1]["text"].append(data)
+
+    def _parse_lists(raw_html):
+        p = _ListTree()
+        p.feed(raw_html)
+        return p.top_lists
+
+    nested_ol = _parse_lists(rendered["nested_list"])
+    assert len(nested_ol) == 1 and nested_ol[0]["tag"] == "ol"
+    assert len(nested_ol[0]["children"]) == 2
+    for li in nested_ol[0]["children"]:
+        sub_uls = [c for c in li["children"] if c["tag"] == "ul"]
+        assert len(sub_uls) == 1 and len(sub_uls[0]["children"]) == 2
+
+    cont_ol = _parse_lists(rendered["cont_and_trailing"])
+    assert len(cont_ol) == 1 and cont_ol[0]["attrs"].get("start") == "6"
+    assert len(cont_ol[0]["children"]) == 1
+    li6 = cont_ol[0]["children"][0]
+    sub_ul6 = [c for c in li6["children"] if c["tag"] == "ul"]
+    assert len(sub_ul6) == 1 and len(sub_ul6[0]["children"]) == 2
+    assert "never n = cells or spots;" in "".join(sub_ul6[0]["children"][0]["text"])
+    assert "The gate" in "".join(li6["text"]) and "warnings are listed below." in "".join(li6["text"])
+
+    fence_ol = _parse_lists(rendered["list_fenced_code"])
+    assert len(fence_ol) == 1 and len(fence_ol[0]["children"]) == 1
+    assert '<div class="code"' in rendered["list_fenced_code"]
+    assert "<div>rclone config</div>" in rendered["list_fenced_code"]
+    assert "Verify it works." in "".join(fence_ol[0]["children"][0]["text"])
+
+    loose_ol = _parse_lists(rendered["loose_ordered"])
+    assert len(loose_ol) == 1 and loose_ol[0]["attrs"].get("start") == "3"
+    assert ["".join(li["text"]).strip() for li in loose_ol[0]["children"]] == ["a", "b"]
+
+    assert '<hr class="mdhr">' in rendered["hr"]
+    assert "<p>---</p>" not in rendered["hr"]

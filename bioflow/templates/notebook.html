@@ -408,7 +408,10 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 .sknav:hover{background:var(--soft)}.sknav.on{background:var(--soft);box-shadow:inset 3px 0 0 var(--accent)}
 .md{font-size:14px;line-height:1.75}
 .md .mdh{font-family:var(--serif);margin:22px 0 8px}.md h2.mdh{font-size:24px;margin-top:4px}.md h3.mdh{font-size:18px}.md h4.mdh{font-size:15.5px}
-.md p{margin:8px 0}.mdl{padding-left:20px;margin:8px 0}.mdl li{margin-bottom:6px}
+.md .mdh code{font-size:.85em}.md b code,.md strong code{font-weight:600}.md code{overflow-wrap:anywhere}
+.md p{margin:8px 0}.mdhr{border:0;border-top:1px solid var(--line);margin:16px 0}
+.mdl{padding-left:22px;margin:8px 0}.mdl li{margin-bottom:6px}
+.mdl .mdl{margin:4px 0 2px;padding-left:20px}.mdl .mdl li{margin-bottom:3px}.mdl li>p{margin:4px 0}
 .mdq{margin:10px 0;padding:8px 14px;border-left:3px solid var(--accent);background:var(--soft);border-radius:0 8px 8px 0;color:var(--muted)}
 .md .lk{border-bottom:1px dotted var(--muted)}
 .pal{margin-bottom:18px}.pal h4{margin:0 0 8px;font-size:12.5px;color:var(--muted);font-weight:600;letter-spacing:.5px}
@@ -1659,12 +1662,114 @@ function cardBlock(c, mode){
 let KB = null, KBM = {}, kbFilter = {mod:"", status:""};
 const STATUS_ZH = {verified:"已验证", contract:"已写代码未验证", draft:"仅想法"};
 function md(src){
-  const lines = src.replace(/\r/g,"").split("\n"); let out = "", i = 0;
-  const inline = t => String(t ?? "").split(/(`[^`]+`)/g).map((seg, idx) => idx % 2 ? `<code>${esc(seg.slice(1, -1))}</code>` :
-    esc(seg).replace(/\*\*([^*]+)\*\*/g,"<b>$1</b>")
-      .replace(/\*([^\s*](?:[^*\n]*?[^\s*])?)\*/g,"<em>$1</em>")
-      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g,(m,a,b)=>/^https?:/.test(b)?`<a href="${b}" target="_blank" rel="noopener noreferrer">${a}</a>`:`<span class="lk">${a}</span>`)
-  ).join("");
+  const lines = String(src ?? "").replace(/\r/g,"").split("\n"); let out = "", i = 0;
+  const emph = x => x
+    .replace(/\*\*\*(?=\S)((?:(?!\*\*\*).)*?\S)\*\*\*/g, "<b><em>$1</em></b>")
+    .replace(/\*\*(?=\S)((?:(?!\*\*).)*?\S)\*\*/g, "<b>$1</b>")
+    .replace(/\*([^\s*](?:[^*\n]*?[^\s*])?)\*/g, "<em>$1</em>");
+  const inline = t => {
+    const codes = [], links = [];
+    let s = String(t ?? "").replace(/\x00/g, "").replace(/``(.+?)``|`([^`]+)`/g, (_, d, c) => {
+      codes.push(`<code>${esc(d !== undefined ? d.trim() : c)}</code>`);
+      return `\x00C${codes.length - 1}\x00`;
+    });
+    s = esc(s).replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, a, b) => {
+      const html = /^https?:\/\//i.test(b) && !/\x00/.test(b)
+        ? `<a href="${b}" target="_blank" rel="noopener noreferrer">${emph(a)}</a>`
+        : `<span class="lk">${emph(a)}</span>`;
+      links.push(html);
+      return `\x00L${links.length - 1}\x00`;
+    });
+    return emph(s)
+      .replace(/\x00L(\d+)\x00/g, (_, idx) => links[Number(idx)])
+      .replace(/\x00C(\d+)\x00/g, (_, idx) => codes[Number(idx)]);
+  };
+  const indentOf = s => s.match(/^[ \t]*/)[0].replace(/\t/g, "    ").length;
+  const stripIndent = (s, cols) => {
+    let k = 0, c = 0;
+    while (k < s.length && c < cols){
+      if (s[k] === " "){ k++; c++; }
+      else if (s[k] === "\t"){ k++; c += 4; }
+      else break;
+    }
+    return s.slice(k);
+  };
+  const listMatch = s => s.match(/^([ \t]*)([-*+]|\d+\.)\s+(.*)$/);
+  const fenceMatch = s => s.match(/^([ \t]*)(`{3,}(?!.*`)|~{3,})/);
+  const hrRe = /^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/;
+  const parseList = () => {
+    const first = listMatch(lines[i]);
+    const baseIndent = indentOf(first[1]);
+    const ord = /^\d+\./.test(first[2]);
+    const startNum = ord ? parseInt(first[2], 10) : 1;
+    const tag = ord ? "ol" : "ul";
+    let itemsHtml = "";
+    while (i < lines.length){
+      let nextI = i;
+      while (nextI < lines.length && !lines[nextI].trim()) nextI++;
+      if (nextI >= lines.length) break;
+      const lm = listMatch(lines[nextI]);
+      if (!lm) break;
+      const ind = indentOf(lm[1]);
+      const isOrd = /^\d+\./.test(lm[2]);
+      if (ind !== baseIndent || isOrd !== ord) break;
+      i = nextI + 1;
+      const itemContentIndent = ind + lm[2].length + 1;
+      let segs = [lm[3]], body = "";
+      const flushText = () => {
+        if (!segs.length) return;
+        const txt = inline(segs.join(" "));
+        body += body ? `<p>${txt}</p>` : txt;
+        segs = [];
+      };
+      while (i < lines.length){
+        const nl = lines[i];
+        if (!nl.trim()){
+          let j = i;
+          while (j < lines.length && !lines[j].trim()) j++;
+          if (j < lines.length){
+            const jlm = listMatch(lines[j]);
+            if (jlm && indentOf(jlm[1]) > baseIndent){ i = j; continue; }
+            if (!jlm && indentOf(lines[j]) >= itemContentIndent && !hrRe.test(lines[j])){
+              flushText(); i = j; continue;
+            }
+          }
+          break;
+        }
+        if (hrRe.test(nl)) break;
+        const nlm = listMatch(nl);
+        if (nlm){
+          if (indentOf(nlm[1]) > baseIndent){
+            flushText();
+            body += parseList();
+            continue;
+          }
+          break;
+        }
+        const fm = fenceMatch(nl);
+        if (fm && indentOf(fm[1]) > baseIndent){
+          flushText();
+          const fCols = indentOf(fm[1]);
+          const ch = fm[2][0], n = fm[2].length, closeRe = new RegExp(`^[ \\t]*${ch}{${n},}\\s*$`);
+          const buf = []; i++;
+          while (i < lines.length && !closeRe.test(lines[i])) buf.push(stripIndent(lines[i++], fCols));
+          if (i < lines.length) i++;
+          body += `<div class="code" style="max-height:none;margin:8px 0">${hl(buf.join("\n"))}</div>`;
+          continue;
+        }
+        if (indentOf(nl) > baseIndent){
+          segs.push(nl.trim());
+          i++;
+          continue;
+        }
+        break;
+      }
+      flushText();
+      itemsHtml += `<li>${body}</li>`;
+    }
+    const startAttr = ord && startNum !== 1 ? ` start="${startNum}"` : "";
+    return `<${tag} class="mdl"${startAttr}>${itemsHtml}</${tag}>`;
+  };
   while (i < lines.length){
     let l = lines[i];
     const fm = l.match(/^(`{3,}(?!.*`)|~{3,})/);
@@ -1674,19 +1779,17 @@ function md(src){
       out += `<div class="code" style="max-height:none;margin:10px 0">${hl(buf.join("\n"))}</div>`; continue;
     }
     if (/^<!--/.test(l)){ while(i<lines.length && !/-->/.test(lines[i])) i++; i++; continue; }
-    let m = l.match(/^(#{1,4})\s+(.*)/);
-    if (m){ out += `<h${m[1].length+1} class="mdh">${inline(m[2])}</h${m[1].length+1}>`; i++; continue; }
+    let m = l.match(/^(#{1,6})\s+(.*)/);
+    if (m){ const lvl = Math.min(m[1].length+1, 6); out += `<h${lvl} class="mdh">${inline(m[2])}</h${lvl}>`; i++; continue; }
+    if (hrRe.test(l)){ out += `<hr class="mdhr">`; i++; continue; }
     if (/^\|/.test(l)){ const rows=[]; while(i<lines.length && /^\|/.test(lines[i])) rows.push(lines[i++]);
       const cells = r => r.replace(/^\||\|$/g,"").split("|").map(x=>x.trim());
       out += `<div style="overflow-x:auto"><table class="ptab">${rows.filter(r=>!/^\|[\s:|-]+\|$/.test(r)).map((r,j)=>`<tr>${cells(r).map(x=>j?`<td>${inline(x)}</td>`:`<th>${inline(x)}</th>`).join("")}</tr>`).join("")}</table></div>`; continue; }
-    if (/^\s*([-*]|\d+\.)\s/.test(l)){ const ord=/^\s*\d+\./.test(l); const items=[];
-      while(i<lines.length && (/^\s*([-*]|\d+\.)\s/.test(lines[i]) || (/^\s{2,}\S/.test(lines[i]) && items.length))){
-        if (/^\s*([-*]|\d+\.)\s/.test(lines[i])) items.push(lines[i].replace(/^\s*([-*]|\d+\.)\s/,"")); else items[items.length-1]+=" "+lines[i].trim(); i++; }
-      out += `<${ord?"ol":"ul"} class="mdl">${items.map(x=>`<li>${inline(x)}</li>`).join("")}</${ord?"ol":"ul"}>`; continue; }
+    if (listMatch(l)){ out += parseList(); continue; }
     if (/^>\s?/.test(l)){ const b=[]; while(i<lines.length && /^>\s?/.test(lines[i])) b.push(lines[i++].replace(/^>\s?/,""));
       out += `<blockquote class="mdq">${inline(b.join(" "))}</blockquote>`; continue; }
     if (!l.trim()){ i++; continue; }
-    const p=[]; while(i<lines.length && lines[i].trim() && !/^(#{1,4}\s|`{3,}(?!.*`)|~{3,}|\||\s*([-*]|\d+\.)\s|>)/.test(lines[i])) p.push(lines[i++]);
+    const p=[]; while(i<lines.length && lines[i].trim() && !/^(#{1,6}\s|`{3,}(?!.*`)|~{3,}|<!--|\||>)/.test(lines[i]) && !hrRe.test(lines[i]) && !listMatch(lines[i])) p.push(lines[i++]);
     out += `<p>${inline(p.join(" "))}</p>`;
   }
   return `<div class="md">${out}</div>`;
