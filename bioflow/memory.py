@@ -753,12 +753,15 @@ def _collect_library_chunks(base: Path) -> list[dict]:
 
         jf = rdir / "genesets.json"
         if jf.exists() and not jf.is_symlink():
-            raw_jf = jf.read_text(encoding="utf-8")
-            jf_lines = raw_jf.splitlines()
             try:
+                raw_jf = jf.read_text(encoding="utf-8")
+                jf_lines = raw_jf.splitlines()
                 gs_obj = json.loads(raw_jf)
-                sets_map = gs_obj.get("sets") or {}
-            except ValueError:
+                sets_map = gs_obj.get("sets") if isinstance(gs_obj, dict) else {}
+                if not isinstance(sets_map, dict):
+                    sets_map = {}
+            except (OSError, UnicodeDecodeError, ValueError):
+                jf_lines = []
                 sets_map = {}
             cur = 0
             for sname, genes in sets_map.items():
@@ -779,13 +782,18 @@ def _collect_library_chunks(base: Path) -> list[dict]:
 
         rf = rdir / "README.md"
         if rf.exists() and not rf.is_symlink():
-            chunks.extend(_split_markdown_sections(
-                rf.read_text(encoding="utf-8"),
-                f"_library/{rid}/README.md",
-                "library",
-                title_prefix=f"资料库 · {title}",
-                entity_id=rid,
-            ))
+            try:
+                readme_txt = rf.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                readme_txt = ""
+            if readme_txt:
+                chunks.extend(_split_markdown_sections(
+                    readme_txt,
+                    f"_library/{rid}/README.md",
+                    "library",
+                    title_prefix=f"资料库 · {title}",
+                    entity_id=rid,
+                ))
     return chunks
 
 

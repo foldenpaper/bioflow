@@ -20,7 +20,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 import pytest
 
-from bioflow import enrich, library, memory, notebook as nb, notebook_server
+from bioflow import draft, enrich, library, memory, notebook as nb, notebook_server, provenance
 from bioflow.project import ROOT
 
 
@@ -818,17 +818,22 @@ def test_notebook_server_library_http_api(tmp_path):
 # 8. CLI smoke tests
 # ---------------------------------------------------------------------------
 
-def _run_cli(*args: str, env_base: Path) -> subprocess.CompletedProcess:
+def _run_cli(
+    *args: str,
+    env_base: Path,
+    module: str = "bioflow",
+    check: bool = True,
+) -> subprocess.CompletedProcess:
     env = dict(os.environ)
     env["BIOFLOW_PROJECTS"] = str(env_base)
     env["BIOFLOW_LIBRARY"] = str(env_base / "_library")
     return subprocess.run(
-        [sys.executable, "-m", "bioflow", *args],
+        [sys.executable, "-m", module, *args],
         cwd=str(ROOT),
         env=env,
         capture_output=True,
         text=True,
-        check=True,
+        check=check,
     )
 
 
@@ -876,3 +881,353 @@ def test_cli_library_smoke(tmp_path):
 
     res_empty = _run_cli("lib", "list", "--base", str(base), env_base=base)
     assert "no resources in _library/" in res_empty.stdout
+
+
+# ---------------------------------------------------------------------------
+# 9. PR-review regressions & security boundary tests
+# ---------------------------------------------------------------------------
+
+def test_xlsx_security_caps_huge_coords_and_phonetic_rph(tmp_path, monkeypatch):
+    wb_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    xlsx = tmp_path / "rph_and_huge_col.xlsx"
+
+    with zipfile.ZipFile(xlsx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/></Types>',
+        )
+        zf.writestr(
+            "_rels/.rels",
+            f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{rel_ns}">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            "</Relationships>",
+        )
+        zf.writestr(
+            "xl/sharedStrings.xml",
+            f'<?xml version="1.0" encoding="UTF-8"?><sst xmlns="{wb_ns}">'
+            "<si><t>term</t></si>"
+            "<si><t>gene</t></si>"
+            "<si><r><t>Mech_</t></r><r><t>Set</t></r><rPh sb=\"0\" eb=\"2\"><t>PHONETIC</t></rPh></si>"
+            "</sst>",
+        )
+        zf.writestr(
+            "xl/workbook.xml",
+            f'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="{wb_ns}" xmlns:r="{r_ns}">'
+            '<sheets><sheet name="S1" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        )
+        zf.writestr(
+            "xl/_rels/workbook.xml.rels",
+            f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{rel_ns}">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            "</Relationships>",
+        )
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="{wb_ns}"><sheetData>'
+            '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>'
+            '<row r="2"><c r="A2" t="s"><v>2</v></c>'
+            '<c r="B2" t="inlineStr"><is><t>YAP1</t><rPh sb="0" eb="1"><t>NOPE</t></rPh></is></c>'
+            '<c r="ZZZZZZZ2" t="inlineStr"><is><t>CLAMPED</t></is></c></row>'
+            f'<row r="{library.MAX_XLSX_ROWS + 5}"><c r="A{library.MAX_XLSX_ROWS + 5}" t="inlineStr"><is><t>SKIP_ROW</t></is></c></row>'
+            "</sheetData></worksheet>",
+        )
+
+    sheets = library._read_xlsx_sheets(xlsx)
+    assert len(sheets) == 1
+    _, rows = sheets[0]
+    assert len(rows) == 2
+    assert len(rows[1]) == library.MAX_XLSX_COLS
+    assert library.parse_geneset_file(xlsx) == {"Mech_Set": ["YAP1"]}
+
+    monkeypatch.setattr(library, "MAX_ZIP_BYTES", 128)
+    with pytest.raises(ValueError, match="xlsx uncompressed"):
+        library._read_xlsx_sheets(xlsx)
+
+
+def test_de_stat_table_numeric_filtering_and_single_col_header(tmp_path):
+    base = tmp_path / "projects"
+    de_csv = tmp_path / "de_results.csv"
+    de_csv.write_text(
+        "gene,log2FoldChange,padj,stat\n"
+        "YAP1,2.4,0.001,5.2\n"
+        "WWTR1,-1.8,0.01,-3.9\n",
+        encoding="utf-8",
+    )
+    assert library.parse_geneset_file(de_csv) == {}
+
+    meta = library.add_resource(de_csv, base=base, rid="de_only")
+    assert meta["kind"] != "gene_sets"
+    assert meta["genesets"]["n_sets"] == 0
+    assert any("ignored" in w for w in meta["genesets"]["warnings"])
+
+    one_col = tmp_path / "single.csv"
+    one_col.write_text("Symbol\nYAP1\n1234\nWWTR1\n-0.5\n", encoding="utf-8")
+    assert library.parse_geneset_file(one_col) == {"single": ["YAP1", "WWTR1"]}
+
+
+def test_zip_caps_and_symlinked_library_paths(tmp_path, monkeypatch):
+    base = tmp_path / "projects"
+    zpath = tmp_path / "three.zip"
+    with zipfile.ZipFile(zpath, "w") as zf:
+        for i in range(3):
+            zf.writestr(f"f{i}.txt", "x" * 20)
+
+    monkeypatch.setattr(library, "MAX_ZIP_FILES", 2)
+    with pytest.raises(ValueError, match="too many files"):
+        library.add_resource(zpath, base=base, rid="too_many")
+
+    monkeypatch.setattr(library, "MAX_ZIP_FILES", 5000)
+    monkeypatch.setattr(library, "MAX_ZIP_BYTES", 30)
+    with pytest.raises(ValueError, match="exceeds"):
+        library.add_resource(zpath, base=base, rid="too_big")
+    monkeypatch.setattr(library, "MAX_ZIP_BYTES", 2 * 1024 * 1024 * 1024)
+
+    # Symlinked resource dir, files/, and genesets.gmt
+    gmt = tmp_path / "ok.gmt"
+    gmt.write_text("S1\td\tYAP1\n", encoding="utf-8")
+    library.add_resource(gmt, base=base, rid="real_res")
+    rdir = base / "_library" / "real_res"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret", encoding="utf-8")
+
+    (rdir / "genesets.gmt").unlink()
+    (rdir / "genesets.gmt").symlink_to(outside / "secret.txt")
+    assert library.safe_gmt_file("real_res", base=base) is None
+
+    shutil.rmtree(rdir / "files")
+    (rdir / "files").symlink_to(outside)
+    assert library.safe_resource_file("real_res", "secret.txt", base=base) is None
+
+    sym_res = base / "_library" / "sym_res"
+    sym_res.symlink_to(outside)
+    assert all(r["id"] != "sym_res" for r in library.list_resources(base=base))
+    with pytest.raises(FileNotFoundError):
+        library.get_resource("sym_res", base=base)
+
+    # Symlinked _library root
+    sym_base = tmp_path / "sym_projects"
+    sym_base.mkdir()
+    (sym_base / "_library").symlink_to(outside)
+    assert library.list_resources(base=sym_base) == []
+    with pytest.raises(ValueError, match="symlink forbidden"):
+        library.add_resource(gmt, base=sym_base, rid="blocked")
+
+
+def test_atomic_overwrite_and_add_files_rollback(tmp_path):
+    base = tmp_path / "projects"
+    gmt = tmp_path / "orig.gmt"
+    gmt.write_text("OrigSet\td\tYAP1\tWWTR1\n", encoding="utf-8")
+    library.add_resource(gmt, base=base, rid="keep_res", title="Original")
+    library.update_resource("keep_res", base=base, readme="# Curated Keep\n")
+
+    rdir = base / "_library" / "keep_res"
+    orig_meta = (rdir / "meta.yaml").read_text(encoding="utf-8")
+    orig_readme = (rdir / "README.md").read_text(encoding="utf-8")
+
+    corrupt = tmp_path / "corrupt.zip"
+    corrupt.write_bytes(b"not-a-zip")
+    with pytest.raises(zipfile.BadZipFile):
+        library.add_resource(corrupt, base=base, rid="keep_res", overwrite=True)
+
+    assert (rdir / "meta.yaml").read_text(encoding="utf-8") == orig_meta
+    assert (rdir / "README.md").read_text(encoding="utf-8") == orig_readme
+    assert (rdir / "files" / "orig.gmt").is_file()
+    assert not any(p.name.startswith((".staging-", ".backup-")) for p in (base / "_library").iterdir())
+
+    # add_files fails atomically on corrupt zip or target symlink
+    with pytest.raises(zipfile.BadZipFile):
+        library.add_files("keep_res", corrupt, base=base)
+    assert [f["path"] for f in library.get_resource("keep_res", base=base)["files"]] == ["orig.gmt"]
+
+    outside_file = tmp_path / "outside.txt"
+    outside_file.write_text("do-not-overwrite", encoding="utf-8")
+    (rdir / "files" / "trap.txt").symlink_to(outside_file)
+    inc = tmp_path / "trap.txt"
+    inc.write_text("new-data", encoding="utf-8")
+    with pytest.raises(ValueError, match="symlink forbidden"):
+        library.add_files("keep_res", inc, base=base)
+    assert outside_file.read_text(encoding="utf-8") == "do-not-overwrite"
+
+
+def test_get_resource_readonly_and_malformed_meta(tmp_path):
+    base = tmp_path / "projects"
+    root = _seed_memory_repo(tmp_path)
+    gmt = tmp_path / "valid.gmt"
+    gmt.write_text("ValidSet\td\tTP53\n", encoding="utf-8")
+    library.add_resource(gmt, base=base, rid="valid_res", title="Valid")
+
+    # Resource directory with files/ but no meta.yaml: get_resource must be strictly read-only
+    no_meta = base / "_library" / "no_meta"
+    (no_meta / "files").mkdir(parents=True)
+    (no_meta / "files" / "a.txt").write_text("hello", encoding="utf-8")
+    with pytest.raises(FileNotFoundError):
+        library.get_resource("no_meta", base=base)
+    assert not (no_meta / "meta.yaml").exists()
+    assert not (no_meta / "README.md").exists()
+
+    # Malformed meta.yaml + non-dict meta.yaml emit warnings without breaking listing or memory index
+    bad_yaml = base / "_library" / "bad_yaml"
+    bad_yaml.mkdir(parents=True)
+    (bad_yaml / "meta.yaml").write_text("id: [unclosed\n", encoding="utf-8")
+    non_dict = base / "_library" / "non_dict"
+    non_dict.mkdir(parents=True)
+    (non_dict / "meta.yaml").write_text("- list_instead_of_dict\n", encoding="utf-8")
+
+    with pytest.warns(UserWarning):
+        listed = library.list_resources(base=base)
+    assert [r["id"] for r in listed] == ["valid_res"]
+
+    with pytest.warns(UserWarning):
+        info = memory.build_index(base=base, root=root, db_path=tmp_path / "mem.sqlite")
+    assert info["counts"].get("library", 0) >= 1
+
+
+def test_refresh_traversal_and_comma_set_names(tmp_path):
+    base = tmp_path / "projects"
+    gmt = tmp_path / "commas.gmt"
+    gmt.write_text("CD4 T, naive\td\tCCR7\tTCF7\nOtherSet\td\tCD8A\n", encoding="utf-8")
+    library.add_resource(gmt, base=base, rid="comma_lib")
+
+    with pytest.raises(ValueError):
+        library.refresh_resource("comma_lib", base=base, geneset_file="../evil.gmt")
+    with pytest.raises(ValueError):
+        library.refresh_resource("comma_lib", base=base, geneset_file="/abs/evil.gmt")
+
+    loaded = library.load_genesets("library:comma_lib/CD4 T, naive", base=base)
+    assert loaded == {"CD4 T, naive": ["CCR7", "TCF7"]}
+
+
+def test_provenance_and_labels_for_library_genesets(tmp_path):
+    base = tmp_path / "_isolated_projects"
+    gmt = tmp_path / "prov.gmt"
+    gmt.write_text("ProvSet\td\tYAP1\tWWTR1\n", encoding="utf-8")
+    library.add_resource(gmt, base=base, rid="prov_lib", title="Prov Title")
+
+    proj = base / "proj_prov"
+    proj.mkdir(parents=True)
+    (proj / "project.json").write_text('{"topic":"Prov test"}', encoding="utf-8")
+
+    rid = provenance.start_run(proj, seed=7)
+    try:
+        with provenance.dataset("GSE_TEST"):
+            df_lib = enrich.to_net("library:prov_lib", base=base)
+            df_gmt = enrich.to_net(gmt)
+            assert len(df_lib) == 2 and len(df_gmt) == 2
+        provenance.finish_run(proj)
+    finally:
+        provenance.finish_run(proj)
+    rdir = proj / "results" / "runs" / rid
+
+    inputs = [json.loads(line) for line in (rdir / "inputs.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    lib_in = next(rec for rec in inputs if rec.get("resource_id") == "prov_lib")
+    assert lib_in["url"] == "library:prov_lib"
+    assert lib_in["file"] == "genesets.gmt"
+    assert len(lib_in["sha256"]) == 64
+    assert any(rec["file"] == "prov.gmt" for rec in inputs)
+
+    short_sha = provenance.sha256(base / "_library" / "prov_lib" / "genesets.gmt")[:8]
+    assert enrich.genesets_label("library:prov_lib", full=False, base=base) == "Prov Title gene sets"
+    assert enrich.genesets_label("library:prov_lib", full=True, base=base) == f"library Prov Title ({short_sha})"
+    assert draft._genesets_label("library:prov_lib", full=False) == "Prov Title gene sets"
+    assert draft._genesets_label("hallmark", full=True) == "MSigDB Hallmark"
+
+
+def test_http_version_sync_overwrite_corrupt_and_edge_errors(tmp_path):
+    base = tmp_path / "projects"
+    base.mkdir()
+    gmt_bytes = b"InitSet\td\tYAP1\n"
+
+    with _running_server(base) as (url, port):
+        code, _, data = _http_req(
+            f"{url}/api/library/upload?filename=init.gmt&id=ver_res&title=Init",
+            method="POST",
+            body=gmt_bytes,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert code == 200
+        library.update_resource("ver_res", base=base, readme="# Keep Original\n")
+
+        # H1: /api/state version == /api/version version after library writes
+        _, _, st_raw = _http_req(f"{url}/api/state")
+        _, _, ver_raw = _http_req(f"{url}/api/version")
+        assert json.loads(st_raw)["version"] == json.loads(ver_raw)["version"]
+
+        # H2 + L2: overwrite=1 with corrupt zip returns 400 (not 502) and preserves original resource
+        rdir = base / "_library" / "ver_res"
+        orig_meta = (rdir / "meta.yaml").read_text(encoding="utf-8")
+        orig_readme = (rdir / "README.md").read_text(encoding="utf-8")
+        code, _, _ = _http_req(
+            f"{url}/api/library/upload?filename=bad.zip&id=ver_res&overwrite=1",
+            method="POST",
+            body=b"corrupt-zip-bytes",
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert code == 400
+        assert (rdir / "meta.yaml").read_text(encoding="utf-8") == orig_meta
+        assert (rdir / "README.md").read_text(encoding="utf-8") == orig_readme
+
+        # M2: GET /api/library/item on folder without meta.yaml returns 404 without writing files
+        no_meta = base / "_library" / "no_meta_http"
+        (no_meta / "files").mkdir(parents=True)
+        (no_meta / "files" / "x.txt").write_text("x", encoding="utf-8")
+        code, _, _ = _http_req(f"{url}/api/library/item?id=no_meta_http")
+        assert code == 404
+        assert not (no_meta / "meta.yaml").exists() and not (no_meta / "README.md").exists()
+
+        # M3: malformed meta.yaml does not break GET /api/library
+        bad_dir = base / "_library" / "broken_meta"
+        bad_dir.mkdir(parents=True)
+        (bad_dir / "meta.yaml").write_text("id: [broken\n", encoding="utf-8")
+        with pytest.warns(UserWarning):
+            code, _, data = _http_req(f"{url}/api/library")
+        assert code == 200
+        assert [r["id"] for r in json.loads(data)["resources"]] == ["ver_res"]
+
+        # HTTP 400 upload edge cases
+        for qs in (
+            "filename=..",
+            "filename=",
+            "append=1&filename=a.txt",
+            "append=1&id=ver_res&filename=a.txt&subdir=../escape",
+        ):
+            code, _, _ = _http_req(
+                f"{url}/api/library/upload?{qs}",
+                method="POST",
+                body=b"abc",
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            assert code == 400
+
+        # Incomplete upload body -> 400
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+            sock.sendall(
+                f"POST /api/library/upload?filename=short.gmt HTTP/1.1\r\n"
+                f"Host: 127.0.0.1:{port}\r\n"
+                f"Content-Type: application/octet-stream\r\n"
+                f"Content-Length: 100\r\n"
+                f"Connection: close\r\n\r\n"
+                f"short".encode("ascii")
+            )
+            sock.shutdown(socket.SHUT_WR)
+            resp = sock.recv(4096).decode("latin-1", errors="replace")
+        assert resp.startswith("HTTP/1.0 400") or resp.startswith("HTTP/1.1 400")
+
+
+def test_cli_bioflow_cli_module_and_error_exits(tmp_path):
+    base = tmp_path / "projects"
+    res = _run_cli("library", "list", "--base", str(base), env_base=base, module="bioflow.cli")
+    assert "no resources in _library/" in res.stdout
+
+    for bad_args in (
+        ("library", "show", "missing_id", "--base", str(base)),
+        ("library", "remove", "missing_id", "--base", str(base)),
+        ("library", "add", str(tmp_path / "does_not_exist.zip"), "--base", str(base)),
+    ):
+        err = _run_cli(*bad_args, env_base=base, check=False)
+        assert err.returncode != 0

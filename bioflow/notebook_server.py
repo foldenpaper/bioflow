@@ -21,10 +21,14 @@ import sys
 import tempfile
 import threading
 import webbrowser
+import xml.etree.ElementTree as ET
+import zipfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
+
+import yaml
 
 from . import edits, notebook as nb
 from .project import ROOT, default_base
@@ -45,7 +49,9 @@ def _display_base(base: Path) -> str:
 
 
 def _state(base: Path, readonly: bool = False) -> dict:
+    from . import library
     snap = nb.snapshot(base)
+    snap["version"] = max(snap["version"], library.library_mtime(base))
     snap["base"] = _display_base(base)
     snap["style"] = _style()
     snap["steps"] = nb.STEPS
@@ -275,6 +281,7 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
+            proj: Path | None = None
             try:
                 if path in ("/", "/index.html"):
                     return self._send(200, PAGE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
@@ -451,6 +458,8 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 return self._send(404, {"error": "not found"})
             except (KeyError, ValueError, FileNotFoundError):
                 return self._send(404, {"error": "not found"})
+            except Exception as e:  # noqa: BLE001
+                return self._send(500, {"error": _sanitize_error(e, base, proj)})
 
         def _paper(self, proj, path, req) -> dict:
             from . import paper
@@ -721,7 +730,6 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     ok = True
                 elif path == "/api/plan/approve":
                     from . import decisions, plan as pl
-                    import yaml
                     bad = [b for b in pl.check(pl.load(proj), proj) if "approved" not in b]
                     if bad:
                         return self._send(409, {"ok": False, "error": "；".join(bad)})
@@ -745,7 +753,10 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 else:
                     return self._send(404, {"error": "not found"})
                 return self._send(200 if ok else 409, {"ok": ok, "state": _state(base, readonly=readonly)})
-            except (KeyError, ValueError, FileNotFoundError, FileExistsError, json.JSONDecodeError) as e:
+            except (
+                KeyError, ValueError, FileNotFoundError, FileExistsError,
+                json.JSONDecodeError, zipfile.BadZipFile, ET.ParseError, OSError, yaml.YAMLError,
+            ) as e:
                 return self._send(400, {"error": _sanitize_error(e, base, proj)})
             except Exception as e:  # noqa: BLE001  (colab CLI failures)
                 return self._send(502, {"error": _sanitize_error(e, base, proj)})

@@ -186,17 +186,8 @@ def _spatial_results(project, d, s, nums) -> list[str]:
 
 
 def _genesets_label(gs, *, full: bool = False) -> str:
-    if gs == "hallmark":
-        return "MSigDB Hallmark" if full else "Hallmark gene sets"
-    if isinstance(gs, str) and gs.startswith(("library:", "lib:")):
-        rid = gs.split(":", 1)[1].split("/", 1)[0]
-        try:
-            from . import library
-            title = library.get_resource(rid).get("title") or rid
-        except Exception:  # noqa: BLE001
-            title = rid
-        return f"library {title}" if full else f"{title} gene sets"
-    return "plan gene sets" if full else "gene sets"
+    from .enrich import genesets_label
+    return genesets_label(gs, full=full)
 
 
 def _bulk_results(project, d, s, nums) -> list[str]:

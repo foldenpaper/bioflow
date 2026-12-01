@@ -837,10 +837,6 @@ def main(argv=None):
         print(report.new_report(args.project, args.title or "Analysis report"))
 
 
-if __name__ == "__main__":
-    main()
-
-
 def _library_cmd(args) -> None:
     import shutil
     from pathlib import Path
@@ -1007,3 +1003,7 @@ def _print_compare(c: dict) -> None:
     for f in c["files"]:
         if f["result"] not in ("identical", "same_numbers", "same_data"):
             print(f"  {zh.get(f['result'], f['result'])}: {f['path']}")
+
+
+if __name__ == "__main__":
+    main()

@@ -501,7 +501,8 @@ async function poll(){
       d.innerHTML = `代码已更新到 v${esc(j.stale)}，但笔记本服务还是旧的：在运行它的终端按 Ctrl+C，再执行 <code style="color:white">python -m bioflow notebook</code> 重开。`;
       document.body.appendChild(d); }
     const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName) && (route().paper || /^#\/lib/.test(location.hash));
-    if (v !== S.version && !typing && !(typeof LIB !== "undefined" && LIB.uploading)){ LIB.list = null; LIB.item = {}; await load(); toast("文件有更新，已刷新"); document.body.classList.add("flash");
+    const libBusy = typeof LIB !== "undefined" && !!(LIB.uploading || LIB.editing);
+    if (v !== S.version && !typing && !libBusy){ LIB.list = null; LIB.item = {}; await load(); toast("文件有更新，已刷新"); document.body.classList.add("flash");
       setTimeout(()=>document.body.classList.remove("flash"),1200); } else synced();
   }catch(e){ $("#dot").classList.add("off"); $("#syncText").textContent = "未连接（服务已关闭？）"; }
 }
@@ -1967,7 +1968,12 @@ let libSearchTimer = null;
 
 function libRoute(){
   const m = location.hash.match(/^#\/lib(?:\/([^/?#]+))?\/?$/);
-  return m ? { id: m[1] ? decodeURIComponent(m[1]) : null } : { id: null };
+  if (!m || !m[1]) return { view: "list", id: null, badId: false };
+  try{
+    return { view: "detail", id: decodeURIComponent(m[1]), badId: false };
+  }catch(_){
+    return { view: "list", id: null, badId: true };
+  }
 }
 function libKindBadge(kind){
   const st = LIB_KIND_STYLE[kind] || LIB_KIND_STYLE.other;
@@ -2018,6 +2024,13 @@ async function runLibSearch(){
 }
 async function libPage(){
   const rt = libRoute();
+  if (rt.badId){
+    $("#crumb").innerHTML = `/ <a href="#/lib">资料库</a>`;
+    document.title = "资料库 · BioFlow";
+    $("#app").innerHTML = `<section class="phead"><a class="back" href="#/lib">← 资料库</a><h1 style="margin-top:12px">无效的资料链接</h1></section>
+      <div class="card sec empty">链接编码无效，请返回资料库列表重新选择。</div>`;
+    return;
+  }
   if (rt.id) return libDetailPage(rt.id);
   $("#crumb").innerHTML = `/ <a href="#/lib">资料库</a>`;
   document.title = "资料库 · BioFlow";
