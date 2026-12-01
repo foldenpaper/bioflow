@@ -182,6 +182,27 @@ def main(argv=None):
     b.add_argument("--after", default="", help="cite right after this text; it finds the paragraph")
     b.add_argument("--para", type=int, help="paragraph index (needed only without --after); cites at its end")
     b.add_argument("--by", default="agent")
+    a = sub.add_parser("fig", aliases=["figures"], help="figure visual review: list, comments, versions, redraw")
+    fsub = a.add_subparsers(dest="fcmd", required=True)
+    b = fsub.add_parser("list", help="list figures with version, check, and comment counts")
+    b.add_argument("project"); b.add_argument("--json", action="store_true")
+    b = fsub.add_parser("comments", help="open figure annotations with spatial region and pixel box")
+    b.add_argument("project"); b.add_argument("figure", nargs="?", default=None)
+    b.add_argument("--all", action="store_true"); b.add_argument("--json", action="store_true")
+    b = fsub.add_parser("save", aliases=["snapshot"], help="snapshot the current figure as the next version and close comments")
+    b.add_argument("project"); b.add_argument("figure")
+    b.add_argument("--done", default="", help="comment ids addressed: c1,c2")
+    b.add_argument("--wontfix", default="", help="comment ids not followed (give a --reply why)")
+    b.add_argument("--reply", action="append", default=[], help='c3="what was changed or why not" (repeatable)')
+    b.add_argument("--note", default=""); b.add_argument("--by", default="agent")
+    b.add_argument("--force", action="store_true")
+    b = fsub.add_parser("reply", help="answer one figure comment")
+    b.add_argument("project"); b.add_argument("figure"); b.add_argument("id")
+    b.add_argument("text"); b.add_argument("--status", choices=["open", "done", "wontfix"])
+    b = fsub.add_parser("history", help="archived versions of a figure")
+    b.add_argument("project"); b.add_argument("figure")
+    b = fsub.add_parser("redraw", help="redraw project figures from plot_data using style.json")
+    b.add_argument("project"); b.add_argument("--dataset", default=None); b.add_argument("--style", default=None)
     a = sub.add_parser("refs", help="reference library: add, import, verify, check citations, export BibTeX/RIS, Zotero")
     rsub = a.add_subparsers(dest="rcmd", required=True)
     b = rsub.add_parser("list", help="every entry with its verification"); b.add_argument("project")
@@ -357,8 +378,11 @@ def main(argv=None):
     b.add_argument("id"); b.add_argument("--base", default=None)
 
     args = ap.parse_args(argv)
-    if args.cmd in ("library", "lib"):
+    if args.cmd == "library" or args.cmd == "lib":
         _library_cmd(args)
+        return
+    if args.cmd in ("fig", "figures"):
+        _fig_cmd(args)
         return
     if args.cmd == "trace":
         from . import provenance as pv
@@ -861,6 +885,87 @@ def main(argv=None):
                     print("  " + b)
             sys.exit(1 if any(res.values()) else 0)
         print(report.new_report(args.project, args.title or "Analysis report"))
+
+
+def _fig_cmd(args) -> None:
+    from pathlib import Path
+    from . import figure_review as fr, figures
+    from .project import default_base, resolve_topic
+
+    proj = Path(args.project)
+    proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
+    ids = lambda s: [x.strip() for x in s.split(",") if x.strip()]  # noqa: E731
+
+    if args.fcmd == "list":
+        rows = fr.list_figures(proj)
+        if args.json:
+            print(json.dumps(rows, indent=2, ensure_ascii=False))
+            return
+        if not rows:
+            print("no figures in results/figures/")
+            return
+        for r in rows:
+            chk = "ok" if r.get("check_ok") is True else (f"{r.get('n_issues')} issue(s)" if r.get("check_ok") is False else "-")
+            req = "  [requested]" if r.get("request") else ""
+            print(f"{r['stem']:<32} v{r['current']:03d} ({r['n_versions']} ver)  open={r['open']}  check={chk}{req}")
+        return
+    if args.fcmd == "comments":
+        if args.json:
+            if args.figure:
+                rows = fr.comments(proj, args.figure) if args.all else fr.open_comments(proj, args.figure)
+                print(json.dumps(rows, indent=2, ensure_ascii=False))
+            else:
+                out = []
+                for f in fr.list_figures(proj):
+                    rows = fr.comments(proj, f["stem"]) if args.all else fr.open_comments(proj, f["stem"])
+                    if rows or args.all:
+                        out.append({"figure": f["stem"], "comments": rows})
+                print(json.dumps(out, indent=2, ensure_ascii=False))
+            return
+        print(fr.comments_text(proj, args.figure, all_=args.all))
+        return
+    if args.fcmd in ("save", "snapshot"):
+        replies = dict(r.split("=", 1) for r in args.reply)
+        ver = fr.snapshot(
+            proj,
+            args.figure,
+            by=args.by,
+            note=args.note,
+            done=ids(args.done),
+            wontfix=ids(args.wontfix),
+            replies=replies,
+            force=args.force,
+            clear_request=True,
+        )
+        stem = fr.validate_figure(args.figure)
+        left = fr.open_comments(proj, stem)
+        print(f"saved v{ver['v']:03d}: {fr.safe_version_png(proj, stem, ver['v'])}")
+        if left:
+            print(f"{len(left)} comment(s) still open: " + ", ".join(c["id"] for c in left))
+        return
+    if args.fcmd == "reply":
+        print(fr.set_comment(proj, args.figure, args.id, status=args.status, reply=args.text, by="agent"))
+        return
+    if args.fcmd == "history":
+        m = fr.meta(proj, args.figure)
+        vers = m.get("versions") or []
+        if not vers:
+            print("no archived figure versions yet")
+            return
+        for v in vers:
+            chk = "check ok" if v.get("check_ok") is True else (
+                f"{v.get('n_issues')} issue(s)" if v.get("check_ok") is False else "unchecked"
+            )
+            print(
+                f"v{v['v']:03d} · {str(v.get('at', ''))[:16]} · {v.get('by', '')} · {chk}"
+                + (f" · {v['note']}" if v.get("note") else "")
+                + (f" · closed {', '.join(v['addressed'])}" if v.get("addressed") else "")
+            )
+        return
+    if args.fcmd == "redraw":
+        rep = figures.redraw_project(proj, style=args.style, dataset=args.dataset)
+        print(json.dumps(rep, indent=2, ensure_ascii=False))
+        return
 
 
 def _library_cmd(args) -> None:

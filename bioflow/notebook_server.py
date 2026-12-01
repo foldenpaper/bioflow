@@ -445,16 +445,86 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     with fp.open("rb") as fh:
                         shutil.copyfileobj(fh, self.wfile, length=64 * 1024)
                     return
+                if path == "/api/figure":
+                    from . import figure_review
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    v_arg = None
+                    if q.get("v") not in (None, ""):
+                        try:
+                            v_arg = int(q["v"])
+                        except ValueError:
+                            return self._send(400, {"error": "v must be an integer"})
+                        if v_arg < 1:
+                            return self._send(400, {"error": "v must be >= 1"})
+                    cmp_arg = None
+                    if q.get("compare") not in (None, ""):
+                        try:
+                            cmp_arg = int(q["compare"])
+                        except ValueError:
+                            return self._send(400, {"error": "compare must be an integer"})
+                        if cmp_arg < 1:
+                            return self._send(400, {"error": "compare must be >= 1"})
+                    return self._send(200, figure_review.state(proj, q["figure"], v=v_arg, compare=cmp_arg))
+                if path == "/api/figure/file":
+                    from . import figure_review
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    stem = figure_review.validate_figure(q["figure"])
+                    v_raw = q.get("v")
+                    vn = None
+                    if v_raw not in (None, ""):
+                        try:
+                            vn = int(v_raw)
+                        except ValueError:
+                            return self._send(400, {"error": "v must be a positive integer"})
+                        if vn < 1:
+                            return self._send(400, {"error": "v must be a positive integer"})
+                        fp = figure_review.safe_version_png(proj, stem, vn)
+                        ext = "png"
+                    else:
+                        ext = (q.get("fmt") or "png").strip().lower()
+                        if ext not in figure_review.DOWNLOAD_FORMATS:
+                            return self._send(400, {"error": "unsupported format"})
+                        fp = figure_review.safe_figure_file(proj, f"{stem}.{ext}")
+                    if fp is None:
+                        return self._send(404, {"error": "not found"})
+                    ctype = {
+                        "png": "image/png",
+                        "pdf": "application/pdf",
+                        "svg": "image/svg+xml; charset=utf-8",
+                    }[ext]
+                    hdrs = {"X-Content-Type-Options": "nosniff"}
+                    if q.get("download") == "1":
+                        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._") or "figure"
+                        ver_tag = f"_v{vn:03d}" if vn is not None else ""
+                        hdrs["Content-Disposition"] = f'attachment; filename="{safe}{ver_tag}.{ext}"'
+                    return self._send(200, fp.read_bytes(), ctype, headers=hdrs)
+                if path == "/api/figure/plotdata":
+                    from . import figure_review
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    fp = figure_review.safe_plot_data_file(proj, q["path"])
+                    if fp is None:
+                        return self._send(404, {"error": "not found"})
+                    hdrs = {"X-Content-Type-Options": "nosniff"}
+                    if q.get("download") == "1":
+                        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", fp.name).strip("._") or "plot_data.csv"
+                        hdrs["Content-Disposition"] = f'attachment; filename="{safe}"'
+                    return self._send(200, fp.read_bytes(), "text/csv; charset=utf-8", headers=hdrs)
                 if path == "/api/version":
                     from . import library
                     ver = max(nb.snapshot(base)["version"], library.library_mtime(base))
                     return self._send(200, {"version": ver, "stale": _stale()})
                 if path.startswith("/fig/"):
+                    from . import figure_review
                     name, fname = path[len("/fig/"):].rsplit("/", 1)  # topic ids may hold a '/'
-                    p = self._project(name) / "results" / "figures" / Path(fname).name
-                    if p.suffix.lower() != ".png" or not p.exists():
+                    if Path(fname).suffix.lower() != ".png":
                         return self._send(404, {"error": "not found"})
-                    return self._send(200, p.read_bytes(), mimetypes.guess_type(p.name)[0])
+                    p = figure_review.safe_figure_file(self._project(name), fname)
+                    if p is None:
+                        return self._send(404, {"error": "not found"})
+                    return self._send(200, p.read_bytes(), "image/png", headers={"X-Content-Type-Options": "nosniff"})
                 return self._send(404, {"error": "not found"})
             except (KeyError, ValueError, FileNotFoundError):
                 return self._send(404, {"error": "not found"})
@@ -498,6 +568,56 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
             else:
                 raise KeyError(act)
             return dict(paper.state(proj), exists=True, ok=True)
+
+        def _figure(self, proj, path, req) -> dict:
+            from . import figure_review
+            act = path[len("/api/figure/"):]
+            stem = figure_review.validate_figure(str(req["figure"]))
+            if act == "comment":
+                c = figure_review.add_comment(
+                    proj, stem, str(req["text"]), req.get("box"), label=str(req.get("label", "")),
+                )
+                reg = figure_review.box_region_label(c.get("box"), zh=True)
+                msg = f"[{reg}] " + (f"{c['label']}：" if c.get("label") else "") + c["text"]
+                edits.record(proj, "图表批注", "", msg, "新增", f"{stem} v{c['v']:03d} · {c['id']}")
+            elif act == "comment/status":
+                cid = str(req["id"])
+                before = next((c for c in figure_review.comments(proj, stem) if c["id"] == cid), None)
+                if before is None:
+                    raise KeyError(cid)
+                c = figure_review.set_comment(
+                    proj, stem, cid, status=req.get("status"), text_=req.get("text"), label=req.get("label"),
+                )
+                edits.record(
+                    proj, "图表批注", f"{before['status']} · {before['text']}",
+                    f"{c['status']} · {c['text']}",
+                    where=f"results/figures/review/{stem}/comments.json {c['id']}",
+                )
+            elif act == "comment/delete":
+                removed = figure_review.delete_comment(proj, stem, str(req["id"]))
+                edits.record(
+                    proj, "图表批注", f"{removed['status']} · {removed['text']}", "",
+                    "删除", f"results/figures/review/{stem}/comments.json {removed['id']}",
+                )
+            elif act == "request":
+                r = figure_review.request_revision(proj, stem, note=str(req.get("note", "")))
+                cur_v = figure_review.meta(proj, stem).get("current", 1)
+                edits.record(
+                    proj, "图表", "", f"请 AI 按 {len(r['comments'])} 条批注改图",
+                    "请求改图", f"{stem} v{cur_v:03d}", note=r.get("note", ""),
+                )
+            elif act == "snapshot":
+                ver = figure_review.snapshot(
+                    proj, stem, by="user", note=str(req.get("note", "")),
+                    force=bool(req.get("force", False)),
+                )
+                edits.record(
+                    proj, "图表", "", f"v{ver['v']:03d}" + (f" · {ver['note']}" if ver.get("note") else ""),
+                    "保存版本", f"{stem} v{ver['v']:03d}",
+                )
+            else:
+                raise KeyError(act)
+            return dict(figure_review.state(proj, stem), ok=True, state=_state(base, readonly=readonly))
 
         def do_POST(self):
             path = urlparse(self.path).path
@@ -661,6 +781,8 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 proj = self._project(req["project"])
                 if path.startswith("/api/paper/"):
                     return self._send(200, self._paper(proj, path, req))
+                if path.startswith("/api/figure/"):
+                    return self._send(200, self._figure(proj, path, req))
                 if path == "/api/report/draft":
                     from . import draft
                     rdir = proj.resolve() / "report"

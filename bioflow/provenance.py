@@ -484,6 +484,8 @@ def sweep(project, since: float, dataset_id: str | None = None, step: str | None
         if not root.exists():
             continue
         for p in sorted(root.rglob("*")):
+            if w == "results/figures" and "review" in p.relative_to(root).parts:
+                continue
             if not p.is_file() or p.name.endswith(".check.json") or p.stat().st_mtime < since:
                 continue
             if record_output(project, p, dataset_id=dataset_id, step=step) is not None:
