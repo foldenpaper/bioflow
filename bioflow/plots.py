@@ -509,7 +509,7 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
     gap_mm = 1.5
     top_mm = 6.2
     bottom_mm = 9.8
-    default_curve_body_mm = 38.0
+    default_curve_body_mm = 30.0
     bot_pad_mm = 1.1
 
     default_h_mm = (
@@ -549,7 +549,7 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
     yhi = data_ymax + header_mm * mm_to_data
     spine_mid_frac = ((data_ymin + data_ymax) * 0.5 - ylo) / (yhi - ylo)
 
-    curve_lw = max(float(ln["data_line_pt"]), 1.05)
+    curve_lw = float(ln["data_line_pt"])
     tick_lw = max(float(ln["min_width_pt"]) * 1.4, 0.35)
 
     for col_i, cmp_name in enumerate(cmps):
