@@ -17,10 +17,14 @@ seconds waited, ok/timeout/failed). Google publishes no live capacity, so this l
 only way to see how easy each accelerator is to get, and at which hours.
 
     python -m bioflow.colab_monitor new bf               # exit 3: neither G4 nor v5e1, ask the user
-    python -m bioflow.colab_monitor run bf notebooks/run_plan.py --project P --quick --log $W/run.log
+    python -m bioflow.colab_monitor run bf notebooks/run_plan.py --project P --quick --log $W/run.log \
+        --pull data/processed/GSE1 --stop
+    python -m bioflow.colab_monitor drive                # is the rclone route (gdrive remote) ready?
 
 `run` sets the run parameters (BIOFLOW_* environment variables, see PARAMS) in the VM kernel,
 registers the run with those parameters, then executes the script with its output in the log.
+With --project it also moves the data (bioflow.drive_sync): over rclone straight between the VM
+and Google Drive when the local rclone.conf has the `gdrive` remote, else through this computer.
 
 An "orphan" is a runtime that is billed but has no local session name, e.g. after an
 interrupted `colab new`; `colab stop` cannot reach it, `orphans --release` can.
@@ -329,21 +333,48 @@ def run_env(project: str | None = None, quick: bool = False, data: str | None = 
 
 
 def run_script(base, session: str, script: str, env: dict, project: str | None, log: str | None,
-               timeout: int = 0) -> int:
-    """Set the parameters in the session, register the run, execute the script (output to log)."""
+               timeout: int = 0, transfer: str = "none", pulls: list[str] | None = None,
+               remote: str = "gdrive", stop_after: bool = False) -> int:
+    """Set the parameters in the session, register the run, execute the script (output to log).
+
+    transfer (needs a project): 'rclone' copies inputs Drive -> VM and results VM -> Drive inside
+    Google's network (bioflow.drive_sync), 'upload' moves them through this computer (tar), 'auto'
+    picks rclone when the rclone.conf has the remote, else upload; 'none' moves nothing. Results go
+    back even when the script fails; stop_after ends the VM (`colab stop`) whatever happened."""
     exe = colab_bin()
     if not exe:
         raise FileNotFoundError("colab CLI not found")
-    r = subprocess.run([exe, "exec", "-s", session], input=env_cell(env), capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=120)
-    if r.returncode:
-        raise RuntimeError((r.stdout + r.stderr)[-300:])
-    register(base, session, project, script, log, env)
-    cmd = [exe, "exec", "-s", session, "-f", script, "--timeout", str(timeout)]
-    if log:
-        with open(log, "w", encoding="utf-8") as fh:
-            return subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT).returncode
-    return subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode
+    from . import drive_sync as ds
+    mode, why = ds.transfer_mode(transfer, remote) if project else ("none", "")
+    if mode != "none":
+        env = {"BIOFLOW_PROJECTS": ds.VM_BASE, **env}
+        print(f"transfer: {mode}" + (f" ({why})" if why else ""), flush=True)
+    rc = 1
+    try:
+        r = subprocess.run([exe, "exec", "-s", session], input=env_cell(env), capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=120)
+        if r.returncode:
+            raise RuntimeError((r.stdout + r.stderr)[-300:])
+        register(base, session, project, script, log, {**env, **({"TRANSFER": mode} if mode != "none" else {})})
+        ds.stage_in(session, base, project, mode, pulls, remote)
+        cmd = [exe, "exec", "-s", session, "-f", script, "--timeout", str(timeout)]
+        if log:
+            with open(log, "w", encoding="utf-8") as fh:
+                rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT).returncode
+        else:
+            rc = subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode
+        return rc
+    finally:
+        try:
+            if mode != "none":
+                synced = ds.stage_out(session, base, project, mode, remote, log)
+                print("note sync:", ", ".join(synced) or "nothing", flush=True)
+        finally:
+            if stop_after:
+                try:
+                    stop(session)
+                finally:
+                    finish(base, session)
 
 
 def register(base, session: str, project: str | None, script: str | None, log: str | None,
@@ -385,6 +416,14 @@ def main(argv=None):
     a.add_argument("--data"); a.add_argument("--skip-install", action="store_true")
     a.add_argument("--env", action="append", default=[], metavar="KEY=VALUE")
     a.add_argument("--log"); a.add_argument("--timeout", type=int, default=0)
+    a.add_argument("--transfer", choices=["auto", "rclone", "upload", "none"], default="auto",
+                   help="how inputs and results move (with --project): rclone = VM <-> Drive directly")
+    a.add_argument("--pull", action="append", default=[], metavar="PATH",
+                   help="input inside the big project to copy to the VM first, e.g. data/processed/GSE1")
+    a.add_argument("--remote", default="gdrive", help="rclone remote for Google Drive")
+    a.add_argument("--stop", action="store_true", help="colab stop at the end, also after a failure")
+    a = sub.add_parser("drive", help="check the rclone route (local rclone.conf with the gdrive remote)")
+    a.add_argument("--remote", default="gdrive")
     sub.add_parser("allocations", help="connection ledger summary")
     sub.add_parser("status")
     args = ap.parse_args(argv)
@@ -399,7 +438,15 @@ def main(argv=None):
         sys.exit(0 if got else 3)
     elif args.cmd == "run":
         env = run_env(args.project, args.quick, args.data, args.skip_install, args.env)
-        sys.exit(run_script(base, args.session, args.script, env, args.project, args.log, args.timeout))
+        sys.exit(run_script(base, args.session, args.script, env, args.project, args.log, args.timeout,
+                            transfer=args.transfer, pulls=args.pull, remote=args.remote, stop_after=args.stop))
+    elif args.cmd == "drive":
+        from . import drive_sync as ds
+        st = ds.check(args.remote)
+        print(f"rclone.conf: {st['conf'] or '缺失'} | remotes: {', '.join(st['remotes']) or '无'}")
+        print(f"Drive 位置: {st['remote']}:{st['root']}")
+        print("状态: 可以直连（VM <-> Drive）" if st["ok"] else f"状态: 退回经本机传输。{st['why']}")
+        sys.exit(0 if st["ok"] else 1)
     elif args.cmd == "allocations":
         print(json.dumps(allocations(base)["summary"], ensure_ascii=False, indent=2))
     elif args.cmd == "orphans":
