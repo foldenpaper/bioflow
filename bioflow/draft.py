@@ -185,6 +185,20 @@ def _spatial_results(project, d, s, nums) -> list[str]:
     return out
 
 
+def _genesets_label(gs, *, full: bool = False) -> str:
+    if gs == "hallmark":
+        return "MSigDB Hallmark" if full else "Hallmark gene sets"
+    if isinstance(gs, str) and gs.startswith(("library:", "lib:")):
+        rid = gs.split(":", 1)[1].split("/", 1)[0]
+        try:
+            from . import library
+            title = library.get_resource(rid).get("title") or rid
+        except Exception:  # noqa: BLE001
+            title = rid
+        return f"library {title}" if full else f"{title} gene sets"
+    return "plan gene sets" if full else "gene sets"
+
+
 def _bulk_results(project, d, s, nums) -> list[str]:
     c = s["contrast"]
     t, r = c["treated"], c["reference"]
@@ -212,8 +226,8 @@ def _bulk_results(project, d, s, nums) -> list[str]:
         if down:
             line += f" Down in {t}: {', '.join(down)}."
         out.append(line)
-    hallmark = (d["params"].get("enrichment") or {}).get("gene_sets", "hallmark") == "hallmark"
-    for key, what in (("gsea", "Hallmark gene sets" if hallmark else "gene sets"),
+    gs = (d["params"].get("enrichment") or {}).get("gene_sets", "hallmark")
+    for key, what in (("gsea", _genesets_label(gs, full=False)),
                       ("tf", "transcription factors"), ("pathways", "pathways")):
         g = s.get(key)
         if not g:
@@ -443,7 +457,7 @@ def draft_report(project, title: str | None = None) -> Path:
                                            else "spatial group",
                                            min_count=qc.get("min_count", 10),
                                            design=summ.get("design") or "~ condition",
-                                           gene_sets="MSigDB Hallmark" if gs == "hallmark" else "plan gene sets",
+                                           gene_sets=_genesets_label(gs, full=True),
                                            reference=(p.get("deconvolution") or {}).get("reference"),
                                            min_valid_pct=round(100 * qc.get("min_valid", 0.7 if d["modality"] ==
                                                                              "proteomics" else 0.8)),

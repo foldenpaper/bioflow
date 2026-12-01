@@ -175,6 +175,12 @@ def _source_fingerprint(root: Path, base: Path) -> str:
                 for mf in adir.glob("*/meta.yaml"):
                     add(mf)
 
+    lib_dir = base / "_library"
+    if lib_dir.exists():
+        for lf in lib_dir.glob("*/*"):
+            if lf.name in ("meta.yaml", "README.md", "genesets.json"):
+                add(lf)
+
     h = hashlib.sha256()
     for k in sorted(paths):
         try:
@@ -711,6 +717,78 @@ def _collect_project_data(base: Path) -> tuple[list[dict], list[dict]]:
     return chunks, card_hist
 
 
+def _collect_library_chunks(base: Path) -> list[dict]:
+    from . import library
+
+    chunks: list[dict] = []
+    for res in library.list_resources(base=base):
+        rid = res["id"]
+        title = res.get("title") or rid
+        updated = str(res.get("updated") or "")[:10]
+        rdir = library.library_dir(base) / rid
+        gs_meta = res.get("genesets") or {}
+        set_names = [s.get("name", "") for s in (gs_meta.get("sets") or []) if s.get("name")]
+        file_names = [f.get("path", "") for f in (res.get("files") or []) if f.get("path")]
+        summary_body = "\n".join([
+            f"id: {rid}",
+            f"title: {title}",
+            f"kind: {res.get('kind', '')}",
+            f"organism: {res.get('organism', '')}",
+            "tags: " + ", ".join(res.get("tags") or []),
+            f"description: {res.get('description', '')}",
+            "sets: " + ", ".join(set_names),
+            "files: " + ", ".join(file_names),
+        ])
+        chunks.append({
+            "kind": "library",
+            "title": f"资料库 · {title}",
+            "body": summary_body,
+            "source_file": f"_library/{rid}/meta.yaml",
+            "source_line": 1,
+            "project": "",
+            "entity_id": rid,
+            "date": updated,
+            "meta": {"kind": res.get("kind"), "organism": res.get("organism"), "tags": res.get("tags") or []},
+        })
+
+        jf = rdir / "genesets.json"
+        if jf.exists() and not jf.is_symlink():
+            raw_jf = jf.read_text(encoding="utf-8")
+            jf_lines = raw_jf.splitlines()
+            try:
+                gs_obj = json.loads(raw_jf)
+                sets_map = gs_obj.get("sets") or {}
+            except ValueError:
+                sets_map = {}
+            cur = 0
+            for sname, genes in sets_map.items():
+                ln = _find_json_line(jf_lines, [sname], start=cur)
+                cur = ln
+                g_list = [str(g) for g in (genes or [])]
+                chunks.append({
+                    "kind": "library",
+                    "title": f"{title} · {sname}",
+                    "body": f"{rid} {title} {sname} ({len(g_list)} genes)\n" + " ".join(g_list),
+                    "source_file": f"_library/{rid}/genesets.json",
+                    "source_line": ln,
+                    "project": "",
+                    "entity_id": f"{rid}/{sname}",
+                    "date": updated,
+                    "meta": {"resource_id": rid, "set_name": sname, "n_genes": len(g_list)},
+                })
+
+        rf = rdir / "README.md"
+        if rf.exists() and not rf.is_symlink():
+            chunks.extend(_split_markdown_sections(
+                rf.read_text(encoding="utf-8"),
+                f"_library/{rid}/README.md",
+                "library",
+                title_prefix=f"资料库 · {title}",
+                entity_id=rid,
+            ))
+    return chunks
+
+
 def _populate_conn(conn: sqlite3.Connection, all_chunks: list[dict], card_hist: list[dict],
                    built_at: str, root: Path, base: Path, fp: str) -> dict[str, int]:
     conn.execute("DROP TABLE IF EXISTS meta")
@@ -782,7 +860,8 @@ def build_index(base=None, root: Path = ROOT, db_path=None) -> dict:
         tmp_db = db.with_name(f".{db.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
         repo_chunks = _collect_repo_chunks(root)
         proj_chunks, card_hist = _collect_project_data(base)
-        all_chunks = repo_chunks + proj_chunks
+        lib_chunks = _collect_library_chunks(base)
+        all_chunks = repo_chunks + proj_chunks + lib_chunks
         built_at = _now()
         fp = _source_fingerprint(root, base)
 

@@ -565,7 +565,7 @@ def sync_projects(src_base, dst_base) -> list[str]:
     stays local."""
     src_base, dst_base = Path(src_base), Path(dst_base)
     done = []
-    for src in sorted(p for p in src_base.iterdir() if p.is_dir()):
+    for src in sorted(p for p in src_base.iterdir() if p.is_dir() and not p.name.startswith((".", "_"))):
         _sync_one(src, dst_base / src.name)
         done.append(src.name)
         for t in sorted((src / "topics").iterdir()) if (src / "topics").is_dir() else []:

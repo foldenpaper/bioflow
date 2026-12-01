@@ -1,6 +1,8 @@
 """Shared helpers for enrichment cards: gene-set networks, BH, the per-contrast statistic vector."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -28,13 +30,24 @@ def bh(p) -> np.ndarray:
     return out
 
 
-def to_net(sets, organism: str | None = None, weighted: bool = False) -> pd.DataFrame:
-    """{set: [genes]} or {source: {target: weight}} or a decoupler resource name -> source/target[/weight]."""
-    import decoupler as dc
-
+def to_net(sets, organism: str | None = None, weighted: bool = False, base=None) -> pd.DataFrame:
+    """{set: [genes]}, {source: {target: weight}}, library:<id>[/<set>], .gmt path, or decoupler resource -> source/target[/weight]."""
     if isinstance(sets, pd.DataFrame):
         return sets
+    if isinstance(sets, Path):
+        if not sets.is_file():
+            raise FileNotFoundError(f"gene-set file not found: {sets}")
+        from . import library
+        return to_net(library.parse_geneset_file(sets), organism=organism, weighted=weighted, base=base)
     if isinstance(sets, str):
+        if sets.startswith(("library:", "lib:")):
+            from . import library
+            return to_net(library.load_genesets(sets, base=base), organism=organism, weighted=weighted, base=base)
+        if sets.lower().endswith(".gmt") and Path(sets).is_file():
+            from . import library
+            return to_net(library.parse_geneset_file(Path(sets)), organism=organism, weighted=weighted, base=base)
+        import decoupler as dc
+
         org = organism_name(organism)
         if sets == "hallmark":
             net = dc.op.hallmark(organism=org)
@@ -43,7 +56,9 @@ def to_net(sets, organism: str | None = None, weighted: bool = False) -> pd.Data
         elif sets == "progeny":
             net = dc.op.progeny(organism=org)
         else:
-            raise ValueError(f"unknown gene-set resource {sets!r}: hallmark, collectri, progeny or a dict")
+            raise ValueError(
+                f"unknown gene-set resource {sets!r}: hallmark, collectri, progeny, library:<id>, a .gmt path, or a dict"
+            )
         return net
     rows = []
     for s, genes in sets.items():

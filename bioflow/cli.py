@@ -308,7 +308,43 @@ def main(argv=None):
     b = rsub.add_parser("rerun", help="run a recorded plan again with its seed and settings, then compare")
     b.add_argument("project"); b.add_argument("run", nargs="?"); b.add_argument("--data")
 
+    a = sub.add_parser("library", aliases=["lib"], help="user resource library (_library/: gene sets, papers, protocols)")
+    libsub = a.add_subparsers(dest="libcmd", required=True)
+    b = libsub.add_parser("list", help="list resources in _library/")
+    b.add_argument("--kind", default=None); b.add_argument("--tag", default=None)
+    b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
+    b = libsub.add_parser("add", help="import a .zip, folder, or file into _library/")
+    b.add_argument("path"); b.add_argument("--id", dest="rid", default=None)
+    b.add_argument("--title", default=None); b.add_argument("--kind", default=None)
+    b.add_argument("--organism", default=None); b.add_argument("--tags", default="")
+    b.add_argument("--desc", default=""); b.add_argument("--geneset-file", default=None)
+    b.add_argument("--overwrite", action="store_true"); b.add_argument("--base", default=None)
+    b = libsub.add_parser("refresh", help="rescan _library/<id>/files/ and rebuild genesets/meta")
+    b.add_argument("id"); b.add_argument("--title", default=None); b.add_argument("--kind", default=None)
+    b.add_argument("--organism", default=None); b.add_argument("--tags", default=None)
+    b.add_argument("--desc", default=None); b.add_argument("--source", default=None)
+    b.add_argument("--geneset-file", default=None); b.add_argument("--base", default=None)
+    b = libsub.add_parser("show", help="show resource metadata, gene sets, and files")
+    b.add_argument("id"); b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
+    b = libsub.add_parser("sets", help="list gene sets inside a resource")
+    b.add_argument("id"); b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
+    b = libsub.add_parser("search", help="search genes, gene-set names, or resource metadata")
+    b.add_argument("query"); b.add_argument("--id", dest="rid", default=None)
+    b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
+    b = libsub.add_parser("update", help="update resource metadata or README.md")
+    b.add_argument("id"); b.add_argument("--title", default=None); b.add_argument("--kind", default=None)
+    b.add_argument("--organism", default=None); b.add_argument("--tags", default=None)
+    b.add_argument("--desc", default=None); b.add_argument("--readme-file", default=None)
+    b.add_argument("--base", default=None)
+    b = libsub.add_parser("export", help="export or show path to genesets.gmt")
+    b.add_argument("id"); b.add_argument("--out", default=None); b.add_argument("--base", default=None)
+    b = libsub.add_parser("remove", help="delete a resource from _library/")
+    b.add_argument("id"); b.add_argument("--base", default=None)
+
     args = ap.parse_args(argv)
+    if args.cmd in ("library", "lib"):
+        _library_cmd(args)
+        return
     if args.cmd == "trace":
         from . import provenance as pv
         node = pv.trace(args.project, args.file)
@@ -803,6 +839,105 @@ def main(argv=None):
 
 if __name__ == "__main__":
     main()
+
+
+def _library_cmd(args) -> None:
+    import shutil
+    from pathlib import Path
+    from . import library
+
+    base = args.base
+    parse_tags = lambda s: [t.strip() for t in s.split(",") if t.strip()]
+    if args.libcmd == "list":
+        rows = library.list_resources(base=base, kind=args.kind, tag=args.tag)
+        if args.json:
+            print(json.dumps(rows, indent=2, ensure_ascii=False))
+            return
+        if not rows:
+            print("no resources in _library/")
+            return
+        for r in rows:
+            gs = r.get("genesets") or {}
+            gs_info = f"{gs.get('n_sets', 0)} sets ({gs.get('n_unique_genes', 0)} genes)" if gs.get("n_sets") else "-"
+            mb = (r.get("total_bytes") or 0) / (1024 * 1024)
+            print(f"{r['id']:<30} {r.get('kind', ''):<12} {r.get('n_files', 0):>3d} files  {mb:6.1f} MB  {gs_info:<24} {r.get('title', '')}")
+        return
+    if args.libcmd == "add":
+        tags = parse_tags(args.tags) if args.tags else None
+        res = library.add_resource(
+            args.path, base=base, rid=args.rid, title=args.title, kind=args.kind,
+            organism=args.organism, tags=tags, description=args.desc,
+            geneset_file=args.geneset_file, overwrite=args.overwrite,
+        )
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return
+    if args.libcmd == "refresh":
+        tags = parse_tags(args.tags) if args.tags is not None else None
+        res = library.refresh_resource(
+            args.id, base=base, title=args.title, kind=args.kind, organism=args.organism,
+            tags=tags, description=args.desc, source=args.source, geneset_file=args.geneset_file,
+        )
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return
+    if args.libcmd == "show":
+        res = library.get_resource(args.id, base=base)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return
+        gs = res.get("genesets") or {}
+        print(f"{res['id']} · {res.get('title')} [{res.get('kind')}] ({res.get('organism') or 'unspecified'})")
+        if res.get("description"):
+            print(f"  {res['description']}")
+        print(f"  files: {res.get('n_files', 0)} ({(res.get('total_bytes') or 0) / (1024 * 1024):.2f} MB), "
+              f"gene sets: {gs.get('n_sets', 0)} ({gs.get('n_unique_genes', 0)} unique genes)")
+        for s in gs.get("sets") or []:
+            print(f"    - {s['name']}: {s['n_genes']} genes ({', '.join(s.get('preview', [])[:5])}...)")
+        return
+    if args.libcmd == "sets":
+        sets = library.load_genesets(args.id, base=base)
+        if args.json:
+            print(json.dumps(sets, indent=2, ensure_ascii=False))
+            return
+        for name, genes in sets.items():
+            print(f"{name}\t{len(genes)}\t{', '.join(genes[:6])}")
+        return
+    if args.libcmd == "search":
+        hits = library.search_genes(args.query, base=base, rid=args.rid)
+        if args.json:
+            print(json.dumps(hits, indent=2, ensure_ascii=False))
+            return
+        if not hits:
+            print("no matches")
+            return
+        for h in hits:
+            extra = ", ".join(h.get("matched_genes") or [])
+            print(f"[{h['match_type']}] {h['resource_id']}" + (f"/{h['set_name']}" if h["set_name"] else "") + (f"  ({extra})" if extra else ""))
+        return
+    if args.libcmd == "update":
+        tags = parse_tags(args.tags) if args.tags is not None else None
+        readme = Path(args.readme_file).read_text(encoding="utf-8") if args.readme_file else None
+        res = library.update_resource(
+            args.id, base=base, title=args.title, kind=args.kind, organism=args.organism,
+            tags=tags, description=args.desc, readme=readme,
+        )
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+        return
+    if args.libcmd == "export":
+        gmt = library.safe_gmt_file(args.id, base=base)
+        if gmt is None:
+            sys.exit(f"no genesets.gmt for {args.id!r}")
+        if args.out:
+            out = Path(args.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(gmt, out)
+            print(out)
+        else:
+            print(gmt)
+        return
+    if args.libcmd == "remove":
+        library.delete_resource(args.id, base=base)
+        print(f"removed {args.id}")
+        return
 
 
 def _repro(args) -> None:
