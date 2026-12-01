@@ -1,6 +1,6 @@
 [project]
 name = "bioflow"
-version = "0.25.0"
+version = "0.26.0"
 description = "Topic-driven, cross-agent bioinformatics workbench (Colab first)"
 requires-python = ">=3.10"
 dependencies = ["pyyaml>=6", "requests>=2.28", "pandas>=2.2,<3", "numpy>=1.26", "matplotlib>=3.7"]

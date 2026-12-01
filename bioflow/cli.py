@@ -220,6 +220,12 @@ def main(argv=None):
     b.add_argument("kind", choices=["card", "lesson"]); b.add_argument("id"); b.add_argument("--note", default="")
     b = lsub.add_parser("reject", help="reject: learn reject card|lesson <id> --reason ...")
     b.add_argument("kind", choices=["card", "lesson"]); b.add_argument("id"); b.add_argument("--reason", default="")
+    b = lsub.add_parser("propose-lesson", help="queue a lesson for review in learn/inbox (never edits LESSONS.md)")
+    b.add_argument("text"); b.add_argument("--why", required=True); b.add_argument("--applies-to", required=True)
+    b.add_argument("--source", required=True, help="run id, file:line, DOI or PMID the lesson rests on")
+    b.add_argument("--found-by", required=True); b.add_argument("--id", dest="lid", default=None)
+    b.add_argument("--origin", default="agent"); b.add_argument("--supersedes", default=None,
+                   help="lesson id (bioflow memory lessons) or exact LESSONS.md line this one replaces")
     lsub.add_parser("check", help="validate the inbox")
     lsub.add_parser("window", help="date window the next search must cover (since last run, 3-day overlap)")
     b = lsub.add_parser("seen", help="which DOIs / PMIDs / titles were already screened")
@@ -287,6 +293,15 @@ def main(argv=None):
         b.add_argument("-n", "--limit", type=int, default=8)
         b.add_argument("--base", default=None); b.add_argument("--db", default=None)
         b.add_argument("--no-log", action="store_true"); b.add_argument("--json", action="store_true")
+    b = msub.add_parser("brief", help="start-of-task recall: top lessons, rules, cards and past runs for a query")
+    b.add_argument("query"); b.add_argument("-n", "--limit", type=int, default=6)
+    b.add_argument("--base", default=None); b.add_argument("--db", default=None)
+    b = msub.add_parser("dream", help="weekly memory review: queue lesson proposals, write learn/dreams/<date>.md")
+    b.add_argument("--days", type=int, default=7); b.add_argument("--stale-days", type=int, default=90)
+    b.add_argument("--private", nargs="*", default=None,
+                   help="agent-private memory folders to scan (default: ~/.claude/projects/*bioflow*/memory)")
+    b.add_argument("--no-propose", action="store_true", help="report only, queue nothing")
+    b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
     b = msub.add_parser("card", help="cross-project usage, failures and reflections for one method card")
     b.add_argument("card_id"); b.add_argument("--base", default=None); b.add_argument("--db", default=None); b.add_argument("--json", action="store_true")
     b = msub.add_parser("lessons", help="check LESSONS.md usage and propose pruning long-unused entries")
@@ -369,6 +384,13 @@ def main(argv=None):
                     print(f"[{h['kind']}] {h['title']}  ({h['source_file']}:{h['source_line']})\n  {h['snippet']}")
                 if not hits:
                     print("no matching memory entries")
+        elif args.mcmd == "brief":
+            print(memory.brief(args.query, limit=args.limit, db_path=db, base=base))
+        elif args.mcmd == "dream":
+            from . import dream
+            r = dream.dream(base=base, days=args.days, stale_days=args.stale_days, private_dirs=args.private,
+                            propose=not args.no_propose)
+            print(json.dumps(r, indent=2, ensure_ascii=False) if args.json else dream.report_md(r))
         elif args.mcmd == "card":
             prof = memory.card_profile(args.card_id, db_path=db, base=base)
             if args.json:
@@ -518,6 +540,10 @@ def main(argv=None):
             found = json.loads(Path(args.file).read_text(encoding="utf-8"))
             d = learn.ingest(found, args.found_by, crosscheck=not args.no_crosscheck)
             print(learn.ingest_md(d))
+        elif w == "propose-lesson":
+            x = learn.propose_lesson(args.text, args.why, args.applies_to, args.source, args.found_by,
+                                     lid=args.lid, origin=args.origin, supersedes=args.supersedes)
+            print(f"queued lesson {x['id']}" + (" (replaces an existing lesson)" if x.get("action") == "supersede" else ""))
         elif w == "check":
             bad = learn.check()
             print(json.dumps(bad or {"ok": True}, indent=2, ensure_ascii=False))

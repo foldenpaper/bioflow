@@ -1953,12 +1953,13 @@ function kbReview(){
         <button class="btn" data-learn="accept" data-kind="card" data-id="${esc(c.id)}" ${c.problems.length?"disabled":""}>采纳进方法库</button>
         <button class="btn ghost" data-learn="reject" data-kind="card" data-id="${esc(c.id)}">不采纳</button></div></section>`; }
   for (const x of ib.lessons){
-    const isPrune = x.action === "prune";
-    h += `<section class="card rv"><div class="row" style="gap:6px;margin-bottom:6px"><span class="badge pend" style="margin:0">${isPrune?"清理旧经验":"新经验"}</span><span class="chip">适用：${esc(x.applies_to)}</span></div>
+    const isPrune = x.action === "prune", isSup = x.action === "supersede";
+    h += `<section class="card rv"><div class="row" style="gap:6px;margin-bottom:6px"><span class="badge pend" style="margin:0">${isPrune?"清理旧经验":isSup?"替换旧经验":"新经验"}</span><span class="chip">适用：${esc(x.applies_to)}</span></div>
       <h3>${esc(x.text)}</h3><div class="why"><b>依据：</b>${esc(x.why)}</div>
+      ${isSup?`<div class="box" style="margin:6px 0"><h4>被替换的旧经验（采纳后移到 learn/retired_lessons.md 存档）</h4>${esc(x.lesson_line||"")}</div>`:""}
       <div class="sub" style="font-size:12.5px">来源：${evLink(x.source)} · 由 ${esc(x.found_by)} 发现，${esc(x.proposed||"")} 提出</div>
       <div class="acts"><input placeholder="备注或不采纳的理由（可选）" data-lnote="lesson:${esc(x.id)}">
-        <button class="btn" data-learn="accept" data-kind="lesson" data-id="${esc(x.id)}">${isPrune?"确认移除":"写进经验"}</button>
+        <button class="btn" data-learn="accept" data-kind="lesson" data-id="${esc(x.id)}">${isPrune?"确认移除（存档）":isSup?"替换":"写进经验"}</button>
         <button class="btn ghost" data-learn="reject" data-kind="lesson" data-id="${esc(x.id)}">${isPrune?"保留":"不采纳"}</button></div></section>`; }
   if ((ib.log||[]).length) h += `<section class="card sec"><div class="hd"><h2>审核记录</h2></div><table class="ptab">${ib.log.map(l=>`<tr><td>${esc((l.at||"").slice(0,10))}</td><td>${l.action==="accept"?"采纳":"不采纳"}</td><td>${l.kind==="card"?"卡片":"经验"}</td><td>${esc(l.id)}</td><td>${esc(l.note||"")}</td></tr>`).join("")}</table></section>`;
   return h;

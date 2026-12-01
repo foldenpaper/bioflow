@@ -26,6 +26,7 @@ _ASCII_TOK = re.compile(r"[A-Za-z0-9_.:/-]+")
 _CJK_RUN = re.compile(r"[\u4e00-\u9fff]+")
 _LESSON_RE = re.compile(r"^- \[(\d{4}-\d{2}-\d{2})\s*·\s*([^\]]+)\]\s*(.+)$")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_VERIFIED_RE = re.compile(r"\s*Verified:\s*(\d{4}-\d{2}-\d{2})\.?\s*$")
 _BUILD_LOCK = threading.Lock()
 
 
@@ -145,6 +146,7 @@ def _source_fingerprint(root: Path, base: Path) -> str:
             paths[key] = p
 
     add(root / "LESSONS.md")
+    add(root / "learn" / "retired_lessons.md")
     add(root / "AGENTS.md")
     add(root / "style.json")
     if (root / "skills").exists():
@@ -251,7 +253,13 @@ def parse_lessons(root: Path = ROOT) -> list[dict]:
         if not m:
             continue
         dt_s, origin, rest = m.group(1), m.group(2).strip(), m.group(3).strip()
-        text, why, applies = rest, "", ""
+        text, why, applies, source, verified = rest, "", "", "", ""
+        vm = _VERIFIED_RE.search(rest)
+        if vm:
+            verified, rest = vm.group(1), rest[:vm.start()].rstrip()
+        if " Source:" in rest:
+            rest, source = rest.rsplit(" Source:", 1)
+            source = source.strip().rstrip(".")
         if " Applies to:" in rest:
             head, applies = rest.rsplit(" Applies to:", 1)
             applies = applies.strip().rstrip(".")
@@ -272,6 +280,8 @@ def parse_lessons(root: Path = ROOT) -> list[dict]:
             "text": text,
             "why": why,
             "applies_to": applies,
+            "source": source,
+            "verified": verified,
             "raw": raw,
         })
     return out
@@ -293,8 +303,24 @@ def _collect_repo_chunks(root: Path) -> list[dict]:
             "project": "",
             "entity_id": ls["id"],
             "date": ls["date"],
-            "meta": {"origin": ls["origin"], "applies_to": ls["applies_to"], "why": ls["why"]},
+            "meta": {"origin": ls["origin"], "applies_to": ls["applies_to"], "why": ls["why"],
+                     "source": ls["source"], "verified": ls["verified"]},
         })
+    retired_f = root / "learn" / "retired_lessons.md"
+    if retired_f.exists():
+        for lineno, raw in enumerate(retired_f.read_text(encoding="utf-8").splitlines(), 1):
+            if raw.startswith("- ["):
+                chunks.append({
+                    "kind": "retired_lesson",
+                    "title": raw[2:122],
+                    "body": raw,
+                    "source_file": "learn/retired_lessons.md",
+                    "source_line": lineno,
+                    "project": "",
+                    "entity_id": "retired_" + hashlib.sha1(raw.encode("utf-8")).hexdigest()[:10],
+                    "date": raw[3:13] if _DATE_RE.match(raw[3:13]) else "",
+                    "meta": {},
+                })
     sdir = root / "skills"
     if sdir.exists():
         for sf in sorted(sdir.glob("*.md")):

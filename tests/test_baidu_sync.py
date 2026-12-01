@@ -579,7 +579,7 @@ def test_install_zip_binary_curl_timeouts_and_fallback(tmp_path, monkeypatch):
         return orig_path(arg)
 
     monkeypatch.setitem(ns, "Path", patched_path)
-    monkeypatch.setattr(ns["os"], "chmod", lambda p, mode: None)
+    monkeypatch.setattr(ns["os"], "chmod", lambda p, mode, **kw: None)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:

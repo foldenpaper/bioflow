@@ -50,6 +50,7 @@ def paths(root: Path = ROOT) -> dict:
     return {"root": root, "learn": learn, "watch": learn / "watch.yaml", "seen": learn / "seen.json",
             "inbox": learn / "inbox", "lessons": learn / "inbox" / "lessons.yaml",
             "digests": learn / "digests", "log": learn / "review_log.jsonl",
+            "retired": learn / "retired_lessons.md", "dreams": learn / "dreams",
             "methods": root / "methods", "LESSONS": root / "LESSONS.md"}
 
 
@@ -501,8 +502,13 @@ def propose_card(card: dict, found_by: str, evidence: list[str], why: str, run_p
 
 def propose_lesson(text: str, why: str, applies_to: str, source: str, found_by: str,
                    lid: str | None = None, by: str = "agent", origin: str = "literature watch",
-                   root: Path = ROOT) -> dict:
-    """Add a pending lesson to learn/inbox/lessons.yaml."""
+                   supersedes: str | None = None, root: Path = ROOT) -> dict:
+    """Add a pending lesson to learn/inbox/lessons.yaml.
+
+    `supersedes`: id (from `bioflow memory lessons`) or exact line of a LESSONS.md entry that this
+    lesson replaces. Accepting it puts the new lesson in that entry's place and moves the old line
+    to `learn/retired_lessons.md` with the date and reason, so nothing is silently deleted.
+    """
     P = paths(root)
     items = _read_lessons(root)
     lid = lid or re.sub(r"[^a-z0-9]+", "_", text.lower())[:40].strip("_")
@@ -511,10 +517,57 @@ def propose_lesson(text: str, why: str, applies_to: str, source: str, found_by: 
     item = {"id": lid, "text": text.rstrip("."), "why": why.rstrip("."), "applies_to": applies_to.rstrip("."),
             "source": source, "found_by": found_by, "origin": origin, "state": "pending",
             "proposed": date.today().isoformat(), "proposed_by": by}
+    if supersedes:
+        old = _find_lesson_line(root, supersedes)
+        if old is None:
+            raise ValueError(f"no LESSONS.md entry matches {supersedes!r}")
+        item["action"] = "supersede"
+        item["lesson_line"] = old
     items.append(item)
     _write_lessons(root, items)
     _mark_seen(root, [source], "drafted", f"lesson:{lid}")
     return item
+
+
+def _find_lesson_line(root: Path, ref: str) -> str | None:
+    """A LESSONS.md bullet by its memory id (lesson_<sha>) or its exact text."""
+    from . import memory
+    ref = ref.strip()
+    for ls in memory.parse_lessons(root):
+        if ref in (ls["id"], ls["raw"].strip()):
+            return ls["raw"].strip()
+    return None
+
+
+def lesson_line(text: str, why: str, applies_to: str, source: str, origin: str, today: str) -> str:
+    """One LESSONS.md bullet: what, why, where it applies, where it came from, when it was last checked."""
+    line = f"- [{today} · {origin}] {text.rstrip('.')}. Why: {why.rstrip('.')}. Applies to: {applies_to.rstrip('.')}."
+    if source:
+        line += f" Source: {source.rstrip('.')}."
+    return line + f" Verified: {today}."
+
+
+def retire_lesson(root: Path, line: str, reason: str, today: str, replaced_by: str = "") -> None:
+    """Move a bullet out of LESSONS.md into learn/retired_lessons.md (kept for audit, never deleted)."""
+    P = paths(root)
+    lines = P["LESSONS"].read_text(encoding="utf-8").splitlines()
+    kept = [l for l in lines if l.strip() != line.strip()]
+    if len(kept) == len(lines):
+        raise ValueError("lesson line not found in LESSONS.md")
+    P["LESSONS"].write_text("\n".join(kept) + "\n", encoding="utf-8")
+    f = P["retired"]
+    head = ("# Retired lessons\n\nLessons taken out of `LESSONS.md` (pruned as unused or replaced by a newer one).\n"
+            "Kept for audit; agents do not follow them. Newest first.\n\n")
+    old = f.read_text(encoding="utf-8") if f.exists() else head
+    why = reason.replace("]", ")").strip() or "retired"
+    if replaced_by:
+        why += f"; replaced by: {replaced_by.replace(']', ')')}"
+    entry = f"- [{today} · retired: {why}] {line.strip()[2:]}"
+    body = old.split("\n")
+    at = next((i for i, l in enumerate(body) if l.startswith("- [")), len(body))
+    body.insert(at, entry)
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("\n".join(body).rstrip("\n") + "\n", encoding="utf-8")
 
 
 def _read_lessons(root: Path) -> list[dict]:
@@ -627,22 +680,26 @@ def accept(kind: str, item_id: str, by: str = "user", note: str = "", root: Path
             raise KeyError(item_id)
         if x.get("action") == "prune":
             target = (x.get("lesson_line") or "").strip()
-            lines = P["LESSONS"].read_text(encoding="utf-8").splitlines()
-            kept = [l for l in lines if l.strip() != target]
-            if len(kept) == len(lines):
+            try:
+                retire_lesson(root, target, f"pruned, {x.get('why') or 'unused'}" + (f"; {note}" if note else ""), today)
+            except ValueError:
                 raise ValueError(f"lesson line not found in LESSONS.md for {item_id}")
-            P["LESSONS"].write_text("\n".join(kept) + "\n", encoding="utf-8")
             _write_lessons(root, [i for i in items if i["id"] != item_id])
             _log(root, action="accept", kind="lesson", id=item_id, by=by, note=note, pruned_line=target)
             return "LESSONS.md"
         origin = x.get("origin") or "literature watch"
-        line = (f"- [{today} · {origin}] {x['text']}. Why: {x['why']} ({x['source']}). "
-                f"Applies to: {x['applies_to']}.")
-        text = P["LESSONS"].read_text(encoding="utf-8")
-        lines = text.splitlines()
-        at = next((i for i, l in enumerate(lines) if l.startswith("- [")), len(lines))
+        line = lesson_line(x["text"], x["why"], x["applies_to"], x.get("source", ""), origin, today)
+        lines = P["LESSONS"].read_text(encoding="utf-8").splitlines()
+        old = (x.get("lesson_line") or "").strip() if x.get("action") == "supersede" else ""
+        at = next((i for i, l in enumerate(lines) if old and l.strip() == old), None)
+        if old and at is None:
+            raise ValueError(f"lesson to replace no longer in LESSONS.md for {item_id}")
+        if at is None:
+            at = next((i for i, l in enumerate(lines) if l.startswith("- [")), len(lines))
         lines.insert(at, line)
         P["LESSONS"].write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if old:
+            retire_lesson(root, old, f"superseded{'; ' + note if note else ''}", today, replaced_by=x["text"])
         _write_lessons(root, [i for i in items if i["id"] != item_id])
         _log(root, action="accept", kind="lesson", id=item_id, by=by, note=note)
         return "LESSONS.md"
