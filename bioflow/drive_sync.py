@@ -28,6 +28,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
+import time
 from pathlib import Path, PurePosixPath
 
 from . import colab_monitor as cm
@@ -237,7 +238,91 @@ def _upload(session: str, local: Path, remote: str, what: str) -> None:
     _check(_colab("upload", "-s", session, str(local), remote, timeout=600), what)
 
 
+# The colab client can lose its connection and then hang for good: it prints the error and leaves main,
+# but a non-daemon thread keeps the process alive (seen 2026-12-01: `RuntimeError: Connection was lost.`,
+# 11 minutes stuck). So a copy runs under a watchdog that ends the client a little after such an error,
+# or after RCLONE_TIMEOUT, and the copy is tried once more (rclone copy is idempotent).
+LOST = ("Connection was lost", "Traceback (most recent call last)")
+RCLONE_TIMEOUT = int(os.environ.get("BIOFLOW_RCLONE_TIMEOUT", 6 * 3600))
+GRACE = 20        # seconds the client may take to exit after printing an error
+RETRIES = 1
+
+
+class Lost(RuntimeError):
+    """The colab client lost the VM or hung; the copy may be tried again."""
+
+
+def _exec_file_watched(session: str, script: Path, timeout: int | None = None, grace: int | None = None) -> str:
+    timeout = RCLONE_TIMEOUT if timeout is None else timeout
+    grace = GRACE if grace is None else grace
+    import queue
+    import threading
+    exe = cm.colab_bin()
+    if not exe:
+        raise FileNotFoundError("colab CLI not found")
+    proc = subprocess.Popen([exe, "exec", "-s", session, "-f", str(script), "--timeout", "0"],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            encoding="utf-8", errors="replace",
+                            env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"})
+    lines: queue.Queue = queue.Queue()
+
+    def pump():
+        for line in proc.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    out, t0, error_at, eof = [], time.monotonic(), None, False
+    try:
+        while True:
+            try:
+                line = lines.get(timeout=1)
+            except queue.Empty:
+                line = ""
+            if line is None:
+                eof = True
+            elif line:
+                out.append(line)
+                if error_at is None and any(m in line for m in LOST):
+                    error_at = time.monotonic()
+            if eof and proc.poll() is not None:
+                break
+            now = time.monotonic()
+            if error_at is not None and now - error_at > grace:
+                raise Lost("colab 客户端报错后没有退出：" + "".join(out).strip()[-600:])
+            if now - t0 > timeout:
+                raise Lost(f"rclone 超过 {timeout} 秒没有结束：" + "".join(out).strip()[-600:])
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    text = "".join(out)
+    if "Connection was lost" in text:
+        raise Lost(text.strip()[-600:])
+    if proc.returncode or ERROR_MARK in text or LOST[1] in text:
+        raise RuntimeError(text.strip()[-600:])
+    return text
+
+
 def _rclone_on_vm(session: str, op: str, project: str, remote: str, pulls=None, log=None) -> str:
+    """Run one copy on the VM; when the colab client loses the VM or hangs, try once more."""
+    for attempt in range(RETRIES + 1):
+        try:
+            out = _rclone_once(session, op, project, remote, pulls)
+            break
+        except Lost as e:
+            if attempt == RETRIES:
+                raise RuntimeError(f"rclone {op} 失败（重试 {RETRIES} 次后）：{e}") from None
+            print(f"rclone {op}: colab 连接中断，重试一次", flush=True)
+        except RuntimeError as e:
+            raise RuntimeError(f"rclone {op} 失败：{e}") from None
+    if log:
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(out)
+    return out
+
+
+def _rclone_once(session: str, op: str, project: str, remote: str, pulls=None) -> str:
     """Upload only the remote's section of rclone.conf, run one copy on the VM (which deletes the
     conf in its finally), and delete it again from here in case the script never started."""
     from . import baidu_sync as bs
@@ -252,17 +337,13 @@ def _rclone_on_vm(session: str, op: str, project: str, remote: str, pulls=None, 
         script.write_text(render_vm_script(op, project, remote=st["remote"], pulls=pulls), encoding="utf-8")
         try:
             _upload(session, conf, VM_CONF, "上传 rclone 配置")
-            out = _check(_colab("exec", "-s", session, "-f", str(script), "--timeout", "0", timeout=None),
-                         f"rclone {op}")
+            out = _exec_file_watched(session, script)
         finally:
             try:
                 _colab("exec", "-s", session, input=f"import os\ntry: os.remove({VM_CONF!r})\nexcept OSError: pass\n",
                        timeout=120)
             except Exception:  # noqa: BLE001  (colab stop ends the VM anyway)
                 pass
-    if log:
-        with open(log, "a", encoding="utf-8") as fh:
-            fh.write(out)
     return out
 
 

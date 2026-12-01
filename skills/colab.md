@@ -48,6 +48,8 @@ moves the data inside Google's network (`bioflow/drive_sync.py`), nothing big go
   `--pull` paths are uploaded from the local Drive mirror, the whole project comes back and is `note sync`'d.
   `--transfer rclone` refuses instead of falling back; `--transfer none` moves nothing (old behaviour).
 
+- **lost connection**: the colab client sometimes prints `RuntimeError: Connection was lost.` and then hangs instead of exiting. Each copy runs under a watchdog: 20 s after such an error (or after `BIOFLOW_RCLONE_TIMEOUT`, default 6 h) the client is killed and the copy runs once more (rclone copy is idempotent); a second failure stops the run, still pushes what exists, and `--stop` still ends the VM.
+
 Check it without starting a VM: `$PY -m bioflow.colab_monitor drive` (exit 0 = direct route ready).
 
 ### One-time setup on the Mac (the user does it once)
