@@ -432,3 +432,213 @@ def enrichment(project, data, ax=None, name=None, title=None, term="term", score
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+def _split_bounds(label: str) -> tuple[str, str]:
+    s = str(label).strip()
+    for sep in (" vs ", "_vs_", " vs. "):
+        if sep in s:
+            left, right = s.split(sep, 1)
+            return left.strip(), right.strip()
+    return "Up", "Down"
+
+
+def _fmt_fdr(v: float) -> str:
+    if pd.isna(v):
+        return "NA"
+    if v < 0.01:
+        return f"{v:.1e}"
+    return f"{v:.2f}"
+
+
+def _clean_rank_ticks(n_genes: int) -> tuple[list[int], list[str]]:
+    if n_genes <= 0:
+        return [0], ["0"]
+    step = 5000 if n_genes >= 8000 else 2000 if n_genes >= 3000 else 500 if n_genes >= 1000 else max(100, (n_genes // 3 // 50) * 50 or 50)
+    ticks = list(range(0, n_genes + 1, step))
+    if not ticks:
+        ticks = [0, n_genes]
+    labels = ["0" if t == 0 else (f"{t // 1000}k" if t % 1000 == 0 and t >= 1000 else (f"{t / 1000:.1f}k" if t >= 1000 else str(t)))
+              for t in ticks]
+    return ticks, labels
+
+
+def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | None = None,
+                        pathways: list[str] | None = None, bounds: dict[str, tuple[str, str]] | None = None,
+                        name: str | None = None, palette_key: str = "pathway",
+                        width: str = "double", height_mm: float | None = None,
+                        show_legend: bool = True, title_map: dict[str, str] | None = None,
+                        stat_clamp: float = 4.0) -> list[Path]:
+    """Multi-comparison stacked GSEA running enrichment curves, hit barcodes, and diverging rank bar."""
+    import matplotlib as mpl
+    from matplotlib.gridspec import GridSpec, GridSpecFromSubplotSpec
+
+    stats_df = load_plot_data(project, f"{prefix}_stats")
+    curves_df = load_plot_data(project, f"{prefix}_curves")
+    ticks_df = load_plot_data(project, f"{prefix}_ticks")
+    ranks_df = load_plot_data(project, f"{prefix}_ranks")
+
+    apply_style()
+    L = lock()
+    fs = L["fonts"]["size_pt"]
+    ln = L["lines"]
+
+    cmps = list(comparisons) if comparisons is not None else list(dict.fromkeys(stats_df["comparison"].astype(str)))
+    pws = list(pathways) if pathways is not None else list(dict.fromkeys(stats_df["pathway"].astype(str)))
+    if not cmps or not pws:
+        raise ValueError("gsea_running_curves requires at least one comparison and one pathway")
+
+    stats_sub = stats_df[stats_df["comparison"].astype(str).isin(cmps) & stats_df["pathway"].astype(str).isin(pws)]
+    curves_sub = curves_df[curves_df["comparison"].astype(str).isin(cmps) & curves_df["pathway"].astype(str).isin(pws)]
+    ticks_sub = ticks_df[ticks_df["comparison"].astype(str).isin(cmps) & ticks_df["pathway"].astype(str).isin(pws)]
+    ranks_sub = ranks_df[ranks_df["comparison"].astype(str).isin(cmps)]
+
+    pal = palette_lock(project, palette_key, pws)
+    div_cmap = cmap("diverging")
+
+    n_cols = len(cmps)
+    n_pw = len(pws)
+
+    line_mm = 2.65
+    header_pad_bot_mm = 1.6
+    header_pad_top_mm = 0.6
+    header_mm = n_pw * line_mm + header_pad_bot_mm + header_pad_top_mm
+    tick_row_mm = 2.3
+    ticks_ax_mm = tick_row_mm * n_pw
+    bar_ax_mm = 3.1
+    gap_mm = 1.5
+    top_mm = 6.2
+    bottom_mm = 9.8
+    default_curve_body_mm = 30.0
+    bot_pad_mm = 1.1
+
+    default_h_mm = (
+        top_mm + bottom_mm + 2.0 * gap_mm
+        + (default_curve_body_mm + bot_pad_mm + header_mm)
+        + ticks_ax_mm + bar_ax_mm
+    )
+    h_mm = float(height_mm) if height_mm is not None else default_h_mm
+    inner_mm = max(28.0, h_mm - top_mm - bottom_mm - 2.0 * gap_mm)
+    curve_body_mm = max(18.0, inner_mm - ticks_ax_mm - bar_ax_mm - header_mm - bot_pad_mm)
+    curve_ax_mm = curve_body_mm + bot_pad_mm + header_mm
+    mean_ax_mm = (curve_ax_mm + ticks_ax_mm + bar_ax_mm) / 3.0
+    inner_hspace = gap_mm / mean_ax_mm
+
+    fig = plt.figure(figsize=fig_size(width, h_mm))
+
+    max_lbl_len = max((len(str(pw)) for pw in pws), default=12)
+    leg_ratio = min(0.95, max(0.45, 0.026 * max_lbl_len + 0.14)) if show_legend else 0.0
+    width_ratios = [1.0] * n_cols + ([leg_ratio] if show_legend else [])
+    left_margin = 0.07 if n_cols >= 2 else 0.12
+    outer = GridSpec(1, len(width_ratios), figure=fig, width_ratios=width_ratios,
+                     wspace=0.14, left=left_margin, right=0.985,
+                     top=1.0 - top_mm / h_mm, bottom=bottom_mm / h_mm)
+
+    raw_min = min(0.0, float(curves_sub["es"].min()) if len(curves_sub) else 0.0)
+    raw_max = max(0.0, float(curves_sub["es"].max()) if len(curves_sub) else 0.0)
+    step = 0.3 if (raw_max - raw_min) > 1.25 else 0.2
+    data_ymin = float(np.floor((raw_min - 0.02) / step) * step)
+    data_ymax = float(np.ceil((raw_max + 0.02) / step) * step)
+    if data_ymax < step and data_ymin > -step:
+        data_ymax = step
+    yticks = np.round(np.arange(data_ymin, data_ymax + step * 0.25, step), 2)
+
+    span = max(data_ymax - data_ymin, 0.4)
+    mm_to_data = span / curve_body_mm
+    ylo = data_ymin - bot_pad_mm * mm_to_data
+    yhi = data_ymax + header_mm * mm_to_data
+    spine_mid_frac = ((data_ymin + data_ymax) * 0.5 - ylo) / (yhi - ylo)
+
+    curve_lw = float(ln["data_line_pt"])
+    tick_lw = max(float(ln["min_width_pt"]) * 1.4, 0.35)
+
+    for col_i, cmp_name in enumerate(cmps):
+        inner = GridSpecFromSubplotSpec(3, 1, subplot_spec=outer[0, col_i],
+                                         height_ratios=[curve_ax_mm, ticks_ax_mm, bar_ax_mm],
+                                         hspace=inner_hspace)
+        ax_curve = fig.add_subplot(inner[0, 0])
+        ax_ticks = fig.add_subplot(inner[1, 0])
+        ax_bar = fig.add_subplot(inner[2, 0])
+
+        rk = ranks_sub[ranks_sub["comparison"].astype(str) == cmp_name].sort_values("rank")
+        n_genes = int(rk["n_genes"].iloc[0]) if len(rk) else int(curves_sub["rank"].max() or 1000)
+
+        ax_curve.axhline(0.0, color=ln["reference_line_color"], lw=ln["reference_line_pt"], zorder=1)
+        st_cmp = stats_sub[stats_sub["comparison"].astype(str) == cmp_name].set_index("pathway")
+        cv_cmp = curves_sub[curves_sub["comparison"].astype(str) == cmp_name]
+
+        for j, pw in enumerate(pws):
+            c_pw = cv_cmp[cv_cmp["pathway"].astype(str) == pw].sort_values("rank")
+            if len(c_pw):
+                ax_curve.plot(c_pw["rank"], c_pw["es"], color=pal[pw], lw=curve_lw, zorder=3)
+            if pw in st_cmp.index:
+                r_pw = st_cmp.loc[pw]
+                if isinstance(r_pw, pd.DataFrame):
+                    r_pw = r_pw.iloc[0]
+                label_txt = f"NES = {float(r_pw['nes']):.2f}, FDR = {_fmt_fdr(float(r_pw['padj']))}"
+                y_txt = data_ymax + (header_pad_bot_mm + (n_pw - 0.5 - j) * line_mm) * mm_to_data
+                ax_curve.text(0.5 * n_genes, y_txt, label_txt, color=pal[pw],
+                              fontsize=fs["annotation"], fontweight="normal", ha="center", va="center", zorder=4)
+
+        ax_curve.set_xlim(0, n_genes)
+        ax_curve.set_ylim(ylo, yhi)
+        ax_curve.set_title((title_map or {}).get(cmp_name, cmp_name), fontsize=fs["title"], fontweight="bold", pad=3)
+        ax_curve.set_xticks([])
+        ax_curve.spines["top"].set_visible(False)
+        ax_curve.spines["right"].set_visible(False)
+        ax_curve.spines["bottom"].set_visible(False)
+        if col_i == 0:
+            ax_curve.set_yticks(yticks)
+            ax_curve.spines["left"].set_bounds(data_ymin, data_ymax)
+            ax_curve.spines["left"].set_linewidth(ln["axis_width_pt"])
+            ax_curve.set_ylabel("Enrichment score", fontsize=fs["label"], y=spine_mid_frac)
+        else:
+            ax_curve.set_yticks([])
+            ax_curve.spines["left"].set_visible(False)
+
+        ax_ticks.set_xlim(0, n_genes)
+        ax_ticks.set_ylim(0, n_pw)
+        tk_cmp = ticks_sub[ticks_sub["comparison"].astype(str) == cmp_name]
+        for j, pw in enumerate(pws):
+            hits = tk_cmp.loc[tk_cmp["pathway"].astype(str) == pw, "rank"].to_numpy()
+            if len(hits):
+                y0 = n_pw - 1 - j + 0.14
+                y1 = n_pw - j - 0.14
+                ax_ticks.vlines(hits, y0, y1, colors=pal[pw], linewidths=tick_lw, zorder=2)
+        ax_ticks.set_xticks([])
+        ax_ticks.set_yticks([])
+        for sp in ax_ticks.spines.values():
+            sp.set_visible(False)
+
+        ax_bar._bioflow_continuous = True
+        if len(rk):
+            vals = np.clip(rk["stat"].to_numpy(dtype=float), -float(stat_clamp), float(stat_clamp))
+            ax_bar.imshow(vals[None, :], aspect="auto", cmap=div_cmap, vmin=-float(stat_clamp),
+                          vmax=float(stat_clamp), extent=[0, n_genes, 0, 1], interpolation="bilinear", zorder=1)
+        left_lbl, right_lbl = bounds[cmp_name] if bounds and cmp_name in bounds else _split_bounds(cmp_name)
+        ax_bar.text(0.03 * n_genes, 0.5, left_lbl, color="white", fontsize=fs["annotation"],
+                    fontweight="bold", ha="left", va="center", zorder=3)
+        ax_bar.text(0.97 * n_genes, 0.5, right_lbl, color="white", fontsize=fs["annotation"],
+                    fontweight="bold", ha="right", va="center", zorder=3)
+        ax_bar.set_xlim(0, n_genes)
+        ax_bar.set_ylim(0, 1)
+        xt_pos, xt_lbl = _clean_rank_ticks(n_genes)
+        ax_bar.set_xticks(xt_pos, xt_lbl)
+        ax_bar.set_yticks([])
+        ax_bar.spines["top"].set_visible(False)
+        ax_bar.spines["right"].set_visible(False)
+        ax_bar.spines["left"].set_visible(False)
+        ax_bar.spines["bottom"].set_linewidth(ln["axis_width_pt"])
+        ax_bar.set_xlabel("Gene rank", fontsize=fs["label"])
+
+    if show_legend:
+        ax_leg = fig.add_subplot(outer[0, -1])
+        ax_leg.axis("off")
+        handles = [mpl.lines.Line2D([0], [0], color=pal[pw], lw=1.4, label=pw) for pw in pws]
+        ax_leg.legend(handles=handles, loc="center left", bbox_to_anchor=(0.0, 0.54),
+                      frameon=False, fontsize=fs["legend"], handlelength=1.4, handletextpad=0.5, labelspacing=0.45)
+
+    out_name = name or f"{prefix}_running_curves".replace("/", "_")
+    out = save_figure(fig, Path(project) / "results" / "figures" / out_name, check=True)
+    plt.close(fig)
+    return out
