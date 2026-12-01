@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import threading
 import time
 from pathlib import Path
 
@@ -105,6 +106,43 @@ class FakeColab:
         return out
 
 
+class FakePopen:
+    """colab exec -f through Popen (the watched rclone copy). `hang` scripts: print the lost-connection
+    error, then never exit until killed, like the real client did on 2026-12-01."""
+    hang_left = 0
+
+    def __init__(self, fake, cmd, **kw):
+        fake.calls.append(list(cmd))
+        self._dead = threading.Event()
+        self.returncode = None
+        self.killed = False
+        if FakePopen.hang_left:
+            FakePopen.hang_left -= 1
+            self._lines, self._hang, self._rc = ["Traceback (most recent call last):\n",
+                                                  "RuntimeError: Connection was lost.\n"], True, 1
+        else:
+            self._lines, self._hang, self._rc = ["rclone done\n"], False, 0
+        self.stdout = self._gen()
+
+    def _gen(self):
+        yield from self._lines
+        if self._hang:
+            self._dead.wait()
+
+    def poll(self):
+        if self._hang and not self._dead.is_set():
+            return None
+        self.returncode = -9 if self.killed else self._rc
+        return self.returncode
+
+    def kill(self):
+        self.killed = True
+        self._dead.set()
+
+    def wait(self, timeout=None):
+        return self.poll()
+
+
 def _setup(tmp_path, monkeypatch, fail_script=False):
     base = tmp_path / "projects"
     (base / "prog" / "topics" / "t1").mkdir(parents=True)
@@ -119,6 +157,8 @@ def _setup(tmp_path, monkeypatch, fail_script=False):
     monkeypatch.setattr(cm, "colab_bin", lambda: "colab")
     fake = FakeColab(tmp_path, fail_script)
     monkeypatch.setattr(subprocess, "run", fake)
+    monkeypatch.setattr(subprocess, "Popen", lambda cmd, **kw: FakePopen(fake, cmd, **kw))
+    FakePopen.hang_left = 0
     script = tmp_path / "run_plan.py"
     script.write_text("print(1)\n", encoding="utf-8")
     return base, fake, script
@@ -214,3 +254,26 @@ def test_real_rclone_filters(tmp_path):
     assert (drive / "results/tables/new.csv").read_text() == "n"
     assert (drive / "results/tables/old.csv").read_text() == "newer-on-drive"
     assert (drive / "data/processed/GSE2/b.h5ad").exists()
+
+
+def test_lost_connection_hang_is_killed_and_retried(tmp_path, monkeypatch):
+    base, fake, script = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(ds, "GRACE", 0)
+    FakePopen.hang_left = 1                                      # the pull hangs once, then works
+    rc = cm.run_script(base, "bf", str(script), {}, "prog", None, transfer="rclone",
+                       pulls=["data/processed/GSE1"], stop_after=True)
+    k = fake.kinds()
+    assert rc == 0 and k.count("exec:drive_pull.py") == 2 and "exec:run_plan.py" in k
+    assert k.count("upload:/tmp/.bioflow_rclone.conf") == 3       # pull, pull again, push
+    assert k[-1] == "stop"
+
+
+def test_lost_connection_twice_fails_but_still_stops(tmp_path, monkeypatch):
+    base, fake, script = _setup(tmp_path, monkeypatch)
+    monkeypatch.setattr(ds, "GRACE", 0)
+    FakePopen.hang_left = 2
+    with pytest.raises(RuntimeError, match="重试"):
+        cm.run_script(base, "bf", str(script), {}, "prog", None, transfer="rclone",
+                      pulls=["data/processed/GSE1"], stop_after=True)
+    k = fake.kinds()
+    assert "exec:run_plan.py" not in k and k[-1] == "stop"
