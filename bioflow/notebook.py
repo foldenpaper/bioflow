@@ -359,10 +359,18 @@ def summarize(project) -> dict:
     from . import edits as _ed
     mtimes += [(program_of(project) / f).stat().st_mtime for f in (_ed.FILE, _ed.READ)
                if (program_of(project) / f).exists()]
-    from . import decisions as _dc, gate as _gate
+    from . import decisions as _dc, figure_review as _fr, gate as _gate
     dec = _dc.load(project)
     gates = _gate.load_all(project)
     mtimes += [f.stat().st_mtime for f in (project / "results" / _gate.DIR).glob("*.json")]
+    fdir = _fr.safe_figures_dir(project)
+    if fdir is not None:
+        for pat in ("*.png", "*.check.json", "*.caption.md"):
+            mtimes += [f.stat().st_mtime for f in fdir.glob(pat) if not f.is_symlink() and f.is_file()]
+        rroot = fdir / _fr.DIR
+        if rroot.is_dir() and not rroot.is_symlink():
+            for mf in ("meta.json", "comments.json"):
+                mtimes += [f.stat().st_mtime for f in rroot.glob(f"*/{mf}") if not f.is_symlink() and f.is_file()]
     plan = {}
     if (project / "plan.yaml").exists():
         import yaml as _y
@@ -372,8 +380,8 @@ def summarize(project) -> dict:
                 "datasets": [{"id": d.get("id"), "modality": d.get("modality"), "contrast": d.get("contrast"),
                               "features": d.get("features"), "steps": d.get("steps") or []}
                              for d in raw.get("datasets", [])]}
-    figs = sorted(p.name for p in (project / "results" / "figures").glob("*.png")) \
-        if (project / "results" / "figures").exists() else []
+    fig_meta = _fr.list_figures(project)
+    figs = [f["name"] for f in fig_meta]
     from . import adhoc as _ad
     sub = is_subtopic(project)
     return {
@@ -389,6 +397,7 @@ def summarize(project) -> dict:
         "progress": prog,
         "todos": todos,
         "figures": figs,
+        "figure_meta": fig_meta,
         "adhoc": _ad.list_steps(project),
         "has_plan": (project / "plan.md").exists() or (project / "plan.yaml").exists(),
         "decisions": dec,
@@ -575,17 +584,56 @@ def sync_projects(src_base, dst_base) -> list[str]:
     return done
 
 
+def _copy_results_preserving_review(src_res: Path, dst_res: Path) -> None:
+    """Copy ``src_res`` into ``dst_res`` while preserving existing local ``figures/review/<stem>/``."""
+    from . import figure_review as _fr
+
+    src_review = (src_res / "figures" / _fr.DIR).resolve()
+    dst_review = dst_res / "figures" / _fr.DIR
+
+    def _ignore(dirpath: str, names: list[str]) -> list[str]:
+        if Path(dirpath).resolve() == src_review:
+            return [n for n in names if (dst_review / n).exists()]
+        return []
+
+    shutil.copytree(src_res, dst_res, dirs_exist_ok=True, ignore=_ignore)
+
+
 def _sync_one(src: Path, dst: Path) -> None:
     """One project or topic folder: copy everything, merge the notebook files, keep todo.md."""
     import shutil
+    from . import figure_review as _fr
+
     dst.mkdir(parents=True, exist_ok=True)
+    src_figs = src / "results" / "figures"
+    incoming_pngs = (
+        [p for p in sorted(src_figs.glob("*.png")) if not p.is_symlink() and p.is_file()]
+        if src_figs.is_dir() and not src_figs.is_symlink() else []
+    )
+    for p in incoming_pngs:
+        if (dst / "results" / "figures" / p.name).exists():
+            try:
+                _fr.ensure_baseline(dst, p.stem)
+            except Exception as e:  # noqa: BLE001
+                print(f"[bioflow.notebook] pre-sync figure baseline skipped ({p.name}): {e}")
+
     for item in src.iterdir():
         if item.name in FILES or (item.name == "topics" and item.is_dir()):
             continue
         if item.is_dir():
-            shutil.copytree(item, dst / item.name, dirs_exist_ok=True)
+            if item.name == "results":
+                _copy_results_preserving_review(item, dst / item.name)
+            else:
+                shutil.copytree(item, dst / item.name, dirs_exist_ok=True)
         elif not (item.name == "project.json" and (dst / item.name).exists()):
             shutil.copy2(item, dst / item.name)
+
+    for p in incoming_pngs:
+        try:
+            _fr.snapshot(dst, p.stem, by="colab", note="synced from Colab", clear_request=False)
+        except Exception as e:  # noqa: BLE001
+            print(f"[bioflow.notebook] post-sync figure snapshot skipped ({p.name}): {e}")
+
     if (src / "datasets.yaml").exists():
         merge_datasets(src, dst) if (dst / "datasets.yaml").exists() else \
             shutil.copy2(src / "datasets.yaml", dst / "datasets.yaml")

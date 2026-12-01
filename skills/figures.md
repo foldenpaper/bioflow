@@ -79,3 +79,15 @@ Projects that already have `palette_lock.json` keep their colors; call
 `palette_lock(..., refresh=True)` only if the user wants the old project restyled.
 When adapting a palette from a paper figure, keep the first 8 categorical colors at a
 luminance gap >= 0.03 (the check enforces it per panel).
+
+## 6. Visual review, annotations and versions
+Every `save_figure` into `results/figures/` automatically archives an immutable snapshot in
+`results/figures/review/<stem>/versions/v001.png` (plus `.check.json` and `.caption.md`).
+In the project notebook (`#/p/<topic>/fig/<stem>`), the user can drag boxes over specific
+regions (saved to `comments.json`), inspect `plot_data`, lineage, and checks, compare
+versions side-by-side or with a curtain slider, and request a revision:
+1. Read open annotations and spatial coordinates: `python -m bioflow fig comments <project> [figure]`.
+2. Fix the layout/plotting script or `style.json` / `palette_lock.json` and redraw from
+   `results/figures/plot_data/` without recomputing (`python -m bioflow fig redraw <project>`).
+3. Record the new version and close addressed comments:
+   `python -m bioflow fig save <project> <figure> --done c1,c2 --reply c1="..." --note "..."`.

@@ -348,16 +348,40 @@ def check_figure(fig) -> list[str]:
     return issues
 
 
-def save_figure(fig, path_stem: str | Path, check: bool = True) -> list[Path]:
+def _project_for_figures_stem(stem: Path) -> Path | None:
+    """Return the project root only when ``stem`` sits directly inside ``<project>/results/figures``."""
+    fig_dir = stem.parent
+    if fig_dir.name != "figures" or fig_dir.parent.name != "results":
+        return None
+    return fig_dir.parent.parent
+
+
+def save_figure(
+    fig,
+    path_stem: str | Path,
+    check: bool = True,
+    *,
+    version_note: str = "",
+    version_by: str = "bioflow",
+    snapshot: bool = True,
+) -> list[Path]:
     """Save in every format from the lock; rasterize dense scatter layers in vector files.
 
     Multi-panel figures from layout() keep their exact journal size; single plots are
     cropped to content. With check=True problems go to <stem>.check.json and are printed,
-    so the agent fixes them before using the figure.
+    so the agent fixes them before using the figure. When saving directly into
+    ``<project>/results/figures/``, snapshots the figure in ``results/figures/review/``.
     """
     L = lock()["export"]
     stem = Path(path_stem)
     stem.parent.mkdir(parents=True, exist_ok=True)
+    proj_for_review = _project_for_figures_stem(stem) if snapshot else None
+    if proj_for_review is not None and stem.with_suffix(".png").exists():
+        try:
+            from . import figure_review
+            figure_review.ensure_baseline(proj_for_review, stem.name, by=version_by)
+        except Exception as e:  # noqa: BLE001  versioning must never break figure saving
+            print(f"[bioflow.figure_review] baseline skipped: {e}")
     _place_panel_letters(fig)
     jobs = getattr(fig, "_bioflow_deferred", [])
     if jobs:  # e.g. data labels from bioflow.plots: place them once the layout is final
@@ -390,6 +414,18 @@ def save_figure(fig, path_stem: str | Path, check: bool = True) -> list[Path]:
         out.append(p)
     from . import provenance
     provenance.record_figure(out)  # checksum + the plot data read for it (bioflow.provenance)
+    if proj_for_review is not None and stem.with_suffix(".png").exists():
+        try:
+            from . import figure_review
+            figure_review.snapshot(
+                proj_for_review,
+                stem.name,
+                by=version_by,
+                note=version_note,
+                clear_request=False,
+            )
+        except Exception as e:  # noqa: BLE001  versioning must never break figure saving
+            print(f"[bioflow.figure_review] snapshot skipped: {e}")
     return out
 
 
