@@ -521,79 +521,88 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
             try:
                 if path == "/api/library/upload":
                     from . import library
-                    raw_len = self.headers.get("Content-Length")
                     try:
-                        n = int(raw_len) if raw_len is not None else -1
-                    except ValueError:
-                        n = -1
-                    if n <= 0:
-                        return self._send(400, {"error": "Content-Length must be a positive integer"})
-                    if n > _MAX_UPLOAD_BYTES:
-                        return self._send(413, {"error": "file too large (max 512 MB)"})
-                    q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-                    raw_fn = str(q.get("filename") or "").replace("\\", "/")
-                    filename = Path(raw_fn).name
-                    if not filename or filename in (".", ".."):
-                        return self._send(400, {"error": "filename is required"})
-                    with tempfile.TemporaryDirectory() as tmpdir:
-                        tmp_file = Path(tmpdir) / filename
-                        rem = n
-                        with tmp_file.open("wb") as out:
-                            while rem > 0:
-                                chunk = self.rfile.read(min(64 * 1024, rem))
-                                if not chunk:
-                                    return self._send(400, {"error": "incomplete upload body"})
-                                out.write(chunk)
-                                rem -= len(chunk)
-                        is_true = lambda v: str(v or "").lower() in ("1", "true", "yes")
-                        if is_true(q.get("append")):
-                            rid = q.get("id") or ""
-                            if not rid:
-                                return self._send(400, {"error": "id is required when append=1"})
-                            res = library.add_files(
-                                rid, tmp_file, base=base, subdir=q.get("subdir") or "", source_names=[filename]
-                            )
-                        else:
-                            tags = [t.strip() for t in str(q.get("tags") or "").split(",") if t.strip()]
-                            res = library.add_resource(
-                                tmp_file,
-                                base=base,
-                                rid=q.get("id") or None,
-                                title=q.get("title") or None,
-                                kind=q.get("kind") or None,
-                                organism=q.get("organism") or None,
-                                tags=tags or None,
-                                description=q.get("description") or "",
-                                overwrite=is_true(q.get("overwrite")),
-                                source_name=filename,
-                            )
-                    return self._send(200, {"ok": True, "resource": res, "resources": library.list_resources(base=base)})
+                        raw_len = self.headers.get("Content-Length")
+                        try:
+                            n = int(raw_len) if raw_len is not None else -1
+                        except ValueError:
+                            n = -1
+                        if n <= 0:
+                            return self._send(400, {"error": "Content-Length must be a positive integer"})
+                        if n > _MAX_UPLOAD_BYTES:
+                            return self._send(413, {"error": "file too large (max 512 MB)"})
+                        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                        raw_fn = str(q.get("filename") or "").replace("\\", "/")
+                        filename = Path(raw_fn).name
+                        if not filename or filename in (".", ".."):
+                            return self._send(400, {"error": "filename is required"})
+                        with tempfile.TemporaryDirectory() as tmpdir:
+                            tmp_file = Path(tmpdir) / filename
+                            rem = n
+                            with tmp_file.open("wb") as out:
+                                while rem > 0:
+                                    chunk = self.rfile.read(min(64 * 1024, rem))
+                                    if not chunk:
+                                        return self._send(400, {"error": "incomplete upload body"})
+                                    out.write(chunk)
+                                    rem -= len(chunk)
+                            is_true = lambda v: str(v or "").lower() in ("1", "true", "yes")
+                            if is_true(q.get("append")):
+                                rid = q.get("id") or ""
+                                if not rid:
+                                    return self._send(400, {"error": "id is required when append=1"})
+                                res = library.add_files(
+                                    rid, tmp_file, base=base, subdir=q.get("subdir") or "", source_names=[filename]
+                                )
+                            else:
+                                tags = [t.strip() for t in str(q.get("tags") or "").split(",") if t.strip()]
+                                res = library.add_resource(
+                                    tmp_file,
+                                    base=base,
+                                    rid=q.get("id") or None,
+                                    title=q.get("title") or None,
+                                    kind=q.get("kind") or None,
+                                    organism=q.get("organism") or None,
+                                    tags=tags or None,
+                                    description=q.get("description") or "",
+                                    overwrite=is_true(q.get("overwrite")),
+                                    source_name=filename,
+                                )
+                        return self._send(200, {"ok": True, "resource": res, "resources": library.list_resources(base=base)})
+                    except (zipfile.BadZipFile, ET.ParseError, OSError, yaml.YAMLError) as e:
+                        return self._send(400, {"error": _sanitize_error(e, base, proj)})
                 n = int(self.headers.get("Content-Length", 0))
                 req = json.loads(self.rfile.read(n) or b"{}")
                 if path == "/api/library/update":
                     from . import library
-                    tags = req.get("tags")
-                    if isinstance(tags, str):
-                        tags = [t.strip() for t in tags.split(",") if t.strip()]
-                    res = library.update_resource(
-                        str(req["id"]),
-                        base=base,
-                        title=req.get("title"),
-                        kind=req.get("kind"),
-                        organism=req.get("organism"),
-                        tags=tags,
-                        description=req.get("description"),
-                        readme=req.get("readme"),
-                    )
-                    return self._send(200, {
-                        "ok": True,
-                        "resource": library.get_resource(res["id"], base=base),
-                        "resources": library.list_resources(base=base),
-                    })
+                    try:
+                        tags = req.get("tags")
+                        if isinstance(tags, str):
+                            tags = [t.strip() for t in tags.split(",") if t.strip()]
+                        res = library.update_resource(
+                            str(req["id"]),
+                            base=base,
+                            title=req.get("title"),
+                            kind=req.get("kind"),
+                            organism=req.get("organism"),
+                            tags=tags,
+                            description=req.get("description"),
+                            readme=req.get("readme"),
+                        )
+                        return self._send(200, {
+                            "ok": True,
+                            "resource": library.get_resource(res["id"], base=base),
+                            "resources": library.list_resources(base=base),
+                        })
+                    except (zipfile.BadZipFile, ET.ParseError, OSError, yaml.YAMLError) as e:
+                        return self._send(400, {"error": _sanitize_error(e, base, proj)})
                 if path == "/api/library/delete":
                     from . import library
-                    library.delete_resource(str(req["id"]), base=base)
-                    return self._send(200, {"ok": True, "resources": library.list_resources(base=base)})
+                    try:
+                        library.delete_resource(str(req["id"]), base=base)
+                        return self._send(200, {"ok": True, "resources": library.list_resources(base=base)})
+                    except (zipfile.BadZipFile, ET.ParseError, OSError, yaml.YAMLError) as e:
+                        return self._send(400, {"error": _sanitize_error(e, base, proj)})
                 if path.startswith("/api/colab/"):
                     from . import colab_monitor
                     if path == "/api/colab/stop":
@@ -753,10 +762,7 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 else:
                     return self._send(404, {"error": "not found"})
                 return self._send(200 if ok else 409, {"ok": ok, "state": _state(base, readonly=readonly)})
-            except (
-                KeyError, ValueError, FileNotFoundError, FileExistsError,
-                json.JSONDecodeError, zipfile.BadZipFile, ET.ParseError, OSError, yaml.YAMLError,
-            ) as e:
+            except (KeyError, ValueError, FileNotFoundError, FileExistsError, json.JSONDecodeError) as e:
                 return self._send(400, {"error": _sanitize_error(e, base, proj)})
             except Exception as e:  # noqa: BLE001  (colab CLI failures)
                 return self._send(502, {"error": _sanitize_error(e, base, proj)})

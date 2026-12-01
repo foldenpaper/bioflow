@@ -949,6 +949,66 @@ def test_xlsx_security_caps_huge_coords_and_phonetic_rph(tmp_path, monkeypatch):
         library._read_xlsx_sheets(xlsx)
 
 
+def test_xlsx_sparse_row_cell_budget_blocks_oom(tmp_path):
+    wb_ns = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    r_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    rel_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
+    sparse_xlsx = tmp_path / "sparse_3000.xlsx"
+    rows_xml = "".join(
+        f'<row r="{i}"><c r="A{i}" t="inlineStr"><is><t>G{i}</t></is></c>'
+        f'<c r="XFD{i}" t="inlineStr"><is><t>X{i}</t></is></c></row>'
+        for i in range(1, 3001)
+    )
+    with zipfile.ZipFile(sparse_xlsx, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/></Types>',
+        )
+        zf.writestr(
+            "_rels/.rels",
+            f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{rel_ns}">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+            "</Relationships>",
+        )
+        zf.writestr(
+            "xl/workbook.xml",
+            f'<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="{wb_ns}" xmlns:r="{r_ns}">'
+            '<sheets><sheet name="Sparse" sheetId="1" r:id="rId1"/></sheets></workbook>',
+        )
+        zf.writestr(
+            "xl/_rels/workbook.xml.rels",
+            f'<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="{rel_ns}">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+            "</Relationships>",
+        )
+        zf.writestr(
+            "xl/worksheets/sheet1.xml",
+            f'<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="{wb_ns}"><sheetData>{rows_xml}</sheetData></worksheet>',
+        )
+
+    with pytest.raises(ValueError, match="xlsx exceeds cell budget"):
+        library._read_xlsx_sheets(sparse_xlsx)
+    with pytest.raises(ValueError, match="xlsx exceeds cell budget"):
+        library.parse_geneset_file(sparse_xlsx)
+
+    # Uploading via HTTP must never OOM (auto-discovery catches candidate parse errors cleanly)
+    base = tmp_path / "projects"
+    base.mkdir()
+    with _running_server(base) as (url, _):
+        code, _, body = _http_req(
+            f"{url}/api/library/upload?filename=sparse_3000.xlsx&id=sparse_up",
+            method="POST",
+            body=sparse_xlsx.read_bytes(),
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        assert code in (200, 400)
+        if code == 200:
+            assert json.loads(body)["resource"]["genesets"]["n_sets"] == 0
+
+
 def test_de_stat_table_numeric_filtering_and_single_col_header(tmp_path):
     base = tmp_path / "projects"
     de_csv = tmp_path / "de_results.csv"
@@ -1055,6 +1115,55 @@ def test_atomic_overwrite_and_add_files_rollback(tmp_path):
     assert outside_file.read_text(encoding="utf-8") == "do-not-overwrite"
 
 
+def test_add_files_copy_loop_rollback_on_clash_and_error(tmp_path, monkeypatch):
+    base = tmp_path / "projects"
+    src_dir = tmp_path / "init_dir"
+    (src_dir / "sub").mkdir(parents=True)
+    (src_dir / "a.txt").write_text("original-a", encoding="utf-8")
+    (src_dir / "sub" / "x.txt").write_text("original-x", encoding="utf-8")
+    library.add_resource(src_dir, base=base, rid="clash_res", title="Clash")
+
+    rdir = base / "_library" / "clash_res"
+    orig_meta = (rdir / "meta.yaml").read_text(encoding="utf-8")
+
+    # 1) File-vs-directory clash: zip contains updated a.txt and a file named "sub"
+    clash_zip = tmp_path / "clash.zip"
+    with zipfile.ZipFile(clash_zip, "w") as zf:
+        zf.writestr("a.txt", "replaced-a")
+        zf.writestr("sub", "file-named-sub")
+    with pytest.raises(ValueError, match="path conflict"):
+        library.add_files("clash_res", clash_zip, base=base)
+
+    assert (rdir / "files" / "a.txt").read_text(encoding="utf-8") == "original-a"
+    assert (rdir / "files" / "sub" / "x.txt").read_text(encoding="utf-8") == "original-x"
+    assert (rdir / "meta.yaml").read_text(encoding="utf-8") == orig_meta
+    assert not any(p.name.startswith((".staging-add-", ".backup-add-")) for p in (base / "_library").iterdir())
+
+    # 2) Simulated OSError mid-copy loop rolls back already-copied files and created files
+    rollback_zip = tmp_path / "rollback.zip"
+    with zipfile.ZipFile(rollback_zip, "w") as zf:
+        zf.writestr("a.txt", "overwrite-a")
+        zf.writestr("new_file.txt", "new-content")
+
+    real_copy2 = shutil.copy2
+    calls = {"n": 0}
+
+    def _flaky_copy2(src, dst, *args, **kwargs):
+        if Path(dst).parent == (rdir / "files").resolve():
+            calls["n"] += 1
+            if calls["n"] == 2:
+                raise OSError("simulated disk error")
+        return real_copy2(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copy2", _flaky_copy2)
+    with pytest.raises(OSError, match="simulated disk error"):
+        library.add_files("clash_res", rollback_zip, base=base)
+
+    assert (rdir / "files" / "a.txt").read_text(encoding="utf-8") == "original-a"
+    assert not (rdir / "files" / "new_file.txt").exists()
+    assert (rdir / "meta.yaml").read_text(encoding="utf-8") == orig_meta
+
+
 def test_get_resource_readonly_and_malformed_meta(tmp_path):
     base = tmp_path / "projects"
     root = _seed_memory_repo(tmp_path)
@@ -1127,15 +1236,26 @@ def test_provenance_and_labels_for_library_genesets(tmp_path):
     inputs = [json.loads(line) for line in (rdir / "inputs.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
     lib_in = next(rec for rec in inputs if rec.get("resource_id") == "prov_lib")
     assert lib_in["url"] == "library:prov_lib"
-    assert lib_in["file"] == "genesets.gmt"
-    assert len(lib_in["sha256"]) == 64
+    assert lib_in["file"] == "genesets.json"
+    orig_json_sha = provenance.sha256(base / "_library" / "prov_lib" / "genesets.json")
+    assert lib_in["sha256"] == orig_json_sha
     assert any(rec["file"] == "prov.gmt" for rec in inputs)
 
-    short_sha = provenance.sha256(base / "_library" / "prov_lib" / "genesets.gmt")[:8]
+    short_sha = orig_json_sha[:8]
     assert enrich.genesets_label("library:prov_lib", full=False, base=base) == "Prov Title gene sets"
     assert enrich.genesets_label("library:prov_lib", full=True, base=base) == f"library Prov Title ({short_sha})"
     assert draft._genesets_label("library:prov_lib", full=False) == "Prov Title gene sets"
     assert draft._genesets_label("hallmark", full=True) == "MSigDB Hallmark"
+
+    # Mutate library resource AFTER the run; draft must still resolve the run's recorded sha256
+    gmt2 = tmp_path / "prov_v2.gmt"
+    gmt2.write_text("ProvSetV2\td\tPIEZO1\n", encoding="utf-8")
+    library.add_resource(gmt2, base=base, rid="prov_lib", title="Prov Title", overwrite=True)
+    new_sha = provenance.sha256(base / "_library" / "prov_lib" / "genesets.json")
+    assert new_sha != orig_json_sha
+    recorded_sha = draft._recorded_geneset_sha(proj, "library:prov_lib", dataset_id="GSE_TEST")
+    assert recorded_sha == orig_json_sha
+    assert draft._genesets_label("library:prov_lib", full=True, sha=recorded_sha) == f"library Prov Title ({short_sha})"
 
 
 def test_http_version_sync_overwrite_corrupt_and_edge_errors(tmp_path):
@@ -1217,6 +1337,23 @@ def test_http_version_sync_overwrite_corrupt_and_edge_errors(tmp_path):
             sock.shutdown(socket.SHUT_WR)
             resp = sock.recv(4096).decode("latin-1", errors="replace")
         assert resp.startswith("HTTP/1.0 400") or resp.startswith("HTTP/1.1 400")
+
+        # LOW-b: unrelated POST route raising OSError still returns 502 (not 400)
+        def _boom(*args, **kwargs):
+            raise OSError("unrelated IO failure")
+
+        orig_build = memory.build_index
+        memory.build_index = _boom
+        try:
+            code, _, _ = _http_req(
+                f"{url}/api/memory/index",
+                method="POST",
+                body=b"{}",
+                headers={"Content-Type": "application/json"},
+            )
+            assert code == 502
+        finally:
+            memory.build_index = orig_build
 
 
 def test_cli_bioflow_cli_module_and_error_exits(tmp_path):

@@ -185,9 +185,56 @@ def _spatial_results(project, d, s, nums) -> list[str]:
     return out
 
 
-def _genesets_label(gs, *, full: bool = False) -> str:
+def _genesets_label(gs, *, full: bool = False, sha: str | None = None) -> str:
     from .enrich import genesets_label
-    return genesets_label(gs, full=full)
+    return genesets_label(gs, full=full, sha=sha)
+
+
+def _recorded_geneset_sha(project: Path, gs, dataset_id: str | None = None) -> str | None:
+    if not isinstance(gs, str) or not gs.startswith(("library:", "lib:")):
+        return None
+    from . import library, provenance
+    try:
+        rid, _ = library._parse_ref(gs)
+    except ValueError:
+        rid = gs.split(":", 1)[1].split("/", 1)[0]
+    run_id = None
+    man = project / "results" / "run_manifest.json"
+    if man.is_file():
+        try:
+            run_id = json.loads(man.read_text(encoding="utf-8")).get("run_id")
+        except (OSError, ValueError):
+            run_id = None
+    if not run_id:
+        runs = provenance.list_runs(project, limit=1)
+        run_id = runs[0]["id"] if runs else None
+    if not run_id:
+        return None
+    inp_f = project / provenance.RUNS / str(run_id) / "inputs.jsonl"
+    if not inp_f.is_file():
+        return None
+    fallback: str | None = None
+    try:
+        lines = inp_f.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    for raw in reversed(lines):
+        if not raw.strip():
+            continue
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        if rec.get("resource_id") != rid and rec.get("url") != gs:
+            continue
+        sha = rec.get("sha256")
+        if not sha:
+            continue
+        if dataset_id and rec.get("dataset") == dataset_id:
+            return str(sha)
+        if fallback is None:
+            fallback = str(sha)
+    return fallback
 
 
 def _bulk_results(project, d, s, nums) -> list[str]:
@@ -448,7 +495,9 @@ def draft_report(project, title: str | None = None) -> Path:
                                            else "spatial group",
                                            min_count=qc.get("min_count", 10),
                                            design=summ.get("design") or "~ condition",
-                                           gene_sets=_genesets_label(gs, full=True),
+                                           gene_sets=_genesets_label(
+                                               gs, full=True, sha=_recorded_geneset_sha(project, gs, d.get("id")),
+                                           ),
                                            reference=(p.get("deconvolution") or {}).get("reference"),
                                            min_valid_pct=round(100 * qc.get("min_valid", 0.7 if d["modality"] ==
                                                                              "proteomics" else 0.8)),

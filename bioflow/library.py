@@ -38,6 +38,7 @@ MAX_ZIP_FILES = 5000
 MAX_ZIP_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB uncompressed cap
 MAX_XLSX_COLS = 16384  # Excel XFD (0..16383)
 MAX_XLSX_ROWS = 1_048_576
+MAX_XLSX_CELLS = 5_000_000
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,79}$")
 _COL_RE = re.compile(r"^([A-Za-z]+)")
@@ -386,6 +387,7 @@ def _read_xlsx_sheets(path: Path) -> list[tuple[str, list[list[str]]]]:
                     elem.clear()
 
         out: list[tuple[str, list[list[str]]]] = []
+        total_cells = 0
         for sname, spath in sheet_specs:
             rows: list[list[str]] = []
             with _open_xml(spath) as raw_fh:
@@ -409,7 +411,6 @@ def _read_xlsx_sheets(path: Path) -> list[tuple[str, list[list[str]]]]:
                                 pass
                         if not skip_row and len(rows) < MAX_XLSX_ROWS:
                             cells: dict[int, str] = {}
-                            max_col = -1
                             seq_col = 0
                             for c_el in elem:
                                 if _local_tag(c_el.tag) != "c":
@@ -432,13 +433,15 @@ def _read_xlsx_sheets(path: Path) -> list[tuple[str, list[list[str]]]]:
                                             val = raw_v
                                     else:
                                         val = raw_v
-                                cells[idx] = val.strip()
-                                if idx > max_col:
-                                    max_col = idx
-                            if max_col >= 0:
-                                row_vals = [cells.get(i, "") for i in range(min(max_col + 1, MAX_XLSX_COLS))]
-                                if any(v != "" for v in row_vals):
-                                    rows.append(row_vals)
+                                clean_val = val.strip()
+                                if clean_val != "":
+                                    cells[idx] = clean_val
+                            if cells:
+                                width = min(max(cells) + 1, MAX_XLSX_COLS)
+                                total_cells += width
+                                if total_cells > MAX_XLSX_CELLS:
+                                    raise ValueError(f"xlsx exceeds cell budget (max {MAX_XLSX_CELLS})")
+                                rows.append([cells.get(i, "") for i in range(width)])
                         elem.clear()
                         if sheet_data_el is not None:
                             sheet_data_el.clear()
@@ -1144,30 +1147,48 @@ def add_files(
                     cur = cur / part
                     if cur.is_symlink():
                         raise ValueError(f"symlink forbidden at target directory: {rel.as_posix()}")
+                    if cur.exists() and not cur.is_dir():
+                        raise ValueError(
+                            f"path conflict: {cur.relative_to(fdir).as_posix()} exists as a file, cannot create directory"
+                        )
                 dst = cur / rel.parts[-1]
                 if dst.is_symlink():
                     raise ValueError(f"symlink forbidden at target file: {rel.as_posix()}")
+                if dst.exists() and dst.is_dir():
+                    raise ValueError(
+                        f"path conflict: {rel.as_posix()} exists as a directory, cannot overwrite with file"
+                    )
 
-            for sp in staged_files:
-                rel = sp.relative_to(staging)
-                dst = fdir / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                if dst.exists():
-                    bak = backup / rel
-                    bak.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(dst, bak)
-                    backed_up.append((dst, bak))
-                else:
-                    copied_new.append(dst)
-                shutil.copy2(sp, dst)
-
+            created_dirs: list[Path] = []
             try:
+                for sp in staged_files:
+                    rel = sp.relative_to(staging)
+                    dst = fdir / rel
+                    for par in reversed(rel.parents[:-1]):
+                        p_dir = fdir / par
+                        if not p_dir.exists():
+                            created_dirs.append(p_dir)
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    if dst.exists():
+                        bak = backup / rel
+                        bak.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(dst, bak)
+                        backed_up.append((dst, bak))
+                    else:
+                        copied_new.append(dst)
+                    shutil.copy2(sp, dst)
                 return refresh_resource(rid, base=base)
             except Exception:
                 for dst in copied_new:
                     dst.unlink(missing_ok=True)
                 for dst, bak in backed_up:
                     shutil.copy2(bak, dst)
+                for d in sorted(created_dirs, key=lambda p: len(p.parts), reverse=True):
+                    try:
+                        if d.is_dir() and not any(d.iterdir()):
+                            d.rmdir()
+                    except OSError:
+                        pass
                 raise
         finally:
             if staging.exists():

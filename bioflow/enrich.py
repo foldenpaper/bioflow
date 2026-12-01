@@ -14,7 +14,7 @@ def organism_name(org: str | None) -> str:
     return ORGANISM.get(str(org or "human").strip().lower(), "human")
 
 
-def genesets_label(gs, *, full: bool = False, base=None) -> str:
+def genesets_label(gs, *, full: bool = False, base=None, sha: str | None = None) -> str:
     """Human-readable label for plan ``enrichment.gene_sets`` shared across reports and captions."""
     if gs == "hallmark":
         return "MSigDB Hallmark" if full else "Hallmark gene sets"
@@ -25,18 +25,20 @@ def genesets_label(gs, *, full: bool = False, base=None) -> str:
         except ValueError:
             rid, wanted = gs.split(":", 1)[1].split("/", 1)[0], []
         title = rid
-        short_sha = ""
+        short_sha = str(sha).strip()[:8] if sha else ""
         try:
             res = library.get_resource(rid, base=base)
             title = res.get("title") or rid
-            src_f = library.safe_gmt_file(rid, base=base)
-            if src_f is None:
+            if not short_sha:
+                src_f = None
                 rdir = library._safe_resource_dir(base, rid)
                 jf = rdir / "genesets.json"
                 if jf.is_file() and not jf.is_symlink():
                     src_f = jf
-            if src_f is not None:
-                short_sha = provenance.sha256(src_f)[:8]
+                else:
+                    src_f = library.safe_gmt_file(rid, base=base)
+                if src_f is not None:
+                    short_sha = provenance.sha256(src_f)[:8]
         except Exception:  # noqa: BLE001
             pass
         if full:
@@ -78,15 +80,16 @@ def to_net(sets, organism: str | None = None, weighted: bool = False, base=None)
             from . import library, provenance
             loaded = library.load_genesets(sets, base=base)
             rid, _ = library._parse_ref(sets)
-            src_file = library.safe_gmt_file(rid, base=base)
+            src_file = None
+            try:
+                rdir = library._safe_resource_dir(base, rid)
+                jf = rdir / "genesets.json"
+                if jf.is_file() and not jf.is_symlink():
+                    src_file = jf
+            except (FileNotFoundError, ValueError):
+                src_file = None
             if src_file is None:
-                try:
-                    rdir = library._safe_resource_dir(base, rid)
-                    jf = rdir / "genesets.json"
-                    if jf.is_file() and not jf.is_symlink():
-                        src_file = jf
-                except (FileNotFoundError, ValueError):
-                    src_file = None
+                src_file = library.safe_gmt_file(rid, base=base)
             if src_file is not None:
                 provenance.note_input(src_file, url=sets, resource_id=rid)
             return to_net(loaded, organism=organism, weighted=weighted, base=base)
