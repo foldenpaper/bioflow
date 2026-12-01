@@ -1,6 +1,8 @@
 """Shared helpers for enrichment cards: gene-set networks, BH, the per-contrast statistic vector."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -10,6 +12,41 @@ ORGANISM = {"mus musculus": "mouse", "mouse": "mouse", "homo sapiens": "human", 
 
 def organism_name(org: str | None) -> str:
     return ORGANISM.get(str(org or "human").strip().lower(), "human")
+
+
+def genesets_label(gs, *, full: bool = False, base=None, sha: str | None = None) -> str:
+    """Human-readable label for plan ``enrichment.gene_sets`` shared across reports and captions."""
+    if gs == "hallmark":
+        return "MSigDB Hallmark" if full else "Hallmark gene sets"
+    if isinstance(gs, str) and gs.startswith(("library:", "lib:")):
+        from . import library, provenance
+        try:
+            rid, wanted = library._parse_ref(gs)
+        except ValueError:
+            rid, wanted = gs.split(":", 1)[1].split("/", 1)[0], []
+        title = rid
+        short_sha = str(sha).strip()[:8] if sha else ""
+        try:
+            res = library.get_resource(rid, base=base)
+            title = res.get("title") or rid
+            if not short_sha:
+                src_f = None
+                rdir = library._safe_resource_dir(base, rid)
+                jf = rdir / "genesets.json"
+                if jf.is_file() and not jf.is_symlink():
+                    src_f = jf
+                else:
+                    src_f = library.safe_gmt_file(rid, base=base)
+                if src_f is not None:
+                    short_sha = provenance.sha256(src_f)[:8]
+        except Exception:  # noqa: BLE001
+            pass
+        if full:
+            suffix = f" ({short_sha})" if short_sha else ""
+            sub = f"/{','.join(wanted)}" if wanted else ""
+            return f"library {title}{sub}{suffix}"
+        return f"{title} gene sets"
+    return "plan gene sets" if full else "gene sets"
 
 
 def bh(p) -> np.ndarray:
@@ -28,13 +65,41 @@ def bh(p) -> np.ndarray:
     return out
 
 
-def to_net(sets, organism: str | None = None, weighted: bool = False) -> pd.DataFrame:
-    """{set: [genes]} or {source: {target: weight}} or a decoupler resource name -> source/target[/weight]."""
-    import decoupler as dc
-
+def to_net(sets, organism: str | None = None, weighted: bool = False, base=None) -> pd.DataFrame:
+    """{set: [genes]}, {source: {target: weight}}, library:<id>[/<set>], .gmt path, or decoupler resource -> source/target[/weight]."""
     if isinstance(sets, pd.DataFrame):
         return sets
+    if isinstance(sets, Path):
+        if not sets.is_file():
+            raise FileNotFoundError(f"gene-set file not found: {sets}")
+        from . import library, provenance
+        provenance.note_input(sets)
+        return to_net(library.parse_geneset_file(sets), organism=organism, weighted=weighted, base=base)
     if isinstance(sets, str):
+        if sets.startswith(("library:", "lib:")):
+            from . import library, provenance
+            loaded = library.load_genesets(sets, base=base)
+            rid, _ = library._parse_ref(sets)
+            src_file = None
+            try:
+                rdir = library._safe_resource_dir(base, rid)
+                jf = rdir / "genesets.json"
+                if jf.is_file() and not jf.is_symlink():
+                    src_file = jf
+            except (FileNotFoundError, ValueError):
+                src_file = None
+            if src_file is None:
+                src_file = library.safe_gmt_file(rid, base=base)
+            if src_file is not None:
+                provenance.note_input(src_file, url=sets, resource_id=rid)
+            return to_net(loaded, organism=organism, weighted=weighted, base=base)
+        if sets.lower().endswith(".gmt") and Path(sets).is_file():
+            from . import library, provenance
+            p = Path(sets)
+            provenance.note_input(p)
+            return to_net(library.parse_geneset_file(p), organism=organism, weighted=weighted, base=base)
+        import decoupler as dc
+
         org = organism_name(organism)
         if sets == "hallmark":
             net = dc.op.hallmark(organism=org)
@@ -43,7 +108,9 @@ def to_net(sets, organism: str | None = None, weighted: bool = False) -> pd.Data
         elif sets == "progeny":
             net = dc.op.progeny(organism=org)
         else:
-            raise ValueError(f"unknown gene-set resource {sets!r}: hallmark, collectri, progeny or a dict")
+            raise ValueError(
+                f"unknown gene-set resource {sets!r}: hallmark, collectri, progeny, library:<id>, a .gmt path, or a dict"
+            )
         return net
     rows = []
     for s, genes in sets.items():

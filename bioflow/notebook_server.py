@@ -18,12 +18,17 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import webbrowser
+import xml.etree.ElementTree as ET
+import zipfile
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlencode, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
+
+import yaml
 
 from . import edits, notebook as nb
 from .project import ROOT, default_base
@@ -36,12 +41,18 @@ def _style() -> dict:
     return {"palettes": s.get("palettes", {})}
 
 
-def _state(base: Path, readonly: bool = False) -> dict:
-    snap = nb.snapshot(base)
+def _display_base(base: Path) -> str:
     shown = str(base.resolve())
     if "/CloudStorage/GoogleDrive-" in shown and "/" in shown.split("/CloudStorage/GoogleDrive-", 1)[1]:
         shown = "MyDrive/" + shown.split("/CloudStorage/GoogleDrive-", 1)[1].split("/", 2)[2]
-    snap["base"] = shown.replace(str(Path.home()), "~")
+    return shown.replace(str(Path.home()), "~")
+
+
+def _state(base: Path, readonly: bool = False) -> dict:
+    from . import library
+    snap = nb.snapshot(base)
+    snap["version"] = max(snap["version"], library.library_mtime(base))
+    snap["base"] = _display_base(base)
     snap["style"] = _style()
     snap["steps"] = nb.STEPS
     snap["step_status"] = nb.STEP_STATUS
@@ -139,6 +150,8 @@ def _step_status(proj, dataset: str, step: str) -> str:
 
 
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9._~-]{4,128}$")
+_MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+_INLINE_LIB_EXTS = {".pdf", ".png", ".jpg", ".jpeg"}
 _REPORT_MIME = {
     "md": "text/markdown; charset=utf-8",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -268,6 +281,7 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
+            proj: Path | None = None
             try:
                 if path in ("/", "/index.html"):
                     return self._send(200, PAGE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
@@ -372,8 +386,69 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                             "X-Content-Type-Options": "nosniff",
                         },
                     )
+                if path == "/api/library":
+                    from . import library
+                    return self._send(200, {
+                        "resources": library.list_resources(base=base),
+                        "kinds": list(library.KINDS),
+                        "base": _display_base(base),
+                    })
+                if path == "/api/library/item":
+                    from . import library
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    return self._send(200, library.get_resource(q["id"], base=base))
+                if path == "/api/library/geneset":
+                    from . import library
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    genes = library.get_geneset(q["id"], q["set"], base=base)
+                    return self._send(200, {"id": q["id"], "set": q["set"], "genes": genes, "n_genes": len(genes)})
+                if path == "/api/library/search":
+                    from . import library
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    return self._send(200, {
+                        "query": q.get("q", ""),
+                        "hits": library.search_genes(q.get("q", ""), base=base, rid=q.get("id") or None),
+                    })
+                if path == "/api/library/gmt":
+                    from . import library
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    fp = library.safe_gmt_file(q["id"], base=base)
+                    if fp is None:
+                        return self._send(404, {"error": "not found"})
+                    rid_safe = library.validate_id(q["id"])
+                    return self._send(
+                        200,
+                        fp.read_bytes(),
+                        "text/plain; charset=utf-8",
+                        headers={
+                            "Content-Disposition": f'attachment; filename="{rid_safe}.gmt"',
+                            "X-Content-Type-Options": "nosniff",
+                        },
+                    )
+                if path == "/api/library/file":
+                    from . import library
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    fp = library.safe_resource_file(q["id"], q["path"], base=base)
+                    if fp is None:
+                        return self._send(404, {"error": "not found"})
+                    mime = mimetypes.guess_type(fp.name)[0] or "application/octet-stream"
+                    disp = "inline" if q.get("inline") == "1" and fp.suffix.lower() in _INLINE_LIB_EXTS else "attachment"
+                    ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", fp.name).strip("._") or ("file" + fp.suffix)
+                    cd = f'{disp}; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(fp.name)}'
+                    self.send_response(200)
+                    self.send_header("Content-Type", mime)
+                    self.send_header("Content-Disposition", cd)
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(fp.stat().st_size))
+                    self.end_headers()
+                    with fp.open("rb") as fh:
+                        shutil.copyfileobj(fh, self.wfile, length=64 * 1024)
+                    return
                 if path == "/api/version":
-                    return self._send(200, {"version": nb.snapshot(base)["version"], "stale": _stale()})
+                    from . import library
+                    ver = max(nb.snapshot(base)["version"], library.library_mtime(base))
+                    return self._send(200, {"version": ver, "stale": _stale()})
                 if path.startswith("/fig/"):
                     name, fname = path[len("/fig/"):].rsplit("/", 1)  # topic ids may hold a '/'
                     p = self._project(name) / "results" / "figures" / Path(fname).name
@@ -381,8 +456,10 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                         return self._send(404, {"error": "not found"})
                     return self._send(200, p.read_bytes(), mimetypes.guess_type(p.name)[0])
                 return self._send(404, {"error": "not found"})
-            except (KeyError, ValueError):
+            except (KeyError, ValueError, FileNotFoundError):
                 return self._send(404, {"error": "not found"})
+            except Exception as e:  # noqa: BLE001
+                return self._send(500, {"error": _sanitize_error(e, base, proj)})
 
         def _paper(self, proj, path, req) -> dict:
             from . import paper
@@ -433,14 +510,99 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 if urlparse(origin).netloc.lower() != host_hdr:
                     return self._send(403, {"error": "cross-origin POST forbidden"})
             ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-            if ctype != "application/json":
+            if path == "/api/library/upload":
+                if ctype != "application/octet-stream":
+                    return self._send(415, {"error": "Content-Type must be application/octet-stream"})
+            elif ctype != "application/json":
                 return self._send(415, {"error": "Content-Type must be application/json"})
             if readonly:
                 return self._send(403, {"error": "只读模式（--readonly），不能修改"})
             proj: Path | None = None
             try:
+                if path == "/api/library/upload":
+                    from . import library
+                    try:
+                        raw_len = self.headers.get("Content-Length")
+                        try:
+                            n = int(raw_len) if raw_len is not None else -1
+                        except ValueError:
+                            n = -1
+                        if n <= 0:
+                            return self._send(400, {"error": "Content-Length must be a positive integer"})
+                        if n > _MAX_UPLOAD_BYTES:
+                            return self._send(413, {"error": "file too large (max 512 MB)"})
+                        q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                        raw_fn = str(q.get("filename") or "").replace("\\", "/")
+                        filename = Path(raw_fn).name
+                        if not filename or filename in (".", ".."):
+                            return self._send(400, {"error": "filename is required"})
+                        with tempfile.TemporaryDirectory() as tmpdir:
+                            tmp_file = Path(tmpdir) / filename
+                            rem = n
+                            with tmp_file.open("wb") as out:
+                                while rem > 0:
+                                    chunk = self.rfile.read(min(64 * 1024, rem))
+                                    if not chunk:
+                                        return self._send(400, {"error": "incomplete upload body"})
+                                    out.write(chunk)
+                                    rem -= len(chunk)
+                            is_true = lambda v: str(v or "").lower() in ("1", "true", "yes")
+                            if is_true(q.get("append")):
+                                rid = q.get("id") or ""
+                                if not rid:
+                                    return self._send(400, {"error": "id is required when append=1"})
+                                res = library.add_files(
+                                    rid, tmp_file, base=base, subdir=q.get("subdir") or "", source_names=[filename]
+                                )
+                            else:
+                                tags = [t.strip() for t in str(q.get("tags") or "").split(",") if t.strip()]
+                                res = library.add_resource(
+                                    tmp_file,
+                                    base=base,
+                                    rid=q.get("id") or None,
+                                    title=q.get("title") or None,
+                                    kind=q.get("kind") or None,
+                                    organism=q.get("organism") or None,
+                                    tags=tags or None,
+                                    description=q.get("description") or "",
+                                    overwrite=is_true(q.get("overwrite")),
+                                    source_name=filename,
+                                )
+                        return self._send(200, {"ok": True, "resource": res, "resources": library.list_resources(base=base)})
+                    except (zipfile.BadZipFile, ET.ParseError, OSError, yaml.YAMLError) as e:
+                        return self._send(400, {"error": _sanitize_error(e, base, proj)})
                 n = int(self.headers.get("Content-Length", 0))
                 req = json.loads(self.rfile.read(n) or b"{}")
+                if path == "/api/library/update":
+                    from . import library
+                    try:
+                        tags = req.get("tags")
+                        if isinstance(tags, str):
+                            tags = [t.strip() for t in tags.split(",") if t.strip()]
+                        res = library.update_resource(
+                            str(req["id"]),
+                            base=base,
+                            title=req.get("title"),
+                            kind=req.get("kind"),
+                            organism=req.get("organism"),
+                            tags=tags,
+                            description=req.get("description"),
+                            readme=req.get("readme"),
+                        )
+                        return self._send(200, {
+                            "ok": True,
+                            "resource": library.get_resource(res["id"], base=base),
+                            "resources": library.list_resources(base=base),
+                        })
+                    except (zipfile.BadZipFile, ET.ParseError, OSError, yaml.YAMLError) as e:
+                        return self._send(400, {"error": _sanitize_error(e, base, proj)})
+                if path == "/api/library/delete":
+                    from . import library
+                    try:
+                        library.delete_resource(str(req["id"]), base=base)
+                        return self._send(200, {"ok": True, "resources": library.list_resources(base=base)})
+                    except (zipfile.BadZipFile, ET.ParseError, OSError, yaml.YAMLError) as e:
+                        return self._send(400, {"error": _sanitize_error(e, base, proj)})
                 if path.startswith("/api/colab/"):
                     from . import colab_monitor
                     if path == "/api/colab/stop":
@@ -577,7 +739,6 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     ok = True
                 elif path == "/api/plan/approve":
                     from . import decisions, plan as pl
-                    import yaml
                     bad = [b for b in pl.check(pl.load(proj), proj) if "approved" not in b]
                     if bad:
                         return self._send(409, {"ok": False, "error": "；".join(bad)})

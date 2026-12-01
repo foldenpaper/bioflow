@@ -187,8 +187,10 @@ def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Pat
     letters = iter("ef")
     for kind in bottom:
         L = next(letters)
-        sets = "Hallmark" if (d["params"].get("enrichment") or {}).get("gene_sets", "hallmark") == "hallmark" else "plan"
-        cap += {"gsea": f"{L}, pre-ranked GSEA of the DE statistic on {sets} gene sets (top by padj). ",
+        gs = (d["params"].get("enrichment") or {}).get("gene_sets", "hallmark")
+        from .enrich import genesets_label
+        sets = genesets_label(gs, full=False)
+        cap += {"gsea": f"{L}, pre-ranked GSEA of the DE statistic on {sets} (top by padj). ",
                 "tf": f"{L}, transcription-factor activity (CollecTRI, ULM on the DE statistic). ",
                 "pw": f"{L}, pathway activity (PROGENy, ULM). ",
                 "dc": f"{L}, estimated cell-type mRNA fractions per sample (NNLS on the "

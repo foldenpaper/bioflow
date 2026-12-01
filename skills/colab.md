@@ -96,6 +96,7 @@ Notes:
 - If the notebook's first cell finds `/content/bioflow`, it skips `drive.mount` and prints "Drive not mounted ..."; that is expected here because step 3 already set `BIOFLOW_PROJECTS`.
 - Pass criteria for `01_verify_sc_spatial`: cell type accuracy 1.0; the 4 planted DE genes found with matching sign (Cxcl2, Hmox1, Mt2 up, Cyp7a1 down); pericentral/periportal map 1:1 to the two leiden clusters; all 3 `*.check.json` show `ok: True`. Last passed via CLI on 2026-11-28.
 - Upload/download move one file at a time, so always tar.
+- Resource library: `MyDrive/bioflow_projects/_library/` holds the shared user resource library (accessible directly when Drive is mounted, or by bundling `_library/<id>/genesets.gmt` alongside `nb.tgz` when running without Drive mount so `library:<id>` works on the VM).
 
 ## Optional: mount Drive on the VM (needs the user; not yet tested end to end)
 
