@@ -110,6 +110,20 @@ def _top_genes(project: Path, ds: str, group: str, n=5, padj=0.05, lfc=1.0):
     return list(up["gene"]), list(down["gene"])
 
 
+def _population_summary(summary: dict, nums: list) -> list[str]:
+    lines = []
+    if "composition_significant" in summary:
+        labels = ", ".join(summary["composition_significant"]) or "none"
+        lines.append(f"Relative composition by sample (CLR moderated t, BH FDR < 0.05): {labels}.")
+    for key in ("gsea", "tf_activity", "pathway_activity"):
+        if key in summary and isinstance(summary[key], dict) and summary[key]:
+            for group, n in summary[key].items():
+                nums.append((f"{key} {group}", int(n)))
+            counts = ", ".join(f"{group} ({n})" for group, n in summary[key].items())
+            lines.append(f"{key} results at BH FDR < 0.05 by population: {counts}.")
+    return lines
+
+
 def _sc_results(project, d, s, nums) -> list[str]:
     c = s["contrast"]
     t, r = c["treated"], c["reference"]
@@ -130,7 +144,8 @@ def _sc_results(project, d, s, nums) -> list[str]:
             nums += [(f"{ct} % {r}", round(a, 1)), (f"{ct} % {t}", round(b, 1))]
             parts.append(f"{ct} {a:.1f}% → {b:.1f}%")
         out.append(f"The largest shifts in mean cell-type fraction from {r} to {t} were " + "; ".join(parts)
-                   + " (Figure, b). Fractions are descriptive (one value per sample, no test).")
+                   + " (Figure, b). Fractions are descriptive (one value per sample).")
+    out.extend(_population_summary(s, nums))
     for ct in s["de_order"][:3]:
         k = s["de"][ct]
         nums += [(f"{ct} up", k["up"]), (f"{ct} down", k["down"]), (f"{ct} tested", k["tested"])]
@@ -167,6 +182,7 @@ def _spatial_results(project, d, s, nums) -> list[str]:
             parts.append(f"{z} {rz[r][z]:.2f} vs {rz[t][z]:.2f}")
         out.append(f"Mean {g.get('readout')} score per {g.get('name', 'gradient')} tertile, {r} vs {t}: "
                    + "; ".join(parts) + " (one value per section, descriptive).")
+    out.extend(_population_summary(s, nums))
     for z in s["de_order"][:3]:
         k = s["de"][z]
         nums += [(f"{z} up", k["up"]), (f"{z} down", k["down"])]
@@ -427,7 +443,7 @@ def _draft_imported_report(project: Path, title: str | None = None) -> Path:
 
 def draft_report(project, title: str | None = None) -> Path:
     from . import reflect
-    from .plan import load
+    from .plan import contrast_blocks, load
 
     project = Path(project)
     sums = {p.stem: json.loads(p.read_text(encoding="utf-8"))
@@ -435,7 +451,7 @@ def draft_report(project, title: str | None = None) -> Path:
     if not sums and (project / "import_manifest.json").exists():
         return _draft_imported_report(project, title)
     plan = load(project)
-    blocks = [reflect.effective_dataset(project, d, sums.get(d["id"])) for d in plan["datasets"] if d["id"] in sums]
+    blocks = [reflect.effective_dataset(project, d, sums.get(d["id"])) for d in contrast_blocks(plan) if d["id"] in sums]
     L = [f"# {title or plan.get('topic', project.name)}", "",
          f"Topic: {plan.get('topic')} · Date: {date.today().isoformat()} · BioFlow {__version__} · "
          f"Run manifest: `results/run_manifest.json`", "",

@@ -13,7 +13,7 @@ import pandas as pd
 from . import decisions, gate, io, methods, notebook as nb, rules
 from .decisions import DecisionPending
 from .figures import layout, save_figure
-from .recipes import _de_counts, _design_choice, _step, run_adhoc_steps, run_step_card, user_excluded
+from .recipes import contrast_prefix, _de_counts, _design_choice, _step, run_adhoc_steps, run_step_card, user_excluded
 
 
 def load_omics(project, d: dict, data_dir: Path):
@@ -29,7 +29,7 @@ def load_omics(project, d: dict, data_dir: Path):
                                 "consequence": "It stays in the ledger as excluded."}],
                       recommended="fix", detail=f"{type(e).__name__}: {str(e)[:300]}", dataset=ds, step="00")
         raise DecisionPending(decisions.find(project, f"{ds}:table")) from e
-    drop = user_excluded(project, ds) | {str(s["sample"]) for s in d.get("samples", []) if s.get("excluded")}
+    drop = user_excluded(project, ds, d.get("source_dataset")) | {str(s["sample"]) for s in d.get("samples", []) if s.get("excluded")}
     a = a[~a.obs["sample"].astype(str).isin(drop).values].copy()
     a.uns["dataset"] = ds
     _step(project, ds, "00", "done", "bioflow.io", f"{a.n_obs} samples × {a.n_vars:,} features")
@@ -53,26 +53,28 @@ def _flags(project, ds, a):
 
 def omics_condition(project, d: dict, ctx: dict) -> dict:
     ds, p, c = d["id"], d["params"], d["contrast"]
-    if _design_choice(project, ds) == "drop" or (decisions.find(project, f"{ds}:table") or {}).get("chosen") == "drop":
+    cond_key = c.get("key", "condition")
+    if _design_choice(project, ds, d.get("source_dataset")) == "drop" or (decisions.find(project, f"{ds}:table") or {}).get("chosen") == "drop":
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
         return {"id": ds, "dropped": True}
-    a = load_omics(project, d, ctx["data_dir"])
     prot = d["modality"] == "proteomics"
-    qc_card = rules.card_for(d.get("steps"), "qc", "prot_qc_normalize" if prot else "metab_qc_normalize")
-    ran_built = []
-    if qc_card:
-        a = run_step_card(project, d, "qc", qc_card, a, ds, **(p.get("qc") or {}))
-        if qc_card == "adhoc":
-            ran_built.append("qc")
-    _flags(project, ds, a)
-    imp_card = rules.card_for(d.get("steps"), "impute", "impute_left_censored")
-    if imp_card:
-        ikw = dict(p.get("impute") or {})
-        if imp_card != "adhoc":
-            ikw["seed"] = ctx.get("seed", 0)
-        a = run_step_card(project, d, "impute", imp_card, a, ds, **ikw)
-        if imp_card == "adhoc":
-            ran_built.append("impute")
+    ran_built = [st["step"] for st in d.get("steps") or [] if st.get("card") == "adhoc" and st["step"] in ("qc", "impute")]
+
+    def prepare():
+        a = load_omics(project, d, ctx["data_dir"])
+        qc_card = rules.card_for(d.get("steps"), "qc", "prot_qc_normalize" if prot else "metab_qc_normalize")
+        if qc_card:
+            a = run_step_card(project, d, "qc", qc_card, a, ds, **(p.get("qc") or {}))
+        _flags(project, ds, a)
+        imp_card = rules.card_for(d.get("steps"), "impute", "impute_left_censored")
+        if imp_card:
+            ikw = dict(p.get("impute") or {})
+            if imp_card != "adhoc":
+                ikw["seed"] = ctx.get("seed", 0)
+            a = run_step_card(project, d, "impute", imp_card, a, ds, **ikw)
+        return a
+
+    a = contrast_prefix(project, d, ctx, prepare)
     de_card = rules.card_for(d.get("steps"), "de", "limma_moderated_t")
     if de_card == "adhoc":
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
@@ -81,7 +83,7 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
         if de_card != "limma_moderated_t":
             de_p.pop("covariates", None)
         a = methods.run(de_card, a, project, dataset=ds, treated=c["treated"], reference=c["reference"],
-                        condition_key=c.get("key", "condition"), **de_p)
+                        condition_key=cond_key, **de_p)
     else:
         _step(project, ds, "04", "skip", "", "descriptive only")
     de = a.uns.get("de")
@@ -91,7 +93,7 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
                "features_before_filter": q.get("features_before", int(a.n_vars)), "pct_missing": q.get("pct_missing"),
                "rsd_removed": q.get("rsd_removed"), "qc_injections": q.get("qc_injections"),
                "imputation": a.uns.get("imputation"),
-               "replicates": a.obs.groupby("condition", observed=True)["sample"].nunique().to_dict(),
+               "replicates": a.obs.groupby(cond_key, observed=True)["sample"].nunique().to_dict(),
                "pc_variance": (q.get("pc_variance") or [])[:2], "flagged": flagged,
                "contrast": c, "de_card": de_card, "design": a.uns.get("de_design")}
     if de is not None:

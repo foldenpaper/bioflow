@@ -16,7 +16,7 @@ import pandas as pd
 from . import decisions, gate, io, methods, notebook as nb, rules
 from .decisions import DecisionPending
 from .figures import layout, save_figure
-from .recipes import _de_counts, _design_choice, _step, _tables, run_adhoc_steps, run_step_card, user_excluded
+from .recipes import contrast_prefix, _de_counts, _design_choice, _step, _tables, run_adhoc_steps, run_step_card, user_excluded
 
 
 def load_bulk(project, d: dict, data_dir: Path, quick: bool = False, seed: int = 0):
@@ -32,7 +32,7 @@ def load_bulk(project, d: dict, data_dir: Path, quick: bool = False, seed: int =
                                 "consequence": "It stays in the ledger as excluded."}],
                       recommended="fix", detail=f"{type(e).__name__}: {str(e)[:300]}", dataset=ds, step="00")
         raise DecisionPending(decisions.find(project, f"{ds}:counts")) from e
-    drop = user_excluded(project, ds) | {str(s["sample"]) for s in d.get("samples", []) if s.get("excluded")}
+    drop = user_excluded(project, ds, d.get("source_dataset")) | {str(s["sample"]) for s in d.get("samples", []) if s.get("excluded")}
     a = a[~a.obs["sample"].astype(str).isin(drop).values].copy()
     # quick runs keep every sample: bulk tables are small, and dropping samples could leave a
     # covariate level without one of the conditions
@@ -60,15 +60,21 @@ def qc_flags(project, ds: str, a) -> None:
 
 def bulk_condition(project, d: dict, ctx: dict) -> dict:
     ds, p, c = d["id"], d["params"], d["contrast"]
+    cond_key = c.get("key", "condition")
     seed = ctx.get("seed", 0)
-    if _design_choice(project, ds) == "drop" or (decisions.find(project, f"{ds}:counts") or {}).get("chosen") == "drop":
+    if _design_choice(project, ds, d.get("source_dataset")) == "drop" or (decisions.find(project, f"{ds}:counts") or {}).get("chosen") == "drop":
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
         return {"id": ds, "dropped": True}
-    a = load_bulk(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
     qc_card = rules.card_for(d.get("steps"), "qc", "bulk_qc_filter")
-    if qc_card:
-        a = run_step_card(project, d, "qc", qc_card, a, ds, **(p.get("qc") or {}))
-    qc_flags(project, ds, a)
+
+    def prepare():
+        a = load_bulk(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
+        if qc_card:
+            a = run_step_card(project, d, "qc", qc_card, a, ds, **(p.get("qc") or {}))
+        qc_flags(project, ds, a)
+        return a
+
+    a = contrast_prefix(project, d, ctx, prepare)
     org = d.get("organism")
     de_card = rules.card_for(d.get("steps"), "de", "bulk_deseq2")
     if de_card == "adhoc":
@@ -78,7 +84,7 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
         if de_card != "bulk_deseq2":
             de_p.pop("covariates", None)
         a = methods.run(de_card, a, project, dataset=ds, treated=c["treated"], reference=c["reference"],
-                        condition_key=c.get("key", "condition"), **de_p)
+                        condition_key=cond_key, **de_p)
     else:
         _step(project, ds, "04", "skip", "", "descriptive only (too few replicates, see plan steps)")
     de = a.uns.get("bulk_de")
@@ -86,7 +92,7 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
     flagged = {s: f for s, f in a.obs["qc_flag"].items() if f} if "qc_flag" in a.obs else {}
     summary = {"id": ds, "modality": d["modality"], "n_samples": int(a.n_obs), "n_genes": int(a.n_vars),
                "genes_before_filter": bqc.get("genes_before", int(a.n_vars)),
-               "replicates": a.obs.groupby("condition", observed=True)["sample"].nunique().to_dict(),
+               "replicates": a.obs.groupby(cond_key, observed=True)["sample"].nunique().to_dict(),
                "pc_variance": (bqc.get("pc_variance") or [])[:2],
                "flagged": flagged,
                "contrast": c, "de_card": de_card, "design": a.uns.get("de_design")}

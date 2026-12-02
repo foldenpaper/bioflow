@@ -476,7 +476,7 @@ def review_project(project, dataset: str | None = None, run_id: str | None = Non
         runs = pv.list_runs(project, limit=1)
         run_id = runs[0]["id"] if runs else "manual"
     entries: list[dict] = []
-    for d in plan.get("datasets") or []:
+    for d in pl.contrast_blocks(plan):
         if dataset and d.get("id") != dataset:
             continue
         eff_d = effective_dataset(project, d)

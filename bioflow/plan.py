@@ -12,6 +12,7 @@ which samples to drop, a gradient for spatial data) and the user approves the pl
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import yaml
 
@@ -115,6 +116,10 @@ def _dataset_block(prof, modality: str, gpu: bool = False) -> dict:
                 if st["card"] == "bulk_deseq2":
                     st["why"] = st["why"].replace("~ condition", "~ " + " + ".join([*covs, "condition"])) \
                         .replace("~ batch + condition", "~ " + " + ".join([*covs, "batch", "condition"]))
+    if RECIPE_FOR[modality] in ("sc_condition", "spatial_condition"):
+        covs = crossed_factors(g)
+        batch = ["batch"] if feats["n_batches"] > 1 and not feats["batch_confounded"] else []
+        params["de"]["covariates"] = list(dict.fromkeys([*covs, *batch]))
     return {
         "id": f"{prof.gse}_{tag}",
         "gse": prof.gse,
@@ -256,6 +261,43 @@ def load(project) -> dict:
     return yaml.safe_load(plan_path(project).read_text(encoding="utf-8")) or {}
 
 
+def contrast_blocks(plan: dict) -> list[dict]:
+    """Resolve named comparisons (`contrasts: [...]`) into independently addressable dataset blocks."""
+    blocks = []
+    seen = set()
+    for dataset in plan.get("datasets", []):
+        comparisons = dataset.get("contrasts")
+        if comparisons is None:
+            entries = [dataset]
+        else:
+            if not isinstance(comparisons, list) or not comparisons:
+                raise ValueError(f"{dataset.get('id', '?')}: contrasts must be a nonempty list")
+            entries = []
+            for c in comparisons:
+                if not isinstance(c, dict) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", str(c.get("name") or "")):
+                    raise ValueError(f"{dataset.get('id', '?')}: each contrast needs a safe, unique name")
+                ckey = c.get("key") or "condition"
+                if not c.get("treated") or not c.get("reference") or c["treated"] == c["reference"]:
+                    raise ValueError(f"{dataset.get('id', '?')}: invalid condition key or levels in contrast {c['name']}")
+                norm_c = {**c, "key": ckey}
+                params_copy = dict(dataset.get("params") or {})
+                if isinstance(params_copy.get("de"), dict) and "covariates" in params_copy["de"]:
+                    params_copy["de"] = {
+                        **params_copy["de"],
+                        "covariates": [x for x in (params_copy["de"].get("covariates") or []) if x != ckey],
+                    }
+                block = {**dataset, "contrast": norm_c, "params": params_copy}
+                if len(comparisons) > 1:
+                    block.update(id=f"{dataset['id']}__{c['name']}", source_dataset=dataset["id"])
+                entries.append(block)
+        for block in entries:
+            if block["id"] in seen:
+                raise ValueError(f"duplicate dataset or contrast identifier: {block['id']}")
+            seen.add(block["id"])
+            blocks.append(block)
+    return blocks
+
+
 def check(plan: dict, project=None) -> list[str]:
     """Problems that stop `bioflow run`. Empty list = runnable."""
     out = []
@@ -265,11 +307,22 @@ def check(plan: dict, project=None) -> list[str]:
                 out.append(f"{q.get('dataset')}: waiting for your decision: {q['title']}")
     if plan.get("status") != "approved":
         out.append("plan status is not 'approved' (set it after the user agrees)")
-    for d in plan.get("datasets", []):
+    try:
+        blocks = contrast_blocks(plan)
+    except ValueError as exc:
+        return [*out, str(exc)]
+    sc_ref_ids = {
+        x["id"] for x in [*(plan.get("datasets") or []), *blocks] if x.get("recipe") == "sc_condition"
+    }
+    for d in blocks:
         i = d.get("id", "?")
         c = d.get("contrast", {})
+        key = c.get("key", "condition")
         active_samples = [s for s in d.get("samples", []) if not s.get("excluded")]
-        conds = [s["condition"] for s in active_samples]
+        conds = [s.get(key, (s.get("covariates") or {}).get(key)) for s in active_samples]
+        if any(x is None for x in conds):
+            out.append(f"{i}: missing sample metadata for contrast key {key}")
+            continue
         for k in ("reference", "treated"):
             if c.get(k) in (None, "TODO"):
                 out.append(f"{i}: contrast.{k} not set")
@@ -309,8 +362,7 @@ def check(plan: dict, project=None) -> list[str]:
             if not (d.get("counts") or {}).get("source") and not all(x.get("files") for x in d.get("samples", [])):
                 out.append(f"{i}: no counts source (counts.url, or one counts file per sample)")
             ref = (p.get("deconvolution") or {}).get("reference")
-            if rules.card_for(d.get("steps"), "deconvolution") and ref not in {
-                    x["id"] for x in plan.get("datasets", []) if x.get("recipe") == "sc_condition"}:
+            if rules.card_for(d.get("steps"), "deconvolution") and ref not in sc_ref_ids:
                 out.append(f"{i}: deconvolution reference {ref!r} is not an sc dataset of this plan")
         if d.get("recipe") not in RECIPE_FOR.values():
             out.append(f"{i}: unknown recipe {d.get('recipe')}")
@@ -339,13 +391,14 @@ def check(plan: dict, project=None) -> list[str]:
 def summary(plan: dict) -> str:
     """Short markdown of the plan for the user to approve."""
     lines = [f"**{plan.get('topic')}** ({plan.get('organism')}), status: {plan.get('status')}", ""]
-    for d in plan.get("datasets", []):
+    for d in contrast_blocks(plan):
         c = d["contrast"]
+        ckey = c.get("key", "condition")
         active = [s for s in d["samples"] if not s.get("excluded")]
         n_excl = len(d.get("excluded") or []) + sum(1 for s in d["samples"] if s.get("excluded"))
-        conds = [s["condition"] for s in active]
+        conds = [s.get(ckey, (s.get("covariates") or {}).get(ckey)) for s in active]
         reps = ", ".join(f"{k} {conds.count(k)}" for k in dict.fromkeys(conds))
-        lines.append(f"- {d['id']} ({d['modality']}, score {d.get('score')}): {d['recipe']}, "
+        lines.append(f"- {d['id']} ({d.get('modality')}, score {d.get('score')}): {d.get('recipe')}, "
                      f"{c['treated']} vs {c['reference']}; {reps}"
                      + (f"; excluded {n_excl}" if n_excl else ""))
         for st in d.get("steps", []):
@@ -360,7 +413,10 @@ def summary(plan: dict) -> str:
 def set_step_card(project, dataset: str, step: str, card, by: str = "user") -> dict:
     """Switch a step's method (notebook click). The card must be the current one or an alternative."""
     plan = load(project)
-    d = next(x for x in plan["datasets"] if x["id"] == dataset)
+    raw_id = dataset.split("__", 1)[0]
+    d = next((x for x in plan["datasets"] if x["id"] == dataset), None) or next(
+        x for x in plan["datasets"] if x["id"] == raw_id
+    )
     st = next(x for x in d.get("steps", []) if x["step"] == step)
     allowed = {st["card"], *(a["card"] for a in st.get("alternatives", []))}
     if card not in allowed:

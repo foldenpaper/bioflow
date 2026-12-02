@@ -110,7 +110,7 @@ def test_plan_steps_and_knowledge_page_show_scores(tmp_path):
     assert de["benchmark"].startswith("benchmark ")
     idx = knowledge.index(tmp_path)
     b = next(c for c in idx["cards"] if c["id"] == "pseudobulk_deseq2")["bench"]
-    assert b["total"] == 4
+    assert b["total"] == 6
     d = knowledge.method(tmp_path, "pseudobulk_deseq2")["benchmark"]
     assert d["card"] == "pseudobulk_deseq2" and {c["tier"] for c in d["cases"]} == {"toy", "trap"}
 

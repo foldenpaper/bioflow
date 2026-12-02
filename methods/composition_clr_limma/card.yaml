@@ -1,0 +1,40 @@
+id: composition_clr_limma
+title: Sample-level centered log-ratio composition test
+slot: 04_differential
+modalities: [scRNA-seq, snRNA-seq, spatial]
+status: verified
+default: true
+language: python
+when_to_use: Compare relative abundance of cell types or domains across independent samples or paired donors.
+when_not_to_use: Absolute cell counts, unreplicated conditions, or a non-estimable design.
+requires:
+  obs: [sample, condition, cell_type]
+  min_reps_per_group: 2
+  packages: [scipy]
+inputs: [Sample and population annotations, explicit treated and reference conditions, optional sample covariates]
+outputs: [composition_test.csv]
+source:
+  citation: Smyth 2004 (moderated linear model); Martin-Fernandez et al. 2003 (multiplicative zero replacement)
+  doi: 10.2202/1544-6115.1027
+pitfalls:
+  - Coefficients are relative to the geometric mean population abundance; changes in absolute density require independent measurements.
+  - Uses depth-invariant multiplicative zero replacement so capture-depth differences between libraries do not induce spurious composition shifts.
+receipts:
+  test: tests/test_stats_upgrades.py::test_composition_planted_and_confounded
+  verified_on: "2026-12-02: sample-level eight-population planted expansion, null calibration, and 10x capture-depth trap benchmarks."
+benchmark:
+  - case: composition_expansion
+    tier: toy
+    pass: {detected: "== 1", strong_false_changes: "== 0"}
+  - case: composition_absolute_shift
+    tier: trap
+    pass: {detected: "== 1", strong_false_changes: "== 0"}
+  - case: composition_one_replicate
+    tier: trap
+    pass: {refused: "== 1"}
+  - case: composition_null
+    tier: trap
+    pass: {null_rejection_rate: "<= 0.10"}
+  - case: composition_depth_confounded_null
+    tier: trap
+    pass: {false_positives: "== 0", max_zero_type_shift: "<= 0.01"}

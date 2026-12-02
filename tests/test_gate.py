@@ -210,3 +210,22 @@ def test_cli_recheck(tmp_path, capsys):
         cli.main(["gate", str(tmp_path)])
     assert e.value.code == 1 and "uncorrected" in capsys.readouterr().out
     assert not dc.pending(tmp_path)  # a re-check changes no decisions
+
+
+def test_composition_rejects_cell_counts_as_replicates(tmp_path):
+    import pandas as pd
+    from bioflow import gate
+
+    folder = tmp_path / "results/tables/cells"
+    folder.mkdir(parents=True)
+    pd.DataFrame(
+        {"pvalue": [0.02], "padj": [0.04], "n_samples_treated": [300], "n_samples_reference": [3]}
+    ).to_csv(folder / "composition_test.csv", index=False)
+    d = {
+        "id": "cells",
+        "modality": "scRNA-seq",
+        "contrast": {"treated": "B", "reference": "A"},
+        "samples": [{"sample": f"{g}{i}", "condition": g} for g in "AB" for i in range(3)],
+    }
+    assert any(i["id"] == "composition_replicates" for i in gate.check(tmp_path, d, {}))
+

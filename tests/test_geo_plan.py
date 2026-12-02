@@ -122,3 +122,14 @@ def test_draft_identifies_confounding_in_readable_samples(tmp_path):
     assert dataset["features"]["batch_confounded"]
     integration = next(step for step in dataset["steps"] if step["step"] == "integration")
     assert integration["card"] is None
+
+
+def test_composition_rules_use_replicate_count():
+    from bioflow import rules
+
+    for n in (1, 2, 3):
+        rows = [{"sample": f"{group}{i}", "condition": group} for group in ("A", "B") for i in range(n)]
+        steps = rules.choose(rules.features(rows, "scRNA-seq", organism="human"), "sc_condition")
+        assert rules.card_for(steps, "composition") == ("composition_clr_limma" if n == 3 else None)
+        assert bool(rules.card_for(steps, "activity")) == (n == 3)
+

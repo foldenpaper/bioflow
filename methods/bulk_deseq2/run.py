@@ -48,12 +48,13 @@ def run(adata, project=None, **params):
 
     counts = pd.DataFrame(np.asarray(sub.layers["counts"]).round().astype(int), index=sub.obs_names,
                           columns=sub.var_names)
-    conds = set(sub.obs[p["condition_key"]].astype(str))
-    covs = [c for c in (p["covariates"] or ()) if c in sub.obs and sub.obs[c].nunique() > 1
-            and all(set(sub.obs.loc[sub.obs[c] == lv, p["condition_key"]].astype(str)) == conds
-                    for lv in sub.obs[c].unique())]  # nested covariates would make the design singular
-    meta = sub.obs[[*covs, p["condition_key"]]].astype(str)
-    design = "~" + " + ".join([*covs, p["condition_key"]])
+    from bioflow.omics import sample_design
+
+    typed_meta, _, design, _dropped = sample_design(
+        sub.obs, p["sample_key"], p["condition_key"], p["treated"], p["reference"], p["covariates"]
+    )
+    meta = typed_meta.loc[sub.obs[p["sample_key"]].astype(str).values].copy()
+    meta.index = sub.obs_names
     dds = DeseqDataSet(counts=counts, metadata=meta, design=design, refit_cooks=True,
                        inference=DefaultInference(n_cpus=1), quiet=True)
     dds.deseq2()

@@ -23,10 +23,10 @@
     }
    },
    "ok": true,
-   "seconds": 5.0,
+   "seconds": 10.2,
    "error": "",
    "skipped": "",
-   "date": "2026-12-01T18:18:39+08:00"
+   "date": "2026-12-02T17:58:05+08:00"
   },
   "sc_pseudobulk_null": {
    "case": "sc_pseudobulk_null",
@@ -46,7 +46,7 @@
    "info": {
     "false_positives": 0.0
    },
-   "date": "2026-12-01T18:18:39+08:00"
+   "date": "2026-12-02T17:58:05+08:00"
   },
   "sc_pseudobulk_one_replicate": {
    "case": "sc_pseudobulk_one_replicate",
@@ -63,7 +63,7 @@
    "seconds": 0.0,
    "error": "",
    "skipped": "",
-   "date": "2026-12-01T18:18:39+08:00"
+   "date": "2026-12-02T17:58:05+08:00"
   },
   "sc_pseudobulk_reversed": {
    "case": "sc_pseudobulk_reversed",
@@ -77,13 +77,65 @@
     }
    },
    "ok": true,
+   "seconds": 1.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T17:58:05+08:00"
+  },
+  "sc_pseudobulk_batch_covariate": {
+   "case": "sc_pseudobulk_batch_covariate",
+   "tier": "toy",
+   "why": "",
+   "metrics": {
+    "recall": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "modelled": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
    "seconds": 1.1,
    "error": "",
    "skipped": "",
-   "date": "2026-12-01T18:18:39+08:00"
+   "date": "2026-12-02T17:58:05+08:00"
+  },
+  "sc_pseudobulk_confounded_covariate": {
+   "case": "sc_pseudobulk_confounded_covariate",
+   "tier": "trap",
+   "why": "",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T17:58:05+08:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-02T17:58:05+08:00",
+   "bioflow": "0.37.0",
+   "commit": "d2ee1db31edc72de9214f0719742f96ea2c78c5a",
+   "cases": {
+    "sc_pseudobulk_planted_de": "pass",
+    "sc_pseudobulk_null": "pass",
+    "sc_pseudobulk_one_replicate": "pass",
+    "sc_pseudobulk_reversed": "pass",
+    "sc_pseudobulk_batch_covariate": "pass",
+    "sc_pseudobulk_confounded_covariate": "pass"
+   }
+  },
   {
    "date": "2026-12-01T18:18:39+08:00",
    "bioflow": "0.26.0",

@@ -2,6 +2,8 @@
 (PCA, correlation flags), limma-style moderated t (Smyth 2004), and their plot data."""
 from __future__ import annotations
 
+import keyword
+
 import numpy as np
 import pandas as pd
 from scipy import special, stats
@@ -83,9 +85,13 @@ def _trigamma_inverse(x):
 
 
 def fit_f_dist(s2: np.ndarray, df: np.ndarray) -> tuple[float, float]:
-    """Prior df d0 and scale s0^2 from the gene-wise variances (Smyth 2004, limma fitFDist)."""
+    """Prior df d0 and scale s0^2 from the feature-wise variances (Smyth 2004, limma fitFDist)."""
     ok = (s2 > 0) & np.isfinite(s2) & (df > 0)
     s2, df = s2[ok], df[ok]
+    if len(s2) == 0:
+        return np.nan, np.nan
+    if len(s2) == 1:
+        return np.inf, float(s2[0])
     z = np.log(s2)
     e = z - special.digamma(df / 2) + np.log(df / 2)
     emean = e.mean()
@@ -94,11 +100,17 @@ def fit_f_dist(s2: np.ndarray, df: np.ndarray) -> tuple[float, float]:
         d0 = float(2 * _trigamma_inverse(evar)[0])
         s0 = float(np.exp(emean + special.digamma(d0 / 2) - np.log(d0 / 2)))
     else:
-        d0, s0 = np.inf, float(np.exp(emean))
+        d0, s0 = np.inf, float(np.mean(s2))
     return d0, s0
 
 
-def moderated_t(Y: np.ndarray, design: np.ndarray, coef: int) -> pd.DataFrame:
+def moderated_t(
+    Y: np.ndarray,
+    design: np.ndarray,
+    coef: int,
+    *,
+    max_total_df: float | None = None,
+) -> pd.DataFrame:
     """Y: samples x features (NaN allowed; such features are fit on their observed samples).
 
     Returns coef (log2 fold change), t, p, df_total, AveExpr per feature."""
@@ -124,9 +136,10 @@ def moderated_t(Y: np.ndarray, design: np.ndarray, coef: int) -> pd.DataFrame:
         dfr[cols] = d
         unscaled[cols] = np.sqrt(XtXi[coef, coef])
     d0, s0 = fit_f_dist(s2, dfr)
-    post = np.where(np.isinf(d0), s0, (d0 * s0 + dfr * s2) / (d0 + dfr))
+    post = s0 if np.isinf(d0) else (d0 * s0 + dfr * s2) / (d0 + dfr)
     t = beta / (unscaled * np.sqrt(post))
-    df_total = np.minimum(dfr + d0, dfr[dfr > 0].sum()) if np.isfinite(d0) else np.full(m, dfr[dfr > 0].sum())
+    cap = float(max_total_df) if max_total_df is not None else float(dfr[dfr > 0].sum())
+    df_total = np.minimum(dfr + d0, cap) if np.isfinite(d0) else np.full(m, cap)
     p = 2 * stats.t.sf(np.abs(t), df_total)
     return pd.DataFrame({"log2FoldChange": beta, "stat": t, "pvalue": p, "padj": bh(p),
                          "AveExpr": np.nanmean(Y, axis=0), "df": df_total, "s2_prior": s0, "d0": d0})
@@ -146,3 +159,71 @@ def de_outputs(adata, res: pd.DataFrame, project, sample_key="sample", condition
                      condition=adata.obs[condition_key].astype(str).values)
     save_plot_data(long.melt(id_vars=["sample", "condition"], var_name="gene", value_name="log_cpm"),
                    project, "top_genes")
+
+
+def sample_design(obs: pd.DataFrame, sample: str, condition: str, treated: str, reference: str, covariates):
+    """Build a sample-level design matrix and reject non-estimable or confounded contrasts."""
+    if isinstance(covariates, str):
+        raise ValueError("covariates must be a list of column names")
+    covs = list(covariates or ())
+    columns = [condition, *covs]
+    if len(set(columns)) != len(columns) or sample in columns:
+        raise ValueError("duplicate condition, sample or covariate column")
+    missing = set([sample, *columns]) - set(obs.columns)
+    if missing:
+        raise ValueError(f"missing design columns: {sorted(missing)}")
+    for name in columns:
+        if not name.isidentifier() or keyword.iskeyword(name) or name in {"C", "I", "Q"}:
+            raise ValueError(f"invalid formula variable name {name!r}")
+
+    t_str, r_str = str(treated), str(reference)
+    sub_obs = obs.loc[obs[condition].astype(str).isin([t_str, r_str]), [sample, *columns]].copy()
+    if sub_obs.empty:
+        raise ValueError(f"no samples match contrast {t_str!r} vs {r_str!r}")
+    if sub_obs.isna().any().any():
+        raise ValueError("design variables must be complete and constant within each sample")
+    sub_obs[sample] = sub_obs[sample].astype(str)
+    sub_obs = sub_obs.drop_duplicates()
+    if sub_obs[sample].duplicated().any():
+        raise ValueError("design variables must be complete and constant within each sample")
+
+    meta = sub_obs.set_index(sample).copy()
+    meta[condition] = meta[condition].astype(str)
+    used: list[str] = []
+    dropped: list[str] = []
+    cov_blocks: list[np.ndarray] = []
+
+    for name in covs:
+        col = meta[name]
+        if col.nunique(dropna=False) <= 1:
+            dropped.append(name)
+            continue
+        is_cont = False
+        if pd.api.types.is_numeric_dtype(col) and not pd.api.types.is_bool_dtype(col):
+            num_vals = pd.to_numeric(col, errors="raise").astype(float)
+            if not np.isfinite(num_vals).all():
+                raise ValueError(f"non-finite covariate values in {name!r}")
+            has_frac = not bool(np.all(num_vals == np.floor(num_vals)))
+            is_cont = has_frac or col.nunique() >= max(len(meta) - 1, 3)
+        if is_cont:
+            vals = pd.to_numeric(col, errors="raise").astype(float)
+            meta[name] = vals
+            cov_blocks.append((vals.to_numpy() - float(vals.mean()))[:, None])
+        else:
+            if pd.api.types.is_float_dtype(col):
+                # Preserve clean integer labels if pandas upcast ints due to NaN in excluded rows
+                iv = col.to_numpy(dtype=float)
+                meta[name] = pd.Series(iv.astype(int), index=meta.index).astype(str) if np.all(iv == np.floor(iv)) else col.astype(str)
+            else:
+                meta[name] = col.astype(str)
+            dummies = pd.get_dummies(meta[[name]], drop_first=True, dtype=float)
+            cov_blocks.append(dummies.to_numpy())
+        used.append(name)
+
+    cols_x = [np.ones((len(meta), 1), dtype=float), *cov_blocks, meta[condition].eq(t_str).to_numpy(float)[:, None]]
+    X = np.hstack(cols_x)
+    if np.linalg.matrix_rank(X) != X.shape[1]:
+        raise ValueError(f"confounded or collinear design: {used} + {condition}")
+    if len(X) <= X.shape[1]:
+        raise ValueError("design has no residual degrees of freedom")
+    return meta, X, "~" + " + ".join([*used, condition]), dropped

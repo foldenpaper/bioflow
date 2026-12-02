@@ -1,0 +1,131 @@
+{
+ "card": "composition_clr_limma",
+ "latest": {
+  "composition_expansion": {
+   "case": "composition_expansion",
+   "tier": "toy",
+   "why": "",
+   "metrics": {
+    "detected": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "strong_false_changes": {
+     "value": 0.0,
+     "rule": "== 0",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:00:49+08:00"
+  },
+  "composition_absolute_shift": {
+   "case": "composition_absolute_shift",
+   "tier": "trap",
+   "why": "",
+   "metrics": {
+    "detected": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "strong_false_changes": {
+     "value": 0.0,
+     "rule": "== 0",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:00:49+08:00"
+  },
+  "composition_one_replicate": {
+   "case": "composition_one_replicate",
+   "tier": "trap",
+   "why": "",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:00:49+08:00"
+  },
+  "composition_null": {
+   "case": "composition_null",
+   "tier": "trap",
+   "why": "",
+   "metrics": {
+    "null_rejection_rate": {
+     "value": 0.05,
+     "rule": "<= 0.10",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.4,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:00:49+08:00"
+  },
+  "composition_depth_confounded_null": {
+   "case": "composition_depth_confounded_null",
+   "tier": "trap",
+   "why": "",
+   "metrics": {
+    "false_positives": {
+     "value": 0.0,
+     "rule": "== 0",
+     "ok": true
+    },
+    "max_zero_type_shift": {
+     "value": 0.0,
+     "rule": "<= 0.01",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:00:49+08:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-02T18:00:49+08:00",
+   "bioflow": "0.37.0",
+   "commit": "d2ee1db31edc72de9214f0719742f96ea2c78c5a",
+   "cases": {
+    "composition_expansion": "pass",
+    "composition_absolute_shift": "pass",
+    "composition_one_replicate": "pass",
+    "composition_null": "pass",
+    "composition_depth_confounded_null": "pass"
+   }
+  },
+  {
+   "date": "2026-12-02T17:58:05+08:00",
+   "bioflow": "0.37.0",
+   "commit": "d2ee1db31edc72de9214f0719742f96ea2c78c5a",
+   "cases": {
+    "composition_expansion": "pass",
+    "composition_absolute_shift": "pass",
+    "composition_one_replicate": "pass",
+    "composition_null": "pass",
+    "composition_depth_confounded_null": "fail"
+   }
+  }
+ ]
+}

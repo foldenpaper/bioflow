@@ -81,6 +81,14 @@ def choose(f: dict, recipe: str) -> list[dict]:
         steps += _bulk_steps(f)
     elif recipe == "omics_condition":
         steps += _omics_steps(f)
+    if recipe in ("sc_condition", "spatial_condition"):
+        reps = f["min_reps"]
+        steps.append(_step("composition", "composition_clr_limma" if reps >= 3 else None,
+                           f"{reps} independent samples per group for relative composition",
+                           [("composition_clr_limma", "exploratory at two replicates")] if reps == 2 else []))
+        org_norm = str(f.get("organism") or "").split("(")[0].lower().strip()
+        if card_for(steps, "de") and org_norm in ENRICH_ORGANISMS:
+            steps.extend(st for st in _bulk_steps(f) if st["step"] in ("enrichment", "activity"))
     return steps
 
 

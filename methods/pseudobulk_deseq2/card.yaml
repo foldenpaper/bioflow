@@ -65,3 +65,11 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench pse
     why: condition labels swapped; every planted effect must flip sign (evidence-reversal check)
     pass:
       reversed_effects_followed: "== 1"
+  - case: sc_pseudobulk_batch_covariate
+    tier: toy
+    pass: {recall: "== 1", modelled: "== 1"}
+  - case: sc_pseudobulk_confounded_covariate
+    tier: trap
+    pass: {refused: "== 1"}
+parameters:
+  covariates: Sample-level columns such as batch, paired donor, or continuous covariates. Constant terms are recorded and excluded; singular global designs are refused.

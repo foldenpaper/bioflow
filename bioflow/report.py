@@ -144,7 +144,10 @@ def _de_tables(project) -> dict[str, pd.DataFrame]:
                 continue
             norm = _normalize_de_df(df)
             if norm is not None and not norm.empty:
-                out[p.stem.removeprefix("de_")] = norm
+                rel = p.relative_to(tdir).parts
+                norm = norm.assign(_dataset=rel[0] if len(rel) > 1 else "")
+                key = p.stem.removeprefix("de_")
+                out[key] = pd.concat([out[key], norm], ignore_index=True) if key in out else norm
     man_f = project / "import_manifest.json"
     if man_f.exists():
         try:
@@ -193,6 +196,10 @@ def check_directions(project, report=None) -> list[str]:
             use = {ct: tables[ct] for ct in named_ct} or tables
             for g in set(re.findall(r"\b[A-Za-z][A-Za-z0-9-]{1,14}\b", sent)) & genes:
                 rows = pd.concat([df[df["gene"].astype(str) == g] for df in use.values()])
+                if "_dataset" in rows.columns:
+                    ds_hits = [ds for ds in rows["_dataset"].dropna().unique() if ds and _mentioned_ci(ds, sent)]
+                    if ds_hits:
+                        rows = rows[rows["_dataset"].isin(ds_hits)]
                 if "padj" in rows and not named_ct:
                     rows = rows[rows["padj"] < 0.05]
                 if rows.empty:
@@ -264,7 +271,7 @@ _METRICS = {
 }
 _GENE_COLS = {"gene", "gene_symbol", "symbol"}
 _GROUP_COLS = {"cell_type", "celltype", "dataset", "dataset_id", "pathway", "term", "set"}
-_IGNORE_LABELS = {"de", "all", "summary", "report_numbers", "qc_summary", "de_skipped", "tables", "results"}
+_IGNORE_LABELS = {"de", "all", "summary", "report_numbers", "qc_summary", "de_skipped", "de_design", "tables", "results"}
 _NUMBER_PAT = r"[+-−]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-−]?\d+)?"
 _SKIP_PCT_RE = re.compile(r"\b(?:FDR|CI|confidence|cap|median\s+mt|variance|PC\d|threshold)\b|[<>≤≥]\s*\d", re.I)
 
@@ -297,7 +304,7 @@ def check_contextual_facts(project, report=None) -> list[dict]:
     for path in sorted(root.rglob("*")):
         if path.is_symlink() or not path.is_file() or path.suffix.lower() not in {".csv", ".tsv"}:
             continue
-        if path.stem in {"report_numbers", "de_skipped"}:
+        if path.stem in {"report_numbers", "de_skipped", "de_design"}:
             continue
         try:
             frame = pd.read_csv(

@@ -137,6 +137,8 @@ def check_requires(card: dict, adata, params: dict | None = None) -> list[str]:
         s, c = params.get("sample_key", "sample"), params.get("condition_key", "condition")
         if s in adata.obs and c in adata.obs:
             reps = adata.obs.groupby(c, observed=True)[s].nunique()
+            if params.get("treated") is not None and params.get("reference") is not None:
+                reps = reps.loc[reps.index.astype(str).isin([str(params["treated"]), str(params["reference"])])]
             low = reps[reps < n]
             if len(low):
                 missing.append(f"needs >= {n} biological replicates per group; got {low.to_dict()}")

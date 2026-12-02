@@ -210,3 +210,12 @@ def test_faceted_group_boxplot_planted_and_trap(tmp_path):
     assert (proj / "results/figures/multi_box_check.png").exists()
     assert (proj / "results/figures/multi_box_check.pdf").exists()
     assert set(info["stats"]["method"].unique()) == {"MethodA", "MethodB"}
+
+
+def test_pseudobulk_refuses_confounded_covariate(sc_result):
+    _, a = sc_result
+    a = a.copy()
+    a.obs["batch"] = a.obs["condition"]
+    with pytest.raises(ValueError, match="confounded"):
+        methods.run("pseudobulk_deseq2", a, treated="IR", reference="Sham", covariates=["batch"])
+

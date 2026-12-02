@@ -53,20 +53,27 @@ def de_tables(project, ds) -> dict[str, pd.DataFrame]:
     if not t.exists():
         return {}
     return {f.stem: pd.read_csv(f) for f in sorted(t.glob("de*.csv"))
-            if f.stem == "de" or (f.stem.startswith("de_") and f.stem != "de_skipped")}
+            if f.stem == "de" or (f.stem.startswith("de_") and f.stem not in {"de_skipped", "de_design"})}
 
 
 def enrichment_tables(project, ds) -> dict[str, pd.DataFrame]:
     t = _tables(project, ds)
     if not t.exists():
         return {}
-    return {f.stem: pd.read_csv(f) for f in sorted([*t.glob("gsea*.csv"), *t.glob("ora*.csv")])}
+    files = sorted({*t.glob("gsea*.csv"), *t.glob("ora*.csv"), *t.glob("tf_activity*.csv"), *t.glob("pathway_activity*.csv")})
+    return {f.stem: pd.read_csv(f) for f in files}
 
 
 def _contrast_samples(d: dict) -> list[dict]:
     c = d.get("contrast") or {}
     conds = {c.get("treated"), c.get("reference")}
-    return [s for s in d.get("samples") or [] if s.get("condition") in conds and not s.get("excluded")]
+    key = c.get("key", "condition")
+    rows = []
+    for sample in d.get("samples") or []:
+        value = sample.get(key, (sample.get("covariates") or {}).get(key))
+        if value in conds and not sample.get("excluded"):
+            rows.append({**sample, "condition": value})
+    return rows
 
 
 def _cramers_v(a, b) -> float:
@@ -121,9 +128,14 @@ def check_confounding(project, d, summary, de) -> list[dict]:
     for b, c in zip(batches, conds):
         per.setdefault(b, set()).add(c)
     confounded = all(len(v) == 1 for v in per.values()) and len(set(conds)) > 1
-    has_test = bool(de)
+    has_test = bool(de) or (_tables(project, d["id"]) / "composition_test.csv").exists()
     if confounded:
-        ans = decisions.find(project, f"{d['id']}:batch_confounded") or {}
+        parent = d.get("source_dataset")
+        ans = (
+            decisions.find(project, f"{d['id']}:batch_confounded")
+            or (decisions.find(project, f"{parent}:batch_confounded") if parent else None)
+            or {}
+        )
         chosen = ans.get("chosen") if ans.get("status") == "resolved" else None
         if not has_test:
             out.append(_issue("batch_confounded", "warn",
@@ -157,9 +169,13 @@ def check_confounding(project, d, summary, de) -> list[dict]:
                           f"{len(per)} batches hold both conditions but the DE design ({design or '~ condition'}) "
                           "does not include batch.",
                           f"有 {len(per)} 个批次、每个批次都含两种处理，但差异模型（{design or '~ condition'}）没有放批次。",
-                          "pseudobulk_deseq2 还不能加协变量，结果照常出图并标注。" if d.get("modality") in SC_MODALITIES else
                           "在 plan.yaml 的 de 参数里加 covariates: [batch] 后重跑。"))
     return out
+
+
+def _bh_check(p: pd.Series) -> np.ndarray:
+    from . import enrich
+    return enrich.bh(p.to_numpy(dtype=float))
 
 
 def _padj_problems(name: str, t: pd.DataFrame, what: str) -> list[dict]:
@@ -177,7 +193,11 @@ def _padj_problems(name: str, t: pd.DataFrame, what: str) -> list[dict]:
         out.append(_issue("padj_below_p", "block", f"In {name} some padj are smaller than their P value.",
                           f"{name} 里有 padj 比原始 P 值还小，这不是有效的多重校正。",
                           "检查生成这张表的方法卡。", hard=True, detail=name))
-    elif np.allclose(ok["padj"], ok["pvalue"]) and (ok["pvalue"] < 1).sum() > 1:
+    elif (
+        np.allclose(ok["padj"], ok["pvalue"], rtol=1e-6, atol=0.0)
+        and (ok["pvalue"] < 1).sum() > 1
+        and not np.allclose(ok["padj"], _bh_check(ok["pvalue"]), rtol=1e-5, atol=1e-12)
+    ):
         out.append(_issue("uncorrected", "block", f"In {name} padj equals the raw P value: no correction was applied.",
                           f"{name} 的 padj 和原始 P 值完全一样，等于没校正。",
                           "用带 BH 校正的方法卡重算这张表。", hard=True, detail=name))
@@ -291,6 +311,17 @@ def check(project, d: dict, summary: dict) -> list[dict]:
     de, enr = de_tables(project, ds), enrichment_tables(project, ds)
     issues = (check_pseudoreplication(d, de) + check_multiple_testing(de, enr) + check_replicates(d, summary, de)
               + check_confounding(project, d, summary, de) + check_de_sanity(de) + check_modality(d, summary))
+    composition = _tables(project, ds) / "composition_test.csv"
+    if composition.exists():
+        frame = pd.read_csv(composition)
+        issues.extend(_padj_problems("composition_test", frame, "composition tests"))
+        for label in ("treated", "reference"):
+            col = f"n_samples_{label}"
+            maximum = len({s["sample"] for s in _contrast_samples(d) if s["condition"] == d["contrast"][label]})
+            if col not in frame or not pd.to_numeric(frame[col], errors="coerce").between(2, max(2, maximum)).all() or maximum < 2:
+                issues.append(_issue("composition_replicates", "block", "Invalid biological replicate counts.",
+                                     "组成检验的重复数与样本表不符。", hard=True))
+                break
     skipped = _tables(project, ds) / "de_skipped.csv"
     if skipped.exists():
         n = len(pd.read_csv(skipped))
@@ -401,12 +432,12 @@ def _honor(project, ds, issues):
 
 def recheck(project, ds: str | None = None) -> list[dict]:
     """Re-run the checks from plan.yaml, results/summary and tables (no decisions are changed)."""
-    from .plan import load, plan_path
+    from .plan import contrast_blocks, load, plan_path
     if not plan_path(project).exists():
         return []
     plan = load(project)
     out = []
-    for d in plan.get("datasets", []):
+    for d in contrast_blocks(plan):
         if ds and d["id"] != ds:
             continue
         sf = Path(project) / "results" / "summary" / f"{d['id']}.json"

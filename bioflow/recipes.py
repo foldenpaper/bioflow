@@ -14,6 +14,7 @@ report draft reads, so numbers in the report always come from the run.
 from __future__ import annotations
 
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -48,9 +49,9 @@ def load_dataset(project, d: dict, data_dir: Path, quick: bool = False, seed: in
     _step(project, ds, "00", "running", "bioflow.io")
     parts = []
     for s in d["samples"]:
-        if s.get("excluded") or s["sample"] in user_excluded(project, ds):
+        if s.get("excluded") or s["sample"] in user_excluded(project, ds, d.get("source_dataset")):
             continue
-        obs = {"gsm": s["gsm"]}
+        obs = {**(s.get("covariates") or {}), "gsm": s["gsm"]}
         if s.get("batch"):
             obs["batch"] = s["batch"]
         try:
@@ -78,11 +79,16 @@ def load_dataset(project, d: dict, data_dir: Path, quick: bool = False, seed: in
     return adata
 
 
-def user_excluded(project, ds: str) -> set:
+def user_excluded(project, ds: str, parent: str | None = None) -> set:
     """Samples the user chose to leave out (sample or QC decisions answered 'exclude')."""
-    return {d["key"].split(":")[2] for d in decisions.load(project)
-            if d["key"].startswith(f"{ds}:") and d["key"].split(":")[1] in ("sample", "qc")
-            and d.get("chosen") == "exclude"}
+    prefixes = {f"{ds}:"} | ({f"{parent}:"} if parent else set())
+    return {
+        dec["key"].split(":")[2]
+        for dec in decisions.load(project)
+        if any(dec["key"].startswith(px) for px in prefixes)
+        and dec["key"].split(":")[1] in ("sample", "qc")
+        and dec.get("chosen") == "exclude"
+    }
 
 
 def _card(d: dict, step: str, legacy=None):
@@ -135,9 +141,9 @@ def prefix_settings(project, d: dict, ctx: dict, design=None) -> dict:
                 if rf.exists():
                     adhoc_hashes[sn] = adhoc.code_sha256(rf)
     out = {"recipe": d.get("recipe"), "gse": d.get("gse"),
-           "samples": [{k: s.get(k) for k in ("gsm", "sample", "condition", "batch", "reader", "files", "excluded")}
+           "samples": [{k: s.get(k) for k in ("gsm", "sample", "condition", "batch", "covariates", "reader", "files", "excluded")}
                        for s in d.get("samples", [])],
-           "excluded_by_user": sorted(user_excluded(project, d["id"])),
+           "excluded_by_user": sorted(user_excluded(project, d["id"], d.get("source_dataset"))),
            "steps": p_steps,
            "params": {k: p.get(k) for k in keys if k in p},
            "design": design, "seed": ctx.get("seed", 0),
@@ -262,8 +268,10 @@ def _shared_start(project, d: dict, ctx: dict, design=None):
     return shared.restore(project, d["id"], "annotated", sig), sig, settings
 
 
-def _design_choice(project, ds: str) -> str | None:
-    d = decisions.find(project, f"{ds}:batch_confounded")
+def _design_choice(project, ds: str, parent: str | None = None) -> str | None:
+    d = decisions.find(project, f"{ds}:batch_confounded") or (
+        decisions.find(project, f"{parent}:batch_confounded") if parent else None
+    )
     return d.get("chosen") if d and d.get("status") == "resolved" else None
 
 
@@ -296,19 +304,117 @@ def _de_counts(de: dict, padj=0.05, lfc=1.0) -> dict:
                  "tested": int(d.padj.notna().sum())} for ct, d in de.items()}
 
 
+def contrast_prefix(project, d: dict, ctx: dict, prepare):
+    """Reuse preparation and its figure/table inputs across named comparisons within one run."""
+    from . import provenance
+
+    parent = d.get("source_dataset")
+    c = d.get("contrast") or {}
+    cond_key = c.get("key", "condition")
+    if not parent:
+        a = prepare()
+        if cond_key in a.obs and c.get("reference") and c.get("treated"):
+            a = a[a.obs[cond_key].astype(str).isin([str(c["reference"]), str(c["treated"])])].copy()
+        return a
+    key = (
+        parent,
+        json.dumps(
+            [
+                d.get("samples"),
+                d.get("steps"),
+                {k: v for k, v in (d.get("params") or {}).items() if k != "de"},
+                sorted(user_excluded(project, d["id"], parent)),
+                _design_choice(project, d["id"], parent),
+            ],
+            sort_keys=True,
+            default=str,
+        ),
+    )
+    roots = [Path(project) / "results" / rel for rel in ("tables", "figures/plot_data")]
+    cache = ctx.setdefault("contrast_prefixes", {})
+    if key not in cache:
+        before = {p: p.stat().st_mtime_ns for root in roots for p in (root / d["id"]).glob("*.csv")}
+        a = prepare()
+        files = [
+            (root, p)
+            for root in roots
+            for p in (root / d["id"]).glob("*.csv")
+            if before.get(p) != p.stat().st_mtime_ns
+        ]
+        cache[key] = (a.copy(), files)
+        ctx.setdefault("adata", {}).setdefault(parent, a)
+    else:
+        a, files = cache[key]
+        for root, source in files:
+            target = root / d["id"] / source.name
+            if target != source:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, target)
+                provenance.record_output(
+                    project,
+                    target,
+                    kind="plot_data" if "plot_data" in target.parts else "table",
+                )
+        a = a.copy()
+    if cond_key in a.obs and c.get("reference") and c.get("treated"):
+        return a[a.obs[cond_key].astype(str).isin([str(c["reference"]), str(c["treated"])])].copy()
+    return a
+
+
+def _population_results(project, d: dict, a, group: str) -> dict:
+    ds, params, c = d["id"], d.get("params") or {}, d["contrast"]
+    summary = {"design": a.uns.get("de_design")}
+    if _card(d, "composition"):
+        kw = {"covariates": (params.get("de") or {}).get("covariates", ()), **(params.get("composition") or {})}
+        a = methods.run(
+            "composition_clr_limma",
+            a,
+            project,
+            dataset=ds,
+            group_key=group,
+            treated=c["treated"],
+            reference=c["reference"],
+            condition_key=c.get("key", "condition"),
+            **kw,
+        )
+        hits = a.uns["composition_test"].query("padj < 0.05")
+        summary["composition_significant"] = list(hits.cell_type)
+    if a.uns.get("pseudobulk_de"):
+        for step in ("enrichment", "activity"):
+            card = _card(d, step)
+            if not card or card == "adhoc":
+                continue
+            try:
+                kw = dict(params.get(step) or {}, de_key="pseudobulk_de", organism=d.get("organism"))
+                a = run_step_card(project, d, step, card, a, ds, **kw)
+            except Exception as e:  # noqa: BLE001
+                _step(project, ds, "11", "failed", card, f"{type(e).__name__}: {str(e)[:120]}")
+                decisions.notify(project, f"{ds}:{step}:failed", f"{card} failed, run went on", str(e)[:200],
+                                 dataset=ds, step="11")
+        for kind in ("gsea", "tf_activity", "pathway_activity"):
+            if isinstance(a.uns.get(kind), dict):
+                summary[kind] = {str(grp): int(tbl.padj.lt(0.05).sum()) for grp, tbl in a.uns[kind].items()}
+    return summary
+
+
 def sc_condition(project, d: dict, ctx: dict) -> dict:
     ds, p = d["id"], d["params"]
-    design = _design_choice(project, ds)
+    design = _design_choice(project, ds, d.get("source_dataset"))
     if design == "drop":
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user: batch = condition")
         return {"id": ds, "dropped": True}
     ann = dict(p.get("annotation") or {})
-    adata, sig, settings = _shared_start(project, d, ctx, design)
-    if adata is None:
-        t0 = time.time() - 1
-        adata = _sc_prefix(project, d, ctx, design, ann)
-        if sig:
-            shared.store(project, ds, "annotated", sig, adata, settings, since=t0)
+
+    def prepare():
+        adata, sig, settings = _shared_start(project, d, ctx, design)
+        if adata is None:
+            t0 = time.time() - 1
+            adata = _sc_prefix(project, d, ctx, design, ann)
+            if sig:
+                shared.store(project, ds, "annotated", sig, adata, settings, since=t0)
+        return adata
+
+    adata = contrast_prefix(project, d, ctx, prepare)
     return _sc_rest(project, d, ctx, adata)
 
 
@@ -363,10 +469,11 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
 def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
     """Composition -> pseudobulk DE -> figure: the topic's own part."""
     ds, p, c = d["id"], d["params"], d["contrast"]
+    cond_key = c.get("key", "condition")
     with output_group(ds):
-        comp = (adata.obs.groupby(["sample", "condition", "cell_type"], observed=True).size()
-                .rename("n_cells").reset_index())
-        comp["fraction"] = comp["n_cells"] / comp.groupby("sample")["n_cells"].transform("sum")
+        comp = (adata.obs.groupby(["sample", cond_key, "cell_type"], observed=True).size()
+                .rename("n_cells").reset_index().rename(columns={cond_key: "condition"}))
+        comp["fraction"] = comp["n_cells"] / comp.groupby("sample", observed=True)["n_cells"].transform("sum")
         comp.to_csv(_tables(project, ds) / "composition.csv", index=False)
 
     de_card = _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None)
@@ -376,16 +483,16 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
         de_p = {"exclude": ["Unassigned"], **(p.get("de") or {})}
         de_p["exclude"] = tuple(de_p["exclude"])
         adata = methods.run(de_card, adata, project, dataset=ds, treated=c["treated"],
-                            reference=c["reference"], condition_key=c.get("key", "condition"), **de_p)
+                            reference=c["reference"], condition_key=cond_key, **de_p)
     else:
         _step(project, ds, "04", "skip", "", "descriptive only (too few replicates, see plan steps)")
-    sc_handled = ("qc", "doublets", "normalize", "integration", "annotation", "de")
+    sc_handled = ("qc", "doublets", "normalize", "integration", "annotation", "de", "composition", "enrichment", "activity")
     sc_adhoc = [st["step"] for st in d.get("steps") or [] if st.get("card") == "adhoc" and st.get("step") in sc_handled]
     adata, adhoc_ran = run_adhoc_steps(project, d, adata, skip_steps=sc_handled, executed_steps=sc_adhoc)
     de = adata.uns.get("pseudobulk_de", {})
     counts = _de_counts(de)
     order = sorted(counts, key=lambda k: counts[k]["up"] + counts[k]["down"], reverse=True)
-    reps = adata.obs.groupby("condition", observed=True)["sample"].nunique().to_dict()
+    reps = adata.obs.groupby(cond_key, observed=True)["sample"].nunique().to_dict()
     frac = (comp.groupby(["condition", "cell_type"], observed=True)["fraction"].mean()
             .unstack(0).round(4))
     summary = {"id": ds, "modality": d["modality"], "n_cells": int(adata.n_obs),
@@ -394,9 +501,13 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
                "mean_fraction": frac.to_dict(), "de": counts, "de_order": order,
                "contrast": c, "excluded": d.get("excluded", []),
                **({"adhoc_steps": adhoc_ran} if adhoc_ran else {})}
+    summary.update(_population_results(project, d, adata, "cell_type"))
     ctx.setdefault("adata", {})[ds] = adata
     ctx.setdefault("de", {})[ds] = de
     ctx.setdefault("contrast", {})[ds] = c
+    if d.get("source_dataset"):
+        ctx["de"].setdefault(d["source_dataset"], de)
+        ctx["contrast"].setdefault(d["source_dataset"], c)
     return gate.guard(project, d, summary, sc_figure)  # result checks first (bioflow.gate)
 
 
@@ -463,49 +574,55 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
     import scanpy as sc
 
     ds, p, c = d["id"], d["params"], d["contrast"]
+    cond_key = c.get("key", "condition")
     seed = ctx.get("seed", 0)
-    if _design_choice(project, ds) == "drop":
+    if _design_choice(project, ds, d.get("source_dataset")) == "drop":
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
         return {"id": ds, "dropped": True}
     dom = dict(p.get("domains") or {})
     markers = dom.get("markers")
-    st, sig, settings = _shared_start(project, d, ctx)
-    if st is None:
-        t0 = time.time() - 1
-        cp = _checkpoint_runner(project, d, ctx)
-        st = _stage(cp, "loaded", lambda: load_dataset(project, d, ctx["data_dir"], False, seed))
-        qc_card = _card(d, "qc", "qc_mad_filtering")
-        if qc_card:
-            st = _stage(cp, "qc", lambda: run_step_card(project, d, "qc", qc_card, st, ds, **(p.get("qc") or {})))
-        if not cp or "qc" not in cp.skip:
-            qc_decisions(project, ds)
-        norm_card = _card(d, "normalize", "normalize_hvg_pca")
-        if norm_card:
-            nkw = dict(p.get("normalize") or {})
-            if norm_card != "adhoc":
-                nkw["seed"] = seed
-            st = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, st, ds, **nkw))
-        dom_step = "domains" if any(s.get("step") == "domains" for s in d.get("steps") or []) else "annotation"
-        dom_card = _card(d, dom_step, "leiden_marker_annotation")
-        dkw = dict(dom)
-        if dom_card != "adhoc":
-            dkw.update(key="domain", seed=seed)
-        st = _stage(cp, "annotated", lambda: run_step_card(project, d, dom_step, dom_card, st, ds, **dkw))
-        if sig:
-            shared.store(project, ds, "annotated", sig, st, settings, since=t0)
-    n_perms = (p.get("stats") or {}).get("n_perms", 100)
-    stats_card = _card(d, "stats", "squidpy_spatial_stats")
-    if stats_card:
-        skw = dict(p.get("stats") or {})
-        if stats_card != "adhoc":
-            skw.update(cluster_key="domain", library_key="library_id",
-                       n_perms=20 if ctx.get("quick") else n_perms, seed=seed)
-        st = run_step_card(project, d, "stats", stats_card, st, ds, **skw)
-    cross = pd.crosstab(st.obs["domain"], st.obs["condition"], normalize="columns")
+
+    def prepare():
+        st, sig, settings = _shared_start(project, d, ctx)
+        if st is None:
+            t0 = time.time() - 1
+            cp = _checkpoint_runner(project, d, ctx)
+            st = _stage(cp, "loaded", lambda: load_dataset(project, d, ctx["data_dir"], False, seed))
+            qc_card = _card(d, "qc", "qc_mad_filtering")
+            if qc_card:
+                st = _stage(cp, "qc", lambda: run_step_card(project, d, "qc", qc_card, st, ds, **(p.get("qc") or {})))
+            if not cp or "qc" not in cp.skip:
+                qc_decisions(project, ds)
+            norm_card = _card(d, "normalize", "normalize_hvg_pca")
+            if norm_card:
+                nkw = dict(p.get("normalize") or {})
+                if norm_card != "adhoc":
+                    nkw["seed"] = seed
+                st = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, st, ds, **nkw))
+            dom_step = "domains" if any(s.get("step") == "domains" for s in d.get("steps") or []) else "annotation"
+            dom_card = _card(d, dom_step, "leiden_marker_annotation")
+            dkw = dict(dom)
+            if dom_card != "adhoc":
+                dkw.update(key="domain", seed=seed)
+            st = _stage(cp, "annotated", lambda: run_step_card(project, d, dom_step, dom_card, st, ds, **dkw))
+            if sig:
+                shared.store(project, ds, "annotated", sig, st, settings, since=t0)
+        n_perms = (p.get("stats") or {}).get("n_perms", 100)
+        stats_card = _card(d, "stats", "squidpy_spatial_stats")
+        if stats_card:
+            skw = dict(p.get("stats") or {})
+            if stats_card != "adhoc":
+                skw.update(cluster_key="domain", library_key="library_id",
+                           n_perms=20 if ctx.get("quick") else n_perms, seed=seed)
+            st = run_step_card(project, d, "stats", stats_card, st, ds, **skw)
+        return st
+
+    st = contrast_prefix(project, d, ctx, prepare)
+    cross = pd.crosstab(st.obs["domain"], st.obs[cond_key], normalize="columns")
     confounded = bool((cross.max(axis=1) > 0.2).sum() and
                       ((cross.T / cross.sum(axis=1)).max() > 0.85).mean() > 0.5)
     summary = {"id": ds, "modality": "spatial", "n_spots": int(st.n_obs),
-               "sections": st.obs.groupby("condition", observed=True)["sample"].nunique().to_dict(),
+               "sections": st.obs.groupby(cond_key, observed=True)["sample"].nunique().to_dict(),
                "domains": st.obs["domain"].value_counts().to_dict(),
                "clusters_follow_condition": confounded, "contrast": c}
     group_key = "domain"
@@ -538,6 +655,7 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
     else:
         _step(project, ds, "04", "skip", "", "descriptive only (too few sections, see plan steps)")
     de = st.uns.get("pseudobulk_de", {})
+    summary.update(_population_results(project, d, st, group_key))
     summary["de_group"] = group_key
     summary["de"] = _de_counts(de)
     summary["de_order"] = sorted(summary["de"], key=lambda k: sum(summary["de"][k][x] for x in ("up", "down")),
@@ -566,7 +684,7 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
                                         "treated": ctx.get("contrast", {}).get(src, c)["treated"],
                                         "by_condition": per.groupby("condition")["mean_score"].mean()
                                         .round(4).to_dict()}
-    sp_handled = ("qc", "normalize", "domains", "annotation", "stats", "de")
+    sp_handled = ("qc", "normalize", "domains", "annotation", "stats", "de", "composition", "enrichment", "activity")
     sp_adhoc = [s.get("step") for s in d.get("steps") or [] if s.get("card") == "adhoc" and s.get("step") in sp_handled]
     st, adhoc_ran = run_adhoc_steps(project, d, st, skip_steps=sp_handled, executed_steps=sp_adhoc)
     if adhoc_ran:
@@ -579,11 +697,15 @@ def spatial_figure(project, d: dict, summary: dict, name: str | None = None) -> 
     from . import plots
 
     ds, c, g = d["id"], d["contrast"], d["params"].get("gradient")
+    cond_key = c.get("key", "condition")
     _step(project, ds, "09", "running", "bioflow.plots")
     Q = f"{ds}/"
     by = {}
     for s in d["samples"]:
-        by.setdefault(s["condition"], []).append(s["sample"])
+        if s.get("excluded"):
+            continue
+        lv = s.get(cond_key, (s.get("covariates") or {}).get(cond_key))
+        by.setdefault(lv, []).append(s["sample"])
     sections = (by.get(c["reference"], [])[:2] + by.get(c["treated"], [])[:2])[:4]
     top = "ABCD"[:len(sections)]
     rows = [top]
@@ -657,7 +779,7 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
              reflect: bool = True, checkpoint: bool = False, resume: bool = False) -> dict:
     """Execute every dataset block of an approved plan; sc blocks first (spatial may use them)."""
     from . import provenance
-    from .plan import check
+    from .plan import check, contrast_blocks
     from .project import write_manifest
 
     problems = [x for x in check(plan, project) if not (force and "approved" in x)]
@@ -670,7 +792,7 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     ctx = {"checkpoint": checkpoint, "resume": resume, "seed": plan.get("seed", 0), "data_dir": data_dir,
            "quick": quick, "share": plan.get("share", True)}  # share: false = never store or reuse processed objects
     t0 = time.time()
-    blocks = sorted(plan["datasets"], key=lambda d: d["recipe"] != "sc_condition")
+    blocks = sorted(contrast_blocks(plan), key=lambda d: d["recipe"] != "sc_condition")
     rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,
                                extra={"quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
     try:
@@ -693,7 +815,7 @@ def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only,
     from . import provenance
     out = {}
     for d in blocks:
-        if only and d["id"] not in only:
+        if only and d["id"] not in only and d.get("source_dataset") not in only:
             continue
         with provenance.dataset(d["id"]):
             if reflect:

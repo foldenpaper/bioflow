@@ -752,3 +752,130 @@ def public_pasilla_knockdown(params, workdir, cache):
     )
     target = a.uns["bulk_de"].set_index("gene").loc["FBgn0261552"]
     return {"target_log2fc": float(target.log2FoldChange), "target_fdr": float(target.padj)}
+
+
+# ---------------------------------------------------------------- covariates and composition
+def _batch_toy(workdir, cache, confounded: bool):
+    a = _sc_stage("annot", workdir, cache).copy()
+    a.obs["batch"] = (
+        a.obs.condition.astype(str)
+        if confounded
+        else a.obs["sample"].astype(str).str.rsplit("_", n=1).str[-1]
+    )
+    if not confounded:
+        factors = np.ones(a.n_vars)
+        factors[-80:] = 4
+        counts = a.layers["counts"].copy()
+        mask = a.obs.batch.eq("1").to_numpy()
+        counts[mask] = counts[mask].multiply(factors) if hasattr(counts, "multiply") else counts[mask] * factors
+        a.layers["counts"] = counts
+    return _run("pseudobulk_deseq2", a, workdir, treated="IR", reference="Sham", covariates=["batch"])
+
+
+@case("sc_pseudobulk_batch_covariate")
+def sc_pseudobulk_batch_covariate(params, workdir, cache):
+    a = _batch_toy(workdir, cache, False)
+    hits = []
+    for (ct, gene), lfc in toydata.TRUTH.items():
+        row = a.uns["pseudobulk_de"][ct].set_index("gene").loc[gene]
+        hits.append(row.padj < 0.05 and np.sign(row.log2FoldChange) == np.sign(lfc))
+    return {"recall": float(np.mean(hits)), "modelled": float("batch" in a.uns["de_design"])}
+
+
+@case("sc_pseudobulk_confounded_covariate")
+def sc_pseudobulk_confounded_covariate(params, workdir, cache):
+    try:
+        _batch_toy(workdir, cache, True)
+    except ValueError as err:
+        return {"refused": float("confounded" in str(err))}
+    return {"refused": 0.0}
+
+
+def _composition_fixture(ratio: float = 1.0, reps: int = 6, seed: int = 109):
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    rows = []
+    for cond in ("A", "B"):
+        for i in range(reps):
+            expected = np.full(8, 100.0)
+            if cond == "B":
+                expected[0] *= ratio
+            counts = rng.poisson(expected * rng.lognormal(0, 0.1, size=8))
+            for k, n in enumerate(counts):
+                rows.extend([(f"{cond}{i}", cond, f"type{k}")] * int(n))
+    obs = pd.DataFrame(rows, columns=["sample", "condition", "cell_type"])
+    obs.index = obs.index.astype(str)
+    return ad.AnnData(np.empty((len(obs), 0)), obs=obs)
+
+
+@case("composition_expansion", packages=("anndata", "scipy"))
+def composition_expansion(params, workdir, cache):
+    a = _composition_fixture(ratio=params.get("ratio", 2))
+    a = _run("composition_clr_limma", a, workdir, treated="B", reference="A")
+    t = a.uns["composition_test"].set_index("cell_type")
+    other = t.drop("type0")
+    return {
+        "detected": float(t.loc["type0", "padj"] < 0.05 and t.loc["type0", "log2fc_clr"] > 0),
+        "strong_false_changes": float(((other.log2fc_clr.abs() >= 1) & (other.padj < 0.05)).sum()),
+    }
+
+
+@case("composition_absolute_shift", packages=("anndata", "scipy"))
+def composition_absolute_shift(params, workdir, cache):
+    return composition_expansion({"ratio": 5}, workdir, cache)
+
+
+@case("composition_null", packages=("anndata", "scipy"))
+def composition_null(params, workdir, cache):
+    from . import methods
+
+    rejections = []
+    for seed in range(40):
+        a = methods.run("composition_clr_limma", _composition_fixture(seed=seed), treated="B", reference="A")
+        rejections.append(a.uns["composition_test"].padj.min() < 0.05)
+    return {"null_rejection_rate": float(np.mean(rejections))}
+
+
+@case("composition_one_replicate", packages=("anndata", "scipy"))
+def composition_one_replicate(params, workdir, cache):
+    try:
+        _run("composition_clr_limma", _composition_fixture(reps=1), workdir, treated="B", reference="A")
+    except ValueError as err:
+        return {"refused": float("replicate" in str(err))}
+    return {"refused": 0.0}
+
+
+@case("composition_depth_confounded_null", packages=("anndata", "scipy"))
+def composition_depth_confounded_null(params, workdir, cache):
+    """10x capture-depth difference between B and A with identical true relative proportions (including structural zeros)."""
+    import anndata as ad
+
+    rng = np.random.default_rng(77)
+    rows = []
+    for cond, depth_mult in (("A", 1), ("B", 10)):
+        for i in range(5):
+            # Identical proportions across groups; type7 is 0 in 4/5 samples per group to test zero handling
+            base = np.array([100, 100, 100, 100, 100, 100, 100, 0 if i < 4 else 10], dtype=float) * depth_mult
+            noisy = np.maximum(0, np.round(base * rng.lognormal(0, 0.03, size=8))).astype(int)
+            if i < 4:
+                noisy[7] = 0
+            for k, n in enumerate(noisy):
+                rows.extend([(f"{cond}{i}", cond, f"type{k}")] * int(n))
+    obs = pd.DataFrame(rows, columns=["sample", "condition", "cell_type"])
+    obs.index = obs.index.astype(str)
+    a = ad.AnnData(np.empty((len(obs), 0)), obs=obs)
+    a = _run("composition_clr_limma", a, workdir, treated="B", reference="A")
+    t = a.uns["composition_test"].set_index("cell_type")
+    # Also verify exact invariance on deterministic proportional counts with a rare zero-heavy category
+    det_rows = []
+    for cond, mult in (("A", 1), ("B", 10)):
+        for i in range(3):
+            cts = [0 if i < 2 else 10 * mult, 50 * mult + (i % 2), 50 * mult - (i % 2), (90 if i < 2 else 80) * mult]
+            for k, n in enumerate(cts):
+                det_rows.extend([(f"{cond}{i}", cond, f"c{k}")] * int(n))
+    det_obs = pd.DataFrame(det_rows, columns=["sample", "condition", "cell_type"])
+    det_obs.index = det_obs.index.astype(str)
+    det_a = _run("composition_clr_limma", ad.AnnData(np.empty((len(det_obs), 0)), obs=det_obs), workdir, treated="B", reference="A")
+    zero_shift = float(abs(det_a.uns["composition_test"].set_index("cell_type").loc["c0", "log2fc_clr"]))
+    return {"false_positives": float((t["padj"] < 0.05).sum()), "max_zero_type_shift": zero_shift}
