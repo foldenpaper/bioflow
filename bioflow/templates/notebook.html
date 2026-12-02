@@ -229,11 +229,12 @@ button,input,select{font:inherit;color:inherit}
 .legend i{display:inline-block;width:11px;height:11px;border-radius:3px;vertical-align:-1px;margin-right:5px}
 
 /* kanban */
-.kb{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
-.kcol{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:12px;min-height:120px}
-.kcol h4{margin:0 0 10px;font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:7px}
+.kb{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.kcol{background:var(--soft);border:1px solid var(--line);border-radius:12px;padding:12px;min-height:120px;min-width:0}
+.kcol h4{margin:0 0 10px;font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:7px;white-space:nowrap}
+.kcol h4 i{flex:none}
 .kcol h4 em{font-style:normal;color:var(--muted);font-weight:400;margin-left:auto}
-.kitem{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:12.5px}
+.kitem{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:8px;padding:8px 10px;margin-bottom:8px;font-size:12.5px;overflow-wrap:anywhere}
 .kitem b{display:block;font-weight:600}
 .kitem small{color:var(--muted)}
 
@@ -484,7 +485,7 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(20px);background:var(--ink-deep);color:var(--paper);
   padding:9px 16px;border-radius:10px;font-size:13px;opacity:0;transition:all .25s;pointer-events:none}
 .toast.on{opacity:1;transform:translateX(-50%)}
-@media (max-width:1000px){.cols{grid-template-columns:1fr}.kpis{grid-template-columns:1fr 1fr}.kb{grid-template-columns:1fr 1fr}}
+@media (max-width:1000px){.cols{grid-template-columns:1fr}.kpis{grid-template-columns:1fr 1fr}.kb{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:680px){
   .wrap{padding:0 14px 48px}
   .top .wrap{height:auto;flex-wrap:wrap;padding:8px 14px;gap:8px 12px}
