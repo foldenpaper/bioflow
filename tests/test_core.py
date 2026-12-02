@@ -140,5 +140,11 @@ def test_layout_checks_width_and_letters(styled):
     assert "expected 89 mm" in " | ".join(check_figure(fig))
 
 
-def test_gene_label_italic():
-    assert figures.gene_label("Cxcl2") == r"$\mathit{Cxcl2}$"
+def test_gene_label_italic(tmp_path):
+    assert figures.gene_label("Cxcl2") == "Cxcl2"
+    italic_style = json.loads(figures.LOCK.read_text(encoding="utf-8"))
+    italic_style["fonts"]["italic_genes"] = True
+    custom = tmp_path / "italic_style.json"
+    custom.write_text(json.dumps(italic_style), encoding="utf-8")
+    with figures.use_style(custom):
+        assert figures.gene_label("Cxcl2") == r"$\mathit{Cxcl2}$"

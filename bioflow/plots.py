@@ -29,6 +29,33 @@ def _start(ax, width="single", height_mm=60):
     return fig, ax, True
 
 
+def _split_panel(ax, nrows: int, ncols: int, width="double", height_mm=65,
+                 width_ratios=None, height_ratios=None):
+    apply_style()
+    if ax is None:
+        fig = plt.figure(figsize=fig_size(width, height_mm), layout="constrained")
+        gs = fig.add_gridspec(nrows, ncols, width_ratios=width_ratios, height_ratios=height_ratios)
+        axes = [fig.add_subplot(gs[r, c]) for r in range(nrows) for c in range(ncols)]
+        return fig, axes, True
+    fig = root_figure(ax)
+    parent = ax.figure
+    spec = ax.get_subplotspec()
+    letter_axes = getattr(fig, "_bioflow_letter_axes", None)
+    idx = letter_axes.index(ax) if letter_axes and ax in letter_axes else None
+    ax.remove()
+    gs = spec.subgridspec(nrows, ncols, width_ratios=width_ratios, height_ratios=height_ratios)
+    axes = [parent.add_subplot(gs[r, c]) for r in range(nrows) for c in range(ncols)]
+    if idx is not None:
+        letter_axes[idx] = axes[0]
+    return fig, axes, False
+
+
+def _matrix_df(df: pd.DataFrame) -> pd.DataFrame:
+    if len(df.columns) > 1 and not pd.api.types.is_numeric_dtype(df.iloc[:, 0]):
+        df = df.set_index(df.columns[0]).rename_axis(None)
+    return df
+
+
 def _finish(fig, ax, own, project, name):
     if not own:
         return ax
@@ -154,8 +181,12 @@ def dotplot(project, data="marker_dotplot", ax=None, name=None, group="cell_type
     df["_scaled"] = df.groupby("_x")[mean].transform(lambda v: (v - v.min()) / (v.max() - v.min() + 1e-9))
     xi = {g: i for i, g in enumerate(genes)}
     yi = {g: i for i, g in enumerate(groups)}
-    sc_ = ax.scatter(df["_x"].map(xi), df["_g"].map(yi), s=df[frac].clip(0, 1) * max_size,
-                     c=df["_scaled"], cmap=cmap("sequential"), vmin=0, vmax=1, linewidths=0)
+    shown = df[df[frac].fillna(0) > 0]
+    ax._bioflow_continuous = True
+    sc_ = ax.scatter(shown["_x"].map(xi), shown["_g"].map(yi),
+                     s=shown[frac].clip(0, 1) * max_size,
+                     c=shown["_scaled"], cmap=cmap("dotplot"), vmin=0, vmax=1,
+                     edgecolors="none", linewidths=0)
     if grid:
         ln = lock()["lines"]
         kw = dict(lw=ln["reference_line_pt"], ls=(0, (3, 2)), color=ln["reference_line_color"], zorder=0)
@@ -180,7 +211,8 @@ def dotplot(project, data="marker_dotplot", ax=None, name=None, group="cell_type
     cb.set_label("Scaled\nmean", labelpad=2)
     cb.outline.set_linewidth(0.4)
     for f in (0.25, 0.5, 1.0):
-        ax.scatter([], [], s=f * max_size, color="#6E6E6E", label=f"{int(f * 100)}%", gid="neutral")
+        ax.scatter([], [], s=f * max_size, color="#6E6E6E", edgecolors="none", linewidths=0,
+                   label=f"{int(f * 100)}%", gid="neutral")
     ax.legend(title="Expressing", loc="lower left", bbox_to_anchor=(1.02, 0.0), labelspacing=0.5,
               alignment="left")
     return _finish(fig, ax, own, project, name or data)
@@ -237,12 +269,13 @@ def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, 
         ax.scatter(df.loc[mask, "log2FoldChange"], df.loc[mask, "nlp"], s=s, linewidths=0,
                    color=pal[lab], alpha=0.6 if lab == "NS" else 0.9,
                    label=f"{lab} ({int(mask.sum())})", rasterized=len(df) > 5000)
-    lim = max(abs(df.log2FoldChange).max(), lfc) * 1.15
+    lim = max(abs(df.log2FoldChange).max(), lfc) * 1.18
+    y_top = df["nlp"].max() * 1.08 + 0.1
     _ref_line(ax, "v", lfc)
     _ref_line(ax, "v", -lfc)
     _ref_line(ax, "h", -np.log10(padj))
     ax.set_xlim(-lim, lim)
-    ax.set_ylim(0, df["nlp"].max() * 1.08 + 0.1)
+    ax.set_ylim(-0.035 * y_top, y_top)
     top = pd.concat([df[up].nlargest(label_top - label_top // 2, "nlp"),
                      df[down].nlargest(label_top // 2, "nlp")]).sort_values("nlp", ascending=False)
     for lab in ("Up", "Down"):  # labelled genes: slightly larger, outlined, so they stay findable
@@ -356,25 +389,33 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
 
 
 def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", annotate=False):
-    """Matrix heatmap (rows x columns from the CSV). Diverging colors when center is set."""
-    df = load_plot_data(project, data)
+    """Matrix heatmap (rows x columns from the CSV). Strict 1:1 square cells and RdYlBu_r palette."""
+    df = _matrix_df(load_plot_data(project, data))
     fig, ax, own = _start(ax, "single", 55)
-    vals = df.values.astype(float)
+    vals = df.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    cm = plt.get_cmap(cmap("diverging")).with_extremes(bad=lock()["palettes"].get("empty_group", "#EFEFEF"))
+    border = lock()["palettes"].get("grid_border", "#FFFFFF")
     if center is not None:
-        lim = np.nanmax(np.abs(vals - center))
-        im = ax.imshow(vals, cmap=cmap("diverging"), vmin=center - lim, vmax=center + lim)
+        lim = float(np.nanmax(np.abs(vals - center))) if np.isfinite(vals).any() else 1.0
+        lim = max(lim, 1e-12)
+        vmin, vmax = center - lim, center + lim
+    elif np.isfinite(vals).any():
+        vmin, vmax = float(np.nanmin(vals)), float(np.nanmax(vals))
+        if vmax <= vmin:
+            vmin, vmax = vmin - 0.5, vmax + 0.5
     else:
-        im = ax.imshow(vals, cmap=cmap("sequential"))
-    ax.set_xticks(range(df.shape[1]), df.columns.astype(str), rotation=90)
-    ax.set_yticks(range(df.shape[0]), df.index.astype(str))
+        vmin, vmax = 0.0, 1.0
+    ax._bioflow_continuous = True
+    mesh = ax.pcolormesh(np.ma.masked_invalid(vals), cmap=cm, vmin=vmin, vmax=vmax,
+                         edgecolors=border, linewidth=0.5)
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.set_xticks(np.arange(df.shape[1]) + 0.5, df.columns.astype(str), rotation=90)
+    ax.set_yticks(np.arange(df.shape[0]) + 0.5, df.index.astype(str))
     ax.tick_params(length=0)
     for sp in ax.spines.values():
         sp.set_visible(False)
-    if annotate:
-        for (i, j), v in np.ndenumerate(vals):
-            ax.text(j, i, f"{v:.1f}", ha="center", va="center",
-                    fontsize=lock()["fonts"]["size_pt"]["annotation"])
-    cb = ax.figure.colorbar(im, ax=ax, shrink=0.6, aspect=10, pad=0.03)
+    cb = ax.figure.colorbar(mesh, ax=ax, shrink=0.6, aspect=10, pad=0.03)
     cb.set_label(label, labelpad=2)
     cb.outline.set_linewidth(0.4)
     return _finish(fig, ax, own, project, name or data)
@@ -499,7 +540,7 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
     n_cols = len(cmps)
     n_pw = len(pws)
 
-    line_mm = 2.65
+    line_mm = max(2.65, float(fs["annotation"]) * 0.42)
     header_pad_bot_mm = 1.6
     header_pad_top_mm = 0.6
     header_mm = n_pw * line_mm + header_pad_bot_mm + header_pad_top_mm
@@ -582,7 +623,7 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
 
         ax_curve.set_xlim(0, n_genes)
         ax_curve.set_ylim(ylo, yhi)
-        ax_curve.set_title((title_map or {}).get(cmp_name, cmp_name), fontsize=fs["title"], fontweight="bold", pad=3)
+        ax_curve.set_title((title_map or {}).get(cmp_name, cmp_name), fontsize=fs["title"], fontweight="normal", pad=3)
         ax_curve.set_xticks([])
         ax_curve.spines["top"].set_visible(False)
         ax_curve.spines["right"].set_visible(False)
@@ -617,9 +658,9 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
                           vmax=float(stat_clamp), extent=[0, n_genes, 0, 1], interpolation="bilinear", zorder=1)
         left_lbl, right_lbl = bounds[cmp_name] if bounds and cmp_name in bounds else _split_bounds(cmp_name)
         ax_bar.text(0.03 * n_genes, 0.5, left_lbl, color="white", fontsize=fs["annotation"],
-                    fontweight="bold", ha="left", va="center", zorder=3)
+                    fontweight="normal", ha="left", va="center", zorder=3)
         ax_bar.text(0.97 * n_genes, 0.5, right_lbl, color="white", fontsize=fs["annotation"],
-                    fontweight="bold", ha="right", va="center", zorder=3)
+                    fontweight="normal", ha="right", va="center", zorder=3)
         ax_bar.set_xlim(0, n_genes)
         ax_bar.set_ylim(0, 1)
         xt_pos, xt_lbl = _clean_rank_ticks(n_genes)
@@ -1081,3 +1122,415 @@ def faceted_group_boxplot(
             fig._bioflow_saved_paths = saved
 
     return fig
+
+
+def dotplot_split(project, data, split_by="condition", group="cell_type", gene="gene",
+                  mean="mean_expr", frac="frac_expr", max_size=50, grid=True, ax=None, name=None):
+    """Group-split dotplot with shared color/dot-size scales, smooth white-to-red gradient, and no 0% dots."""
+    df = load_plot_data(project, data)
+    valid_frac = df[frac].dropna()
+    if not valid_frac.between(0, 1).all():
+        raise ValueError("expression fractions must be between zero and one")
+    splits = list(dict.fromkeys(df[split_by].dropna().astype(str)))
+    groups = list(dict.fromkeys(df[group].dropna().astype(str)))
+    genes = list(dict.fromkeys(df[gene].dropna().astype(str)))
+    rows = [(g, s) for g in groups for s in splits]
+    h_mm = max(55, 20 + 5.2 * len(rows))
+    fig, ax, own = _start(ax, "double", h_mm)
+    df = df.assign(_g=df[group].astype(str), _s=df[split_by].astype(str), _x=df[gene].astype(str))
+    row_idx = {r: i for i, r in enumerate(rows)}
+    gene_idx = {g: i for i, g in enumerate(genes)}
+    shown = df[(df[frac].fillna(0) > 0) & df[mean].notna()]
+    finite_mean = df[mean].dropna().to_numpy(dtype=float)
+    finite_mean = finite_mean[np.isfinite(finite_mean)]
+    if finite_mean.size:
+        vmin, vmax = float(np.min(finite_mean)), float(np.max(finite_mean))
+        if vmax <= vmin:
+            vmax = vmin + 1.0
+    else:
+        vmin, vmax = 0.0, 1.0
+    ax._bioflow_continuous = True
+    dots = ax.scatter(
+        shown["_x"].map(gene_idx),
+        [row_idx[(g, s)] for g, s in zip(shown["_g"], shown["_s"])],
+        s=max_size * shown[frac].clip(0, 1),
+        c=shown[mean],
+        cmap=cmap("dotplot"),
+        edgecolors="none",
+        linewidths=0,
+        vmin=vmin,
+        vmax=vmax,
+    )
+    if grid:
+        for pos in range(len(splits), len(rows), len(splits)):
+            _ref_line(ax, "h", pos - 0.5)
+        if "marker_of" in df:
+            owner = df.drop_duplicates("_x").set_index("_x")["marker_of"].astype(str)
+        elif len(shown):
+            owner = shown.loc[shown.groupby("_x")[mean].idxmax()].set_index("_x")["_g"]
+        else:
+            owner = pd.Series(dtype=str)
+        blocks = [owner.get(g) for g in genes]
+        for i in range(1, len(genes)):
+            if blocks[i] != blocks[i - 1]:
+                _ref_line(ax, "v", i - 0.5)
+    ax.set_xticks(range(len(genes)), [gene_label(g) for g in genes], rotation=90)
+    ax.set_yticks(range(len(rows)), [f"{g} · {s}" for g, s in rows])
+    ax.set_xlim(-0.6, max(len(genes) - 0.4, 0.4))
+    ax.set_ylim(len(rows) - 0.5, -0.5)
+    ax.spines[["left", "bottom"]].set_visible(False)
+    ax.tick_params(length=0)
+    cb = ax.figure.colorbar(dots, ax=ax, shrink=0.5, aspect=8, pad=0.02, anchor=(0, 1.0))
+    cb.set_label("Mean\nexpression", labelpad=2)
+    cb.outline.set_linewidth(0.4)
+    for fraction in (0.25, 0.5, 1.0):
+        ax.scatter([], [], s=max_size * fraction, edgecolors="none", linewidths=0,
+                   color=lock()["lines"]["reference_line_color"], label=f"{fraction:.0%}", gid="neutral")
+    ax.legend(title="Expressing", loc="lower left", bbox_to_anchor=(1.02, 0.0), labelspacing=0.5,
+              alignment="left")
+    return _finish(fig, ax, own, project, name or data)
+
+
+def heatmap_square(project, data, center=0.0, label="Value", ax=None, name=None):
+    """Strict 1:1 square-tile heatmap with RdYlBu_r, white tile borders, #EFEFEF NaN mask, and no cell text."""
+    df = _matrix_df(load_plot_data(project, data))
+    fig, ax, own = _start(ax, "single", max(52, 16 + 5.5 * len(df)))
+    values = df.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    cm = plt.get_cmap(cmap("diverging")).with_extremes(bad=lock()["palettes"].get("empty_group", "#EFEFEF"))
+    if center is not None:
+        lim = max(float(np.nanmax(np.abs(values - center))), 1e-12) if np.isfinite(values).any() else 1.0
+        vmin, vmax = center - lim, center + lim
+    elif np.isfinite(values).any():
+        vmin, vmax = float(np.nanmin(values)), float(np.nanmax(values))
+        if vmax <= vmin:
+            vmin, vmax = vmin - 0.5, vmax + 0.5
+    else:
+        vmin, vmax = 0.0, 1.0
+    ax._bioflow_continuous = True
+    mesh = ax.pcolormesh(
+        np.ma.masked_invalid(values),
+        cmap=cm,
+        vmin=vmin,
+        vmax=vmax,
+        edgecolors=lock()["palettes"].get("grid_border", "#FFFFFF"),
+        linewidth=0.5,
+    )
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.set_xticks(np.arange(df.shape[1]) + 0.5, [str(c) for c in df.columns], rotation=90)
+    ax.set_yticks(np.arange(len(df)) + 0.5, [str(i) for i in df.index])
+    ax.tick_params(length=0)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    cb = ax.figure.colorbar(mesh, ax=ax, shrink=0.6, aspect=10, pad=0.03)
+    cb.set_label(label, labelpad=2)
+    cb.outline.set_linewidth(0.4)
+    return _finish(fig, ax, own, project, name or data)
+
+
+_QC_METRIC_ALIASES = {
+    "n_genes": "n_genes_by_counts",
+    "n_genes_by_counts": "n_genes",
+    "pct_mt": "pct_counts_mt",
+    "pct_counts_mt": "pct_mt",
+}
+
+_QC_METRIC_LABELS = {
+    "total_counts": "Total counts",
+    "n_genes": "Detected genes",
+    "n_genes_by_counts": "Detected genes",
+    "pct_mt": "Mitochondrial %",
+    "pct_counts_mt": "Mitochondrial %",
+}
+
+
+def qc_violin(project, data, metrics=None, sample="sample", thresholds=None, ax=None, name=None):
+    """Per-metric faceted QC violins (independent Y-axes per metric) across samples."""
+    df = load_plot_data(project, data)
+    raw_metrics = list(metrics) if metrics is not None else ["total_counts", "n_genes_by_counts", "pct_counts_mt"]
+    resolved = []
+    for m in raw_metrics:
+        if m in df.columns:
+            resolved.append((m, m))
+        elif _QC_METRIC_ALIASES.get(m) in df.columns:
+            resolved.append((m, _QC_METRIC_ALIASES[m]))
+    if not resolved:
+        raise ValueError(f"none of requested QC metrics {raw_metrics} found in {list(df.columns)}")
+    samples = list(dict.fromkeys(df[sample].dropna().astype(str)))
+    if len(samples) <= len(lock()["palettes"]["categorical"]):
+        colors = palette_lock(project, sample, samples)
+    else:
+        colors = palette("categorical", samples)
+    fig, axes, own = _split_panel(ax, 1, len(resolved), width="double", height_mm=65)
+    thr_map = dict(thresholds or {})
+    for sub_ax, (req_m, col_m) in zip(axes, resolved):
+        if len(samples) > 8:
+            sub_ax._bioflow_direct_labels = True
+        for k, s_lbl in enumerate(samples):
+            v = pd.to_numeric(df.loc[df[sample].astype(str) == s_lbl, col_m], errors="coerce").dropna()
+            if len(v) >= 2 and float(v.std()) > 0:
+                vp = sub_ax.violinplot(v.to_numpy(), positions=[k], widths=0.75,
+                                       showmedians=True, showextrema=False)
+                vp["bodies"][0].set_facecolor(colors[s_lbl])
+                vp["bodies"][0].set_edgecolor("black")
+                vp["bodies"][0].set_linewidth(0.45)
+                vp["bodies"][0].set_alpha(0.85)
+                vp["cmedians"].set_color("black")
+                vp["cmedians"].set_linewidth(0.7)
+            elif len(v) >= 1:
+                sub_ax.scatter([k], [float(v.iloc[0])], s=16, color=colors[s_lbl], linewidths=0, zorder=3)
+        thr_val = thr_map.get(req_m, thr_map.get(col_m))
+        if thr_val is not None:
+            _ref_line(sub_ax, "h", float(thr_val))
+        sub_ax.set_xticks(range(len(samples)), samples, rotation=90 if len(samples) > 2 else 0)
+        sub_ax.set_ylabel(_QC_METRIC_LABELS.get(col_m, col_m))
+        sub_ax.set_xlim(-0.6, max(len(samples) - 0.4, 0.4))
+    return _finish(fig, axes[0], own, project, name or data)
+
+
+def forest(project, data, effect="log2FoldChange", ci_low="ci_low", ci_high="ci_high",
+           label="label", ax=None, name=None):
+    """Effect-size and confidence-interval forest plot kept strictly inside axes bounds."""
+    df = load_plot_data(project, data).dropna(subset=[effect, ci_low, ci_high])
+    h_mm = max(50, 20 + 6.5 * len(df))
+    fig, ax, own = _start(ax, "double", h_mm)
+    pal = palette_lock(project, "regulation", ["Up", "Down", "NS"])
+    y = np.arange(len(df))
+    row_cols = []
+    for _, r in df.iterrows():
+        sig = (float(r["padj"]) < 0.05) if "padj" in df and pd.notna(r["padj"]) else (
+            float(r[ci_low]) > 0 or float(r[ci_high]) < 0
+        )
+        row_cols.append(pal["Up"] if sig and float(r[effect]) > 0 else pal["Down"] if sig and float(r[effect]) < 0 else pal["NS"])
+    for idx, (_, r) in enumerate(df.iterrows()):
+        ax.hlines(idx, float(r[ci_low]), float(r[ci_high]), color=row_cols[idx], lw=lock()["lines"]["data_line_pt"])
+    ax.scatter(df[effect], y, color=row_cols, s=22, linewidths=0, zorder=3)
+    ax.set_yticks(y, df[label].astype(str))
+    ax.invert_yaxis()
+    ax.set_xlabel(effect)
+    _ref_line(ax, "v", 0)
+    lo = min(float(df[ci_low].min()), 0.0) if len(df) else -1.0
+    hi = max(float(df[ci_high].max()), 0.0) if len(df) else 1.0
+    span = max(hi - lo, 0.5)
+    if "padj" in df and len(df):
+        x_right = hi + 0.34 * span
+        ax.set_xlim(lo - 0.08 * span, x_right + 0.04 * span)
+        for row, fdr in enumerate(df["padj"]):
+            ax.text(x_right, row, f"FDR {_fmt_fdr(float(fdr))}", ha="right", va="center",
+                    fontsize=lock()["fonts"]["size_pt"]["annotation"])
+    else:
+        ax.set_xlim(lo - 0.08 * span, hi + 0.08 * span)
+    return _finish(fig, ax, own, project, name or data)
+
+
+def ccc_bubble(project, data, magnitude="magnitude_rank", ax=None, name=None):
+    """Cell-cell communication ligand-receptor dot plot (higher intensity = stronger interaction)."""
+    df = load_plot_data(project, data).dropna(
+        subset=["source", "target", "ligand_complex", "receptor_complex", "padj", magnitude]
+    )
+    if not df["padj"].between(0, 1).all():
+        raise ValueError("padj must be between zero and one")
+    pairs_x = list(dict.fromkeys((df["source"].astype(str) + " → " + df["target"].astype(str))))
+    pairs_y = list(dict.fromkeys((df["ligand_complex"].astype(str) + " → " + df["receptor_complex"].astype(str))))
+    h_mm = max(58, 22 + 5.2 * len(pairs_y))
+    fig, ax, own = _start(ax, "double", h_mm)
+    xi = {p: i for i, p in enumerate(pairs_x)}
+    yi = {p: i for i, p in enumerate(pairs_y)}
+    nlp = (-np.log10(df["padj"].clip(lower=1e-6))).clip(lower=0.15, upper=6.0)
+    if magnitude == "magnitude_rank" and df[magnitude].between(0, 1).all():
+        color_vals = 1.0 - df[magnitude].to_numpy(dtype=float)
+        cbar_lbl = "Strength\n(1 - rank)"
+    else:
+        color_vals = df[magnitude].to_numpy(dtype=float)
+        cbar_lbl = magnitude
+    ax._bioflow_continuous = True
+    marks = ax.scatter(
+        (df["source"].astype(str) + " → " + df["target"].astype(str)).map(xi),
+        (df["ligand_complex"].astype(str) + " → " + df["receptor_complex"].astype(str)).map(yi),
+        c=color_vals,
+        s=14.0 * nlp,
+        cmap=cmap("dotplot"),
+        edgecolors="none",
+        linewidths=0,
+    )
+    ax.set_xticks(range(len(pairs_x)), pairs_x, rotation=90)
+    ax.set_yticks(range(len(pairs_y)), pairs_y)
+    ax.set_xlim(-0.6, max(len(pairs_x) - 0.4, 0.4))
+    ax.set_ylim(len(pairs_y) - 0.5, -0.5)
+    ax.spines[["left", "bottom"]].set_visible(False)
+    ax.tick_params(length=0)
+    cb = ax.figure.colorbar(marks, ax=ax, shrink=0.5, aspect=8, pad=0.02, anchor=(0, 1.0))
+    cb.set_label(cbar_lbl, labelpad=2)
+    cb.outline.set_linewidth(0.4)
+    for value in (1, 2, 4):
+        ax.scatter([], [], s=value * 14.0, edgecolors="none", linewidths=0,
+                   color=lock()["lines"]["reference_line_color"], label=str(value), gid="neutral")
+    ax.legend(title="-log10(FDR)", loc="lower left", bbox_to_anchor=(1.02, 0.0), labelspacing=0.5,
+              alignment="left")
+    return _finish(fig, ax, own, project, name or data)
+
+
+def trajectory(project, data, x="UMAP1", y="UMAP2", time="dpt_pseudotime", genes=(), ax=None, name=None):
+    """Pseudotime embedding with optional side-by-side binned gene expression trends."""
+    df = load_plot_data(project, data).dropna(subset=[x, y, time])
+    gene_list = [g for g in genes if g in df.columns]
+    if gene_list:
+        fig, (ax_emb, ax_tr), own = _split_panel(ax, 1, 2, width="double", height_mm=62, width_ratios=[1.05, 1.0])
+    else:
+        fig, ax_emb, own = _start(ax, "single", 62)
+        ax_tr = None
+    ax_emb._bioflow_continuous = True
+    mark = ax_emb.scatter(
+        df[x], df[y], c=df[time], s=point_size(len(df), ax_emb),
+        alpha=point_alpha(len(df)), cmap=cmap("dotplot"), edgecolors="none", linewidths=0,
+    )
+    ax_emb.set_xticks([])
+    ax_emb.set_yticks([])
+    ax_emb.set(xlabel=x, ylabel=y)
+    ax_emb.set_aspect("equal", adjustable="datalim")
+    cb = ax_emb.figure.colorbar(mark, ax=ax_emb, shrink=0.6, aspect=10, pad=0.02)
+    cb.set_label("Pseudotime", labelpad=2)
+    cb.outline.set_linewidth(0.4)
+    if ax_tr is not None:
+        n_bins = min(12, max(2, int(df[time].nunique())))
+        bins = pd.cut(df[time], n_bins) if df[time].nunique() > 1 else df[time]
+        means = (
+            df.groupby(bins, observed=True, as_index=False)[[time, *gene_list]]
+            .mean()
+            .sort_values(time)
+        )
+        gpal = palette_lock(project, "trajectory_genes", gene_list)
+        for g in gene_list:
+            ax_tr.plot(means[time], means[g], color=gpal[g], lw=lock()["lines"]["data_line_pt"], label=gene_label(g))
+        ax_tr.set(xlabel="Pseudotime", ylabel="Mean expression")
+        _legend_right(ax_tr, markerscale=1)
+    return _finish(fig, ax_emb, own, project, name or data)
+
+
+def upset(project, data, feature="gene", group="dataset", max_intersections=12, ax=None, name=None):
+    """Minimalist UpSet intersection bar + membership dot-matrix plot inside constrained layout."""
+    df = load_plot_data(project, data).dropna(subset=[feature, group])
+    sets = df.groupby(feature)[group].agg(lambda values: tuple(sorted(set(map(str, values)))))
+    counts = sets.value_counts().head(max_intersections)
+    labels = sorted(df[group].astype(str).unique())
+    fig, (ax_bar, ax_mat), own = _split_panel(
+        ax, 2, 1, width="double", height_mm=max(72, 48 + 6 * len(labels)),
+        height_ratios=[1.45, max(0.75, 0.28 * len(labels))],
+    )
+    positions = np.arange(len(counts))
+    bar_col = lock()["palettes"]["categorical"][0]
+    na_col = lock()["palettes"]["na"]
+    ax_bar.bar(positions, counts.to_numpy(), color=bar_col, width=0.65, linewidth=0)
+    ax_bar.set_ylabel("Intersection size")
+    ax_bar.set_xticks([])
+    ax_bar.spines["bottom"].set_visible(False)
+    xlim = (-0.6, max(len(counts) - 0.4, 0.4))
+    ax_bar.set_xlim(*xlim)
+    for pos in positions:
+        ax_mat.scatter([pos] * len(labels), range(len(labels)), s=24, color=na_col,
+                       edgecolors="none", linewidths=0, zorder=1, gid="neutral")
+    for pos, membership in enumerate(counts.index):
+        rows = [labels.index(lbl) for lbl in membership if lbl in labels]
+        if len(rows) >= 2:
+            ax_mat.vlines(pos, min(rows), max(rows), color=bar_col, lw=lock()["lines"]["data_line_pt"], zorder=2)
+        if rows:
+            ax_mat.scatter([pos] * len(rows), rows, s=28, color=bar_col, edgecolors="none", linewidths=0, zorder=3)
+    ax_mat.set_xlim(*xlim)
+    ax_mat.set_ylim(len(labels) - 0.5, -0.5)
+    ax_mat.set_yticks(range(len(labels)), labels)
+    ax_mat.set_xticks([])
+    ax_mat.tick_params(length=0)
+    for sp in ax_mat.spines.values():
+        sp.set_visible(False)
+    return _finish(fig, ax_bar, own, project, name or data)
+
+
+def quadrant(project, data, x="lfc_x", y="lfc_y", gene="gene", label_top=4, ax=None, name=None):
+    """Four-quadrant effect concordance scatter plot."""
+    df = load_plot_data(project, data).dropna(subset=[x, y])
+    fig, ax, own = _start(ax, "double", 65)
+    groups = np.where(df[x] * df[y] > 0, "Concordant", "Discordant")
+    colors = palette_lock(project, "concordance", ["Concordant", "Discordant"])
+    items = []
+    per_group_n = max(1, label_top // 2)
+    for grp in ("Discordant", "Concordant"):
+        mask = groups == grp
+        sub = df.loc[mask]
+        if not len(sub):
+            continue
+        ax.scatter(sub[x], sub[y], s=point_size(len(df), ax) * 1.5, color=colors[grp],
+                   alpha=point_alpha(len(df)), edgecolors="none", linewidths=0, label=f"{grp} ({len(sub)})")
+        if gene in sub.columns:
+            top = sub.loc[(sub[x].abs() + sub[y].abs()).nlargest(per_group_n).index]
+            items.extend(
+                (float(r[x]), float(r[y]), gene_label(str(r[gene])))
+                for _, r in top.iterrows()
+            )
+    _ref_line(ax, "h", 0)
+    _ref_line(ax, "v", 0)
+    if items:
+        _place_labels(ax, items, lock()["fonts"]["size_pt"]["annotation"])
+    ax.set(xlabel=x, ylabel=y)
+    r_val = float(df[x].corr(df[y])) if len(df) >= 2 and float(df[x].std()) > 0 and float(df[y].std()) > 0 else np.nan
+    r_title = f"Pearson r = {r_val:.2f}" if np.isfinite(r_val) else "Concordance"
+    _legend_right(ax, title=r_title, markerscale=1.5)
+    return _finish(fig, ax, own, project, name or data)
+
+
+def ma_plot(project, data, mean="baseMean", effect="log2FoldChange", padj="padj",
+            alpha=0.05, lfc=0.0, ax=None, name=None):
+    """MA plot (log abundance vs log2FC) coloring Up, Down, and NS distinctly."""
+    df = load_plot_data(project, data).dropna(subset=[mean, effect])
+    df = df[df[mean] > 0]
+    fig, ax, own = _start(ax, "single", 60)
+    pal = palette_lock(project, "regulation", ["Up", "Down", "NS"])
+    sig = df[padj].lt(alpha) if padj in df.columns else pd.Series(False, index=df.index)
+    up = sig & (df[effect] > lfc)
+    down = sig & (df[effect] < -lfc)
+    s = min(max(point_size(len(df), ax) * 2.5, 2.0), 8.0)
+    for mask, key, lbl in ((~(up | down), "NS", "NS"), (down, "Down", "Down"), (up, "Up", "Up")):
+        sub = df.loc[mask]
+        if len(sub):
+            ax.scatter(sub[mean], sub[effect], s=s, edgecolors="none", linewidths=0,
+                       alpha=0.6 if key == "NS" else 0.9, color=pal[key], label=f"{lbl} ({len(sub)})")
+    ax.set(xscale="log", xlabel="Mean abundance", ylabel=effect)
+    _ref_line(ax, "h", 0)
+    _legend_right(ax, markerscale=1.4)
+    return _finish(fig, ax, own, project, name or data)
+
+
+def kaplan_meier(project, data, time="time", event="event", group="condition", ax=None, name=None):
+    """Minimalist Kaplan-Meier survival step curves with censor ticks and log-rank P-value."""
+    from scipy.stats import CensoredData, ecdf, logrank
+
+    df = load_plot_data(project, data)
+    if df[[time, event, group]].isna().any().any():
+        raise ValueError("missing values in survival columns are not allowed")
+    if (df[time] < 0).any() or not np.isfinite(df[time]).all() or not df[event].isin([0, 1]).all():
+        raise ValueError("finite nonnegative times and binary event indicators required")
+    groups = list(dict.fromkeys(df[group].astype(str)))
+    if len(groups) != 2:
+        raise ValueError("two groups required for log-rank comparison")
+    fig, ax, own = _start(ax, "single", 62)
+    colors = palette_lock(project, group, groups)
+    samples = []
+    for label in groups:
+        sub = df.loc[df[group].astype(str) == label]
+        sample = CensoredData.right_censored(sub[time].to_numpy(float), (sub[event] == 0).to_numpy())
+        samples.append(sample)
+        sf = ecdf(sample).sf
+        xs = np.r_[0.0, sf.quantiles]
+        ys = np.r_[1.0, sf.probabilities]
+        ax.step(xs, ys, where="post", color=colors[label], lw=lock()["lines"]["data_line_pt"],
+                label=f"{label} (n = {len(sub)})")
+        cens = sub.loc[sub[event] == 0, time].to_numpy(float)
+        if cens.size:
+            c_idx = np.searchsorted(xs, cens, side="right") - 1
+            c_prob = ys[np.clip(c_idx, 0, len(ys) - 1)]
+            ax.scatter(cens, c_prob, marker="|", s=20, color=colors[label], linewidths=0.7, zorder=3)
+    pval = float(logrank(*samples).pvalue) if int(df[event].sum()) > 0 else np.nan
+    p_txt = f"Log-rank P = {pval:.3g}" if np.isfinite(pval) else "Log-rank P = NA"
+    ax.legend(title=p_txt, loc="lower left")
+    ax.set(xlabel="Time", ylabel="Survival probability", ylim=(0, 1.05))
+    return _finish(fig, ax, own, project, name or data)
+

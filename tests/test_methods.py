@@ -86,7 +86,7 @@ def test_composite_figure_passes_checks(sc_result):
     from bioflow import plots
     from bioflow.figures import layout, save_figure
     proj, _ = sc_result
-    fig, ax = layout("AAABBBCC;DDDEEE..", width="double", height_mm=130)
+    fig, ax = layout("AC;B;DE", width="double", height_mm=175)
     plots.embedding(proj, ax=ax["A"], legend="on_data")
     plots.dotplot(proj, ax=ax["B"])
     plots.composition(proj, ax=ax["C"])

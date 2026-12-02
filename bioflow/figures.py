@@ -4,8 +4,12 @@ All visual values come from style.json at the repository root.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import itertools
 import json
+import os
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -14,12 +18,68 @@ import matplotlib.pyplot  # noqa: F401  (mpl.pyplot used by layout)
 from matplotlib import font_manager
 
 LOCK = Path(__file__).resolve().parent.parent / "style.json"
+STYLES_DIR = LOCK.parent / "styles"
 MM = 1 / 25.4
 
+_STYLE: ContextVar[str | Path | None] = ContextVar("bioflow_style", default=None)
+_SAVE_META: ContextVar[dict | None] = ContextVar("bioflow_save_meta", default=None)
 
-@lru_cache(maxsize=1)
+
+@lru_cache(maxsize=16)
+def _read_style(path: Path, mtime: int) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def available_styles() -> dict[str, Path]:
+    """Return available compliant style presets mapped to their JSON paths."""
+    out = {"default": LOCK}
+    if STYLES_DIR.is_dir():
+        for p in sorted(STYLES_DIR.glob("*.json")):
+            if not p.is_symlink() and p.is_file():
+                out[p.stem] = p
+    return out
+
+
+def resolve_style_path(name_or_path: str | Path | None) -> Path:
+    if name_or_path is None or name_or_path == "" or name_or_path == "default":
+        return LOCK
+    if isinstance(name_or_path, Path):
+        if not name_or_path.is_file():
+            raise ValueError(f"style file not found: {name_or_path}")
+        return name_or_path
+    s = str(name_or_path).strip()
+    if s in ("", "default"):
+        return LOCK
+    if re.fullmatch(r"[A-Za-z0-9_-]+", s):
+        preset = STYLES_DIR / f"{s}.json"
+        if preset.is_file() and not preset.is_symlink():
+            return preset
+        raise ValueError(f"unknown style preset: {s!r}")
+    p = Path(s)
+    if ".." in p.parts or p.suffix != ".json" or not p.is_file() or p.is_symlink():
+        raise ValueError(f"unknown style preset: {s!r}")
+    return p
+
+
 def lock() -> dict:
-    return json.loads(LOCK.read_text(encoding="utf-8"))
+    selected = _STYLE.get() or os.environ.get("BIOFLOW_STYLE")
+    path = resolve_style_path(selected)
+    return _read_style(path, path.stat().st_mtime_ns)
+
+
+lock.cache_clear = _read_style.cache_clear  # type: ignore[attr-defined]
+
+
+@contextmanager
+def use_style(name_or_path: str | Path | None):
+    resolve_style_path(name_or_path)
+    token = _STYLE.set(name_or_path)
+    try:
+        apply_style()
+        yield lock()
+    finally:
+        _STYLE.reset(token)
+        apply_style()
 
 
 def _font() -> str:
@@ -40,21 +100,38 @@ def apply_style() -> str:
     ln = L["lines"]
     try:  # scanpy first: its defaults (grid, sizes) are then overridden by the lock below
         import scanpy as sc
-        sc.settings.set_figure_params(dpi=120, dpi_save=L["export"]["dpi"], frameon=False,
-                                      vector_friendly=True, fontsize=s["base"])
+        set_fp = getattr(sc, "set_figure_params", sc.settings.set_figure_params)
+        set_fp(dpi=120, dpi_save=L["export"]["dpi"], frameon=False,
+               vector_friendly=True, fontsize=s["base"])
     except ImportError:
         pass
-    for name in ("sequential", "sequential_warm", "diverging"):
+    P = L["palettes"]
+    dot_pal = P.get("dotplot_sequential", ["#FFFFFF", "#FCE4E1", "#F5A399", "#DE4B39", "#C80815"])
+    cmap_defs = {
+        "sequential": mpl.colors.LinearSegmentedColormap.from_list("bioflow_sequential", P["sequential"]),
+        "sequential_warm": mpl.colors.LinearSegmentedColormap.from_list("bioflow_sequential_warm", P["sequential_warm"]),
+        "dotplot": mpl.colors.LinearSegmentedColormap.from_list("bioflow_dotplot", dot_pal),
+        "diverging": (
+            mpl.colormaps[L["diverging_cmap"]].copy()
+            if L.get("diverging_cmap")
+            else mpl.colors.LinearSegmentedColormap.from_list("bioflow_diverging", P["diverging"])
+        ),
+    }
+    for name, cm in cmap_defs.items():
         cname = f"bioflow_{name}"
-        cm = mpl.colors.LinearSegmentedColormap.from_list(cname, L["palettes"][name])
         if cname in mpl.colormaps:
             mpl.colormaps.unregister(cname)
-        mpl.colormaps.register(cm)
+        mpl.colormaps.register(cm, name=cname)
     mpl.rcParams.update({
         "font.family": "sans-serif", "font.sans-serif": [font],
+        "font.weight": "normal", "font.style": "normal",
         "font.size": s["base"], "axes.titlesize": s["title"], "axes.titleweight": L["fonts"]["title_weight"],
-        "axes.labelsize": s["label"], "xtick.labelsize": s["tick"], "ytick.labelsize": s["tick"],
+        "axes.labelsize": s["label"], "axes.labelweight": "normal",
+        "xtick.labelsize": s["tick"], "ytick.labelsize": s["tick"],
         "legend.fontsize": s["legend"], "legend.title_fontsize": s["legend"],
+        "mathtext.fontset": "custom", "mathtext.rm": font, "mathtext.sf": font,
+        "mathtext.it": f"{font}:italic" if L["fonts"].get("italic_genes") else font,
+        "mathtext.bf": font, "mathtext.default": "regular",
         "axes.linewidth": ln["axis_width_pt"], "xtick.major.width": ln["tick_width_pt"],
         "ytick.major.width": ln["tick_width_pt"], "xtick.major.size": ln["tick_length_pt"],
         "ytick.major.size": ln["tick_length_pt"], "xtick.minor.visible": False, "ytick.minor.visible": False,
@@ -65,7 +142,8 @@ def apply_style() -> str:
         "legend.frameon": False, "legend.borderaxespad": 0.2, "legend.handletextpad": 0.3,
         "legend.handlelength": 1.0, "legend.labelspacing": 0.25, "legend.columnspacing": 0.8,
         "pdf.fonttype": 42, "ps.fonttype": 42, "svg.fonttype": "none",
-        "savefig.dpi": L["export"]["dpi"], "figure.dpi": 120, "figure.facecolor": "white",
+        "savefig.dpi": L["export"]["dpi"], "figure.dpi": 120,
+        "figure.facecolor": "white", "axes.facecolor": "white", "savefig.facecolor": "white",
         "axes.prop_cycle": mpl.cycler(color=L["palettes"]["categorical"]),
         "image.cmap": "bioflow_sequential",
     })
@@ -193,7 +271,10 @@ def layout(mosaic: str, width: str = "double", height_mm: float = 120,
 
 def _row_key(ax):
     """Panels in the same layout row share a letter baseline."""
-    return (id(ax.figure), ax.get_subplotspec().rowspan.start)
+    sp = ax.get_subplotspec()
+    while hasattr(sp.get_gridspec(), "_subplot_spec") and sp.get_gridspec()._subplot_spec is not None:
+        sp = sp.get_gridspec()._subplot_spec
+    return (id(ax.figure), sp.rowspan.start)
 
 
 def _place_panel_letters(fig) -> None:
@@ -289,8 +370,19 @@ def check_figure(fig) -> list[str]:
     for t in texts:
         if t.get_fontsize() < min_pt - 0.01:
             issues.append(f"font too small ({t.get_fontsize():.1f} pt < {min_pt} pt): {t.get_text()[:30]!r}")
+        elif L["fonts"].get("forbid_bold") and abs(t.get_fontsize() - L["fonts"]["size_pt"]["base"]) > 0.05:
+            issues.append(
+                f"non-uniform font size ({t.get_fontsize():.1f} pt != {L['fonts']['size_pt']['base']} pt): "
+                f"{t.get_text()[:30]!r}"
+            )
+        if L["fonts"].get("forbid_bold"):
+            weight = t.get_fontweight()
+            if mpl.font_manager.weight_dict.get(str(weight), weight) not in (400, "400", "normal", "regular"):
+                issues.append(f"non-regular weight ({weight}): {t.get_text()[:30]!r}")
+        if not L["fonts"].get("italic_genes") and t.get_fontstyle() not in ("normal", None):
+            issues.append(f"non-regular style ({t.get_fontstyle()}): {t.get_text()[:30]!r}")
         fam = t.get_fontname()
-        if fam not in allowed and not t.get_text().startswith("$"):
+        if fam not in allowed and not (L["fonts"].get("italic_genes") and t.get_text().startswith("$")):
             issues.append(f"font {fam!r} not allowed: {t.get_text()[:30]!r}")
         try:
             boxes.append((t, t.get_window_extent(renderer)))
@@ -312,7 +404,9 @@ def check_figure(fig) -> list[str]:
     P = L["palettes"]
     allowed_cols = {P["na"].lower()}
     for v in P.values():
-        if isinstance(v, list):
+        if isinstance(v, str):
+            allowed_cols.add(v.lower())
+        elif isinstance(v, list):
             allowed_cols |= {c.lower() for c in v}
         elif isinstance(v, dict):
             allowed_cols |= {c.lower() for c in v.values()}
@@ -372,6 +466,12 @@ def save_figure(
     so the agent fixes them before using the figure. When saving directly into
     ``<project>/results/figures/``, snapshots the figure in ``results/figures/review/``.
     """
+    ctx_meta = _SAVE_META.get()
+    if ctx_meta:
+        if version_by == "bioflow" and ctx_meta.get("by"):
+            version_by = str(ctx_meta["by"])
+        if not version_note and ctx_meta.get("note"):
+            version_note = str(ctx_meta["note"])
     L = lock()["export"]
     stem = Path(path_stem)
     stem.parent.mkdir(parents=True, exist_ok=True)
@@ -492,3 +592,77 @@ def palette_lock(project, key: str, categories, refresh: bool = False) -> dict:
     lockd[key] = current
     path.write_text(json.dumps(lockd, indent=2, ensure_ascii=False), encoding="utf-8")
     return current
+
+
+def redraw_project(
+    project,
+    style: str | Path | None = None,
+    dataset: str | None = None,
+    *,
+    version_by: str = "agent",
+    version_note: str = "",
+) -> dict:
+    """Redraw recipe figures from saved plot_data CSVs without recomputing upstream steps."""
+    from . import decisions, gate, plan, recipes, recipes_bulk, recipes_omics, reflect
+
+    project = Path(project)
+    plan_doc = plan.load(project)
+    if not plan_doc:
+        raise ValueError("plan.yaml not found; draft and run a plan before redrawing figures")
+    draw = {
+        "sc_condition": recipes.sc_figure,
+        "spatial_condition": recipes.spatial_figure,
+        "bulk_condition": recipes_bulk.bulk_figure,
+        "omics_condition": recipes_omics.omics_figure,
+    }
+    raw_blocks = (
+        plan.contrast_blocks(plan_doc)
+        if hasattr(plan, "contrast_blocks")
+        else plan_doc.get("datasets", [])
+    )
+    blocks = {d["id"]: d for d in raw_blocks}
+    if dataset is not None and dataset not in blocks:
+        raise ValueError(f"unknown dataset {dataset!r}")
+    blocked_gate = {
+        g["dataset"]
+        for g in gate.load_all(project)
+        if any(i.get("level") == "block" and not i.get("accepted") for i in g.get("issues", []))
+    } | {
+        d.get("dataset") or str(d.get("key", "")).split(":", 1)[0]
+        for d in decisions.pending(project)
+        if ":gate:" in str(d.get("key", ""))
+    }
+    report = {}
+    note = version_note or f"redraw ({style or 'default'})"
+    meta_tok = _SAVE_META.set({"by": version_by, "note": note})
+    try:
+        with use_style(style):
+            for sf in sorted((project / "results" / "summary").glob("*.json")):
+                ds = sf.stem
+                if ds not in blocks or (dataset and ds != dataset):
+                    continue
+                summary = json.loads(sf.read_text(encoding="utf-8"))
+                if (
+                    summary.get("dropped")
+                    or summary.get("gate", {}).get("status") == "block"
+                    or ds in blocked_gate
+                ):
+                    report[ds] = {"ok": False, "skipped": "excluded or blocked by gate"}
+                    continue
+                eff = reflect.effective_dataset(project, blocks[ds], summary)
+                cap = project / "results" / "figures" / f"Figure_{ds}.caption.md"
+                caption = cap.read_bytes() if cap.exists() else None
+                try:
+                    stem = draw[eff["recipe"]](project, eff, summary)
+                    chk_file = stem.with_suffix(".check.json")
+                    report[ds] = (
+                        json.loads(chk_file.read_text(encoding="utf-8"))
+                        if chk_file.exists()
+                        else {"ok": True, "issues": []}
+                    )
+                finally:
+                    if caption is not None:
+                        cap.write_bytes(caption)
+    finally:
+        _SAVE_META.reset(meta_tok)
+    return report

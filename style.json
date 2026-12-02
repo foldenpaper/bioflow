@@ -1,8 +1,9 @@
 {
-  "version": "1.1",
-  "name": "BioFlow Mineral",
+  "version": "1.2",
+  "name": "BioFlow Minimalist Arial 8pt",
   "note": "Restrained, low-saturation journal style. Change values here only; every figure and check reads this file. Bump version and add a changelog line when the style evolves.",
   "changelog": [
+    "1.2 (2026-12-02): uniform 8 pt Arial Regular typography (no bold, upright gene labels), white-to-red dotplot gradient, RdYlBu_r diverging heatmap with white tile borders and light-gray empty-group mask.",
     "1.1 (2026-11-28): smaller, slightly translucent points for dense scatter (size also scales with panel area); dashed row/block guides in dot plots.",
     "1.0 (2026-11-27): journal sizes, typography scale, marker sizes, panel letters, layout spacing, full palette system.",
     "0.2 (2026-11-27): grayscale-safe ordering of the first 8 categorical colors."
@@ -17,17 +18,18 @@
       "DejaVu Sans"
     ],
     "size_pt": {
-      "base": 7,
-      "title": 7,
-      "label": 7,
-      "tick": 6,
-      "legend": 6,
-      "annotation": 6,
-      "panel_letter": 9
+      "base": 8,
+      "title": 8,
+      "label": 8,
+      "tick": 8,
+      "legend": 8,
+      "annotation": 8,
+      "panel_letter": 8
     },
-    "min_pt": 5,
+    "min_pt": 8,
     "title_weight": "normal",
-    "italic_genes": true
+    "italic_genes": false,
+    "forbid_bold": true
   },
   "lines": {
     "axis_width_pt": 0.6,
@@ -88,7 +90,7 @@
   },
   "layout": {
     "panel_letters": "lower",
-    "panel_letter_weight": "bold",
+    "panel_letter_weight": "normal",
     "panel_letter_offset_mm": [
       -4,
       2
@@ -158,6 +160,13 @@
       "#5C82A8",
       "#2B3F5C"
     ],
+    "dotplot_sequential": [
+      "#FFFFFF",
+      "#FCE4E1",
+      "#F5A399",
+      "#DE4B39",
+      "#C80815"
+    ],
     "sequential_warm": [
       "#F3F0EA",
       "#EAD2B8",
@@ -165,6 +174,9 @@
       "#A65D45",
       "#6B2E30"
     ],
-    "na": "#D9D9D9"
-  }
+    "na": "#D9D9D9",
+    "grid_border": "#FFFFFF",
+    "empty_group": "#EFEFEF"
+  },
+  "diverging_cmap": "RdYlBu_r"
 }
