@@ -1,0 +1,77 @@
+{
+ "card": "enrichmap_spatial_scoring",
+ "latest": {
+  "enrichmap_spatial_planted_domain": {
+   "case": "enrichmap_spatial_planted_domain",
+   "tier": "toy",
+   "why": "30x30 Visium-like hex grid with planted pericentral and periportal domains plus a random background gene set",
+   "metrics": {
+    "pericentral_auroc": {
+     "value": 0.9994,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "periportal_auroc": {
+     "value": 0.9992,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "planted_moran_i": {
+     "value": 0.9681,
+     "rule": ">= 0.70",
+     "ok": true
+    },
+    "random_set_q05_rate": {
+     "value": 0.0,
+     "rule": "<= 0.10",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 2.0,
+   "error": "",
+   "skipped": "",
+   "info": {
+    "random_set_abs_cohens_d": 0.0432
+   },
+   "date": "2026-12-02T10:42:45+08:00"
+  },
+  "enrichmap_spatial_null_trap": {
+   "case": "enrichmap_spatial_null_trap",
+   "tier": "trap",
+   "why": "Spatially homogeneous null grid with no domain signal; empirical q-values must stay calibrated",
+   "metrics": {
+    "false_positive_q05_share": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T10:42:45+08:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-02T10:42:45+08:00",
+   "bioflow": "0.30.0",
+   "commit": "53631d8a5a8c5506ca1c2d8813a0aaa796b2bff6",
+   "cases": {
+    "enrichmap_spatial_planted_domain": "pass",
+    "enrichmap_spatial_null_trap": "pass"
+   }
+  },
+  {
+   "date": "2026-12-02T10:37:51+08:00",
+   "bioflow": "0.30.0",
+   "commit": "53631d8a5a8c5506ca1c2d8813a0aaa796b2bff6",
+   "cases": {
+    "enrichmap_spatial_planted_domain": "pass",
+    "enrichmap_spatial_null_trap": "pass"
+   }
+  }
+ ]
+}

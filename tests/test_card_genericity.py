@@ -212,3 +212,34 @@ def test_plan_check_validates_markers_format(tmp_path):
     assert plan.check(_plan_with_markers({"CellA": ["G1", "G2"]})) == []
     assert plan.check(_plan_with_markers("library:my_panel")) == []
     assert plan.check(_plan_with_markers(str(gmt))) == []
+
+
+def test_enrichmap_spatial_scoring_requires_explicit_gene_sets(tmp_path, monkeypatch):
+    mod = _load_card_mod("enrichmap_spatial_scoring")
+    assert mod.DEFAULTS["gene_sets"] is None
+
+    spatial_int = _DummyAnnData(
+        np.array([[1, 2, 3, 4], [2, 1, 0, 5]], dtype=float),
+        pd.DataFrame({"sample": ["S1", "S1"]}, index=["Spot1", "Spot2"]),
+        var=pd.DataFrame(index=["G1", "G2", "G3", "G4"]),
+        obsm={"spatial": np.array([[0.0, 0.0], [1.0, 0.0]])},
+    )
+    with pytest.raises(ValueError, match="gene_sets is required"):
+        methods.run("enrichmap_spatial_scoring", spatial_int)
+    with pytest.raises(ValueError, match="no non-empty"):
+        methods.run("enrichmap_spatial_scoring", spatial_int, gene_sets={})
+    with pytest.raises(ValueError, match="log-normalized"):
+        methods.run("enrichmap_spatial_scoring", spatial_int, gene_sets={"SigA": ["G1", "G2"]})
+
+    gs_dict, gw = mod._resolve_gene_sets({"SigA": ["G1", "G2"], "Signed": {"up": ["G1"], "down": ["G3"]}}, None, "human")
+    assert gs_dict == {"SigA": ["G1", "G2"], "Signed": {"up": ["G1"], "down": ["G3"]}}
+    assert gw is None
+
+    gmt = tmp_path / "spatial_sig.gmt"
+    gmt.write_text("MechSet\tna\tYAP1\tWWTR1\n", encoding="utf-8")
+    assert mod._resolve_gene_sets(str(gmt), None, "human")[0] == {"MechSet": ["YAP1", "WWTR1"]}
+
+    base = tmp_path / "projects"
+    monkeypatch.setenv("BIOFLOW_PROJECTS", str(base))
+    library.add_resource(gmt, base=base, rid="mech_test", title="Mech Test", kind="gene_sets")
+    assert mod._resolve_gene_sets("library:mech_test", None, "human")[0] == {"MechSet": ["YAP1", "WWTR1"]}

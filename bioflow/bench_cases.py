@@ -215,6 +215,85 @@ def spatial_domains_and_svg(params, workdir, cache):
             "zonation_genes_in_top8_moran": len(top & zon) / 8}
 
 
+@case("enrichmap_spatial_planted_domain", packages=("enrichmap", "scanpy"))
+def enrichmap_spatial_planted_domain(params, workdir, cache):
+    """Visium-like hex grid with planted pericentral/periportal domains plus a random background set."""
+    import scanpy as sc
+    from scipy.stats import mannwhitneyu
+
+    s = toydata.make_spatial()
+    sc.pp.normalize_total(s, target_sum=1e4)
+    sc.pp.log1p(s)
+    sets = {**toydata.ZONATION, "RANDOM_SET": [f"Gene{i:04d}" for i in range(0, 10)]}
+    s = _run(
+        "enrichmap_spatial_scoring",
+        s,
+        workdir,
+        **{
+            "gene_sets": sets,
+            "n_control_sets": 100,
+            "compute_q_vals": True,
+            "group_key": "true_domain",
+            "treated": "pericentral",
+            "reference": "periportal",
+            "seed": 0,
+            **params,
+        },
+    )
+    m_pc = (s.obs["true_domain"] == "pericentral").to_numpy()
+    m_pp = ~m_pc
+    u_pc, _ = mannwhitneyu(s.obs.loc[m_pc, "pericentral_score"], s.obs.loc[m_pp, "pericentral_score"], alternative="two-sided")
+    u_pp, _ = mannwhitneyu(s.obs.loc[m_pp, "periportal_score"], s.obs.loc[m_pc, "periportal_score"], alternative="two-sided")
+    n_pc, n_pp = int(m_pc.sum()), int(m_pp.sum())
+    summary = s.uns["enrichmap"]["summary"].set_index("signature")
+    reg = s.uns["enrichmap"]["region_stats"].set_index("signature")
+    return {
+        "pericentral_auroc": float(u_pc / (n_pc * n_pp)),
+        "periportal_auroc": float(u_pp / (n_pc * n_pp)),
+        "planted_moran_i": float(summary.loc[["pericentral", "periportal"], "moran_i"].mean()),
+        "random_set_q05_rate": float((s.obs["RANDOM_SET_q"] < 0.05).mean()),
+        "random_set_abs_cohens_d": float(abs(reg.loc["RANDOM_SET", "cohens_d"])),
+    }
+
+
+@case("enrichmap_spatial_null_trap", packages=("enrichmap", "scanpy"))
+def enrichmap_spatial_null_trap(params, workdir, cache):
+    """Spatially homogeneous hex grid with no domain signal; empirical q-values must stay calibrated."""
+    import anndata as ad
+    import scanpy as sc
+
+    rng = np.random.default_rng(17)
+    genes = toydata._genes(300)
+    gidx = {g: i for i, g in enumerate(genes)}
+    base = rng.gamma(0.8, 0.8, len(genes))
+    for g in toydata.CELL_TYPES["Hepatocyte"]:
+        base[gidx[g]] += 20
+    n_rows, n_cols = 30, 30
+    coords, X = [], []
+    for r in range(n_rows):
+        for c in range(n_cols):
+            coords.append((c + 0.5 * (r % 2), r * np.sqrt(3) / 2))
+            X.append(rng.poisson(base * rng.lognormal(0, 0.2)))
+    obs = pd.DataFrame({"sample": "Section_null"}, index=[f"spot{i:04d}" for i in range(n_rows * n_cols)])
+    a = ad.AnnData(X=np.asarray(X, dtype=np.float32), obs=obs, var=pd.DataFrame(index=genes))
+    a.obsm["spatial"] = np.asarray(coords, dtype=float)
+    sc.pp.normalize_total(a, target_sum=1e4)
+    sc.pp.log1p(a)
+
+    null_sets = {
+        "NULL_A": [f"Gene{i:04d}" for i in range(0, 10)],
+        "NULL_B": [f"Gene{i:04d}" for i in range(50, 60)],
+    }
+    a = _run(
+        "enrichmap_spatial_scoring",
+        a,
+        workdir,
+        **{"gene_sets": null_sets, "n_control_sets": 100, "compute_q_vals": True, "seed": 0, **params},
+    )
+    fp = float(np.mean([(a.obs[f"{k}_q"] < 0.05).mean() for k in null_sets]))
+    return {"false_positive_q05_share": fp}
+
+
 # ---------------------------------------------------------------- bulk
 @case("bulk_planted_de", packages=("pydeseq2", "decoupler"))
 def bulk_planted_de(params, workdir, cache):

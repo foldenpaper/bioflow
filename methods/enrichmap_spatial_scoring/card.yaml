@@ -1,0 +1,83 @@
+id: enrichmap_spatial_scoring
+title: EnrichMap spatially informed gene set enrichment scoring
+slot: 11_enrichment
+modalities:
+- spatial
+status: verified
+default: false
+language: python
+when_to_use: >
+  Spatially resolved transcriptomics (Visium, Visium HD, Xenium, MERFISH) where pathways or
+  gene signatures form spatially contiguous domains or niches; models local spatial continuity
+  via kNN/Delaunay neighborhood smoothing, within-batch CV gene weighting (or signed up/down
+  weights), and an expression- and CV-matched random gene-set null model with empirical BH
+  q-values.
+when_not_to_use: >
+  Non-spatial datasets without obsm['spatial']; raw integer UMI counts prior to log-normalization;
+  animal- or donor-level condition comparisons using spot-level p-values (spatial smoothing
+  increases autocorrelation across neighboring spots—aggregate by biological replicate or verify
+  with pseudobulk GSEA for replicate-level claims); low-plex targeted panels (< ~200 genes) with
+  very large signatures where control sets overlap heavily (control_overlap > 0.1).
+requires:
+  raw_counts: false
+  obsm:
+  - spatial
+  packages:
+  - enrichmap>=0.3
+  - scanpy
+  - squidpy
+inputs:
+- Log-normalized AnnData (normalize_total + log1p in .X) with 2D coordinates in obsm['spatial']
+  and optional slide column obs[batch_key]
+- "gene_sets: explicit dict {sig: [genes] | {'up': [...], 'down': [...]}}, 'library:<id>[/<set>]',
+  .gmt/.json path, or 'hallmark'"
+outputs:
+- obs['<sig>_score'] (null-standardized spatial enrichment z-score) and obs['<sig>_q'] (empirical BH q-value)
+- uns['gene_contributions'], uns['null_model'], and uns['<prefix>']
+- results/tables/<prefix>_{summary,spot_scores,top_gene_contributions}[_region_stats].csv and
+  matching plot_data CSVs when project is provided
+pitfalls:
+- Preprint method (Celik & Secrier, bioRxiv 2025, DOI 10.1101/2025.05.30.656960; GPL-3.0); peer review pending.
+- Spatial smoothing aggregates local neighbors (default n_neighbors=6, n_rings=1), intentionally raising
+  spatial autocorrelation (Moran's I); spot-level region tests remain exploratory within-slice contrasts.
+- Multi-slide AnnData objects must specify batch_key (auto-detected from sample/library_id if present)
+  to prevent smoothing across distinct tissue sections.
+- Keep correct_spatial_covariates=False when null_model=True; GAM detrending removes the signature's own
+  broad spatial domain and introduces negative halos around compact domains.
+- Call per-spot significance using calibrated empirical q < 0.05 (compute_q_vals=True), not z > 1.96, and
+  check control_overlap and level_offset_ratio diagnostics in <prefix>_summary.csv.
+- Cross-species signatures (e.g. human gene sets on mouse tissue) rely on case-insensitive symbol matching;
+  report gene coverage and unmapped aliases.
+source:
+  citation: Celik & Secrier, bioRxiv, 2025
+  doi: 10.1101/2025.05.30.656960
+  pmid: ''
+  repo: https://github.com/secrierlab/EnrichMap
+receipts:
+  test: tests/test_methods.py::test_enrichmap_spatial_scoring_planted_and_null
+  verified_on: '2026-12-02: Python 3.12.13 (enrichmap 0.3.0, scanpy 1.12.6, squidpy 1.8.4, anndata 0.13.4);
+    toy + trap benchmarks (enrichmap_spatial_planted_domain & enrichmap_spatial_null_trap) passed'
+  versions:
+    python: 3.12.13
+    enrichmap: 0.3.0
+    scanpy: 1.12.6
+    squidpy: 1.8.4
+    anndata: 0.13.4
+    numpy: 2.5.5
+    pandas: 2.3.3
+    scipy: 1.16.3
+    statsmodels: 0.15.0
+benchmark:
+- case: enrichmap_spatial_planted_domain
+  tier: toy
+  why: 30x30 Visium-like hex grid with planted pericentral and periportal domains plus a random background gene set
+  pass:
+    pericentral_auroc: '>= 0.95'
+    periportal_auroc: '>= 0.95'
+    planted_moran_i: '>= 0.70'
+    random_set_q05_rate: '<= 0.10'
+- case: enrichmap_spatial_null_trap
+  tier: trap
+  why: Spatially homogeneous null grid with no domain signal; empirical q-values must stay calibrated
+  pass:
+    false_positive_q05_share: '<= 0.05'

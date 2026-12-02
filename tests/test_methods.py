@@ -115,3 +115,40 @@ def test_annotated_object_survives_shared_roundtrip(tmp_path):
     assert list(b.obs["cell_type"]) == list(a.obs["cell_type"])
     b = methods.run("pseudobulk_deseq2", b, t, dataset="D", treated="IR", reference="Sham")
     assert b.uns["pseudobulk_de"]
+
+
+def test_enrichmap_spatial_scoring_planted_and_null(tmp_path):
+    pytest.importorskip("enrichmap")
+    import scanpy as sc
+    from bioflow import bench_cases
+
+    proj = init_project("toy_enrichmap", tmp_path)
+    s = toydata.make_spatial()
+    sc.pp.normalize_total(s, target_sum=1e4)
+    sc.pp.log1p(s)
+    sets = {**toydata.ZONATION, "RANDOM_SET": [f"Gene{i:04d}" for i in range(0, 10)]}
+    out = methods.run(
+        "enrichmap_spatial_scoring",
+        s,
+        proj,
+        gene_sets=sets,
+        n_control_sets=100,
+        compute_q_vals=True,
+        group_key="true_domain",
+        treated="pericentral",
+        reference="periportal",
+        seed=0,
+    )
+    assert {"pericentral_score", "periportal_score", "pericentral_q", "periportal_q"} <= set(out.obs.columns)
+    assert (proj / "results/tables/enrichmap_summary.csv").exists()
+    assert (proj / "results/tables/enrichmap_region_stats.csv").exists()
+    assert (proj / "results/figures/plot_data/enrichmap_region_stats.csv").exists()
+
+    reg = out.uns["enrichmap"]["region_stats"].set_index("signature")
+    assert reg.loc["pericentral", "auroc"] >= 0.95
+    assert reg.loc["periportal", "auroc"] <= 0.05  # periportal is higher in reference (periportal) than pericentral
+    summary = out.uns["enrichmap"]["summary"].set_index("signature")
+    assert summary.loc[["pericentral", "periportal"], "moran_i"].mean() >= 0.70
+
+    null_res = bench_cases.REGISTRY["enrichmap_spatial_null_trap"]["fn"]({}, tmp_path / "null_trap", {})
+    assert null_res["false_positive_q05_share"] <= 0.05
