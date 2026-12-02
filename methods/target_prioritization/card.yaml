@@ -1,0 +1,35 @@
+id: target_prioritization
+title: Multi-evidence candidate target prioritization
+slot: 11_enrichment
+modalities:
+- bulk RNA-seq
+- proteomics
+- metabolomics
+status: verified
+default: false
+language: python
+when_to_use: Rank hypothesis-generating candidate targets from replicate-backed differential tables combined with declared external evidence weights.
+when_not_to_use: Unreplicated contrasts, negative/undefined weights, or claiming target validation without experimental follow-up.
+requires:
+  packages:
+  - scipy>=1.10
+inputs:
+- "AnnData with replicate-backed DE table in uns[de_key]; optional `evidence` dict {column: {gene: score}} and positive `weights`"
+outputs:
+- results/tables/target_scores.csv, plot data target_scores
+source:
+  citation: "Koscielny G et al., Open Targets: a platform for therapeutic target identification and validation. Nucleic Acids Res 45(D1):D985-D994 (2017)"
+  doi: 10.1093/nar/gkw1055
+  repo: https://platform.opentargets.org/
+benchmark:
+- case: target_prioritization_toy
+  tier: toy
+  pass:
+    known_answer: "== 1"
+- case: target_prioritization_trap
+  tier: trap
+  pass:
+    refused: "== 1"
+receipts:
+  test: tests/test_multiomics.py::test_known_answers_and_refusals
+  verified_on: "2026-12-02: seeded matched samples, three assays, toy and trap benchmarks"

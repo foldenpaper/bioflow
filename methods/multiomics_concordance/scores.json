@@ -1,0 +1,50 @@
+{
+ "card": "multiomics_concordance",
+ "latest": {
+  "multiomics_concordance_toy": {
+   "case": "multiomics_concordance_toy",
+   "tier": "toy",
+   "why": "",
+   "metrics": {
+    "known_answer": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:36:49+08:00"
+  },
+  "multiomics_concordance_trap": {
+   "case": "multiomics_concordance_trap",
+   "tier": "trap",
+   "why": "",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:36:49+08:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-02T18:36:49+08:00",
+   "bioflow": "0.38.0",
+   "commit": "a2dbd6aa9e06b2f8b5a013a373f8e039a29865a4",
+   "cases": {
+    "multiomics_concordance_toy": "pass",
+    "multiomics_concordance_trap": "pass"
+   }
+  }
+ ]
+}

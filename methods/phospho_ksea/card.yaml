@@ -1,0 +1,51 @@
+id: phospho_ksea
+title: Kinase-substrate enrichment analysis (Wiredja et al. exact KSEA z-score)
+slot: 11_enrichment
+modalities:
+- proteomics
+status: verified
+default: false
+language: python
+when_to_use: Replicated phosphoproteomics differential abundance tables with localized single-site identifiers (GENE_S123) and a curated kinase-substrate network (e.g. PhosphoSitePlus / NetworKIN).
+when_not_to_use: Unlocalized peptide tables, multi-site ambiguous phosphopeptides, protein-level abundance tables, or single-replicate experiments.
+requires:
+  packages:
+  - scipy>=1.10
+inputs:
+- Phosphosite DE table in uns[de_key] with site (or gene) and log2FoldChange; kinase-substrate network (dict, DataFrame, GMT/CSV/TSV, or library:<id>)
+outputs:
+- results/tables/phospho_ksea.csv (kinase, n_substrates, mean_substrate_lfc, enrichment, score, pvalue, padj, substrates), plot data phospho_ksea
+pitfalls:
+- Shared substrates across closely related kinases (e.g. AKT1/AKT2) produce correlated z-scores; inspect the substrates column before attributing an effect to a single isoform.
+- Site coordinates must match the same isoform/species numbering between the phosphoproteome table and the kinase-substrate database.
+source:
+  citation: "Wiredja DD, Koyutürk M, Chance MR. The KSEA App: a web-based tool for kinase activity inference from quantitative phosphoproteomics. Bioinformatics 33(21):3489-3491 (2017); Casado et al., Sci Signal (2013)"
+  doi: 10.1093/bioinformatics/btx415
+  pmid: '28655153'
+  repo: ''
+receipts:
+  test: tests/test_repos_extended.py::test_exact_python_ksea
+  verified_on: "2026-12-02: pure-Python exact Wiredja et al. (2017) z-score formula verified analytically and on planted/null/reversed/mismatch benchmarks"
+  versions: {}
+benchmark:
+  - case: phospho_ksea_planted
+    tier: toy
+    why: planted active kinase substrates recover exact Wiredja et al. z-score and BH FDR < 0.05
+    pass:
+      hit: "== 1"
+      exact_formula: "== 1"
+  - case: phospho_ksea_null
+    tier: trap
+    why: null phosphoproteome across 40 seeds stays calibrated after BH correction
+    pass:
+      null_rejection_rate: "<= 0.10"
+  - case: phospho_ksea_reversed
+    tier: trap
+    why: negating all phosphosite log2FoldChanges flips every kinase z-score sign identically
+    pass:
+      reversed: "== 1"
+  - case: phospho_ksea_mismatch
+    tier: trap
+    why: non-overlapping substrates, unlocalized gene symbols, multi-site strings, and n=1 tables are refused
+    pass:
+      refused: "== 1"

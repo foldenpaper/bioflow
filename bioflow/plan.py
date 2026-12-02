@@ -159,7 +159,7 @@ def draft(project, gses, organism: str | None = None, topic: str | None = None,
     for gse in gses:
         if (profiles or {}).get(gse):
             prof = profiles[gse]
-        elif gse.upper().startswith(("ST", "PXD")):  # Metabolomics Workbench, PRIDE
+        elif gse.upper().startswith(("ST", "PXD", "E-MTAB-", "S-BSST", "TCGA-")):  # MWB, PRIDE, BioStudies, GDC
             from . import repos
             prof = repos.profile(gse, organism)
         else:

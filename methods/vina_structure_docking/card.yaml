@@ -1,0 +1,21 @@
+id: vina_structure_docking
+title: Seeded AutoDock Vina / smina Pocket Docking
+slot: 24_docking
+modalities:
+- bulk RNA-seq
+- proteomics
+- metabolomics
+status: contract
+default: false
+language: python
+when_to_use: Prepared local small-molecule ligand and receptor PDBQT structures with an explicit 3D binding-pocket box.
+when_not_to_use: Blind whole-protein searches without pocket coordinates, unprotonated raw PDBs, or claiming binding affinity without orthogonal validation.
+requires: {}
+inputs:
+- Prepared receptor and ligand .pdbqt files, pocket `center` (x, y, z) and positive `box` dimensions in angstroms
+outputs:
+- results/tables/docking_poses.csv, results/tables/docking_poses.pdbqt
+source:
+  citation: "Eberhardt J, Santos-Martins D, Tillack AF, Forli S. AutoDock Vina 1.2.0: New Docking Methods, Expanded Force Field, and Python Bindings. J Chem Inf Model 61(8):3891-3898 (2021)"
+  doi: 10.1021/acs.jcim.1c00203
+  repo: https://autodock-vina.readthedocs.io/

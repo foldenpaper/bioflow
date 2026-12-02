@@ -13,6 +13,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="bioflow")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    a = sub.add_parser("synthesize", help="meta-analysis across matched independent cohorts")
+    a.add_argument("project")
+    a.add_argument("--orthologs", help="one-to-one mouse,human CSV mapping")
+
     a = sub.add_parser("intake", help="literature + dataset discovery -> plan.md")
     a.add_argument("topic")
     a.add_argument("--query", required=True, help="PubMed/GEO query, English")
@@ -396,6 +400,10 @@ def main(argv=None):
     b.add_argument("id"); b.add_argument("--base", default=None)
 
     args = ap.parse_args(argv)
+    if args.cmd == "synthesize":
+        from .synthesis import synthesize
+        print(synthesize(args.project, args.orthologs))
+        return
     if args.cmd == "doctor":
         from . import doctor
         rows = doctor.inspect(args.project)
@@ -785,7 +793,11 @@ def main(argv=None):
         from pathlib import Path
         from . import geo, repos
         for gse in args.gse:
-            prof = repos.profile(gse) if gse.upper().startswith(("PXD", "ST")) else geo.profile(gse, organism=args.organism)
+            prof = (
+                repos.profile(gse, organism=args.organism)
+                if gse.upper().startswith(("PXD", "ST", "E-MTAB-", "S-BSST", "TCGA-"))
+                else geo.profile(gse, organism=args.organism)
+            )
             print(geo.report(prof))
             if args.sheet:
                 Path(args.sheet).mkdir(parents=True, exist_ok=True)

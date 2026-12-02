@@ -17,15 +17,30 @@ def run(adata, project=None, **params):
     if p["sets"] is None:
         raise ValueError("sets are required: {set name: [feature ids]} or a resource name")
     net = enrich.to_net(p["sets"], p["organism"])
+    metabolite = p.get("modality", adata.uns.get("modality")) == "metabolomics"
+    if metabolite:
+        net = net.copy()
+        net["target"] = enrich.normalize_metabolite_names(net["target"], p.get("mapping"))
+        net = net[net["target"] != ""].drop_duplicates(["source", "target"])
     out = {}
     for group, de in enrich.de_tables(adata, p["de_key"]).items():
-        d = de.dropna(subset=["padj"])
+        d = de.dropna(subset=["padj"]).copy()
+        if metabolite:
+            d[p["id_col"]] = enrich.normalize_metabolite_names(d[p["id_col"]], p.get("mapping"))
+            d = d[d[p["id_col"]] != ""]
+            sort_cols = [c for c in ("padj", "pvalue") if c in d.columns]
+            if sort_cols:
+                d = d.sort_values(sort_cols, kind="mergesort")
+            d = d.drop_duplicates(p["id_col"], keep="first")
+            net_use = net
+        else:
+            net_use = enrich.match_case(net, d[p["id_col"]].astype(str))
         universe = set(d[p["id_col"]].astype(str))
         n = len(universe)
         rows = []
         for direction, mask in (("up", d.log2FoldChange > p["lfc"]), ("down", d.log2FoldChange < -p["lfc"])):
             hits = set(d.loc[(d.padj < p["padj"]) & mask, p["id_col"]].astype(str))
-            for s, members in net.groupby("source")["target"]:
+            for s, members in net_use.groupby("source")["target"]:
                 m = set(map(str, members)) & universe
                 if len(m) < p["min_size"]:
                     continue

@@ -120,6 +120,11 @@ def head_columns(url: str, nbytes: int = 65536) -> list[str]:
 
 
 def sample_columns(columns: list[str], kind: str) -> list[str]:
+    if kind == "fragpipe":
+        from .io import fragpipe_columns
+        return fragpipe_columns(columns)[1]
+    if kind == "spectronaut":
+        return [re.sub(r"^\[\d+\]\s*", "", c.removesuffix(".PG.Quantity")) for c in columns if c.endswith(".PG.Quantity")]
     if kind == "maxquant":
         lfq = [c[len("LFQ intensity "):] for c in columns if c.startswith("LFQ intensity ")]
         return lfq or [c[len("Intensity "):] for c in columns if c.startswith("Intensity ")]
@@ -183,8 +188,186 @@ def pride_profile(pxd: str, organism: str | None = None, meta: dict | None = Non
 
 
 def profile(acc: str, organism: str | None = None) -> geo.Profile:
-    if acc.upper().startswith("ST"):
-        return mwb_profile(acc.upper(), organism)
-    if acc.upper().startswith("PXD"):
-        return pride_profile(acc.upper(), organism)
+    up = acc.upper()
+    if up.startswith(("E-MTAB-", "S-BSST")):
+        return biostudies_profile(up, organism)
+    if up.startswith("TCGA-"):
+        return gdc_tcga_profile(up)
+    if up.startswith("ST"):
+        return mwb_profile(up, organism)
+    if up.startswith("PXD"):
+        return pride_profile(up, organism)
     return geo.profile(acc, organism=organism)
+
+
+def biostudies_profile(accession: str, organism: str | None = None, *, record=None, info=None, sdrf_text=None) -> geo.Profile:
+    """Profile a PageTab study using its SDRF biological samples and deposited files."""
+    from io import StringIO
+    from urllib.parse import quote
+
+    api = f"https://www.ebi.ac.uk/biostudies/api/v1/studies/{quote(accession, safe='')}"
+    record = _get(api) if record is None else record
+    info = _get(api + "/info") if info is None else info
+    section = record.get("section") or {}
+    attrs = {str(a.get("name", "")).lower(): a.get("value", "") for a in (section.get("attributes") or []) if isinstance(a, dict)}
+
+    def file_paths(node):
+        if isinstance(node, list):
+            for item in node:
+                yield from file_paths(item)
+        elif isinstance(node, dict):
+            if node.get("path"):
+                yield node["path"]
+            for key in ("files", "subsections"):
+                yield from file_paths(node.get(key) or [])
+
+    base = str((info or {}).get("ftpLink", "")).replace("ftp://", "https://").rstrip("/")
+    paths = {p: base + "/Files/" + quote(str(p)) for p in file_paths(section) if base}
+    sheet = next((u for p, u in paths.items() if re.search(r"\.sdrf\.(txt|tsv)$", str(p), re.I)), None)
+    if sdrf_text is None and sheet:
+        response = requests.get(sheet, timeout=60)
+        response.raise_for_status()
+        sdrf_text = response.text
+    prof = geo.Profile(
+        accession,
+        attrs.get("title", accession),
+        attrs.get("description", ""),
+        "",
+        "",
+        [],
+        list(paths.values()),
+        pd.DataFrame(),
+    )
+    if not sdrf_text:
+        return prof
+    sd = pd.read_csv(StringIO(sdrf_text), sep="\t", dtype=str).fillna("")
+    sd.columns = sd.columns.str.strip().str.lower()
+    src_col = next((c for c in sd.columns if c == "source name"), sd.columns[0])
+    rows = []
+    seen_samples: dict[str, int] = {}
+    for sid, group in sd.groupby(src_col, sort=False):
+        ch = {}
+        for col in group:
+            m = re.fullmatch(r"(?:characteristics|factor value)\[(.+)\]", col)
+            if m and group[col].nunique() == 1 and group[col].iloc[0]:
+                ch[m[1].strip()] = group[col].iloc[0]
+        files = list(dict.fromkeys(paths[v] for col in group if "file" in col for v in group[col] if v in paths))
+        formats = [geo.file_format(url) for url in files]
+        mod = geo.guess_modality(" ".join([attrs.get("title", ""), attrs.get("description", ""), *group.iloc[0], *files]))
+        base_clean = geo._clean_sample_name(str(sid))
+        base_clean = re.sub(r"[^A-Za-z0-9_.+-]+", "_", base_clean).strip("._") or "sample"
+        seen_samples[base_clean] = seen_samples.get(base_clean, 0) + 1
+        clean_sample = base_clean if seen_samples[base_clean] == 1 else f"{base_clean}_{seen_samples[base_clean]}"
+        rows.append(
+            dict(
+                gsm=str(sid),
+                sample=clean_sample,
+                title=str(sid),
+                organism=ch.get("organism", ""),
+                source=ch.get("organism part", ""),
+                characteristics=ch,
+                files=files,
+                formats=formats,
+                modality=mod,
+                reader=geo.reader_for(formats, mod),
+                sra=False,
+            )
+        )
+    prof.samples = pd.DataFrame(rows)
+    prof.organism = "; ".join(dict.fromkeys(row["organism"] for row in rows if row["organism"]))
+    for mod, part in prof.samples.groupby("modality"):
+        g = geo.summarize_group(part, organism)
+        if mod == "bulk RNA-seq" and part["reader"].eq("counts_file").all():
+            g["counts"] = {"source": "per_sample"}
+        prof.groups[mod] = g
+    return prof
+
+
+def gdc_tcga_profile(project_id: str, *, hits=None) -> geo.Profile:
+    """Return open STAR-count files, specimen identifiers, and patient-level survival metadata."""
+    import json
+
+    if not re.fullmatch(r"TCGA-[A-Z0-9]+", project_id):
+        raise ValueError("expected a TCGA project identifier")
+    if hits is None:
+        filters = {
+            "op": "and",
+            "content": [
+                {"op": "in", "content": {"field": f, "value": [v]}}
+                for f, v in (
+                    ("cases.project.project_id", project_id),
+                    ("analysis.workflow_type", "STAR - Counts"),
+                    ("access", "open"),
+                    ("data_type", "Gene Expression Quantification"),
+                )
+            ],
+        }
+        fields = (
+            "file_id,associated_entities.entity_submitter_id,cases.submitter_id,cases.samples.submitter_id,"
+            "cases.samples.sample_type,cases.demographic.vital_status,cases.demographic.days_to_death,"
+            "cases.diagnoses.days_to_last_follow_up,cases.follow_ups.days_to_follow_up"
+        )
+        hits = []
+        while True:
+            response = requests.get(
+                "https://api.gdc.cancer.gov/files",
+                params={"filters": json.dumps(filters), "fields": fields, "size": 500, "from": len(hits), "sort": "file_id:asc"},
+                timeout=60,
+            )
+            response.raise_for_status()
+            data = response.json()["data"]
+            hits.extend(data["hits"])
+            if len(hits) >= data["pagination"]["total"]:
+                break
+            if not data["hits"]:
+                raise ValueError("incomplete GDC pagination")
+    rows, clinical = [], {}
+    for hit in hits:
+        entities = [x.get("entity_submitter_id", "") for x in (hit.get("associated_entities") or []) if isinstance(x, dict)]
+        for case in hit.get("cases") or []:
+            patient = case["submitter_id"]
+            demo = case.get("demographic") or {}
+            status = str(demo.get("vital_status") or "").lower()
+            follow = [
+                r.get(k)
+                for key, k in (("diagnoses", "days_to_last_follow_up"), ("follow_ups", "days_to_follow_up"))
+                for r in (case.get(key) or [])
+                if isinstance(r, dict) and r.get(k) is not None
+            ]
+            time = demo.get("days_to_death") if status == "dead" else max(follow, default=None)
+            clinical[patient] = dict(patient=patient, days=time, event={"alive": 0, "dead": 1}.get(status))
+            specimens = case.get("samples") or []
+            for spec in specimens:
+                raw_name = str(spec["submitter_id"])
+                if not any(v == raw_name or str(v).startswith(raw_name + "-") for v in entities) and (
+                    entities or len(specimens) != 1
+                ):
+                    continue
+                clean_name = re.sub(r"[^A-Za-z0-9_.+-]+", "_", raw_name).strip("._") or "sample"
+                rows.append(
+                    dict(
+                        gsm=raw_name,
+                        sample=clean_name,
+                        title=raw_name,
+                        organism="Homo sapiens",
+                        source=spec.get("sample_type", ""),
+                        modality="bulk RNA-seq",
+                        characteristics={"sample type": spec.get("sample_type", ""), "patient": patient},
+                        files=["https://api.gdc.cancer.gov/data/" + str(hit["file_id"])],
+                        formats=["counts_table"],
+                        reader="counts_file",
+                        sra=False,
+                        _file_id=str(hit["file_id"]),
+                    )
+                )
+    if not rows:
+        return geo.Profile(project_id, project_id, "", "", "Homo sapiens", [], [], pd.DataFrame())
+    df = pd.DataFrame(rows).sort_values(["sample", "_file_id"]).reset_index(drop=True)
+    n_dups = int(df["sample"].duplicated().sum())
+    if n_dups:
+        df = df.drop_duplicates("sample", keep="first").reset_index(drop=True)
+    df = df.drop(columns=["_file_id"])
+    extra = {"counts": {"source": "gdc_star"}, "clinical": list(clinical.values())}
+    if n_dups:
+        extra["aliquot_duplicates_dropped"] = n_dups
+    return _group(project_id, project_id, "Homo sapiens", "bulk RNA-seq", df, extra, None)

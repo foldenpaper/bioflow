@@ -1,0 +1,102 @@
+{
+ "card": "phospho_ksea",
+ "latest": {
+  "phospho_ksea_planted": {
+   "case": "phospho_ksea_planted",
+   "tier": "toy",
+   "why": "planted active kinase substrates recover exact Wiredja et al. z-score and BH FDR < 0.05",
+   "metrics": {
+    "hit": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "exact_formula": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.9,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:42:23+08:00"
+  },
+  "phospho_ksea_null": {
+   "case": "phospho_ksea_null",
+   "tier": "trap",
+   "why": "null phosphoproteome across 40 seeds stays calibrated after BH correction",
+   "metrics": {
+    "null_rejection_rate": {
+     "value": 0.075,
+     "rule": "<= 0.10",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:42:23+08:00"
+  },
+  "phospho_ksea_reversed": {
+   "case": "phospho_ksea_reversed",
+   "tier": "trap",
+   "why": "negating all phosphosite log2FoldChanges flips every kinase z-score sign identically",
+   "metrics": {
+    "reversed": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:42:23+08:00"
+  },
+  "phospho_ksea_mismatch": {
+   "case": "phospho_ksea_mismatch",
+   "tier": "trap",
+   "why": "non-overlapping substrates, unlocalized gene symbols, multi-site strings, and n=1 tables are refused",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:42:23+08:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-02T18:42:23+08:00",
+   "bioflow": "0.38.0",
+   "commit": "a2dbd6aa9e06b2f8b5a013a373f8e039a29865a4",
+   "cases": {
+    "phospho_ksea_planted": "pass",
+    "phospho_ksea_null": "pass",
+    "phospho_ksea_reversed": "pass",
+    "phospho_ksea_mismatch": "pass"
+   }
+  },
+  {
+   "date": "2026-12-02T18:36:49+08:00",
+   "bioflow": "0.38.0",
+   "commit": "a2dbd6aa9e06b2f8b5a013a373f8e039a29865a4",
+   "cases": {
+    "phospho_ksea_planted": "pass",
+    "phospho_ksea_null": "pass",
+    "phospho_ksea_reversed": "pass",
+    "phospho_ksea_mismatch": "pass"
+   }
+  }
+ ]
+}

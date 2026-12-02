@@ -277,3 +277,34 @@ def make_metabolomics(n_per_group: int = 6, n_features: int = 300, n_qc: int = 4
     for c in ("condition", "sample_type"):
         obs[c] = obs[c].astype("category")
     return ad.AnnData(X=np.asarray(X, dtype=np.float64), obs=obs, var=pd.DataFrame(index=feats))
+
+
+def make_multiomics(seed: int = 42):
+    """Matched biological samples and three assays with shared latent sample variation."""
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    obs = pd.DataFrame({"condition": ["A"] * 12 + ["B"] * 12}, index=[f"S{i:02}" for i in range(24)])
+    latent = rng.normal(size=(24, 2))
+    result = {}
+    for name in ("RNA", "Proteomics", "Metabolomics"):
+        weights = rng.normal(size=(2, 60))
+        effects = np.tile([2.0, -2.0, 2.0, -2.0], 15)
+        if name == "Proteomics":
+            effects[2::4] *= -1
+            effects[3::4] *= -1
+        X = latent @ weights + rng.normal(0, 0.15, (24, 60)) + obs["condition"].eq("B").to_numpy()[:, None] * effects
+        a = ad.AnnData(X, obs=obs.copy(), var=pd.DataFrame(index=[f"G{i}" for i in range(60)]))
+        a.obsm["latent"] = latent.copy()
+        a.uns["contrast"] = {"treated": "B", "reference": "A"}
+        a.uns["de"] = pd.DataFrame(
+            {
+                "gene": a.var_names,
+                "log2FoldChange": X[12:].mean(0) - X[:12].mean(0),
+                "n_samples_reference": 12,
+                "n_samples_treated": 12,
+            }
+        )
+        result[name] = a
+    return result
+

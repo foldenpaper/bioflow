@@ -75,6 +75,8 @@ METHOD_TEXT = {
                          "moderated t statistics (limma method, design {design}), Benjamini-Hochberg adjusted P",
     "ora_hypergeom": "Pathway over-representation of changed features was tested by the hypergeometric test "
                      "with all measured features as background, up and down separately",
+    "phospho_ksea": "Kinase activities were inferred from phosphosite log2 fold changes by kinase-substrate "
+                    "enrichment analysis (KSEA z-score, Benjamini-Hochberg adjusted P)",
     "pseudobulk_deseq2": "Condition differences were tested by pseudobulk DESeq2: counts summed per "
                          "sample and {group}, samples as replicates, Benjamini-Hochberg adjusted P",
 }
@@ -96,7 +98,8 @@ def _fmt(x) -> str:
 def _numbers_table(project: Path, ds: str, rows: list[tuple[str, float]]):
     t = project / "results" / "tables" / ds
     t.mkdir(parents=True, exist_ok=True)
-    pd.DataFrame(rows, columns=["what", "value"]).to_csv(t / "summary_numbers.csv", index=False)
+    full = [*rows, ("fdr threshold", 0.05)]
+    pd.DataFrame(full, columns=["what", "value"]).to_csv(t / "summary_numbers.csv", index=False)
 
 
 def _top_genes(project: Path, ds: str, group: str, n=5, padj=0.05, lfc=1.0):
@@ -599,6 +602,19 @@ def draft_report(project, title: str | None = None) -> Path:
           "## References", "<!-- AGENT: numbered, verified (PMID or DOI); unverified marked UNVERIFIED. -->", ""]
     for d in blocks:
         L.append(f"- {d['gse']}: {source_url(d['gse'])}")
+    meta_path = project / "results/tables/_synthesis/meta_de.csv"
+    if meta_path.exists():
+        meta = pd.read_csv(meta_path)
+        n = int(meta["padj"].lt(0.05).sum())
+        _numbers_table(project, "_synthesis", [("pooled significant", n), ("pooled tested", len(meta))])
+        idx = L.index("## References")
+        L[idx:idx] = [
+            "## Cross-cohort synthesis",
+            "",
+            f"Across matched contrasts, {n} of {len(meta)} pooled gene tests met BH FDR < 0.05. "
+            "Study counts, direction agreement and heterogeneity are recorded in meta_de.csv.",
+            "",
+        ]
     waiting = [q for q in decisions.pending(project)]
     if waiting:
         L.insert(2, "> **Waiting for decisions:** " + "; ".join(f"{q.get('dataset') or ''} {q['title']}"

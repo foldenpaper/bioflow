@@ -107,7 +107,7 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
         kw = dict(p.get("enrichment") or {})
         try:
             if enr != "adhoc":
-                kw.update(de_key="de", organism=d.get("organism"))
+                kw.update(de_key="de", organism=d.get("organism"), modality=d["modality"])
             a = run_step_card(project, d, "enrichment", enr, a, ds, **kw)
             if enr == "adhoc":
                 ran_built.append("enrichment")
@@ -115,11 +115,12 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
             _step(project, ds, "11", "failed", enr, f"{type(e).__name__}: {str(e)[:120]}")
             decisions.notify(project, f"{ds}:enrichment:failed", f"{enr} failed, run went on", str(e)[:200],
                              dataset=ds, step="11")
-        for key in ("gsea", "ora"):
+        for key in ("gsea", "ora", "ksea"):
             t = a.uns.get(key)
             if isinstance(t, pd.DataFrame) and len(t):
                 sig = t[t["padj"] < 0.05]
-                label = sig["set"] + (" (" + sig["direction"] + ")" if "direction" in sig else "")
+                set_col = "set" if "set" in sig else ("kinase" if "kinase" in sig else sig.columns[0])
+                label = sig[set_col].astype(str) + (" (" + sig["direction"] + ")" if "direction" in sig else "")
                 summary[key] = {"n_significant": int(len(sig)), "tested": int(len(t)),
                                 "up": list(label[sig.score > 0].head(5)), "down": list(label[sig.score < 0].head(5))}
     else:
@@ -141,7 +142,7 @@ def omics_figure(project, d: dict, summary: dict, name: str | None = None) -> Pa
     _step(project, ds, "09", "running", "bioflow.plots")
     P = f"{ds}/"
     pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
-    enr = next((n for n in ("gsea", "ora") if (pd_dir / f"{n}.csv").exists()), None)
+    enr = next((n for n in ("gsea", "ora", "phospho_ksea") if (pd_dir / f"{n}.csv").exists()), None)
     fig, ax = layout("AB;CD" + (";EE" if enr else ""), width="double", height_mm=200 if enr else 140,
                      height_ratios=[1, 1.1, 0.8] if enr else [1, 1.1])
     plots.pca(project, P + "pca", ax=ax["A"])
@@ -157,9 +158,13 @@ def omics_figure(project, d: dict, summary: dict, name: str | None = None) -> Pa
         ax["C"].set_axis_off()
         ax["D"].set_axis_off()
     if enr:
-        plots.enrichment(project, P + enr, ax=ax["E"], pretty=enr == "gsea",
-                         title="Hallmark GSEA (NES)" if enr == "gsea" else "Pathway over-representation",
-                         xlabel="NES" if enr == "gsea" else "Share of set changed (signed)")
+        titles = {
+            "gsea": ("Hallmark GSEA (NES)", "NES"),
+            "ora": ("Pathway over-representation", "Share of set changed (signed)"),
+            "phospho_ksea": ("Kinase-substrate enrichment (KSEA)", "KSEA z-score"),
+        }
+        ttl, xlb = titles[enr]
+        plots.enrichment(project, P + enr, ax=ax["E"], pretty=enr == "gsea", title=ttl, xlabel=xlb)
     out = Path(project) / "results" / "figures" / (name or f"Figure_{ds}")
     save_figure(fig, out)
     n = summary["replicates"]

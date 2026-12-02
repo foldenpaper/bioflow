@@ -25,10 +25,21 @@ def organism_name(org: str | None) -> str:
     )
 
 
+_RESOURCE_LABELS = {
+    "hallmark": ("MSigDB Hallmark", "Hallmark gene sets"),
+    "go_bp": ("GO Biological Process (MSigDB)", "GO BP gene sets"),
+    "go_mf": ("GO Molecular Function (MSigDB)", "GO MF gene sets"),
+    "go_cc": ("GO Cellular Component (MSigDB)", "GO CC gene sets"),
+    "reactome": ("Reactome (MSigDB)", "Reactome gene sets"),
+    "kegg": ("KEGG (MSigDB)", "KEGG gene sets"),
+    "wikipathways": ("WikiPathways (MSigDB)", "WikiPathways gene sets"),
+}
+
+
 def genesets_label(gs, *, full: bool = False, base=None, sha: str | None = None) -> str:
     """Human-readable label for plan ``enrichment.gene_sets`` shared across reports and captions."""
-    if gs == "hallmark":
-        return "MSigDB Hallmark" if full else "Hallmark gene sets"
+    if isinstance(gs, str) and gs in _RESOURCE_LABELS:
+        return _RESOURCE_LABELS[gs][0 if full else 1]
     if isinstance(gs, str) and gs.startswith(("library:", "lib:")):
         from . import library, provenance
         try:
@@ -109,20 +120,8 @@ def to_net(sets, organism: str | None = None, weighted: bool = False, base=None)
             p = Path(sets)
             provenance.note_input(p)
             return to_net(library.parse_geneset_file(p), organism=organism, weighted=weighted, base=base)
-        import decoupler as dc
-
-        org = organism_name(organism)
-        if sets == "hallmark":
-            net = dc.op.hallmark(organism=org)
-        elif sets == "collectri":
-            net = dc.op.collectri(organism=org)
-        elif sets == "progeny":
-            net = dc.op.progeny(organism=org)
-        else:
-            raise ValueError(
-                f"unknown gene-set resource {sets!r}: hallmark, collectri, progeny, library:<id>, a .gmt path, or a dict"
-            )
-        return net
+        net = _resource_net(sets, organism_name(organism))
+        return net if weighted or "weight" not in net.columns else net[["source", "target"]]
     rows = []
     for s, genes in sets.items():
         if isinstance(genes, dict):
@@ -131,6 +130,111 @@ def to_net(sets, organism: str | None = None, weighted: bool = False, base=None)
             rows += [(s, g, 1.0) for g in genes]
     net = pd.DataFrame(rows, columns=["source", "target", "weight"])
     return net if weighted else net[["source", "target"]]
+
+
+def _explode_complex_targets(net: pd.DataFrame) -> pd.DataFrame:
+    if net.empty or "target" not in net.columns:
+        return net
+    mask = net["target"].astype(str).str.startswith("COMPLEX:", na=False)
+    if not mask.any():
+        return net
+    out = net.copy()
+    out.loc[mask, "target"] = out.loc[mask, "target"].astype(str).str.removeprefix("COMPLEX:").str.split("_")
+    out = out.explode("target")
+    out["target"] = out["target"].astype(str).str.strip()
+    out = out[out["target"] != ""]
+    return out.drop_duplicates(["source", "target"]).reset_index(drop=True)
+
+
+def _resource_net(name: str, organism: str) -> pd.DataFrame:
+    import os
+    import tempfile
+    from filelock import FileLock
+    from . import provenance
+
+    prefixes = {
+        "go_bp": ("GOBP_", "GO_BP_"),
+        "go_mf": ("GOMF_", "GO_MF_"),
+        "go_cc": ("GOCC_", "GO_CC_"),
+        "reactome": ("REACTOME_",),
+        "kegg": ("KEGG_",),
+        "wikipathways": ("WP_", "WIKIPATHWAYS_"),
+    }
+    if name not in {"hallmark", "collectri", "progeny", *prefixes}:
+        raise ValueError(
+            f"unknown gene-set resource {name!r}: hallmark, collectri, progeny, "
+            f"{', '.join(prefixes)}, library:<id>, a .gmt path, or a dict"
+        )
+    cache_root = Path(os.environ.get("BIOFLOW_CACHE") or (Path.home() / ".cache" / "bioflow"))
+    folder = cache_root / "genesets"
+    folder.mkdir(exist_ok=True, parents=True)
+    path = folder / f"{name}_{organism}.tsv"
+    with FileLock(str(path) + ".lock"):
+        if not path.exists():
+            import decoupler as dc
+
+            try:
+                if name in prefixes:
+                    raw = dc.op.resource("MSigDB", organism=organism)
+                    keep = raw["geneset"].astype(str).str.startswith(prefixes[name], na=False)
+                    net = raw.loc[keep, ["geneset", "genesymbol"]].dropna()
+                    net = net.rename(columns={"geneset": "source", "genesymbol": "target"}).drop_duplicates()
+                else:
+                    net = getattr(dc.op, name)(organism=organism)
+                net = _explode_complex_targets(net)
+                if net.empty:
+                    raise ValueError("resource returned no gene sets")
+            except Exception as exc:
+                raise RuntimeError(
+                    f"Cannot populate {path}. Connect to the resource service or provide a local GMT."
+                ) from exc
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False) as f:
+                temp = Path(f.name)
+            try:
+                net.to_csv(temp, sep="\t", index=False)
+                temp.replace(path)
+            finally:
+                temp.unlink(missing_ok=True)
+    provenance.note_input(path, resource_id=f"{name}:{organism}")
+    return _explode_complex_targets(pd.read_csv(path, sep="\t"))
+
+
+def normalize_metabolite_names(values, mapping=None) -> list[str]:
+    import re
+    from . import provenance
+
+    def clean(value) -> str:
+        text = str(value).strip()
+        text = re.sub(r"\s*\[(?:\d*M[^\]]*)\]\d*[+-]?$", "", text, flags=re.I)
+        text = re.sub(r"\s+(?:sodium|potassium|lithium|ammonium|hydrochloride)(?:\s+salt)?$", "", text, flags=re.I)
+        text = re.sub(r"^(?:dl|[dl]|\([+-]\))[- ]+", "", text, flags=re.I)
+        return re.sub(r"[^a-z0-9]+", "", text.casefold())
+
+    synonyms = {
+        "lacticacid": "lactate",
+        "pyruvicacid": "pyruvate",
+        "citricacid": "citrate",
+        "succinicacid": "succinate",
+        "fumaricacid": "fumarate",
+        "malicacid": "malate",
+        "glutamicacid": "glutamate",
+        "asparticacid": "aspartate",
+        "2oxoglutaricacid": "alphaketoglutarate",
+        "alphaketoglutaricacid": "alphaketoglutarate",
+        "akg": "alphaketoglutarate",
+    }
+    if mapping is not None:
+        if isinstance(mapping, (str, Path)):
+            mp = Path(mapping)
+            if mp.is_file():
+                provenance.note_input(mp)
+            table = pd.read_csv(mp)
+        else:
+            table = mapping
+        synonyms.update(
+            {clean(a): clean(b) for a, b in table[["alias", "canonical"]].itertuples(index=False, name=None)}
+        )
+    return [synonyms.get(clean(v), clean(v)) for v in values]
 
 
 def match_case(net: pd.DataFrame, genes) -> pd.DataFrame:

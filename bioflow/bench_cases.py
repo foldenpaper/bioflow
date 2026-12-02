@@ -879,3 +879,138 @@ def composition_depth_confounded_null(params, workdir, cache):
     det_a = _run("composition_clr_limma", ad.AnnData(np.empty((len(det_obs), 0)), obs=det_obs), workdir, treated="B", reference="A")
     zero_shift = float(abs(det_a.uns["composition_test"].set_index("cell_type").loc["c0", "log2fc_clr"]))
     return {"false_positives": float((t["padj"] < 0.05).sum()), "max_zero_type_shift": zero_shift}
+
+
+@case("phospho_ksea_planted", packages=("anndata", "scipy"))
+def phospho_ksea_planted(params, workdir, cache):
+    import anndata as ad
+
+    a = ad.AnnData(np.empty((0, 0)))
+    sites = [f"G{i}_S1" for i in range(80)]
+    values = np.random.default_rng(41).normal(0, 0.2, len(sites))
+    values[:12] += 2.0
+    a.uns["de"] = pd.DataFrame(
+        {"site": sites, "log2FoldChange": values, "n_samples_treated": 4, "n_samples_reference": 4}
+    )
+    # Mix canonical (G0_S1) and 3-letter / -p site strings (G1:Ser1, G2_S1-p) to verify normalization
+    net_planted = ["G0_S1", "G1:Ser1", "G2_S1-p", *sites[3:12]]
+    _run("phospho_ksea", a, workdir, network={"planted": net_planted, "control": sites[12:24]})
+    s = a.uns["ksea"].set_index("kinase")
+    expected_z = float((np.mean(values[:12]) - np.mean(values)) * np.sqrt(12) / np.std(values, ddof=1))
+    return {
+        "hit": float(s.loc["planted", "score"] > 0 and s.loc["planted", "padj"] < 0.05 and s.loc["control", "padj"] >= 0.05),
+        "exact_formula": float(np.isclose(s.loc["planted", "score"], expected_z, rtol=1e-12, atol=1e-12)),
+    }
+
+
+@case("phospho_ksea_null", packages=("anndata", "scipy"))
+def phospho_ksea_null(params, workdir, cache):
+    import anndata as ad
+    from . import methods
+
+    sites = [f"G{i}_S1" for i in range(100)]
+    net = {f"K{k}": sites[k * 10 : (k + 1) * 10] for k in range(8)}
+    rejections = []
+    for seed in range(40):
+        a = ad.AnnData(np.empty((0, 0)))
+        a.uns["de"] = pd.DataFrame(
+            {"site": sites, "log2FoldChange": np.random.default_rng(seed).normal(0, 0.5, len(sites))}
+        )
+        methods.run("phospho_ksea", a, network=net)
+        rejections.append(bool((a.uns["ksea"]["padj"] < 0.05).any()))
+    return {"null_rejection_rate": float(np.mean(rejections))}
+
+
+@case("phospho_ksea_reversed", packages=("anndata", "scipy"))
+def phospho_ksea_reversed(params, workdir, cache):
+    import anndata as ad
+    from . import methods
+
+    sites = [f"G{i}_T12" for i in range(60)]
+    vals = np.random.default_rng(19).normal(0, 0.3, len(sites))
+    vals[:10] += 1.5
+    net = {"K_up": sites[:10], "K_bg": sites[10:20]}
+    a1, a2 = ad.AnnData(np.empty((0, 0))), ad.AnnData(np.empty((0, 0)))
+    a1.uns["de"] = pd.DataFrame({"site": sites, "log2FoldChange": vals})
+    a2.uns["de"] = pd.DataFrame({"site": sites, "log2FoldChange": -vals})
+    methods.run("phospho_ksea", a1, network=net)
+    methods.run("phospho_ksea", a2, network=net)
+    s1 = a1.uns["ksea"].set_index("kinase")["score"]
+    s2 = a2.uns["ksea"].set_index("kinase").loc[s1.index, "score"]
+    return {"reversed": float(np.allclose(s1, -s2, rtol=1e-12, atol=1e-12))}
+
+
+@case("phospho_ksea_mismatch", packages=("anndata", "scipy"))
+def phospho_ksea_mismatch(params, workdir, cache):
+    import anndata as ad
+
+    checks = []
+    # 1. Non-overlapping substrates
+    a = ad.AnnData(np.empty((0, 0)))
+    a.uns["de"] = pd.DataFrame({"site": ["A_S1", "B_S2", "C_Y3"], "log2FoldChange": [1.0, -1.0, 0.2]})
+    try:
+        _run("phospho_ksea", a, workdir, network={"K": ["A_S99"]})
+        checks.append(False)
+    except ValueError as err:
+        checks.append("overlap" in str(err))
+    # 2. Ambiguous multi-site string
+    a2 = ad.AnnData(np.empty((0, 0)))
+    a2.uns["de"] = pd.DataFrame({"site": ["A_S1_T2", "B_S2", "C_Y3"], "log2FoldChange": [1.0, -1.0, 0.2]})
+    try:
+        _run("phospho_ksea", a2, workdir, network={"K": ["B_S2"]})
+        checks.append(False)
+    except ValueError:
+        checks.append(True)
+    # 3. Single-replicate table refused
+    a3 = ad.AnnData(np.empty((0, 0)))
+    a3.uns["de"] = pd.DataFrame(
+        {"site": ["A_S1", "B_S2", "C_Y3"], "log2FoldChange": [1.0, -1.0, 0.2], "n_samples_treated": 1, "n_samples_reference": 3}
+    )
+    try:
+        _run("phospho_ksea", a3, workdir, network={"K": ["A_S1"]})
+        checks.append(False)
+    except ValueError as err:
+        checks.append("replicate" in str(err))
+    return {"refused": float(all(checks))}
+
+
+def _paired(workdir, mode: str, trap: bool):
+    assays = toydata.make_multiomics()
+    a, b = assays["RNA"], assays["Proteomics"]
+    if mode == "multiomics_concordance":
+        if trap:
+            b.uns["de"]["gene"] = [f"unmatched_{i}" for i in range(len(b.uns["de"]))]
+        params = {"other": b}
+    elif mode == "multiomics_joint_pca":
+        if trap:
+            b.obs_names = ["other" + x for x in b.obs_names]
+        params = {"blocks": {"protein": b}, "permutations": 49}
+    else:
+        if trap:
+            a.uns["de"]["n_samples_treated"] = 1
+        params = {"evidence": {"specificity": {"G1": 1.0, "G2": 0.1}}, "weights": {"de": 1.0, "specificity": 3.0}}
+    try:
+        _run(mode, a, workdir, **params)
+    except ValueError:
+        if trap:
+            return {"refused": 1.0}
+        raise
+    if trap:
+        return {"refused": 0.0}
+    if mode == "multiomics_concordance":
+        table = a.uns["multiomics_concordance"]
+        return {"known_answer": float(table["quadrant"].nunique() == 4 and table.iloc[2]["quadrant"] == "Discordant_RNA_Up")}
+    if mode == "multiomics_joint_pca":
+        return {"known_answer": float(a.uns["joint_rv"]["rv"].iloc[0] > 0.35 and a.uns["joint_rv"]["pvalue"].iloc[0] < 0.05)}
+    return {"known_answer": float(a.uns["target_scores"]["gene"].iloc[0] == "G1")}
+
+
+def _register_paired(mode: str, trap: bool):
+    @case(mode + ("_trap" if trap else "_toy"), packages=("anndata", "sklearn", "scipy"))
+    def evaluate(params, workdir, cache):
+        return _paired(workdir, mode, trap)
+
+
+for _mode in ("multiomics_concordance", "multiomics_joint_pca", "target_prioritization"):
+    for _trap in (True, False):
+        _register_paired(_mode, _trap)

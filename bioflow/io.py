@@ -28,7 +28,39 @@ import pandas as pd
 def download(url: str, dest: str | Path, retries: int = 3, timeout: int = 600) -> Path:
     """Download url into folder dest (kept if the size already matches). Every open run
     (bioflow.provenance) records the file with its sha256 as an input of the current dataset."""
-    out = _download(url, dest, retries, timeout)
+    import hashlib
+    import os
+    import shutil
+    from urllib.parse import unquote
+
+    archive_url, sep, name = str(url).partition("#member=")
+    out = _download(archive_url, dest, retries, timeout)
+    if sep:
+        name = unquote(name)
+        if Path(name).is_absolute() or ".." in Path(name).parts or "\\" in name or not Path(name).name:
+            raise ValueError("invalid archived sample member")
+        with tarfile.open(out) as archive:
+            member = archive.getmember(name)
+            if not member.isfile():
+                raise ValueError("invalid archived sample member")
+            folder = (Path(dest) / "members" / hashlib.sha256(str(url).encode()).hexdigest()[:20]).resolve()
+            folder.mkdir(parents=True, exist_ok=True)
+            target = (folder / Path(name).name).resolve()
+            if os.path.commonpath([str(folder), str(target)]) != str(folder):
+                raise ValueError("invalid archived sample member")
+            with tempfile.NamedTemporaryFile(dir=folder, delete=False) as tmp:
+                tmp_path = Path(tmp.name)
+                try:
+                    stream = archive.extractfile(member)
+                    if stream is None:
+                        raise ValueError("invalid archived sample member")
+                    with stream:
+                        shutil.copyfileobj(stream, tmp)
+                    tmp.close()
+                    tmp_path.replace(target)
+                    out = target
+                finally:
+                    tmp_path.unlink(missing_ok=True)
     from . import provenance
     provenance.note_input(out, url=str(url))
     return out
@@ -169,9 +201,350 @@ def read_h5ad(path: str | Path, sample: str, condition: str, obs: dict | None = 
     return _annotate(a, sample, condition, obs)
 
 
+def _note_local_inputs(*paths) -> None:
+    from . import provenance
+
+    for p in paths:
+        if p is None:
+            continue
+        fp = Path(p)
+        if fp.is_file():
+            provenance.note_input(fp)
+        elif fp.is_dir():
+            for sub in sorted(fp.iterdir()):
+                if sub.is_file():
+                    provenance.note_input(sub)
+
+
+def _spatial_frame(path) -> pd.DataFrame:
+    path = Path(path)
+    return pd.read_parquet(path) if path.suffix.lower() == ".parquet" else _read_table(path)
+
+
+def _positions(a, frame: pd.DataFrame, id_key: str, xy, sample: str, condition: str, obs):
+    pos = frame.copy()
+    pos[id_key] = pos[id_key].astype(str)
+    pos = pos.set_index(id_key, verify_integrity=True)
+    missing = a.obs_names.difference(pos.index)
+    if len(missing):
+        raise ValueError(f"{len(missing)} cells have no matching coordinates")
+    pos = pos.loc[a.obs_names]
+    coords = pos[list(xy)].to_numpy(dtype=float)
+    if not np.isfinite(coords).all():
+        raise ValueError("coordinates must be finite")
+    a.obsm["spatial"] = coords
+    for name in pos.columns.difference(xy):
+        a.obs[name] = pos[name].values
+    a.uns["spatial"] = {sample: {"metadata": {}, "scalefactors": {}, "images": {}}}
+    a = _annotate(a, sample, condition, obs)
+    a.obs["library_id"] = a.obs["sample"]
+    return a
+
+
+def _hd_pair(matrix, positions, sample: str, condition: str, obs):
+    import scanpy as sc
+
+    _note_local_inputs(matrix, positions)
+    a = sc.read_10x_h5(matrix)
+    a.X = a.X.astype(np.float32)
+    return _positions(
+        a,
+        _spatial_frame(positions),
+        "barcode",
+        ("pxl_col_in_fullres", "pxl_row_in_fullres"),
+        sample,
+        condition,
+        obs,
+    )
+
+
+def read_visium_hd(path, sample: str, condition: str, bin_size: str = "008um", obs=None):
+    base = Path(path)
+    if bin_size == "auto":
+        for cand in ("008um", "016um", "002um"):
+            if (base / "binned_outputs" / f"square_{cand}").is_dir():
+                bin_size = cand
+                break
+        else:
+            raise FileNotFoundError(f"no Visium HD binned_outputs under {base}")
+    if not re.fullmatch(r"[0-9]+um", str(bin_size)):
+        raise ValueError("invalid bin size")
+    root = base / "binned_outputs" / f"square_{bin_size}"
+    pos_dir = root / "spatial"
+    pos_file = next(
+        (pos_dir / n for n in ("tissue_positions.parquet", "tissue_positions.csv", "tissue_positions.csv.gz") if (pos_dir / n).is_file()),
+        None,
+    ) or _find(pos_dir, "tissue_positions")
+    return _hd_pair(root / "filtered_feature_bc_matrix.h5", pos_file, sample, condition, obs)
+
+
+def _xenium_pair(matrix, positions, sample: str, condition: str, obs):
+    import scanpy as sc
+
+    matrix = Path(matrix)
+    _note_local_inputs(matrix, positions)
+    a = (
+        sc.read_10x_mtx(matrix, gex_only=False)
+        if matrix.is_dir()
+        else sc.read_10x_h5(matrix, gex_only=False)
+    )
+    types = a.var["feature_types"].astype(str)
+    keep = types.eq("Gene Expression")
+    controls = a.var_names[~keep].tolist()
+    if not keep.any():
+        raise ValueError("no gene-expression features")
+    a = a[:, keep].copy()
+    a.X = a.X.astype(np.float32)
+    a.uns["control_probes"] = controls
+    return _positions(
+        a,
+        _spatial_frame(positions),
+        "cell_id",
+        ("x_centroid", "y_centroid"),
+        sample,
+        condition,
+        obs,
+    )
+
+
+def read_xenium(path, sample: str, condition: str, obs=None):
+    root = Path(path)
+    matrix = root / "cell_feature_matrix.h5"
+    coords = next(
+        (root / n for n in ("cells.parquet", "cells.csv.gz", "cells.csv") if (root / n).is_file()),
+        None,
+    )
+    if coords is None:
+        raise FileNotFoundError("missing Xenium cell metadata")
+    return _xenium_pair(
+        matrix if matrix.is_file() else root / "cell_feature_matrix",
+        coords,
+        sample,
+        condition,
+        obs,
+    )
+
+
+def _count_object(matrix, cells, genes, normalized: bool = False):
+    import anndata as ad
+    from scipy import sparse
+
+    csr = matrix.tocsr() if sparse.issparse(matrix) else sparse.csr_matrix(matrix)
+    v = csr.data
+    if (
+        not np.isfinite(v).all()
+        or np.any(v < 0)
+        or (not normalized and np.any(v != np.floor(v)))
+    ):
+        raise ValueError("expected finite nonnegative integer counts")
+    cell_idx = pd.Index(cells).astype(str)
+    if not cell_idx.is_unique:
+        raise ValueError("duplicate cell identifiers")
+    a = ad.AnnData(
+        csr.astype(np.float32),
+        obs=pd.DataFrame(index=cell_idx),
+        var=pd.DataFrame(index=pd.Index(genes).astype(str)),
+    )
+    a.uns["expression_scale"] = "normalized" if normalized else "counts"
+    return a
+
+
+def _dense_frame(path, orientation=None, cell_ids=None, normalized: bool = False, fov_join: bool = False):
+    _note_local_inputs(path)
+    df = _spatial_frame(path)
+    cols_lower = {str(c).lower(): c for c in df.columns}
+    if fov_join and "fov" in cols_lower and any(k in cols_lower for k in ("cell_id", "cellid")):
+        fcol = cols_lower["fov"]
+        ccol = cols_lower.get("cell_id") or cols_lower["cellid"]
+        composite = df[fcol].astype(str) + "_" + df[ccol].astype(str)
+        df = df.drop(columns=[fcol, ccol]).copy()
+        df.index = composite
+        if not df.index.is_unique:
+            raise ValueError("duplicate cell identifiers")
+        orientation = "cells_by_genes"
+    else:
+        header = str(df.columns[0]).strip().lower()
+        df = df.set_index(df.columns[0], verify_integrity=True)
+        if orientation is None:
+            if cell_ids is not None:
+                rows = set(df.index.astype(str)).issubset(cell_ids)
+                cols = set(df.columns.astype(str)).issubset(cell_ids)
+                if rows != cols:
+                    orientation = "cells_by_genes" if rows else "genes_by_cells"
+            if orientation is None:
+                if header in ("gene", "genes", "gene_id", "symbol", "feature", "gene_symbol"):
+                    orientation = "genes_by_cells"
+                elif header in ("cell", "cell_id", "barcode", "spot", "cellid"):
+                    orientation = "cells_by_genes"
+                else:
+                    barcode = re.compile(r"^[ACGT]{12,}(?:-\d+)?$", re.I)
+                    rows, cols = (
+                        all(barcode.fullmatch(str(x)) for x in axis)
+                        for axis in (df.index, df.columns)
+                    )
+                    if rows != cols:
+                        orientation = "cells_by_genes" if rows else "genes_by_cells"
+        if orientation == "genes_by_cells":
+            df = df.T
+        elif orientation != "cells_by_genes":
+            raise ValueError("ambiguous matrix orientation: specify genes_by_cells or cells_by_genes")
+    num = df.apply(pd.to_numeric, errors="coerce")
+    return _count_object(num.to_numpy(dtype=float), num.index, num.columns, normalized)
+
+
+def read_dense_sc_table(path, sample: str, condition: str, obs=None, *, orientation=None, normalized: bool = False):
+    return _annotate(_dense_frame(path, orientation, normalized=normalized), sample, condition, obs)
+
+
+def read_spatial_table(counts_path, coords_path, sample: str, condition: str, obs=None):
+    _note_local_inputs(coords_path)
+    coords = _spatial_frame(coords_path)
+    id_key = next(
+        (k for k in ("cell_id", "cell", "barcode", "spot", "cell_ID", "cellID") if k in coords),
+        None,
+    )
+    xy = next(
+        (
+            pair
+            for pair in (
+                ("x", "y"),
+                ("x_centroid", "y_centroid"),
+                ("CenterX_global_px", "CenterY_global_px"),
+                ("center_x", "center_y"),
+            )
+            if set(pair) <= set(coords)
+        ),
+        None,
+    )
+    if not id_key or not xy:
+        raise ValueError("expected cell identifiers and coordinate columns")
+    fov_col = next((c for c in coords.columns if str(c).lower() == "fov"), None)
+    use_fov = bool(fov_col and (coords[id_key].astype(str).duplicated().any() or id_key in ("cell_ID", "cellID")))
+    if use_fov:
+        coords = coords.copy()
+        coords[id_key] = coords[fov_col].astype(str) + "_" + coords[id_key].astype(str)
+    a = _dense_frame(counts_path, cell_ids=set(coords[id_key].astype(str)), fov_join=use_fov)
+    return _positions(a, coords, id_key, xy, sample, condition, obs)
+
+
+def read_loom(path, sample: str, condition: str, obs=None):
+    import h5py
+    from scipy import sparse
+
+    _note_local_inputs(path)
+    with h5py.File(path) as f:
+
+        def names(group, candidates):
+            for attr in candidates:
+                if attr in f[group]:
+                    return f[group][attr].asstr()[:]
+            raise ValueError(f"missing identifiers in {group}")
+
+        genes = names("row_attrs", ("Gene", "GeneName", "Accession"))
+        cells = names("col_attrs", ("CellID", "Barcode"))
+        matrix = f["matrix"]
+        chunks = [
+            sparse.csr_matrix(matrix[:, start : start + 512].T)
+            for start in range(0, len(cells), 512)
+        ]
+        a = _count_object(sparse.vstack(chunks), cells, genes)
+    return _annotate(a, sample, condition, obs)
+
+
+def inspect_series_archive(path):
+    """Index regular members without extracting any data."""
+    from pathlib import PurePosixPath
+
+    groups = {}
+    with tarfile.open(path) as archive:
+        for member in archive:
+            name = PurePosixPath(member.name)
+            if name.is_absolute() or ".." in name.parts or "\\" in member.name:
+                raise ValueError(f"unsafe archive member: {member.name}")
+            if member.isfile():
+                match = re.search(r"(?:^|/)(GSM\d+)(?:[_.-]|/)", member.name, re.I)
+                if match:
+                    groups.setdefault(match[1].upper(), []).append(member.name)
+    return groups
+
+
+def tmt_irs_normalize(intensities: pd.DataFrame, plexes, reference_channels: dict) -> pd.DataFrame:
+    """Scale each feature in each plex to the geometric mean of its measured pooled references."""
+    plex = pd.Series(plexes).reindex(intensities.columns)
+    if plex.isna().any() or set(plex) != set(reference_channels):
+        raise ValueError("each channel needs a plex and each plex a pooled reference")
+    for group, column in reference_channels.items():
+        if plex.get(column) != group:
+            raise ValueError(f"reference {column} does not belong to {group}")
+    refs = intensities[list(reference_channels.values())]
+    if not np.isfinite(refs.to_numpy(dtype=float)).all() or (refs <= 0).any().any():
+        raise ValueError("IRS requires positive finite reference intensities")
+    target = np.exp(np.log(refs.astype(float)).mean(axis=1))
+    return pd.DataFrame(
+        {col: intensities[col] * target / intensities[reference_channels[plex[col]]] for col in intensities},
+        index=intensities.index,
+    )
+
+
+def fragpipe_columns(columns: list[str]) -> tuple[str, list[str]]:
+    """Return (suffix, sample_names) for FragPipe combined_protein.tsv without matching Unique/Razor/Total."""
+    if any(c.endswith(" MaxLFQ Intensity") for c in columns):
+        suffix = " MaxLFQ Intensity"
+        return suffix, [c[: -len(suffix)] for c in columns if c.endswith(suffix)]
+    suffix = " Intensity"
+    excluded = (" Unique Intensity", " Razor Intensity", " Total Intensity", " MaxLFQ Intensity")
+    return suffix, [
+        c[: -len(suffix)]
+        for c in columns
+        if c.endswith(suffix) and not c.endswith(excluded) and c != "Intensity"
+    ]
+
+
 def read_sample(reader: str, files: list[Path], sample: str, condition: str, obs: dict | None = None):
     """Dispatch on the reader name bioflow.geo assigns; files are local paths."""
     by = {Path(f).name.lower(): Path(f) for f in files}
+    if reader in ("read_dense_sc_table", "read_loom"):
+        fn = read_loom if reader == "read_loom" else read_dense_sc_table
+        candidates = [Path(p) for p in files if Path(p).name.lower().endswith(".loom") == (fn is read_loom)]
+        if len(candidates) != 1:
+            raise ValueError("expected one count matrix")
+        return fn(candidates[0], sample, condition, obs)
+    if reader in ("read_visium_hd", "read_xenium", "read_spatial_table"):
+        if len(files) == 1 and Path(files[0]).is_dir() and reader != "read_spatial_table":
+            fn = read_visium_hd if reader == "read_visium_hd" else read_xenium
+            return fn(files[0], sample, condition, obs=obs)
+        from .geo import file_format
+
+        all_paths = [Path(f) for f in files]
+        if reader == "read_xenium":
+            coords = [p for p in all_paths if file_format(str(p)) == "xenium_cells"]
+            if len(coords) > 1:
+                coords.sort(key=lambda p: (0 if p.suffix.lower() == ".parquet" else 1, p.name))
+                coords = coords[:1]
+            matrices = [p for p in all_paths if file_format(str(p)) in ("xenium_matrix", "10x_h5")]
+        elif reader == "read_visium_hd":
+            coords = [p for p in all_paths if file_format(str(p)) in ("hd_positions", "visium_spatial")]
+            matrices = [p for p in all_paths if file_format(str(p)) == "10x_h5"]
+            if len(matrices) > 1:
+                filt = [p for p in matrices if "filtered" in p.name.lower()]
+                if filt:
+                    matrices = filt
+                pref = [p for p in matrices if "008um" in str(p).lower()]
+                if pref:
+                    matrices = pref[:1]
+            if len(coords) > 1:
+                pref_c = [p for p in coords if "008um" in str(p).lower()]
+                if pref_c:
+                    coords = pref_c
+                coords.sort(key=lambda p: (0 if p.suffix.lower() == ".parquet" else 1, p.name))
+                coords = coords[:1]
+        else:
+            coords = [p for p in all_paths if file_format(str(p)) == "coordinates"]
+            matrices = [p for p in all_paths if file_format(str(p)) == "counts_table" and p not in coords]
+        if len(coords) != 1 or len(matrices) != 1:
+            raise ValueError(f"{reader} needs a single matrix and its matching coordinates")
+        fn = {"read_visium_hd": _hd_pair, "read_xenium": _xenium_pair, "read_spatial_table": read_spatial_table}[reader]
+        return fn(matrices[0], coords[0], sample, condition, obs)
     if reader == "read_visium":
         h5s = [p for n, p in by.items() if n.endswith(".h5")]
         h5 = next((p for p in h5s if "filtered" in p.name.lower()), h5s[0])
@@ -213,6 +586,8 @@ def concat(adatas: list, join: str = "outer", project=None, dataset=None):
     import anndata as ad
     from scipy import sparse
 
+    if any(a.uns.get("expression_scale") == "normalized" for a in adatas):
+        raise ValueError("raw counts required for sample concatenation")
     out = ad.concat(adatas, join=join, merge="same", uns_merge="unique", fill_value=0)
     if any(sparse.issparse(a.X) for a in adatas) and not sparse.issparse(out.X):
         if out.n_obs * out.n_vars > 50_000_000 and project is not None:
@@ -349,12 +724,18 @@ def read_bulk(d: dict, data_dir: Path):
                 ann = None
         return read_counts_table(table, d["samples"], ann)
     parts = []
-    for s in d["samples"]:  # per-sample two-column files (htseq-count, featureCounts)
+    folder.mkdir(parents=True, exist_ok=True)
+    for s in d["samples"]:  # per-sample two-column files (htseq-count, featureCounts, GDC STAR)
         f = download(s["files"][0], folder)
-        t = _read_table(f)
+        if c.get("source") == "gdc_star":
+            t = pd.read_csv(f, sep="\t", comment="#")
+            t = t.loc[~t["gene_id"].astype(str).str.startswith("N_"), ["gene_name", "unstranded"]]
+        else:
+            t = _read_table(f)
         t = t[~t.iloc[:, 0].astype(str).str.startswith("__")]
         one = pd.DataFrame({t.columns[0]: t.iloc[:, 0], s["sample"]: t.iloc[:, -1]})
-        tmp = folder / f"_{s['sample']}.tsv"
+        safe_sample = re.sub(r"[^A-Za-z0-9_.+-]+", "_", str(s["sample"])).strip("._") or "sample"
+        tmp = folder / f"_{safe_sample}.tsv"
         one.to_csv(tmp, sep="\t", index=False)
         parts.append(read_counts_table(tmp, [s]))
     out = ad.concat(parts, join="outer", fill_value=0)
@@ -430,7 +811,23 @@ def read_protein_table(path, samples: list[dict], kind: str | None = None, min_m
     DIA-NN pg_matrix.tsv, or a generic proteins x samples table -> samples x proteins (gene names)."""
     df = _read_table(path)
     cols = list(df.columns)
-    if kind == "maxquant" or any(c.startswith("LFQ intensity ") for c in cols):
+    if kind == "fragpipe" or ("Protein ID" in cols and any("Intensity" in c for c in cols)):
+        ids = df["Protein ID"].astype(str)
+        keep = ~ids.str.match(r"^(?:rev_|DECOY_|contam_|CON__)", case=False)
+        if "Protein" in df:
+            keep &= ~df["Protein"].astype(str).str.match(r"^(?:rev_|DECOY_|contam_|CON__)", case=False)
+        df = df.loc[keep].copy()
+        ids = df["Protein ID"].astype(str)
+        names = df.get("Gene", ids).astype(str).str.split(";").str[0]
+        suffix, quant = fragpipe_columns(cols)
+        df = df.rename(columns={q + suffix: q for q in quant})
+    elif kind == "spectronaut" or "PG.ProteinGroups" in cols:
+        ids = df["PG.ProteinGroups"].astype(str).str.split(";").str[0]
+        names = df.get("PG.Genes", ids).astype(str).str.split(";").str[0]
+        mapping = {c: re.sub(r"^(?:\[\d+\]\s*)?|\.PG\.Quantity$", "", c) for c in cols if c.endswith(".PG.Quantity")}
+        quant = list(mapping.values())
+        df = df.rename(columns=mapping)
+    elif kind == "maxquant" or any(c.startswith("LFQ intensity ") for c in cols):
         for flag in ("Reverse", "Potential contaminant", "Only identified by site"):
             if flag in df:
                 df = df[df[flag].astype(str) != "+"]

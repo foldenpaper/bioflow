@@ -1,0 +1,36 @@
+id: multiomics_joint_pca
+title: Multiple Factor Analysis (block-balanced joint PCA + RV permutation test)
+slot: 23_multiomics
+modalities:
+- bulk RNA-seq
+- proteomics
+- metabolomics
+status: verified
+default: false
+language: python
+when_to_use: Matched biological samples assayed across two or more omics layers with complete log-scale measurements.
+when_not_to_use: Unmatched cohorts, < 3 shared biological samples, or causal claims from cross-block correlation.
+requires:
+  packages:
+  - scikit-learn>=1.3
+  - scipy>=1.10
+inputs:
+- "Primary AnnData and `blocks` dict {name: AnnData} sharing biological sample IDs in obs_names"
+outputs:
+- results/tables/joint_pca.csv, results/tables/joint_rv.csv, results/tables/joint_variance.csv, plot data joint_pca
+source:
+  citation: "Abdi H, Williams LJ, Valentin D. Multiple factor analysis: principal component analysis for multitable and multiblock data sets. WIREs Comput Stat 5(2):149-179 (2013)"
+  doi: 10.1002/wics.1246
+  repo: https://scikit-learn.org/
+benchmark:
+- case: multiomics_joint_pca_toy
+  tier: toy
+  pass:
+    known_answer: "== 1"
+- case: multiomics_joint_pca_trap
+  tier: trap
+  pass:
+    refused: "== 1"
+receipts:
+  test: tests/test_multiomics.py::test_known_answers_and_refusals
+  verified_on: "2026-12-02: seeded matched samples, three assays, toy and trap benchmarks"

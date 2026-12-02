@@ -1,0 +1,50 @@
+{
+ "card": "target_prioritization",
+ "latest": {
+  "target_prioritization_toy": {
+   "case": "target_prioritization_toy",
+   "tier": "toy",
+   "why": "",
+   "metrics": {
+    "known_answer": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:36:49+08:00"
+  },
+  "target_prioritization_trap": {
+   "case": "target_prioritization_trap",
+   "tier": "trap",
+   "why": "",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T18:36:49+08:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-02T18:36:49+08:00",
+   "bioflow": "0.38.0",
+   "commit": "a2dbd6aa9e06b2f8b5a013a373f8e039a29865a4",
+   "cases": {
+    "target_prioritization_toy": "pass",
+    "target_prioritization_trap": "pass"
+   }
+  }
+ ]
+}

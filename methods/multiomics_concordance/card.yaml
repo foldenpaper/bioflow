@@ -1,0 +1,35 @@
+id: multiomics_concordance
+title: Cross-omics directional concordance and correlation
+slot: 23_multiomics
+modalities:
+- bulk RNA-seq
+- proteomics
+- metabolomics
+status: verified
+default: false
+language: python
+when_to_use: Compare replicate-backed feature-level differential tables from two matched-contrast omics layers (e.g. RNA vs protein).
+when_not_to_use: Unmatched contrasts, single-replicate summaries, or causal claims from cross-layer correlation.
+requires:
+  packages:
+  - scipy>=1.10
+inputs:
+- Primary AnnData with DE table in uns[de_key] (or uns['bulk_de']), second AnnData `other` with matching contrast
+outputs:
+- results/tables/multiomics_concordance.csv, results/tables/multiomics_statistics.csv, plot data multiomics_concordance
+source:
+  citation: "Virtanen et al., SciPy 1.0: fundamental algorithms for scientific computing in Python. Nat Methods 17:261-272 (2020)"
+  doi: 10.1038/s41592-019-0686-2
+  repo: https://scipy.org/
+benchmark:
+- case: multiomics_concordance_toy
+  tier: toy
+  pass:
+    known_answer: "== 1"
+- case: multiomics_concordance_trap
+  tier: trap
+  pass:
+    refused: "== 1"
+receipts:
+  test: tests/test_multiomics.py::test_known_answers_and_refusals
+  verified_on: "2026-12-02: seeded matched samples, three assays, toy and trap benchmarks"

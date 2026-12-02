@@ -869,7 +869,15 @@ STEP_OF = {"design": "00", "report": "10"}
 
 def source_name(acc: str) -> str:
     a = str(acc).upper()
-    return "Metabolomics Workbench" if a.startswith("ST") else "PRIDE" if a.startswith("PXD") else "GEO"
+    if a.startswith("ST"):
+        return "Metabolomics Workbench"
+    if a.startswith("PXD"):
+        return "PRIDE"
+    if a.startswith(("E-MTAB-", "S-BSST")):
+        return "BioStudies"
+    if a.startswith("TCGA-"):
+        return "GDC"
+    return "GEO"
 
 
 def source_url(acc: str) -> str:
@@ -878,6 +886,10 @@ def source_url(acc: str) -> str:
         return f"https://www.metabolomicsworkbench.org/data/DRCCMetadata.php?Mode=Study&StudyID={a}"
     if a.startswith("PXD"):
         return f"https://www.ebi.ac.uk/pride/archive/projects/{a}"
+    if a.startswith(("E-MTAB-", "S-BSST")):
+        return f"https://www.ebi.ac.uk/biostudies/studies/{a}"
+    if a.startswith("TCGA-"):
+        return f"https://portal.gdc.cancer.gov/projects/{a}"
     return f"https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc={a}"
 
 

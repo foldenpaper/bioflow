@@ -197,3 +197,4 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | `bioflow/edits.py` | Edit log of the user's saves in the page (`edits.jsonl`, `python -m bioflow edits`) |
 | `bioflow/baidu_sync.py` | Zero-local-traffic Baidu Netdisk -> Google Drive cloud pull via Colab CPU (`python -m bioflow baidu`) |
 | `bioflow/doctor.py` | Read-only environment, method-card, benchmark, and project/sub-topic health diagnostics (`python -m bioflow doctor`) |
+| `bioflow/synthesis.py` | Cross-cohort DerSimonian-Laird and sample-size-weighted signed Stouffer meta-analysis (`python -m bioflow synthesize`) |

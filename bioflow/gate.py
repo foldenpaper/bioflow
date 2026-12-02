@@ -60,7 +60,13 @@ def enrichment_tables(project, ds) -> dict[str, pd.DataFrame]:
     t = _tables(project, ds)
     if not t.exists():
         return {}
-    files = sorted({*t.glob("gsea*.csv"), *t.glob("ora*.csv"), *t.glob("tf_activity*.csv"), *t.glob("pathway_activity*.csv")})
+    files = sorted({
+        *t.glob("gsea*.csv"),
+        *t.glob("ora*.csv"),
+        *t.glob("tf_activity*.csv"),
+        *t.glob("pathway_activity*.csv"),
+        *t.glob("phospho_ksea*.csv"),
+    })
     return {f.stem: pd.read_csv(f) for f in files}
 
 

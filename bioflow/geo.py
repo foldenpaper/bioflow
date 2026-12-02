@@ -32,6 +32,10 @@ NOT_CONDITION = ("batch", "replicate", "rep", "individual", "donor", "patient", 
 BATCH_KEYS = ("batch", "run", "chip", "slide", "lane", "sequencing")
 
 FORMAT_PATTERNS = [  # (format, regex on file name), first match wins
+    ("hd_positions", r"tissue_positions\.parquet$|square_\d+um.*tissue_positions"),
+    ("xenium_matrix", r"cell_feature_matrix\.h5$"),
+    ("xenium_cells", r"(?:^|[_/])cells\.(parquet|csv(?:\.gz)?)$"),
+    ("coordinates", r"(?:coordinates|coords|cell_metadata|cell_metadata_file|metadata_file)\.(csv|tsv|parquet)(?:\.gz)?$"),
     ("visium_spatial", r"spatial\.tar(\.gz)?$|tissue_positions"),
     ("visium_extra", r"scalefactors_json|tissue_(hires|lowres)_image"),
     ("10x_h5", r"\.h5$"),
@@ -120,6 +124,9 @@ def _characteristics(vals: list[str]) -> dict:
 
 
 def file_format(name: str) -> str:
+    if "#member=" in name:
+        from urllib.parse import unquote
+        name = unquote(name.split("#member=", 1)[1])
     n = name.lower()
     for fmt, pat in FORMAT_PATTERNS:
         if re.search(pat, n):
@@ -140,6 +147,16 @@ def reader_for(formats: list[str], modality: str) -> str:
     f = set(formats)
     if modality == "bulk RNA-seq":
         return "counts_file" if "counts_table" in f else ""
+    if {"xenium_matrix", "xenium_cells"} <= f:
+        return "read_xenium"
+    if {"10x_h5", "hd_positions"} <= f:
+        return "read_visium_hd"
+    if {"counts_table", "coordinates"} <= f:
+        return "read_spatial_table"
+    if "loom" in f:
+        return "read_loom"
+    if f == {"counts_table"} and modality in ("scRNA-seq", "snRNA-seq"):
+        return "read_dense_sc_table"
     if modality == "spatial" and "10x_h5" in f and "visium_spatial" in f:
         return "read_visium"
     if "10x_mtx_tar" in f or {"10x_matrix", "10x_barcodes", "10x_features"} <= f:
@@ -172,7 +189,7 @@ def sample_table(samples: list[dict]) -> pd.DataFrame:
                          *s.get("Sample_description", []), *s.get("Sample_library_strategy", []),
                          *s.get("Sample_extract_protocol_ch1", [])[:2], *ch.values(), *files])
         mod = guess_modality(text)
-        if "visium_spatial" in fmts:
+        if {"visium_spatial", "xenium_cells", "hd_positions", "coordinates"}.intersection(fmts):
             mod = "spatial"
         title = (s.get("Sample_title") or [s["gsm"]])[0]
         rows.append({"gsm": s["gsm"], "title": title, "sample": _clean_sample_name(title),
@@ -282,6 +299,26 @@ def profile(gse: str, organism: str | None = None, cache=None, text: str | None 
     series, samples = parse_soft(text if text is not None else fetch_soft(gse, cache))
     df = sample_table(samples)
     series_files = [f.replace("ftp://", "https://", 1) for f in series.get("Series_supplementary_file", [])]
+    from urllib.parse import quote
+    from . import io as readers
+    for url in series_files:
+        if not re.search(r"_RAW\.tar(?:\.gz)?$", url, re.I) or len(df) == 0 or df["reader"].ne("").all():
+            continue
+        direct_local = Path(url)
+        local = direct_local
+        if not local.is_file() and cache:
+            local = Path(cache) / local.name
+        if not local.is_file():
+            continue
+        ref_base = str(direct_local.resolve()) if direct_local.is_file() else url
+        for gsm, members in readers.inspect_series_archive(local).items():
+            for idx in df.index[df["gsm"].eq(gsm) & df["reader"].eq("")]:
+                formats = [file_format(name) for name in members]
+                reader = reader_for(formats, df.at[idx, "modality"])
+                if reader:
+                    df.at[idx, "reader"] = reader
+                    df.at[idx, "formats"] = formats
+                    df.at[idx, "files"] = [ref_base + "#member=" + quote(m) for m in members]
     groups = {}
     if ncbi == "auto" and text is not None:
         ncbi = False
