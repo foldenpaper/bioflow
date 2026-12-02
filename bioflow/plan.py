@@ -268,7 +268,8 @@ def check(plan: dict, project=None) -> list[str]:
     for d in plan.get("datasets", []):
         i = d.get("id", "?")
         c = d.get("contrast", {})
-        conds = [s["condition"] for s in d.get("samples", [])]
+        active_samples = [s for s in d.get("samples", []) if not s.get("excluded")]
+        conds = [s["condition"] for s in active_samples]
         for k in ("reference", "treated"):
             if c.get(k) in (None, "TODO"):
                 out.append(f"{i}: contrast.{k} not set")
@@ -340,11 +341,13 @@ def summary(plan: dict) -> str:
     lines = [f"**{plan.get('topic')}** ({plan.get('organism')}), status: {plan.get('status')}", ""]
     for d in plan.get("datasets", []):
         c = d["contrast"]
-        conds = [s["condition"] for s in d["samples"]]
+        active = [s for s in d["samples"] if not s.get("excluded")]
+        n_excl = len(d.get("excluded") or []) + sum(1 for s in d["samples"] if s.get("excluded"))
+        conds = [s["condition"] for s in active]
         reps = ", ".join(f"{k} {conds.count(k)}" for k in dict.fromkeys(conds))
         lines.append(f"- {d['id']} ({d['modality']}, score {d.get('score')}): {d['recipe']}, "
                      f"{c['treated']} vs {c['reference']}; {reps}"
-                     + (f"; excluded {len(d['excluded'])}" if d.get("excluded") else ""))
+                     + (f"; excluded {n_excl}" if n_excl else ""))
         for st in d.get("steps", []):
             alt = ", ".join(a["card"] or "skip" for a in st.get("alternatives", []))
             lines.append(f"  - {st['step']}: **{st['card'] or 'skip'}**: {st['why']}"

@@ -48,7 +48,7 @@ def load_dataset(project, d: dict, data_dir: Path, quick: bool = False, seed: in
     _step(project, ds, "00", "running", "bioflow.io")
     parts = []
     for s in d["samples"]:
-        if s["sample"] in user_excluded(project, ds):
+        if s.get("excluded") or s["sample"] in user_excluded(project, ds):
             continue
         obs = {"gsm": s["gsm"]}
         if s.get("batch"):
@@ -135,7 +135,7 @@ def prefix_settings(project, d: dict, ctx: dict, design=None) -> dict:
                 if rf.exists():
                     adhoc_hashes[sn] = adhoc.code_sha256(rf)
     out = {"recipe": d.get("recipe"), "gse": d.get("gse"),
-           "samples": [{k: s.get(k) for k in ("gsm", "sample", "condition", "batch", "reader", "files")}
+           "samples": [{k: s.get(k) for k in ("gsm", "sample", "condition", "batch", "reader", "files", "excluded")}
                        for s in d.get("samples", [])],
            "excluded_by_user": sorted(user_excluded(project, d["id"])),
            "steps": p_steps,

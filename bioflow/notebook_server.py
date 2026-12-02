@@ -11,6 +11,7 @@ import errno
 import hmac
 import ipaddress
 import json
+import math
 import mimetypes
 import re
 import secrets
@@ -128,10 +129,46 @@ def _stale() -> str:
     return m.group(1) if m and m.group(1) != __version__ else ""
 
 
+ASSETS = PAGE.parent / "assets"
+ASSET_ORDER = (
+    "app.css",
+    "core.js",
+    "project.js",
+    "paper.js",
+    "library.js",
+    "studio.js",
+    "tables.js",
+    "bench.js",
+)
+ASSET_NAMES = set(ASSET_ORDER)
+
+
+def _clean_json(obj):
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, dict):
+        return {k: _clean_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_clean_json(v) for v in obj]
+    return obj
+
+
+def render_html(inline: bool = True) -> str:
+    html = PAGE.read_text(encoding="utf-8")
+    if inline:
+        for name in ASSET_ORDER:
+            content = (ASSETS / name).read_text(encoding="utf-8")
+            if name.endswith(".css"):
+                html = html.replace(f'<link rel="stylesheet" href="/assets/{name}">', f"<style>{content}</style>")
+            else:
+                html = html.replace(f'<script src="/assets/{name}"></script>', f"<script>{content}</script>")
+    return html
+
+
 def export_html(base, out) -> Path:
     """A single self-contained, read-only HTML snapshot (open it anywhere, e.g. on a phone)."""
-    data = json.dumps(_state(Path(base)), ensure_ascii=False).replace("</", "<\\/")
-    html = PAGE.read_text(encoding="utf-8").replace(
+    data = json.dumps(_clean_json(_state(Path(base))), ensure_ascii=False, allow_nan=False).replace("</", "<\\/")
+    html = render_html(True).replace(
         "<!--STATIC-->", f"<script>window.__STATIC__ = {data};</script>")
     out = Path(out)
     out.write_text(html, encoding="utf-8")
@@ -173,7 +210,9 @@ def _sanitize_error(err: Exception | str, base: Path | None = None, proj: Path |
         if isinstance(detail, bytes):
             detail = detail.decode("utf-8", errors="replace")
         detail = detail.strip()
-        msg = f"pandoc export failed ({err.returncode})" + (f": {detail}" if detail else "")
+        cmd_str = " ".join(map(str, err.cmd)) if isinstance(err.cmd, (list, tuple)) else str(err.cmd or "")
+        prefix = "pandoc export failed" if "pandoc" in cmd_str else "command failed"
+        msg = f"{prefix} ({err.returncode})" + (f": {detail}" if detail else "")
     elif isinstance(err, FileNotFoundError) and getattr(err, "filename", None):
         msg = f"missing file: {Path(str(err.filename)).name}"
     else:
@@ -234,7 +273,7 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
         def _send(self, code, body, ctype="application/json; charset=utf-8",
                   headers: dict[str, str] | None = None):
             if isinstance(body, (dict, list)):
-                body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+                body = json.dumps(_clean_json(body), ensure_ascii=False, allow_nan=False).encode("utf-8")
             elif isinstance(body, str):
                 body = body.encode("utf-8")
             self.send_response(code)
@@ -284,7 +323,40 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
             proj: Path | None = None
             try:
                 if path in ("/", "/index.html"):
-                    return self._send(200, PAGE.read_text(encoding="utf-8"), "text/html; charset=utf-8")
+                    return self._send(200, render_html(False), "text/html; charset=utf-8")
+                if path.startswith("/assets/"):
+                    name = path.removeprefix("/assets/")
+                    if name not in ASSET_NAMES:
+                        raise ValueError("unknown asset")
+                    kind = "text/css" if name.endswith(".css") else "text/javascript"
+                    return self._send(200, (ASSETS / name).read_bytes(), kind + "; charset=utf-8")
+                if path in ("/api/bench", "/api/tables", "/api/table", "/api/gene", "/api/palette", "/api/plan/check"):
+                    from . import notebook_studio as studio
+                    if path == "/api/bench":
+                        return self._send(200, studio.benchmarks())
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    if path == "/api/table" and q.get("download") == "1":
+                        f = studio.table_path(proj, q["path"])
+                        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", f.name).strip("._") or "table.csv"
+                        mime = "text/tab-separated-values" if f.suffix.lower() == ".tsv" else "text/csv"
+                        return self._send(
+                            200,
+                            f.read_bytes(),
+                            f"{mime}; charset=utf-8",
+                            {
+                                "Content-Disposition": f'attachment; filename="{safe_name}"',
+                                "X-Content-Type-Options": "nosniff",
+                            },
+                        )
+                    actions = {
+                        "/api/tables": lambda: studio.tables(proj),
+                        "/api/table": lambda: studio.table(proj, q),
+                        "/api/gene": lambda: studio.gene(proj, q["symbol"]),
+                        "/api/palette": lambda: studio.palette(proj),
+                        "/api/plan/check": lambda: studio.check_plan(proj),
+                    }
+                    return self._send(200, actions[path]())
                 if path == "/api/state":
                     return self._send(200, _state(base, readonly=readonly))
                 if path == "/api/colab":
@@ -779,6 +851,15 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                                  where=f"topics/{t.name}", note=str(req.get("note", "")))
                     return self._send(200, {"ok": True, "id": topic_id(t), "state": _state(base, readonly=readonly)})
                 proj = self._project(req["project"])
+                if path in ("/api/palette", "/api/figures/redraw", "/api/plan/update"):
+                    from . import notebook_studio as studio
+                    actions = {
+                        "/api/palette": lambda: studio.set_palette(proj, req["palette"]),
+                        "/api/figures/redraw": lambda: studio.redraw(proj, req.get("style", "default")),
+                        "/api/plan/update": lambda: studio.update_plan(proj, req),
+                    }
+                    res = actions[path]()
+                    return self._send(200, {**res, "state": _state(base, readonly=readonly)})
                 if path.startswith("/api/paper/"):
                     return self._send(200, self._paper(proj, path, req))
                 if path.startswith("/api/figure/"):

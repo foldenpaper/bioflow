@@ -32,7 +32,7 @@ def load_bulk(project, d: dict, data_dir: Path, quick: bool = False, seed: int =
                                 "consequence": "It stays in the ledger as excluded."}],
                       recommended="fix", detail=f"{type(e).__name__}: {str(e)[:300]}", dataset=ds, step="00")
         raise DecisionPending(decisions.find(project, f"{ds}:counts")) from e
-    drop = user_excluded(project, ds)
+    drop = user_excluded(project, ds) | {str(s["sample"]) for s in d.get("samples", []) if s.get("excluded")}
     a = a[~a.obs["sample"].astype(str).isin(drop).values].copy()
     # quick runs keep every sample: bulk tables are small, and dropping samples could leave a
     # covariate level without one of the conditions

@@ -29,7 +29,7 @@ def load_omics(project, d: dict, data_dir: Path):
                                 "consequence": "It stays in the ledger as excluded."}],
                       recommended="fix", detail=f"{type(e).__name__}: {str(e)[:300]}", dataset=ds, step="00")
         raise DecisionPending(decisions.find(project, f"{ds}:table")) from e
-    drop = user_excluded(project, ds)
+    drop = user_excluded(project, ds) | {str(s["sample"]) for s in d.get("samples", []) if s.get("excluded")}
     a = a[~a.obs["sample"].astype(str).isin(drop).values].copy()
     a.uns["dataset"] = ds
     _step(project, ds, "00", "done", "bioflow.io", f"{a.n_obs} samples × {a.n_vars:,} features")

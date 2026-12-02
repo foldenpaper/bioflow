@@ -770,7 +770,7 @@ def test_notebook_markdown_rendering():
     if node is None:
         pytest.skip("node not available")
 
-    html = notebook_server.PAGE.read_text(encoding="utf-8")
+    html = notebook_server.render_html()
     m_esc = re.search(r"^const esc = .*$", html, re.M)
     m_hl = re.search(r"^const KW = .*?\nfunction hl\(code\)\{.*?\n\}(?=\n)", html, re.M | re.S)
     m_md = re.search(r"^function md\(src\)\{.*?\n\}(?=\n)", html, re.M | re.S)
