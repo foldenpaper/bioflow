@@ -585,7 +585,7 @@ def test_notebook_server_report_endpoints(tmp_path, monkeypatch):
 
         # 3. GET /api/report/check works in both normal and --readonly mode
         chk = json.loads(urlopen(Request(f"http://127.0.0.1:{port}/api/report/check?project={p.name}", headers=hdr)).read())
-        assert chk["ok"] is True and set(chk["checks"]) == {"numbers", "directions", "units", "result checks"}
+        assert chk["ok"] is True and set(chk["checks"]) == {"numbers", "directions", "units", "result checks", "errors", "warnings"}
         chk_ro = json.loads(urlopen(Request(f"http://127.0.0.1:{port_ro}/api/report/check?project={p.name}", headers=hdr)).read())
         assert chk_ro["ok"] is True
 

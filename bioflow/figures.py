@@ -493,9 +493,13 @@ def save_figure(
     if check:
         issues = check_figure(fig)
         stem.with_suffix(".check.json").write_text(
-            json.dumps({"figure": stem.name, "style_version": lock()["version"],
-                        "ok": not [x for x in issues if not x.startswith("note:")],
-                        "issues": issues}, indent=2), encoding="utf-8")
+            json.dumps({
+                "figure": stem.name,
+                "panels": [t.get_text() for t in fig.texts if t.get_gid() == "panel_letter"],
+                "style_version": lock()["version"],
+                "ok": not [x for x in issues if not x.startswith("note:")],
+                "issues": issues,
+            }, indent=2), encoding="utf-8")
         for i in issues:
             print(f"[figure check] {stem.name}: {i}")
     for ax in fig.axes:

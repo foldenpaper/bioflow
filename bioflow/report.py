@@ -239,7 +239,11 @@ def check_units(project, report=None) -> list[str]:
 
 
 def check_all(project, report=None) -> dict[str, list[str]]:
-    return {"numbers": check_numbers(project, report),
+    cross = check_cross_references(project, report)
+    return {"errors": [f"line {v['line']}: unsupported {v['metric']} = {v['value']}" for v in check_contextual_facts(project, report)]
+            + [x for x in cross if not x.startswith("WARN")],
+            "warnings": [x for x in cross if x.startswith("WARN")],
+            "numbers": check_numbers(project, report),
             "directions": check_directions(project, report),
             "units": check_units(project, report),
             "result checks": _gate_blocks(project)}
@@ -249,3 +253,198 @@ def _gate_blocks(project) -> list[str]:
     """Open blocks from bioflow.gate: a report is not done while a result check fails."""
     from . import gate
     return gate.open_blocks(project)
+
+
+_METRICS = {
+    "log2fc": ("log2foldchange", "log2fc", "logfc", "avg_log2fc"),
+    "padj": ("padj", "fdr", "adj.p.val", "p_val_adj", "qvalue"),
+    "nes": ("nes", "score"),
+    "n": ("n", "n_samples", "sample_count", "n_samples_treated", "n_samples_reference", "n_cells_after"),
+    "%": ("percent", "percentage", "fraction", "proportion"),
+}
+_GENE_COLS = {"gene", "gene_symbol", "symbol"}
+_GROUP_COLS = {"cell_type", "celltype", "dataset", "dataset_id", "pathway", "term", "set"}
+_IGNORE_LABELS = {"de", "all", "summary", "report_numbers", "qc_summary", "de_skipped", "tables", "results"}
+_NUMBER_PAT = r"[+-−]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-−]?\d+)?"
+_SKIP_PCT_RE = re.compile(r"\b(?:FDR|CI|confidence|cap|median\s+mt|variance|PC\d|threshold)\b|[<>≤≥]\s*\d", re.I)
+
+
+def _line_preserving_clean(text: str) -> str:
+    """Strip HTML comments, fenced code blocks, and Methods section while preserving line numbers."""
+    keep_nl = lambda m: "\n" * m.group(0).count("\n")  # noqa: E731
+    text = re.sub(r"<!--.*?-->", keep_nl, text, flags=re.S)
+    text = re.sub(r"```.*?```", keep_nl, text, flags=re.S)
+    text = re.sub(r"^##\s*\d*\.?\s*Methods.*?(?=^## )", keep_nl, text, flags=re.M | re.S)
+    text = re.sub(r"`[^`\n]*`", " ", text)
+    text = re.sub(r"\]\([^)\n]*\)", "]", text)
+    return text
+
+
+def _mentioned_ci(value: str, sentence: str) -> bool:
+    s = str(value).strip()
+    if len(s) < 2 or s.lower() in _IGNORE_LABELS:
+        return False
+    pat = r"(?<!\w)" + re.escape(s).replace(r"\_", "_").replace("_", r"[_ ]") + r"(?!\w)"
+    return bool(re.search(pat, sentence, re.I))
+
+
+def check_contextual_facts(project, report=None) -> list[dict]:
+    """Match a stated statistic (`metric = value` or population `%`) to the named table, row and metric."""
+    root = Path(project) / "results" / "tables"
+    if not root.is_dir():
+        return []
+    tables = []
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink() or not path.is_file() or path.suffix.lower() not in {".csv", ".tsv"}:
+            continue
+        if path.stem in {"report_numbers", "de_skipped"}:
+            continue
+        try:
+            frame = pd.read_csv(
+                path,
+                sep="\t" if path.suffix.lower() == ".tsv" else ",",
+                encoding="utf-8-sig",
+                encoding_errors="replace",
+            )
+        except Exception:  # noqa: BLE001
+            continue
+        frame.columns = frame.columns.str.lower()
+        labels = [
+            x
+            for x in [path.stem.removeprefix("de_"), *path.relative_to(root).parts[:-1]]
+            if x and x.lower() not in _IGNORE_LABELS
+        ]
+        gene_sets = {
+            col: set(frame[col].dropna().astype(str))
+            for col in frame.columns.intersection(_GENE_COLS)
+        }
+        group_vals = {
+            col: [str(v) for v in frame[col].dropna().unique()]
+            for col in frame.columns.intersection(_GROUP_COLS)
+        }
+        tables.append((path, labels, frame, gene_sets, group_vals))
+    if not tables:
+        return []
+
+    cleaned = _line_preserving_clean(_body(project, report))
+    issues = []
+    for line_no, text in enumerate(cleaned.splitlines(), 1):
+        if text.lstrip().startswith(("#", "!", "|")):
+            continue
+        for sent in _sentences(text):
+            claims = re.findall(r"\b(log2FC|padj|FDR|NES|n)\s*=\s*(" + _NUMBER_PAT + ")", sent, re.I)
+            if not _SKIP_PCT_RE.search(sent):
+                claims.extend(("%", v) for v in re.findall("(" + _NUMBER_PAT + r")\s*%", sent))
+            if not claims:
+                continue
+            words_cs = set(re.findall(r"\b[A-Za-z][A-Za-z0-9._-]{0,24}\b", sent))
+            ranked = []
+            for path, labels, frame, gene_sets, group_vals in tables:
+                rank = sum(1 for lbl in labels if _mentioned_ci(lbl, sent))
+                rows = frame
+                for col, gset in gene_sets.items():
+                    hits = words_cs & gset
+                    if hits:
+                        rows = rows[rows[col].astype(str).isin(hits)]
+                        rank += 2
+                for col, vals in group_vals.items():
+                    hits = [v for v in vals if _mentioned_ci(v, sent)]
+                    if hits:
+                        rows = rows[rows[col].astype(str).isin(hits)]
+                        rank += 1
+                if rank > 0 and not rows.empty:
+                    ranked.append((rank, path, rows))
+            if not ranked:
+                continue
+            best_rank = max(x[0] for x in ranked)
+            for metric, raw_val in claims:
+                norm_str = raw_val.replace("−", "-")
+                parsed = _to_float(norm_str)
+                if not parsed:
+                    continue
+                fval, dec = parsed
+                candidates = []
+                for rank, _path, rows in ranked:
+                    if rank != best_rank:
+                        continue
+                    aliases = _METRICS["padj" if metric.lower() == "fdr" else metric.lower()]
+                    for col in rows.columns.intersection(aliases):
+                        scale = 100.0 if col in {"fraction", "proportion"} else 1.0
+                        ser = pd.to_numeric(rows[col], errors="coerce").dropna() * scale
+                        candidates.extend(ser.tolist())
+                        if metric == "%" and "condition" in rows.columns and len(ser):
+                            grp_means = (
+                                rows.assign(_num=pd.to_numeric(rows[col], errors="coerce") * scale)
+                                .groupby("condition", observed=True)["_num"]
+                                .mean()
+                                .dropna()
+                            )
+                            candidates.extend(grp_means.tolist())
+                if not candidates:
+                    continue
+                sci = "e" in norm_str.lower()
+                tol = abs(fval) * 0.05 if sci else max(0.5 * (10 ** (-dec)), abs(fval) * 0.005, 1e-12)
+                if not any(abs(float(v) - fval) <= tol for v in candidates):
+                    issues.append(dict(line=line_no, metric=metric, value=raw_val, sentence=sent.strip()))
+    return issues
+
+
+def check_cross_references(project, report=None) -> list[str]:
+    """Check numbered figure/panel/table citations and warn on uncited numbered figure files."""
+    root = Path(project) / "results"
+    raw_body = _body(project, report)
+    body = _line_preserving_clean(raw_body)
+    fig_dir = root / "figures"
+    figures = []
+    if fig_dir.is_dir():
+        for p in sorted(fig_dir.rglob("*")):
+            if p.is_symlink() or not p.is_file() or p.suffix.lower() not in {".png", ".pdf", ".svg"}:
+                continue
+            rel_parts = p.relative_to(fig_dir).parts
+            if any(part in {"review", "plot_data", "scripts"} for part in rel_parts):
+                continue
+            figures.append(p)
+
+    embedded_names = {Path(u.split("?")[0]).stem.lower() for u in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", raw_body)}
+    fig_re = re.compile(r"\bfig(?:ures?|s)?\.?[ _-]*(\d+)([a-z]?)(?![a-z0-9])", re.I)
+    mentions = {(n, p.lower()) for n, p in fig_re.findall(body)}
+    panels: set[tuple[str, str]] = set()
+    has_panel_meta: set[str] = set()
+    files: dict[tuple[str, str], list[Path]] = {}
+    for p in figures:
+        m = fig_re.search(p.stem)
+        if m:
+            num, sub = m.group(1), m.group(2).lower()
+            files.setdefault((num, sub), []).append(p)
+            sidecar = p.with_suffix(".check.json")
+            if sidecar.is_file():
+                try:
+                    c_doc = json.loads(sidecar.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001
+                    c_doc = {}
+                if "panels" in c_doc and c_doc["panels"]:
+                    has_panel_meta.add(num)
+                    panels.update((num, str(lbl).lower()) for lbl in c_doc["panels"])
+
+    issues = []
+    for n, panel in sorted(mentions):
+        has_fig_n = any(k[0] == n for k in files)
+        if not has_fig_n:
+            issues.append(f"Missing Figure {n}{panel}")
+        elif panel and (n, panel) not in files and (n, panel) not in panels:
+            # Flag unknown panel when figure n either explicitly recorded its panel letters or only sub-panel files exist
+            if n in has_panel_meta or (n, "") not in files:
+                issues.append(f"Missing Figure {n}{panel}")
+
+    for key, paths in files.items():
+        if any(p.stem.lower() in embedded_names for p in paths):
+            continue
+        if key not in mentions and (key[0], "") not in mentions and not any(x[0] == key[0] for x in (mentions & panels)):
+            issues.append(f"WARN uncited figure: {paths[0].relative_to(root).as_posix()}")
+
+    t_dir = root / "tables"
+    table_files = [p for p in t_dir.rglob("*") if not p.is_symlink() and p.is_file()] if t_dir.is_dir() else []
+    for number in re.findall(r"Supplementary\s+Table\s+S(\d+)\b", body, re.I):
+        if not any(re.search(rf"(?<![a-z0-9])s{number}(?!\d)", p.stem, re.I) for p in table_files):
+            issues.append(f"Missing Supplementary Table S{number}")
+    return issues

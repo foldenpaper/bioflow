@@ -436,7 +436,7 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     if nb._safe_report_file(proj, "report.md") is None:
                         return self._send(404, {"error": "report/report.md not found"})
                     res = rp.check_all(proj)
-                    n_issues = sum(len(v) for v in res.values())
+                    n_issues = sum(len(v) for k, v in res.items() if k != "warnings")
                     return self._send(200, {"ok": n_issues == 0, "n_issues": n_issues, "checks": res})
                 if path == "/api/report/download":
                     from .project import topic_id

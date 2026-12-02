@@ -184,6 +184,14 @@ def parse_pubmed_xml(xml: str) -> list[dict]:
                     "volume": ji.findtext("Volume") or "" if ji is not None else "",
                     "issue": ji.findtext("Issue") or "" if ji is not None else "",
                     "pages": a.findtext("Pagination/MedlinePgn") or "", "abstract": abstract,
+                    "retracted": (
+                        any(x.text == "Retracted Publication" for x in a.iter("PublicationType"))
+                        or any(x.get("RefType") == "RetractionIn" for x in mc.iter("CommentsCorrections"))
+                    ),
+                    "corrected": any(
+                        x.get("RefType") in ("ErratumIn", "CorrectedandRepublishedIn")
+                        for x in mc.iter("CommentsCorrections")
+                    ),
                     "type": "article"})
     return out
 
@@ -213,7 +221,12 @@ def parse_crossref(m: dict) -> dict:
     dp = (m.get("published-print") or m.get("published-online") or m.get("issued") or m.get("posted") or {})
     year = str((dp.get("date-parts") or [[""]])[0][0] or "")
     abstract = re.sub(r"<[^>]+>", " ", m.get("abstract", "") or "")
-    return {"doi": norm_doi(m.get("DOI")), "title": " ".join(m.get("title") or [""]).strip().rstrip("."),
+    updated = {x.get("type") for x in (m.get("updated-by") or []) if isinstance(x, dict)}
+    relation = m.get("relation") or {}
+    return {"retracted": bool(m.get("is-retracted") or relation.get("is-retracted-by") or "retraction" in updated),
+            "corrected": bool(relation.get("is-corrected-by") or "correction" in updated or "erratum" in updated),
+            "update_notice": [x.get("type") for x in (m.get("update-to") or []) if isinstance(x, dict)],
+            "doi": norm_doi(m.get("DOI")), "title": " ".join(m.get("title") or [""]).strip().rstrip("."),
             "authors": [a for a in au if a], "year": year,
             "journal": (m.get("short-container-title") or m.get("container-title") or [""])[0] or
                        (m.get("institution") or [{}])[0].get("name", ""),
@@ -377,11 +390,17 @@ def _similar(a, b) -> float:
     return difflib.SequenceMatcher(None, norm_title(a), norm_title(b)).ratio()
 
 
+_RETRACT_PREFIX_RE = re.compile(r"^(?:retracted(?:\s+article)?\s*:\s*|\[retracted\]\s*)", re.I)
+
+
 def compare(e: dict, auth: dict) -> list[str]:
     """Differences between what was recorded and what the authority says."""
     out = []
-    if e.get("title") and not e.get("title_is_placeholder") and _similar(e["title"], auth["title"]) < 0.9:
-        out.append(f"title differs: recorded “{e['title'][:90]}”, actual “{auth['title'][:90]}”")
+    auth_title = str(auth.get("title") or "")
+    cmp_auth_title = _RETRACT_PREFIX_RE.sub("", auth_title).strip() if auth.get("retracted") else auth_title
+    rec_title = _RETRACT_PREFIX_RE.sub("", str(e.get("title") or "")).strip() if auth.get("retracted") else str(e.get("title") or "")
+    if e.get("title") and not e.get("title_is_placeholder") and _similar(rec_title, cmp_auth_title) < 0.9:
+        out.append(f"title differs: recorded “{e['title'][:90]}”, actual “{auth_title[:90]}”")
     if e.get("year") and auth.get("year") and abs(int(str(e["year"])[:4]) - int(str(auth["year"])[:4])) > 1:
         out.append(f"year differs: recorded {e['year']}, actual {auth['year']}")
     fa = lambda x: norm_words((x.get("authors") or [""])[0]).split(" ")[0].strip(",")  # noqa: E731
@@ -399,6 +418,10 @@ def verify_entry(e: dict) -> dict:
         if e.get("pmid"):
             hits = fetch_pubmed([e["pmid"]])
             auth, source = (hits[0], "pubmed") if hits else (None, "pubmed")
+            if auth:
+                for flag in ("retracted", "corrected"):
+                    if flag in auth:
+                        e[flag] = auth[flag]
             if auth and e.get("doi") and auth.get("doi") and norm_doi(auth["doi"]) != norm_doi(e["doi"]):
                 return _stamp(e, "mismatch", source, f"PMID {e['pmid']} has DOI {auth['doi']}, recorded {e['doi']}")
         if auth is None and e.get("doi"):
@@ -410,6 +433,9 @@ def verify_entry(e: dict) -> dict:
     if auth is None:
         return _stamp(e, "not_found", source or "none", "no PMID/DOI resolves" if (e.get("pmid") or e.get("doi"))
                       else "no id and no exact title match in PubMed")
+    for flag in ("retracted", "corrected"):
+        if flag in auth:
+            e[flag] = auth[flag]
     diffs = compare(e, auth)
     if diffs:
         return _stamp(e, "mismatch", source, "; ".join(diffs))
@@ -555,22 +581,81 @@ def _ranges(nums: list[int]) -> str:
     return ",".join(out)
 
 
-def render(md: str, lib: list[dict]) -> str:
-    """[@key] → [n] in order of first use, and the References section rebuilt from the library."""
+STYLES = ("vancouver", "nature", "cell", "apa")
+
+
+def render(md: str, lib: list[dict], style: str = "vancouver") -> str:
+    """[@key] → [n] (or journal style) in order of first use, and References rebuilt from library."""
+    if style not in STYLES:
+        raise ValueError(f"unknown citation style {style}")
     keys = order(md)
     num = {k: i + 1 for i, k in enumerate(keys)}
     lk = {e["key"]: e for e in lib}
     body, refs = body_and_refs(md)
-    body = CITE.sub(lambda m: "[" + _ranges([num[k] for k in keys_in(m.group(1)) if k in num]) + "]"
-                    if any(k in lk for k in keys_in(m.group(1))) else m.group(0), body)
-    lines = [f"{num[k]}. {format_entry(lk[k])}" if k in lk else f"{num[k]}. @{k} UNVERIFIED (not in the library)"
-             for k in keys]
+
+    def author(k: str) -> str:
+        au = lk.get(k, {}).get("authors") or [k]
+        names = [re.sub(r" [A-Z]+$", "", a) for a in au]
+        if len(names) > 2:
+            return names[0] + " et al."
+        return (" & " if style == "apa" else " and ").join(names)
+
+    def cite(m):
+        group = keys_in(m.group(1))
+        active = [k for k in group if k in num]
+        if not active or not any(k in lk for k in active):
+            return m.group(0)
+        if style in ("apa", "cell") and any(k not in lk for k in active):
+            return m.group(0)
+        digits = _ranges([num[k] for k in active])
+        if style == "nature":
+            return digits.replace("–", "-").translate(str.maketrans("0123456789-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻"))
+        if style == "vancouver":
+            return "[" + digits + "]"
+        return "(" + "; ".join(f"{author(k)}, {lk[k].get('year', '')}" for k in active) + ")"
+
+    # Protect HTML comments from accidental citation expansion while keeping them intact in body
+    comments_saved: list[str] = []
+
+    def _stash_comment(cm):
+        comments_saved.append(cm.group(0))
+        return f"\x00COMMENT_{len(comments_saved) - 1}\x00"
+
+    body_masked = re.sub(r"<!--.*?-->", _stash_comment, body, flags=re.S)
+    body_rendered = CITE.sub(cite, body_masked)
+    for idx, orig in enumerate(comments_saved):
+        body_rendered = body_rendered.replace(f"\x00COMMENT_{idx}\x00", orig)
+
+    if style in ("apa", "cell"):
+        keys = sorted(keys, key=lambda k: (author(k).casefold(), str(lk.get(k, {}).get("year", "")), k))
+    lines = []
+    for k in keys:
+        e = lk.get(k)
+        if not e:
+            lines.append((f"{num[k]}. " if style in ("nature", "vancouver") else "") + f"@{k} UNVERIFIED (not in the library)")
+        elif style == "vancouver":
+            lines.append(f"{num[k]}. {format_entry(e)}")
+        else:
+            authors = ", ".join(e.get("authors") or [])
+            j_parts = [str(e.get(x) or "").strip() for x in ("journal", "volume", "pages")]
+            journal = " ".join(x for x in j_parts if x)
+            year = str(e.get("year") or "")
+            title = str(e.get("title") or "").rstrip(".")
+            if style == "nature":
+                tail_j = f" {journal}" if journal else ""
+                yr_s = f" ({year})" if year else ""
+                entry = f"{num[k]}. {authors}. {title}.{tail_j}{yr_s}."
+            else:
+                yr_s = f" ({year})" if year else ""
+                tail_j = f" {journal}." if journal else ""
+                entry = f"{authors}{yr_s}. {title}.{tail_j}"
+            lines.append(entry + (" UNVERIFIED" if e.get("verification", {}).get("status") != "verified" else ""))
     head = (refs.split("\n", 1)[0] if refs else "## References")
     rest = refs.split("\n", 1)[1] if "\n" in refs else ""
     extra = re.split(r"(?m)^(?=#{1,2}\s)", rest, maxsplit=1)
     tail = extra[1] if len(extra) > 1 else ""  # sections after References (supplementary) are kept
     keep = [l for l in _strip_comments(extra[0]).splitlines() if l.strip() and not re.match(r"^\s*\d+\.\s", l)]
-    return body.rstrip() + "\n\n" + head + "\n\n" + "\n".join(lines + ([""] + keep if keep and lines else keep)) + "\n" + ("\n" + tail if tail else "")
+    return body_rendered.rstrip() + "\n\n" + head + "\n\n" + "\n".join(lines + ([""] + keep if keep and lines else keep)) + "\n" + ("\n" + tail if tail else "")
 
 
 # ---------------------------------------------------------------- support judgements
@@ -619,7 +704,8 @@ def check(project, md: str) -> dict:
     lib = by_key(project)
     J = judgements(project)
     cites = citations(md)
-    out = {"not_in_library": [], "not_verified": [], "unsupported": [], "needs_judgement": [],
+    out = {"retracted": sorted({f"@{c['key']}" for c in cites if lib.get(c["key"], {}).get("retracted")}),
+           "not_in_library": [], "not_verified": [], "unsupported": [], "needs_judgement": [],
            "raw_ids": [], "numbered": [], "unverified_marks": []}
     for k in dict.fromkeys(c["key"] for c in cites):
         if k not in lib:
@@ -660,7 +746,8 @@ def pending_support(project, md: str) -> list[dict]:
 
 
 def check_text(res: dict) -> str:
-    names = {"not_in_library": "cited key not in the library (add it by PMID/DOI)",
+    names = {"retracted": "retracted publication cited (remove or replace)",
+             "not_in_library": "cited key not in the library (add it by PMID/DOI)",
              "not_verified": "reference not verified against PubMed/Crossref",
              "unsupported": "judged not to support its sentence",
              "needs_judgement": "support not judged yet (`refs support` lists them)",

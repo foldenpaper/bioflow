@@ -600,7 +600,7 @@ def todo_markers(report) -> list[str]:
     return re.findall(r"<!-- AGENT: (.*?) -->", Path(report).read_text(encoding="utf-8"))
 
 
-def export(project, to: str = "docx", report=None) -> Path:
+def export(project, to: str = "docx", report=None, style: str = "vancouver") -> Path:
     """report.md -> docx / pdf / html with pandoc (figures embedded)."""
     project = Path(project)
     src = Path(report or project / "report" / "report.md")
@@ -617,7 +617,7 @@ def export(project, to: str = "docx", report=None) -> Path:
         cmd += ["--embed-resources", "--standalone"]
     text = src.read_text(encoding="utf-8")
     if refs.CITE.search(text):  # [@key] citations -> [n] and a numbered reference list
-        text = refs.render(text, refs.library(project))
+        text = refs.render(text, refs.library(project), style)
     with tempfile.NamedTemporaryFile(
         mode="w",
         encoding="utf-8",

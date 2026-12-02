@@ -443,9 +443,9 @@ def cite(project, para: int | None, ids, after: str = "", by: str = "agent", exp
                         + f" in paragraph {int(para) + 1}")
 
 
-def export(project, to: str = "docx") -> Path:
+def export(project, to: str = "docx", style: str = "vancouver") -> Path:
     from .draft import export as _export
-    return _export(project, to, report=version_path(project))
+    return _export(project, to, report=version_path(project), style=style)
 
 
 def title(paras: list[str], m: dict) -> str:

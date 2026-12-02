@@ -145,6 +145,7 @@ def main(argv=None):
 
     a = sub.add_parser("export", help="report.md -> docx/pdf/html (pandoc)")
     a.add_argument("project")
+    a.add_argument("--style", choices=["vancouver", "nature", "cell", "apa"], default="vancouver")
     a.add_argument("--to", default="docx", choices=["docx", "pdf", "html"])
 
     a = sub.add_parser("decisions", help="list, answer or acknowledge a project's decisions")
@@ -186,7 +187,11 @@ def main(argv=None):
     b = psub.add_parser("check", help="numbers, directions, units, open AGENT items, open comments")
     b.add_argument("project")
     b = psub.add_parser("export", help="current version -> docx/pdf/html (pandoc)"); b.add_argument("project")
+    b.add_argument("--style", choices=["vancouver", "nature", "cell", "apa"], default="vancouver")
     b.add_argument("--to", default="docx")
+    b = psub.add_parser("bundle", help="assemble submission bundle (manuscript, figures, Source Data, checklist)")
+    b.add_argument("project"); b.add_argument("--zip", action="store_true")
+    b.add_argument("--style", choices=["vancouver", "nature", "cell", "apa"], default="vancouver")
     b = psub.add_parser("cite", help="insert citations (library keys, PMIDs, DOIs) into a paragraph as a new version")
     b.add_argument("project"); b.add_argument("ids", nargs="+")
     b.add_argument("--after", default="", help="cite right after this text; it finds the paragraph")
@@ -220,6 +225,9 @@ def main(argv=None):
     b.add_argument("project"); b.add_argument("ids", nargs="+"); b.add_argument("--found-by", default="bioflow.refs")
     b = rsub.add_parser("import", help="papers.json (default), method cards, or a .bib/.ris file (e.g. from Zotero)")
     b.add_argument("project"); b.add_argument("file", nargs="?"); b.add_argument("--cards", action="store_true")
+    b = rsub.add_parser("render", help="render manuscript or report with formatted citations")
+    b.add_argument("project"); b.add_argument("--report", action="store_true")
+    b.add_argument("--style", choices=["vancouver", "nature", "cell", "apa"], default="vancouver")
     b = rsub.add_parser("verify", help="re-check entries against PubMed/Crossref"); b.add_argument("project")
     b.add_argument("keys", nargs="*"); b.add_argument("--unchecked", action="store_true", help="only entries not verified")
     b = rsub.add_parser("normalize", help="turn PMID/DOI mentions in the paper into [@key] (adds missing ones)")
@@ -652,7 +660,10 @@ def main(argv=None):
                 for x in v:
                     print("  -", x)
         elif args.pcmd == "export":
-            print(paper.export(proj, args.to))
+            print(paper.export(proj, args.to, style=args.style))
+        elif args.pcmd == "bundle":
+            from .bundle import build
+            print(build(proj, args.style, args.zip))
         elif args.pcmd == "cite":
             v = paper.cite(proj, args.para, args.ids, args.after, by=args.by)
             print(f"saved v{v['v']:03d}: {v['note']}")
@@ -678,6 +689,8 @@ def main(argv=None):
         if args.rcmd == "list":
             show(refs.library(proj))
             print(refs.folder(proj) / refs.LIB)
+        elif args.rcmd == "render":
+            print(refs.render(doc()[1], refs.library(proj), args.style))
         elif args.rcmd == "add":
             show(refs.add(proj, args.ids, found_by=args.found_by))
         elif args.rcmd == "import":
@@ -766,7 +779,7 @@ def main(argv=None):
             print(out)
             print("open AGENT items:", len(draft.todo_markers(out)))
         else:
-            print(draft.export(args.project, args.to))
+            print(draft.export(args.project, args.to, style=args.style))
         return
     if args.cmd == "profile":
         from pathlib import Path
@@ -906,7 +919,7 @@ def main(argv=None):
                 print(f"[{kind}] " + ("OK" if not bad else f"{len(bad)} issue(s)"))
                 for b in bad:
                     print("  " + b)
-            sys.exit(1 if any(res.values()) else 0)
+            sys.exit(1 if any(v for k, v in res.items() if k != "warnings") else 0)
         print(report.new_report(args.project, args.title or "Analysis report"))
 
 
