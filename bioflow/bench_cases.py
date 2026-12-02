@@ -526,3 +526,116 @@ def bulk_reversed(params, workdir, cache):
     up, down = t.loc[toydata.BULK_UP], t.loc[toydata.BULK_DOWN]
     followed = pd.concat([(up.padj < 0.05) & (up.log2FoldChange < 0), (down.padj < 0.05) & (down.log2FoldChange > 0)])
     return {"reversed_effects_followed": float(followed.mean())}
+
+
+# ---------------------------------------------------------------- figures
+class _ObsContainer:
+    """Minimal AnnData-compatible obs/uns container for plotting cards without requiring anndata."""
+
+    def __init__(self, obs: pd.DataFrame):
+        self.obs = obs
+        self.obs_names = obs.index
+        self.uns: dict = {}
+        self.n_obs = len(obs)
+        self.n_vars = 0
+
+
+@case("faceted_boxplot_planted_contrast", packages=("matplotlib", "scipy"))
+def faceted_boxplot_planted_contrast(params, workdir, cache):
+    """2 slices x 2 regions with planted positive, negative and null signature scores."""
+    rng = np.random.default_rng(7)
+    rows = []
+    for sl in ("S1", "S2"):
+        for grp in ("Control", "Injury"):
+            n = 120
+            shift = 2.0 if grp == "Injury" else 0.0
+            for i in range(n):
+                rows.append({
+                    "spot_id": f"{sl}_{grp}_{i}",
+                    "sample": sl,
+                    "region": grp,
+                    "Sig_Up": float(rng.normal(shift, 0.7)),
+                    "Sig_Down": float(rng.normal(-shift, 0.7)),
+                    "Sig_Null": float(rng.normal(0.0, 0.7)),
+                })
+    obs = pd.DataFrame(rows).set_index("spot_id")
+    a = _ObsContainer(obs)
+    out = _run(
+        "faceted_group_boxplot",
+        a,
+        workdir,
+        **{
+            "group_key": "region",
+            "row_key": "sample",
+            "reference": "Control",
+            "score_cols": ["Sig_Up", "Sig_Down", "Sig_Null"],
+            "title": "Planted",
+            "prefix": "bench_faceted_planted",
+            **params,
+        },
+    )
+    info = out.uns["bench_faceted_planted"]
+    st = info["stats"]
+    comb = st[st["row"] == "combined"].set_index("feature")
+    null_min_p = float(st[st["feature"] == "Sig_Null"]["pvalue"].min())
+    proj = _project(workdir)
+    outputs_ok = float(
+        (proj / "results/tables/bench_faceted_planted_stats.csv").exists()
+        and (proj / "results/figures/plot_data/bench_faceted_planted_scores.csv").exists()
+        and (proj / "results/figures/bench_faceted_planted.png").exists()
+        and (proj / "results/figures/bench_faceted_planted.pdf").exists()
+    )
+    return {
+        "up_auroc": float(comb.loc["Sig_Up", "auroc"]),
+        "down_auroc": float(comb.loc["Sig_Down", "auroc"]),
+        "null_min_pvalue": null_min_p,
+        "figure_check_ok": float(bool(info["check_ok"])),
+        "outputs_written": outputs_ok,
+    }
+
+
+@case("faceted_boxplot_null_and_trap", packages=("matplotlib", "scipy"))
+def faceted_boxplot_null_and_trap(params, workdir, cache):
+    """Pure Gaussian noise across 5 signatures + single-group refusal trap."""
+    rng = np.random.default_rng(19)
+    sigs = [f"Null_{i}" for i in range(5)]
+    rows = []
+    for sl in ("S1", "S2"):
+        for grp in ("Control", "Injury"):
+            for i in range(120):
+                rec = {"spot_id": f"{sl}_{grp}_{i}", "sample": sl, "region": grp}
+                for s in sigs:
+                    rec[s] = float(rng.normal(0.0, 1.0))
+                rows.append(rec)
+    obs = pd.DataFrame(rows).set_index("spot_id")
+    out = _run(
+        "faceted_group_boxplot",
+        _ObsContainer(obs),
+        workdir,
+        **{
+            "group_key": "region",
+            "row_key": "sample",
+            "reference": "Control",
+            "score_cols": sigs,
+            "prefix": "bench_faceted_null",
+            "save_plot": False,
+            **params,
+        },
+    )
+    st = out.uns["bench_faceted_null"]["stats"]
+    fp_rate = float((st["fdr_bh"] < 0.05).mean())
+
+    obs_one = obs.copy()
+    obs_one["region"] = "OnlyOneGroup"
+    refused = 0.0
+    try:
+        _run(
+            "faceted_group_boxplot",
+            _ObsContainer(obs_one),
+            workdir,
+            **{"group_key": "region", "score_cols": sigs, "save_plot": False},
+        )
+    except ValueError:
+        refused = 1.0
+
+    return {"false_positive_fdr05_rate": fp_rate, "single_group_refused": refused}

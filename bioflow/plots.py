@@ -16,9 +16,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from .figures import (apply_style, cmap, fig_size, gene_label, load_plot_data, lock, palette_lock,
-                      point_alpha, root_figure,
-                      point_size, save_figure)
+from .figures import (apply_style, cmap, fig_size, gene_label, load_plot_data, lock, palette,
+                      palette_lock, point_alpha, point_size, root_figure, save_figure,
+                      _luminance)
 
 
 def _start(ax, width="single", height_mm=60):
@@ -642,3 +642,442 @@ def gsea_running_curves(project, prefix: str = "gsea", comparisons: list[str] | 
     out = save_figure(fig, Path(project) / "results" / "figures" / out_name, check=True)
     plt.close(fig)
     return out
+
+
+def _fmt_boxplot_p(p: float) -> str:
+    """Compact publication p-value formatting for faceted group boxplots."""
+    if p < 2.2e-16:
+        return "p < 2.2e-16"
+    if p < 0.001:
+        base, exp = f"{p:.1e}".split("e")
+        return f"p = {base}e{int(exp)}"
+    if p < 0.05:
+        return f"p = {p:.3f}"
+    return "ns"
+
+
+def _wrap_header(text: str, width: int = 14) -> str:
+    """Wrap long feature labels onto at most two clean lines when no explicit newline exists."""
+    s = str(text).strip()
+    if "\n" in s or len(s) <= width:
+        return s
+    words = s.split()
+    if len(words) < 2:
+        return s
+    best_i, best_diff = 1, len(s)
+    for i in range(1, len(words)):
+        left = " ".join(words[:i])
+        right = " ".join(words[i:])
+        diff = max(len(left), len(right))
+        if diff < best_diff:
+            best_diff = diff
+            best_i = i
+    return " ".join(words[:best_i]) + "\n" + " ".join(words[best_i:])
+
+
+def faceted_group_boxplot(
+    project=None,
+    scores_data: pd.DataFrame | str = "faceted_boxplot_scores",
+    stats_data: pd.DataFrame | str | None = None,
+    *,
+    group_key: str,
+    method_specs: list[dict] | None = None,
+    features: list[str] | None = None,
+    feature_labels: dict[str, str] | None = None,
+    row_key: str | None = None,
+    row_order: list[str] | None = None,
+    group_order: list[str] | None = None,
+    group_labels: dict[str, str] | None = None,
+    reference: str | None = None,
+    palette_key: str | None = None,
+    ylabel: str | None = None,
+    title: str | None = None,
+    box_width: float = 0.34,
+    figsize: tuple[float, float] | None = None,
+    ref_line: float | None = None,
+    show_auroc: bool = False,
+    name: str | None = None,
+    check: bool = True,
+) -> plt.Figure:
+    """Faceted solid-fill group boxplot across features and optional row strata (Liu et al. 2024 Fig. 1e style).
+
+    Supports both single-method panels (`features` or 1-item `method_specs`) and stacked
+    multi-method comparisons (`method_specs` with multiple methods). Reads plot_data CSVs via
+    `load_plot_data` when passed as string names with `project`, uses BioFlow Mineral solid
+    colors (`alpha=1.0`), 8 pt Arial Regular typography, and saves PDF+PNG via `save_figure`
+    when both `project` and `name` are given.
+    """
+    import matplotlib as mpl
+    import matplotlib.gridspec as gridspec
+    import matplotlib.patches as mpatches
+    from scipy.stats import mannwhitneyu
+
+    if isinstance(scores_data, (str, Path)):
+        if project is None:
+            raise ValueError("project is required when scores_data is a plot_data name")
+        scores_df = load_plot_data(project, str(scores_data))
+    else:
+        scores_df = scores_data.copy()
+
+    if isinstance(stats_data, (str, Path)):
+        if project is None:
+            raise ValueError("project is required when stats_data is a plot_data name")
+        stats_df = load_plot_data(project, str(stats_data))
+    elif stats_data is not None:
+        stats_df = stats_data.copy()
+    else:
+        stats_df = None
+
+    if group_key not in scores_df.columns:
+        raise ValueError(f"group_key {group_key!r} not found in scores_data columns")
+    if row_key is not None and row_key not in scores_df.columns:
+        raise ValueError(f"row_key {row_key!r} not found in scores_data columns")
+
+    if method_specs is None:
+        if not features:
+            raise ValueError("Pass either method_specs or features")
+        for f in features:
+            if f not in scores_df.columns:
+                raise ValueError(f"feature column {f!r} not found in scores_data")
+        m_label = title or "Score"
+        y_default = ylabel or (f"{title} score" if title else "Score")
+        method_specs = [{"method": m_label, "cols": {f: f for f in features}, "ylabel": y_default}]
+        feature_list = list(features)
+    else:
+        if not method_specs:
+            raise ValueError("method_specs cannot be empty")
+        feature_list = list(features) if features else list(method_specs[0]["cols"].keys())
+        for spec in method_specs:
+            for feat in feature_list:
+                col = spec["cols"].get(feat)
+                if not col or col not in scores_df.columns:
+                    raise ValueError(f"Missing column for feature {feat!r} in method {spec.get('method')!r}")
+
+    raw_groups = [str(g) for g in scores_df[group_key].dropna().unique()]
+    if group_order is not None:
+        groups = [str(g) for g in group_order if str(g) in raw_groups]
+    else:
+        groups = list(dict.fromkeys(scores_df[group_key].dropna().astype(str)))
+        if reference is not None and str(reference) in groups:
+            groups = [str(reference)] + [g for g in groups if g != str(reference)]
+    if len(groups) < 2:
+        raise ValueError(f"faceted_group_boxplot needs >= 2 groups in {group_key!r}, got {groups}")
+    ref_group = str(reference) if (reference is not None and str(reference) in groups) else groups[0]
+    other_groups = [g for g in groups if g != ref_group]
+
+    if row_key is not None:
+        raw_rows = list(dict.fromkeys(scores_df[row_key].dropna().astype(str)))
+        rows = [str(r) for r in row_order if str(r) in raw_rows] if row_order else raw_rows
+        if not rows:
+            raise ValueError(f"No non-null values in row_key {row_key!r}")
+    else:
+        rows = ["_all"]
+
+    apply_style()
+    L = lock()
+    P = L["palettes"]
+
+    # Strict solid opaque BioFlow Mineral colors
+    if len(groups) == 2 and palette_key is None:
+        g_fills = {groups[0]: P["condition"]["Control"], groups[1]: P["condition"]["IR"]}
+    elif project is not None and palette_key is not None:
+        g_fills = palette_lock(project, palette_key, groups)
+    else:
+        g_fills = palette("categorical", groups)
+
+    strip_pool = [
+        P["sequential"][1],
+        P["sequential_warm"][1],
+        P["na"],
+        P["sequential"][2],
+    ]
+    n_feat = len(feature_list)
+    n_rows = len(rows)
+    n_meth = len(method_specs)
+    has_strip = row_key is not None
+
+    if figsize is None:
+        w_in = min(max(4.0, 0.96 * n_feat + (0.95 if has_strip else 0.70)), 9.2)
+        if n_meth == 1:
+            h_in = max(2.8, 1.35 * n_rows + 1.45)
+        else:
+            h_in = min(max(5.0, n_meth * (0.92 * n_rows + 0.36) + 1.05), 12.2)
+        figsize = (w_in, h_in)
+
+    # Index precomputed stats when supplied
+    stats_lookup: dict[tuple[str, str, str, str], tuple[float, float]] = {}
+    if stats_df is not None and len(stats_df):
+        for _, sr in stats_df.iterrows():
+            m_k = str(sr["method"]) if "method" in stats_df.columns else str(method_specs[0]["method"])
+            r_k = str(sr["row"]) if "row" in stats_df.columns else "_all"
+            if row_key is not None and r_k == "_all" and "slice" in stats_df.columns:
+                r_k = str(sr["slice"])
+            f_k = str(sr["feature"]) if "feature" in stats_df.columns else str(sr.get("gene_set", ""))
+            g_k = str(sr["treated"]) if "treated" in stats_df.columns else str(other_groups[0])
+            pval = float(sr["pvalue"])
+            auc_v = float(sr["auroc"]) if "auroc" in stats_df.columns and pd.notna(sr["auroc"]) else np.nan
+            stats_lookup[(m_k, r_k, f_k, g_k)] = (pval, auc_v)
+
+    rc_8pt_arial = {
+        "font.family": "sans-serif",
+        "font.sans-serif": ["Arial"],
+        "font.weight": "normal",
+        "font.style": "normal",
+        "axes.titleweight": "normal",
+        "axes.labelweight": "normal",
+        "font.size": 8,
+        "axes.titlesize": 8,
+        "axes.labelsize": 8,
+        "xtick.labelsize": 8,
+        "ytick.labelsize": 8,
+        "legend.fontsize": 8,
+        "legend.title_fontsize": 8,
+        "pdf.fonttype": 42,
+        "ps.fonttype": 42,
+        "figure.facecolor": "white",
+        "axes.facecolor": "white",
+        "savefig.facecolor": "white",
+    }
+
+    with mpl.rc_context(rc_8pt_arial):
+        fig = plt.figure(figsize=figsize)
+        top_frac = 0.80 if n_meth == 1 else max(0.86, 1.0 - 1.28 / figsize[1])
+        bot_frac = 0.10 if n_meth == 1 else max(0.032, 0.38 / figsize[1])
+        outer = gridspec.GridSpec(
+            n_meth, 1,
+            figure=fig,
+            left=0.05 if has_strip else 0.035,
+            right=0.915,
+            top=top_frac,
+            bottom=bot_frac,
+            hspace=0.22 if n_meth > 1 else 0.0,
+        )
+
+        # Horizontal geometry inside each facet
+        k_grp = len(groups)
+        if k_grp == 2:
+            positions = [0.18, 0.82]
+            eff_w = min(float(box_width), 0.34)
+            xlim = (-0.38, 1.38)
+        else:
+            positions = list(range(k_grp))
+            eff_w = min(float(box_width), 1.3 / max(k_grp, 1))
+            xlim = (-0.55, k_grp - 0.45)
+
+        short_ticks = [
+            (group_labels[g] if group_labels and g in group_labels else g)
+            for g in groups
+        ]
+        # Compact tick names when long labels would collide inside narrow facets (only if prefix stays unique)
+        if max(len(t) for t in short_ticks) > 8 and k_grp >= 2:
+            cand = [t[:4] for t in short_ticks]
+            if len(set(cand)) == len(cand):
+                tick_names = cand
+                legend_labels = [f"{sh}: {full}" for sh, full in zip(tick_names, short_ticks)]
+            else:
+                tick_names = short_ticks
+                legend_labels = short_ticks
+        else:
+            tick_names = short_ticks
+            legend_labels = short_ticks
+
+        for m_idx, spec in enumerate(method_specs):
+            m_name = str(spec.get("method", ""))
+            m_cols = spec["cols"]
+            m_ylabel = ylabel if (n_meth > 1 and ylabel) else (spec.get("ylabel") or ylabel or (f"{m_name} score" if n_meth == 1 and m_name else "Score"))
+
+            col_ratios = ([0.28] if has_strip else []) + [1.0] * n_feat
+            sub_gs = outer[m_idx, 0].subgridspec(
+                n_rows, len(col_ratios),
+                width_ratios=col_ratios,
+                height_ratios=[1.0] * n_rows,
+                wspace=0.0,
+                hspace=0.06 if n_rows > 1 else 0.0,
+            )
+
+            col_names = [m_cols[f] for f in feature_list]
+            vals_all = scores_df[col_names].to_numpy(dtype=np.float64)
+            finite = vals_all[np.isfinite(vals_all)]
+            vmin = float(np.min(finite))
+            vmax = float(np.max(finite))
+            span = max(vmax - vmin, 1e-6)
+
+            n_pairs = len(other_groups)
+            step_h = (0.16 if (show_auroc and n_meth == 1) else 0.115) * span
+            y_bot = vmin - 0.055 * span
+            y_brk0 = vmax + 0.03 * span
+            brk_drop = 0.022 * span
+            y_top = y_brk0 + n_pairs * step_h + 0.02 * span
+
+            first_strip_ax = None
+            for r_idx, r_val in enumerate(rows):
+                r_df = scores_df if not has_strip else scores_df[scores_df[row_key].astype(str) == r_val]
+                g_col_vals = r_df[group_key].astype(str).to_numpy()
+
+                if has_strip:
+                    ax_strip = fig.add_subplot(sub_gs[r_idx, 0])
+                    if r_idx == 0:
+                        first_strip_ax = ax_strip
+                    ax_strip.set_facecolor(strip_pool[r_idx % len(strip_pool)])
+                    ax_strip.set_xlim(0, 1)
+                    ax_strip.set_ylim(0, 1)
+                    ax_strip.set_xticks([])
+                    ax_strip.set_yticks([])
+                    for side in ("top", "bottom", "left", "right"):
+                        ax_strip.spines[side].set_linewidth(0.6)
+                        ax_strip.spines[side].set_color("#000000")
+                    ax_strip.text(
+                        0.5, 0.5, r_val,
+                        rotation=90, ha="center", va="center",
+                        fontsize=8, fontweight="normal", color="#000000",
+                    )
+
+                for c_idx, feat in enumerate(feature_list):
+                    ax = fig.add_subplot(sub_gs[r_idx, c_idx + (1 if has_strip else 0)])
+                    if r_idx == 0 and c_idx == 0 and not has_strip:
+                        first_strip_ax = ax
+                    ax.set_facecolor("#FFFFFF")
+                    for side in ("top", "bottom", "left", "right"):
+                        ax.spines[side].set_linewidth(0.6)
+                        ax.spines[side].set_color("#000000")
+
+                    if ref_line is not None and (y_bot + 0.03 * span < float(ref_line) < y_brk0 - 0.04 * span):
+                        ax.axhline(float(ref_line), color=P["condition"]["Control"],
+                                   linestyle="--", linewidth=0.5, zorder=1)
+
+                    arr_col = r_df[m_cols[feat]].to_numpy(dtype=np.float64)
+                    data_groups = []
+                    for g in groups:
+                        vals_g = arr_col[g_col_vals == g]
+                        vals_g = vals_g[np.isfinite(vals_g)]
+                        data_groups.append(vals_g if vals_g.size else np.array([np.nan]))
+
+                    bp = ax.boxplot(
+                        data_groups,
+                        positions=positions,
+                        widths=eff_w,
+                        patch_artist=True,
+                        showfliers=True,
+                        whis=1.5,
+                        zorder=3,
+                    )
+
+                    for b_idx, (box, g) in enumerate(zip(bp["boxes"], groups)):
+                        fill = g_fills[g]
+                        box.set_facecolor(fill)
+                        box.set_alpha(1.0)
+                        box.set_edgecolor("#000000")
+                        box.set_linewidth(0.55)
+                        med_col = "#FFFFFF" if _luminance(fill) < 0.38 else "#000000"
+                        bp["medians"][b_idx].set_color(med_col)
+                        bp["medians"][b_idx].set_linewidth(0.95)
+                        bp["medians"][b_idx].set_solid_capstyle("butt")
+                        bp["fliers"][b_idx].set(
+                            marker="o",
+                            markersize=1.5,
+                            markerfacecolor=fill,
+                            markeredgecolor="none",
+                            alpha=1.0,
+                            rasterized=True,
+                        )
+                    for w in bp["whiskers"]:
+                        w.set_color("#000000")
+                        w.set_linewidth(0.55)
+                    for cap in bp["caps"]:
+                        cap.set_color("#000000")
+                        cap.set_linewidth(0.55)
+
+                    # Pairwise brackets vs reference group
+                    ref_idx = groups.index(ref_group)
+                    ref_vals = data_groups[ref_idx]
+                    ref_vals = ref_vals[np.isfinite(ref_vals)]
+                    for p_i, trt in enumerate(other_groups):
+                        trt_idx = groups.index(trt)
+                        trt_vals = data_groups[trt_idx]
+                        trt_vals = trt_vals[np.isfinite(trt_vals)]
+                        key = (m_name, r_val, feat, trt)
+                        if key in stats_lookup:
+                            pval, auc_v = stats_lookup[key]
+                        elif ref_vals.size > 0 and trt_vals.size > 0:
+                            res = mannwhitneyu(trt_vals, ref_vals, alternative="two-sided")
+                            pval = float(res.pvalue)
+                            auc_v = float(res.statistic / (len(trt_vals) * len(ref_vals)))
+                        else:
+                            pval, auc_v = 1.0, np.nan
+
+                        p_str = _fmt_boxplot_p(pval)
+                        txt = f"{p_str}\nAUC {auc_v:.2f}" if (show_auroc and n_meth == 1 and np.isfinite(auc_v)) else p_str
+                        y_b = y_brk0 + p_i * step_h
+                        x0, x1 = positions[ref_idx], positions[trt_idx]
+                        ax.plot([x0, x0, x1, x1], [y_b - brk_drop, y_b, y_b, y_b - brk_drop],
+                                color="#000000", linewidth=0.55, zorder=4)
+                        ax.text(0.5 * (x0 + x1), y_b + 0.012 * span, txt,
+                                ha="center", va="bottom", fontsize=8, fontweight="normal",
+                                color="#000000", linespacing=1.06, zorder=5)
+
+                    ax.set_xlim(*xlim)
+                    ax.set_ylim(y_bot, y_top)
+
+                    if m_idx == 0 and r_idx == 0:
+                        raw_hdr = (feature_labels or {}).get(feat, feat)
+                        hdr = _wrap_header(raw_hdr)
+                        hdr_pad = 7.0 if n_meth == 1 else 22.0
+                        ax.set_title(hdr, pad=hdr_pad, fontsize=8, fontweight="normal", linespacing=1.08)
+
+                    if m_idx == n_meth - 1 and r_idx == n_rows - 1:
+                        ax.set_xticks(positions)
+                        ax.set_xticklabels(tick_names, fontsize=8, fontweight="normal")
+                        ax.tick_params(axis="x", length=2.5, width=0.6, pad=2.5, top=False, bottom=True)
+                    else:
+                        ax.set_xticks([])
+                        ax.tick_params(axis="x", length=0)
+
+                    if c_idx == n_feat - 1:
+                        ax.yaxis.tick_right()
+                        ax.yaxis.set_label_position("right")
+                        ax.tick_params(
+                            axis="y", left=False, labelleft=False,
+                            right=True, labelright=True, length=2.5, width=0.6, pad=2.5,
+                        )
+                        ax.locator_params(axis="y", nbins=4)
+                        ax.set_ylabel(m_ylabel, fontsize=8, fontweight="normal", labelpad=4.0)
+                    else:
+                        ax.tick_params(axis="y", left=False, labelleft=False, right=False, labelright=False)
+
+            if n_meth > 1 and first_strip_ax is not None:
+                letter = chr(ord("a") + m_idx)
+                first_strip_ax.text(
+                    0.0, 1.06, f"{letter}  {m_name}",
+                    transform=first_strip_ax.transAxes,
+                    ha="left", va="bottom",
+                    fontsize=8, fontweight="normal", color="#000000",
+                )
+
+        if n_meth == 1 and title:
+            fig.text(
+                0.05 if has_strip else 0.035, 0.948, str(title),
+                ha="left", va="top", fontsize=8, fontweight="normal", color="#000000",
+            )
+
+        handles = [
+            mpatches.Patch(facecolor=g_fills[g], edgecolor="#000000", linewidth=0.65, label=lbl)
+            for g, lbl in zip(groups, legend_labels)
+        ]
+        leg_y = 0.960 if n_meth == 1 else 0.985
+        fig.legend(
+            handles=handles,
+            loc="upper right",
+            bbox_to_anchor=(0.915, leg_y),
+            ncol=min(len(handles), 4),
+            frameon=False,
+            handlelength=1.4,
+            handleheight=0.9,
+            columnspacing=1.2,
+            fontsize=8,
+        )
+
+        if project is not None and name:
+            saved = save_figure(fig, Path(project) / "results" / "figures" / name, check=check)
+            fig._bioflow_saved_paths = saved
+
+    return fig

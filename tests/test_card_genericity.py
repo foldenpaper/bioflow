@@ -243,3 +243,86 @@ def test_enrichmap_spatial_scoring_requires_explicit_gene_sets(tmp_path, monkeyp
     monkeypatch.setenv("BIOFLOW_PROJECTS", str(base))
     library.add_resource(gmt, base=base, rid="mech_test", title="Mech Test", kind="gene_sets")
     assert mod._resolve_gene_sets("library:mech_test", None, "human")[0] == {"MechSet": ["YAP1", "WWTR1"]}
+
+
+def test_faceted_group_boxplot_requires_explicit_inputs():
+    mod = _load_card_mod("faceted_group_boxplot")
+    assert mod.DEFAULTS["group_key"] is None
+    assert mod.DEFAULTS["score_cols"] is None
+    assert mod.DEFAULTS["method_scores"] is None
+
+    obs = pd.DataFrame(
+        {"region": ["A", "A", "B", "B"], "sample": ["S1"] * 4, "sig1": [0.1, 0.2, 0.8, 0.9]},
+        index=["C1", "C2", "C3", "C4"],
+    )
+    adata = _DummyAnnData(np.zeros((4, 2), dtype=float), obs)
+
+    with pytest.raises(ValueError, match="group_key is required"):
+        methods.run("faceted_group_boxplot", adata, score_cols=["sig1"])
+    with pytest.raises(ValueError, match="score_cols or method_scores"):
+        methods.run("faceted_group_boxplot", adata, group_key="region")
+    with pytest.raises(ValueError, match="not found in adata.obs"):
+        methods.run("faceted_group_boxplot", adata, group_key="region", score_cols=["missing_col"])
+
+    obs_one = obs.copy()
+    obs_one["region"] = "OnlyOne"
+    one_grp = _DummyAnnData(np.zeros((4, 2), dtype=float), obs_one)
+    with pytest.raises(ValueError, match="at least 2 groups"):
+        methods.run("faceted_group_boxplot", one_grp, group_key="region", score_cols=["sig1"])
+
+
+def test_faceted_group_boxplot_end_to_end(tmp_path):
+    """Run single-method and multi-method stacked faceted_group_boxplot without pydeseq2."""
+    from types import SimpleNamespace
+    from bioflow import bench_cases
+    from bioflow.project import init_project
+
+    planted = bench_cases.REGISTRY["faceted_boxplot_planted_contrast"]["fn"]({}, tmp_path / "planted", {})
+    assert planted["up_auroc"] >= 0.95
+    assert planted["down_auroc"] <= 0.05
+    assert planted["null_min_pvalue"] >= 0.05
+    assert planted["figure_check_ok"] == 1.0
+    assert planted["outputs_written"] == 1.0
+
+    trap = bench_cases.REGISTRY["faceted_boxplot_null_and_trap"]["fn"]({}, tmp_path / "trap", {})
+    assert trap["false_positive_fdr05_rate"] <= 0.05
+    assert trap["single_group_refused"] == 1.0
+
+    rng = np.random.default_rng(11)
+    rows = []
+    for sl in ("S1", "S2"):
+        for grp in ("Control", "Injury"):
+            shift = 1.8 if grp == "Injury" else 0.0
+            for i in range(60):
+                rows.append({
+                    "id": f"{sl}_{grp}_{i}",
+                    "sample": sl,
+                    "region": grp,
+                    "m1_a": float(rng.normal(shift, 0.8)),
+                    "m1_b": float(rng.normal(shift * 0.7, 0.8)),
+                    "m2_a": float(rng.normal(shift * 0.9, 0.8)),
+                    "m2_b": float(rng.normal(shift * 0.6, 0.8)),
+                })
+    obs = pd.DataFrame(rows).set_index("id")
+    obj = SimpleNamespace(obs=obs, obs_names=obs.index, uns={}, n_obs=len(obs), n_vars=0)
+    proj = init_project("toy_multi_box", tmp_path / "multi")
+    out = methods.run(
+        "faceted_group_boxplot",
+        obj,
+        proj,
+        group_key="region",
+        row_key="sample",
+        reference="Control",
+        method_scores={
+            "MethodA": {"FeatA": "m1_a", "FeatB": "m1_b"},
+            "MethodB": {"FeatA": "m2_a", "FeatB": "m2_b"},
+        },
+        figure_name="multi_box_check",
+        prefix="multi_box",
+    )
+    info = out.uns["multi_box"]
+    assert info["check_ok"] is True
+    assert info["check_issues"] == []
+    assert (proj / "results/figures/multi_box_check.png").exists()
+    assert (proj / "results/figures/multi_box_check.pdf").exists()
+    assert set(info["stats"]["method"].unique()) == {"MethodA", "MethodB"}

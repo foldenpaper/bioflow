@@ -152,3 +152,60 @@ def test_enrichmap_spatial_scoring_planted_and_null(tmp_path):
 
     null_res = bench_cases.REGISTRY["enrichmap_spatial_null_trap"]["fn"]({}, tmp_path / "null_trap", {})
     assert null_res["false_positive_q05_share"] <= 0.05
+
+
+def test_faceted_group_boxplot_planted_and_trap(tmp_path):
+    pytest.importorskip("scipy")
+    from bioflow import bench_cases
+    from types import SimpleNamespace
+
+    planted = bench_cases.REGISTRY["faceted_boxplot_planted_contrast"]["fn"]({}, tmp_path / "planted", {})
+    assert planted["up_auroc"] >= 0.95
+    assert planted["down_auroc"] <= 0.05
+    assert planted["null_min_pvalue"] >= 0.05
+    assert planted["figure_check_ok"] == 1.0
+    assert planted["outputs_written"] == 1.0
+
+    trap = bench_cases.REGISTRY["faceted_boxplot_null_and_trap"]["fn"]({}, tmp_path / "trap", {})
+    assert trap["false_positive_fdr05_rate"] <= 0.05
+    assert trap["single_group_refused"] == 1.0
+
+    # Also test stacked multi-method mode end-to-end
+    rng = np.random.default_rng(11)
+    rows = []
+    for sl in ("S1", "S2"):
+        for grp in ("Control", "Injury"):
+            s = 1.8 if grp == "Injury" else 0.0
+            for i in range(60):
+                rows.append({
+                    "id": f"{sl}_{grp}_{i}",
+                    "sample": sl,
+                    "region": grp,
+                    "m1_a": float(rng.normal(s, 0.8)),
+                    "m1_b": float(rng.normal(s * 0.7, 0.8)),
+                    "m2_a": float(rng.normal(s * 0.9, 0.8)),
+                    "m2_b": float(rng.normal(s * 0.6, 0.8)),
+                })
+    obs = pd.DataFrame(rows).set_index("id")
+    obj = SimpleNamespace(obs=obs, obs_names=obs.index, uns={}, n_obs=len(obs), n_vars=0)
+    proj = init_project("toy_multi_box", tmp_path / "multi")
+    out = methods.run(
+        "faceted_group_boxplot",
+        obj,
+        proj,
+        group_key="region",
+        row_key="sample",
+        reference="Control",
+        method_scores={
+            "MethodA": {"FeatA": "m1_a", "FeatB": "m1_b"},
+            "MethodB": {"FeatA": "m2_a", "FeatB": "m2_b"},
+        },
+        figure_name="multi_box_check",
+        prefix="multi_box",
+    )
+    info = out.uns["multi_box"]
+    assert info["check_ok"] is True
+    assert info["check_issues"] == []
+    assert (proj / "results/figures/multi_box_check.png").exists()
+    assert (proj / "results/figures/multi_box_check.pdf").exists()
+    assert set(info["stats"]["method"].unique()) == {"MethodA", "MethodB"}
