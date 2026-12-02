@@ -208,11 +208,25 @@ def read_sample(reader: str, files: list[Path], sample: str, condition: str, obs
     raise ValueError(f"no reader '{reader}'")
 
 
-def concat(adatas: list, join: str = "outer"):
+def concat(adatas: list, join: str = "outer", project=None, dataset=None):
     """Concatenate samples; .X and layers['counts'] hold raw counts; uns['spatial'] merged."""
     import anndata as ad
+    from scipy import sparse
 
     out = ad.concat(adatas, join=join, merge="same", uns_merge="unique", fill_value=0)
+    if any(sparse.issparse(a.X) for a in adatas) and not sparse.issparse(out.X):
+        if out.n_obs * out.n_vars > 50_000_000 and project is not None:
+            from . import decisions
+            ds_label = dataset or "dataset"
+            decisions.auto(
+                project,
+                f"{ds_label}:concat:dense",
+                "Restored CSR sparse matrix after concatenation",
+                f"{out.n_obs:,} × {out.n_vars:,} matrix converted back to CSR",
+                dataset=dataset,
+                step="00",
+            )
+        out.X = sparse.csr_matrix(out.X)
     for c in out.obs.columns:
         if out.obs[c].dtype == object:
             out.obs[c] = out.obs[c].astype("category")

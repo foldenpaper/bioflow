@@ -320,10 +320,17 @@ def finish_run(project, status: str = "done", extra: dict | None = None) -> str 
         f = run["dir"] / "run.json"
         rec = json.loads(f.read_text(encoding="utf-8"))
         rec.update(status=status, ended=now(), runtime_min=round((time.time() - run["t0"]) / 60, 2),
+                   step_metrics=run.get("step_metrics", []),
                    n_outputs=len(_jsonl(run["dir"] / "outputs.jsonl")), **(extra or {}))
         f.write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     except Exception as e:  # noqa: BLE001
         _warn(e)
+    finally:
+        if not _ACTIVE and globals().get("_OWN_TRACEMALLOC"):
+            import tracemalloc
+            if tracemalloc.is_tracing():
+                tracemalloc.stop()
+            globals()["_OWN_TRACEMALLOC"] = False
     return run["id"]
 
 
@@ -393,6 +400,19 @@ def card_version(card: dict) -> dict:
     return {"status": card.get("status"), "version": card.get("version"), "code": h.hexdigest()[:12]}
 
 
+def _peak_rss_mb() -> float:
+    try:
+        import resource
+        value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return value / (1024**2 if sys.platform == "darwin" else 1024)
+    except ImportError:
+        import tracemalloc
+        if not tracemalloc.is_tracing():
+            tracemalloc.start()
+            globals()["_OWN_TRACEMALLOC"] = True
+        return tracemalloc.get_traced_memory()[1] / 1024**2
+
+
 def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str | None:
     """Called by methods.run before the card runs; returns the step id (also the context step)."""
     try:
@@ -400,10 +420,11 @@ def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str
         run["n"] += 1
         ds = dataset_id or _DATASET.get()
         sid = f"s{run['n']:03d}"
+        _peak_rss_mb()
         run.setdefault("pending", {})[sid] = {
             "id": sid, "dataset": ds, "card": card["id"], "slot": card.get("slot"),
             "card_version": card_version(card), "params": params, "after": run["last_step"].get(ds),
-            "started": now(), "t0": time.time()}
+            "started": now(), "t0": time.time(), "tick": time.perf_counter()}
         _STEP.set(sid)
         return sid
     except Exception as e:  # noqa: BLE001
@@ -420,6 +441,16 @@ def end_step(project, sid: str | None, status: str, note: str = "", shape=None) 
         st = run["pending"].pop(sid)
         t0 = st.pop("t0")
         _STEP.set("")
+        duration = round(time.perf_counter() - st.pop("tick"), 4)
+        metrics = {
+            "id": sid,
+            "dataset": st["dataset"],
+            "card": st["card"],
+            "duration_s": duration,
+            "peak_rss_mb": round(_peak_rss_mb(), 2),
+        }
+        run.setdefault("step_metrics", []).append(metrics)
+        st.update(duration_s=duration, peak_rss_mb=metrics["peak_rss_mb"])
         st.update(status=status, ended=now(), seconds=round(time.time() - t0, 1), note=note, shape=shape)
         _append(run["dir"] / "steps.jsonl", st)
         if status == "done":
@@ -554,22 +585,26 @@ def import_dataset(project, ds: str, prov: dict, producer: str, sig: str) -> Non
             return
         run = active(project)
         via = {"producer": producer, "sig": sig, "run": prov.get("run")}
-        idmap, last = {}, run["last_step"].get(ds)
-        for s in prov.get("steps", []):
-            run["n"] += 1
-            sid = f"s{run['n']:03d}"
-            idmap[s["id"]] = sid
-            _append(run["dir"] / "steps.jsonl", {**s, "id": sid, "after": idmap.get(s.get("after"), last),
-                                                 "reused_from": via})
-            if s.get("status") == "done":
-                last = sid
-        if last:
-            run["last_step"][ds] = last
-        for i in prov.get("inputs", []):
-            key = ("input", ds, i.get("sha256"))
-            if key not in run["recorded"]:
-                run["recorded"].add(key)
-                _append(run["dir"] / "inputs.jsonl", {**i, "reused_from": via})
+        imp_key = ("import_dataset", ds, producer, sig)
+        last = run["last_step"].get(ds)
+        idmap = {}
+        if imp_key not in run["recorded"]:
+            run["recorded"].add(imp_key)
+            for s in prov.get("steps", []):
+                run["n"] += 1
+                sid = f"s{run['n']:03d}"
+                idmap[s["id"]] = sid
+                _append(run["dir"] / "steps.jsonl", {**s, "id": sid, "after": idmap.get(s.get("after"), last),
+                                                     "reused_from": via})
+                if s.get("status") == "done":
+                    last = sid
+            if last:
+                run["last_step"][ds] = last
+            for i in prov.get("inputs", []):
+                key = ("input", ds, i.get("sha256"))
+                if key not in run["recorded"]:
+                    run["recorded"].add(key)
+                    _append(run["dir"] / "inputs.jsonl", {**i, "reused_from": via})
         for rel, o in (prov.get("outputs") or {}).items():
             p = Path(project) / rel
             if p.exists():

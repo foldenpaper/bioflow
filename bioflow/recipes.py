@@ -66,7 +66,7 @@ def load_dataset(project, d: dict, data_dir: Path, quick: bool = False, seed: in
                 recommended="exclude", detail=f"{type(e).__name__}: {str(e)[:200]}", dataset=ds, step="00")
             if choice == "stop":
                 raise DecisionPending(decisions.find(project, f"{ds}:sample:{s['sample']}")) from e
-    adata = io.concat(parts)
+    adata = io.concat(parts, project=project, dataset=ds)
     if quick:
         sc.pp.subsample(adata, n_obs=min(6000, adata.n_obs), random_state=seed)
     adata.uns["dataset"] = ds
@@ -147,12 +147,118 @@ def prefix_settings(project, d: dict, ctx: dict, design=None) -> dict:
     return out
 
 
+def _marker_fingerprint(markers):
+    """Capture external marker file/library content so updates invalidate `annotated` checkpoints."""
+    from . import provenance
+    if not isinstance(markers, (str, Path)):
+        return None
+    s = str(markers).strip()
+    if not s:
+        return None
+    if s.startswith(("library:", "lib:")):
+        from . import library
+        try:
+            rid, _ = library._parse_ref(s)
+            rdir = library._safe_resource_dir(None, rid)
+            jf = rdir / "genesets.json"
+            if jf.is_file() and not jf.is_symlink():
+                return provenance.sha256(jf)
+            gf = library.safe_gmt_file(rid)
+            if gf is not None and gf.is_file():
+                return provenance.sha256(gf)
+        except Exception:  # noqa: BLE001
+            return s
+        return s
+    p = Path(s)
+    return provenance.sha256(p) if p.is_file() else s
+
+
+def _input_hashes(d: dict, data_dir: Path | None) -> dict:
+    from . import provenance
+    out = {}
+    cache_folder = (Path(data_dir) / (d.get("gse") or d["id"])) if data_dir else None
+    for sample in d.get("samples") or []:
+        for f in sample.get("files") or []:
+            s = str(f)
+            if "://" not in s:
+                p = Path(s.split("#member=")[0])
+                if p.is_file():
+                    out[s] = provenance.sha256(p)
+                elif p.is_dir():
+                    out[s] = [
+                        (str(sub.relative_to(p)), sub.stat().st_size, sub.stat().st_mtime_ns)
+                        for sub in sorted(p.rglob("*")) if sub.is_file()
+                    ]
+            elif cache_folder is not None:
+                local_c = cache_folder / Path(s.split("#member=")[0]).name
+                if local_c.is_file():
+                    out[s] = (local_c.stat().st_size, local_c.stat().st_mtime_ns)
+    return out
+
+
+def _checkpoint_runner(project, d: dict, ctx: dict, design=None):
+    if not (ctx.get("checkpoint") or ctx.get("resume")):
+        return None
+    from . import provenance
+
+    settings = prefix_settings(project, d, ctx, design)
+    params = d.get("params") or {}
+    explicit = settings.pop("steps")
+    hashes = settings.pop("adhoc_sha", {})
+    settings.pop("params")
+    settings.pop("design")
+    defaults = {
+        "qc": "qc_mad_filtering",
+        "doublets": "doublet_scrublet" if params.get("doublets", True) else None,
+        "normalize": "normalize_hvg_pca",
+        "integration": "harmony_integration" if design == "integrate" or params.get("integrate") == "harmony" else None,
+        "annotation": "leiden_marker_annotation",
+        "domains": "leiden_marker_annotation",
+    }
+    spatial = d["recipe"] == "spatial_condition"
+    slots = [("loaded", None), ("qc", "qc")]
+    if not spatial:
+        slots.append(("doublets", "doublets"))
+    slots.append(("normalized", "normalize"))
+    if not spatial:
+        slots.append(("integrated", "integration"))
+    slots.append(("annotated", "domains" if spatial and "domains" in explicit else "annotation"))
+    stages = []
+    for stage, slot in slots:
+        card = _card(d, slot, defaults.get(slot)) if slot else None
+        if stage == "integrated" and design == "integrate" and not explicit.get("integration") and not spatial:
+            card = card or "harmony_integration"
+        code = hashes.get(slot) if card == "adhoc" else provenance.card_version(methods.get(card)) if card else None
+        param = params.get("domains" if spatial and stage == "annotated" else slot)
+        m_hash = (
+            _marker_fingerprint((param or {}).get("markers"))
+            if stage == "annotated" and isinstance(param, dict)
+            else None
+        )
+        stages.append((stage, [card, code, param, m_hash, design if stage == "integrated" else None]))
+    settings["samples"] = d.get("samples") or []
+    data_dir = ctx.get("data_dir")
+    settings["data_dir"] = str(Path(data_dir).resolve()) if data_dir else ""
+    settings["local_input_hashes"] = _input_hashes(d, data_dir)
+    share_enabled = ctx.get("share", True) is not False and params.get("share", True) is not False
+    return shared.Checkpoints(
+        project, d["id"], stages, settings,
+        bool(ctx.get("checkpoint")), bool(ctx.get("resume")), share=share_enabled,
+    )
+
+
+def _stage(checkpoint, name: str, fn):
+    return checkpoint.run(name, fn) if checkpoint else fn()
+
+
 def _shared_start(project, d: dict, ctx: dict, design=None):
     """(adata or None, sig, settings): the shared object for this block's settings, if stored."""
     if ctx.get("share") is False or (d.get("params") or {}).get("share") is False:
         return None, None, None
     settings = prefix_settings(project, d, ctx, design)
     sig = shared.signature(settings)
+    if ctx.get("checkpoint") and not ctx.get("resume"):
+        return None, sig, settings
     return shared.restore(project, d["id"], "annotated", sig), sig, settings
 
 
@@ -208,19 +314,23 @@ def sc_condition(project, d: dict, ctx: dict) -> dict:
 
 def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
     """Download -> QC -> doublets -> normalize -> [integration] -> annotation (shared by topics)."""
-    ds, p = d["id"], d["params"]
+    ds, p = d["id"], d.get("params") or {}
     seed = ctx.get("seed", 0)
-    adata = load_dataset(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
+    cp = _checkpoint_runner(project, d, ctx, design)
+    adata = _stage(cp, "loaded", lambda: load_dataset(project, d, ctx["data_dir"], ctx.get("quick", False), seed))
     qc_card = _card(d, "qc", "qc_mad_filtering")
     if qc_card:
-        adata = run_step_card(project, d, "qc", qc_card, adata, ds, **(p.get("qc") or {}))
-    qc_decisions(project, ds)
+        adata = _stage(cp, "qc", lambda: run_step_card(project, d, "qc", qc_card, adata, ds, **(p.get("qc") or {})))
+    if not cp or "qc" not in cp.skip:
+        qc_decisions(project, ds)
     dbl_card = _card(d, "doublets", "doublet_scrublet" if p.get("doublets", True) else None)
     if dbl_card:
         try:
             dbl_p = p.get("doublets") if isinstance(p.get("doublets"), dict) else {}
-            adata = run_step_card(project, d, "doublets", dbl_card, adata, ds, **dbl_p)
+            adata = _stage(cp, "doublets", lambda: run_step_card(project, d, "doublets", dbl_card, adata, ds, **dbl_p))
         except Exception as e:  # noqa: BLE001  contract card: record and go on
+            if cp:
+                cp.save = False
             _step(project, ds, "01", "failed", dbl_card, f"skipped: {e}")
             decisions.notify(project, f"{ds}:doublets:failed", "Doublet detection failed, run went on",
                              str(e)[:200], dataset=ds, step="01")
@@ -229,7 +339,7 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
         norm_kw = dict(p.get("normalize") or {})
         if norm_card != "adhoc":
             norm_kw["seed"] = seed
-        adata = run_step_card(project, d, "normalize", norm_card, adata, ds, **norm_kw)
+        adata = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, adata, ds, **norm_kw))
     integ = _card(d, "integration", "harmony_integration" if p.get("integrate") == "harmony" else None)
     if design == "integrate":
         integ = integ or "harmony_integration"
@@ -238,16 +348,16 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
         if integ != "adhoc":
             int_kw.setdefault("batch_key", "batch")
             int_kw.setdefault("seed", seed)
-        adata = run_step_card(project, d, "integration", integ, adata, ds, **int_kw)
+        adata = _stage(cp, "integrated", lambda: run_step_card(project, d, "integration", integ, adata, ds, **int_kw))
         if integ != "adhoc":
             ann.setdefault("use_rep", "X_pca_harmony" if integ == "harmony_integration" else "X_scVI")
-    else:
+    elif not cp or "integrated" not in cp.skip:
         _step(project, ds, "02", "skip", "", "no integration (see plan steps)")
     ann_card = _card(d, "annotation", "leiden_marker_annotation")
     ann_kw = dict(ann)
     if ann_card != "adhoc":
         ann_kw["seed"] = seed
-    return run_step_card(project, d, "annotation", ann_card, adata, ds, **ann_kw)
+    return _stage(cp, "annotated", lambda: run_step_card(project, d, "annotation", ann_card, adata, ds, **ann_kw))
 
 
 def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
@@ -362,23 +472,25 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
     st, sig, settings = _shared_start(project, d, ctx)
     if st is None:
         t0 = time.time() - 1
-        st = load_dataset(project, d, ctx["data_dir"], False, seed)
+        cp = _checkpoint_runner(project, d, ctx)
+        st = _stage(cp, "loaded", lambda: load_dataset(project, d, ctx["data_dir"], False, seed))
         qc_card = _card(d, "qc", "qc_mad_filtering")
         if qc_card:
-            st = run_step_card(project, d, "qc", qc_card, st, ds, **(p.get("qc") or {}))
-        qc_decisions(project, ds)
+            st = _stage(cp, "qc", lambda: run_step_card(project, d, "qc", qc_card, st, ds, **(p.get("qc") or {})))
+        if not cp or "qc" not in cp.skip:
+            qc_decisions(project, ds)
         norm_card = _card(d, "normalize", "normalize_hvg_pca")
         if norm_card:
             nkw = dict(p.get("normalize") or {})
             if norm_card != "adhoc":
                 nkw["seed"] = seed
-            st = run_step_card(project, d, "normalize", norm_card, st, ds, **nkw)
+            st = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, st, ds, **nkw))
         dom_step = "domains" if any(s.get("step") == "domains" for s in d.get("steps") or []) else "annotation"
         dom_card = _card(d, dom_step, "leiden_marker_annotation")
         dkw = dict(dom)
         if dom_card != "adhoc":
             dkw.update(key="domain", seed=seed)
-        st = run_step_card(project, d, dom_step, dom_card, st, ds, **dkw)
+        st = _stage(cp, "annotated", lambda: run_step_card(project, d, dom_step, dom_card, st, ds, **dkw))
         if sig:
             shared.store(project, ds, "annotated", sig, st, settings, since=t0)
     n_perms = (p.get("stats") or {}).get("n_perms", 100)
@@ -542,7 +654,7 @@ RECIPES = {"sc_condition": sc_condition, "spatial_condition": spatial_condition}
 
 
 def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=False,
-             reflect: bool = True) -> dict:
+             reflect: bool = True, checkpoint: bool = False, resume: bool = False) -> dict:
     """Execute every dataset block of an approved plan; sc blocks first (spatial may use them)."""
     from . import provenance
     from .plan import check
@@ -555,8 +667,8 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     nb.init_notebook(project)
     data_dir = Path(data_dir or (Path("/content/data") if Path("/content").exists()
                                  else Path.home() / "bioflow_data"))
-    ctx = {"seed": plan.get("seed", 0), "data_dir": data_dir, "quick": quick,
-           "share": plan.get("share", True)}  # share: false = never store or reuse processed objects
+    ctx = {"checkpoint": checkpoint, "resume": resume, "seed": plan.get("seed", 0), "data_dir": data_dir,
+           "quick": quick, "share": plan.get("share", True)}  # share: false = never store or reuse processed objects
     t0 = time.time()
     blocks = sorted(plan["datasets"], key=lambda d: d["recipe"] != "sc_condition")
     rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,

@@ -1,9 +1,9 @@
 [project]
 name = "bioflow"
-version = "0.32.0"
+version = "0.33.0"
 description = "Topic-driven, cross-agent bioinformatics workbench (Colab first)"
 requires-python = ">=3.10"
-dependencies = ["pyyaml>=6", "requests>=2.28", "pandas>=2.2,<3", "numpy>=1.26", "matplotlib>=3.7"]
+dependencies = ["filelock>=3", "pyyaml>=6", "requests>=2.28", "pandas>=2.2,<3", "numpy>=1.26", "matplotlib>=3.7"]
 
 [project.optional-dependencies]
 sc = ["scanpy>=1.10", "anndata>=0.10", "igraph", "leidenalg", "scikit-misc", "scikit-image", "decoupler>=2.0", "pydeseq2>=0.5"]

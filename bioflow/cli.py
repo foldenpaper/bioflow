@@ -111,6 +111,14 @@ def main(argv=None):
     a.add_argument("--topic")
     a.add_argument("--check", action="store_true")
 
+    a = sub.add_parser("doctor", help="inspect environment and optional project")
+    a.add_argument("--project")
+    a.add_argument("--json", action="store_true")
+    a = sub.add_parser("cache", help="inspect or prune stage checkpoints")
+    a.add_argument("action", choices=["list", "prune"])
+    a.add_argument("project")
+    a.add_argument("--keep-latest", type=int, default=1)
+
     a = sub.add_parser("run", help="execute an approved plan.yaml")
     a.add_argument("project")
     a.add_argument("--only", nargs="*", help="dataset ids")
@@ -118,6 +126,8 @@ def main(argv=None):
     a.add_argument("--quick", action="store_true", help="subsample cells for a smoke test")
     a.add_argument("--force", action="store_true", help="run a plan that is not approved yet (tests)")
     a.add_argument("--report", action="store_true", help="draft report.md afterwards")
+    a.add_argument("--resume", action="store_true", help="resume from the deepest matching stage checkpoint")
+    a.add_argument("--checkpoint", action="store_true", help="save per-stage checkpoints during prefix execution")
     a.add_argument("--no-reflect", action="store_true", help="skip post-run reflection and auto-retry")
 
     a = sub.add_parser("reflect", help="independent post-run reflection, quality review, and recurring-lesson proposals")
@@ -378,6 +388,18 @@ def main(argv=None):
     b.add_argument("id"); b.add_argument("--base", default=None)
 
     args = ap.parse_args(argv)
+    if args.cmd == "doctor":
+        from . import doctor
+        rows = doctor.inspect(args.project)
+        print(json.dumps({"checks": rows}, ensure_ascii=False, indent=2) if args.json else
+              "\n".join(f"{x['status']:4}  {x['name']:16} {x['detail']}  {x['fix']}" for x in rows))
+        if any(x["status"] == "FAIL" for x in rows):
+            raise SystemExit(1)
+        return
+    if args.cmd == "cache":
+        from . import shared
+        print(json.dumps(shared.cache(args.project, args.action == "prune", args.keep_latest), indent=2))
+        return
     if args.cmd == "library" or args.cmd == "lib":
         _library_cmd(args)
         return
@@ -777,7 +799,8 @@ def main(argv=None):
     if args.cmd == "run":
         from . import plan as pl, recipes
         res = recipes.run_plan(args.project, pl.load(args.project), args.data, args.only,
-                               args.quick, args.force, reflect=not args.no_reflect)
+                               args.quick, args.force, reflect=not args.no_reflect,
+                               checkpoint=args.checkpoint, resume=args.resume)
         print(json.dumps({k: {kk: v.get(kk) for kk in ("n_cells", "n_spots", "de_order")}
                           for k, v in res.items()}, indent=2, default=str))
         if args.report:
