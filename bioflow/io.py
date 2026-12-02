@@ -301,12 +301,13 @@ def read_counts_table(path, samples: list[dict], annotation=None, min_match: flo
     elif sym_col is not None:
         sym = df[sym_col].astype(str)
         genes = sym.where(~sym.isin(["", "nan", "NA"]), genes)
-    X = df[cols].apply(pd.to_numeric, errors="coerce").fillna(0)
+    X = df[cols].apply(pd.to_numeric, errors="coerce")
+    values = X.to_numpy()
+    if not np.isfinite(values).all() or (values < 0).any() or (values != np.floor(values)).any():
+        raise ValueError("expected finite nonnegative integer counts (FPKM/TPM/log?); DESeq2 needs raw counts")
     X.index = genes.values
     X = X.groupby(level=0).sum()
     vals = X.values
-    if not np.allclose(vals, np.round(vals)):
-        raise ValueError("table values are not integer counts (FPKM/TPM/log?); DESeq2 needs raw counts")
     obs = pd.DataFrame([{"sample": r["sample"], "condition": r["condition"], "batch": r.get("batch") or "",
                          "gsm": r.get("gsm", ""), **(r.get("covariates") or {})} for r in rows])
     obs.index = obs["sample"].values

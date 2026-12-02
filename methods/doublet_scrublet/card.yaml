@@ -16,6 +16,7 @@ requires:
   - sample
   packages:
   - scanpy
+  - skimage
 inputs:
 - QC-filtered AnnData with counts
 outputs:
@@ -31,3 +32,10 @@ receipts:
   test: ''
   verified_on: ''
   versions: {}
+benchmark:
+  - case: public_pbmc3k_doublet_sanity
+    tier: public
+    why: Scrublet flags a plausible minority of PBMC3k droplets without discarding healthy cells
+    pass:
+      flagged: '>= 0.01'
+      retained: '>= 0.90'

@@ -101,3 +101,24 @@ def test_plan_draft_and_check(tmp_path):
     # re-drafting keeps the edited block
     plan.draft(tmp_path, ["GSE1"], profiles={"GSE1": prof})
     assert plan.load(tmp_path)["datasets"][0]["params"]["annotation"]["markers"] == {"CellA": ["Gene1", "Gene2"]}
+
+
+def test_mixed_series_repeated_characteristics_rat():
+    soft = SOFT.replace("Mus musculus", "Rattus norvegicus").replace(
+        "!Sample_characteristics_ch1 = batch: batch: B1",
+        "!Sample_characteristics_ch1 = tissue: liver\n!Sample_characteristics_ch1 = batch: batch: B1",
+    )
+    p = geo.profile("GSE1", organism="Rattus norvegicus", text=soft)
+    assert set(p.groups) == {"scRNA-seq", "spatial"}
+    assert p.samples.iloc[0]["characteristics"]["tissue"] == "liver"
+
+
+def test_draft_identifies_confounding_in_readable_samples(tmp_path):
+    before, after = SOFT.split("^SAMPLE = GSM3")
+    soft = before + "^SAMPLE = GSM3" + after.replace("batch: batch: B1", "batch: batch: B2")
+    profile = geo.profile("GSE1", organism="Mus musculus", text=soft)
+    plan.draft(tmp_path, ["GSE1"], profiles={"GSE1": profile})
+    dataset = plan.load(tmp_path)["datasets"][0]
+    assert dataset["features"]["batch_confounded"]
+    integration = next(step for step in dataset["steps"] if step["step"] == "integration")
+    assert integration["card"] is None

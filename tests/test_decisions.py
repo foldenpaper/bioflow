@@ -62,3 +62,12 @@ def test_confounded_plan_waits_and_method_switch(tmp_path):
     assert dc.find(tmp_path, "D:method:de")["by"] == "user"
     with pytest.raises(ValueError):
         plan.set_step_card(tmp_path, "D", "de", "made_up_card")
+
+
+def test_resolving_one_dataset_preserves_other_pending_decisions(tmp_path):
+    opts = [{"id": "stop", "label": "Pause"}]
+    for ds in ["A", "B"]:
+        with pytest.raises(dc.DecisionPending):
+            dc.ask(tmp_path, ds, "Check sample", opts, "stop", dataset=ds)
+    dc.resolve(tmp_path, "A", "stop")
+    assert [q["dataset"] for q in dc.pending(tmp_path)] == ["B"]

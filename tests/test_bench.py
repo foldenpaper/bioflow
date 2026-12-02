@@ -120,3 +120,36 @@ def test_cli_list(capsys):
     main(["bench", "--list"])
     out = capsys.readouterr().out
     assert "pseudobulk_deseq2" in out and "toy+trap" in out
+
+
+def test_public_cache_integrity(tmp_path, monkeypatch):
+    import hashlib
+    from pathlib import Path
+    import requests
+    import pytest
+    from unittest.mock import MagicMock
+    from bioflow.bench_cases import _fetch_public_bench
+
+    monkeypatch.setenv("BIOFLOW_CACHE", str(tmp_path))
+    response = MagicMock()
+    response.__enter__.return_value = response
+    response.iter_content.return_value = [b"public", b"-table"]
+    get = MagicMock(return_value=response)
+    monkeypatch.setattr(requests, "get", get)
+    checksum = hashlib.sha256(b"public-table").hexdigest()
+    path = _fetch_public_bench("table", "https://example.invalid/table", checksum)
+    assert _fetch_public_bench("table", "https://example.invalid/table", checksum) == path
+    assert get.call_count == 1
+    path.write_bytes(b"corrupt")
+    response.iter_content.return_value = [b"bad"]
+    with pytest.raises(ValueError, match="SHA-256"):
+        _fetch_public_bench("table", "https://example.invalid/table", checksum)
+
+
+def test_only_explicit_public_tier_runs_public_fixture(fake_card, monkeypatch):
+    fake_card["benchmark"][0]["tier"] = "public"
+    monkeypatch.setattr(methods, "get", lambda name: fake_card)
+    assert not bench.run([fake_card["id"]], tiers=["toy"], write=False)
+    (result,) = bench.run([fake_card["id"]], tiers=["public"], write=False)
+    assert result["tier"] == "public" and result["case"] == "t_low"
+    assert not result["ok"] and not result["error"]

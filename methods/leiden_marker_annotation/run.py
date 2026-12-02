@@ -110,7 +110,23 @@ def run(adata, project=None, **params):
         )
     means = adata.obs.groupby("leiden", observed=True)[score_cols].mean()
     best = means.idxmax(axis=1).str.removeprefix("score_")
-    best[means.max(axis=1) < p["min_score"]] = "Unassigned"
+    raw_max = means.max(axis=1)
+    min_s = float(p["min_score"])
+    if min_s <= 0:
+        unassigned = raw_max < min_s
+    else:
+        sd = adata.obs[score_cols].std(ddof=0).replace(0, float("nan"))
+        z_cells = (adata.obs[score_cols] - adata.obs[score_cols].mean()).div(sd)
+        z_means = z_cells.groupby(adata.obs["leiden"], observed=True).mean().fillna(0.0)
+        win_z = pd.Series(
+            [float(z_means.loc[idx, f"score_{ct}"]) for idx, ct in best.items()],
+            index=best.index,
+        )
+        # Majority populations (>50% of cells) saturate Scanpy's reference expression bins,
+        # capping raw Tirosh scores below 0.5 despite clear positive enrichment over controls
+        # and strong across-cell z-score separation.
+        unassigned = (raw_max < min_s) & ~((raw_max >= 0.3 * min_s) & (win_z >= min_s))
+    best[unassigned] = "Unassigned"
     adata.obs[p["key"]] = adata.obs["leiden"].map(best).astype("category")
     sc.tl.rank_genes_groups(adata, "leiden", method="wilcoxon")
     if project is not None:

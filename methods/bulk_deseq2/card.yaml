@@ -57,3 +57,9 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bul
     why: condition labels swapped; planted up genes must now test down (evidence-reversal check)
     pass:
       reversed_effects_followed: ">= 0.9"
+  - case: public_pasilla_knockdown
+    tier: public
+    why: Pasilla RNAi vs untreated S2 cells controlling for paired/single-end library type
+    pass:
+      target_log2fc: "< 0"
+      target_fdr: "<= 0.05"

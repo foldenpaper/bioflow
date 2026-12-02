@@ -639,3 +639,116 @@ def faceted_boxplot_null_and_trap(params, workdir, cache):
         refused = 1.0
 
     return {"false_positive_fdr05_rate": fp_rate, "single_group_refused": refused}
+
+
+# ---------------------------------------------------------------- public fixtures
+def _fetch_public_bench(name: str, url: str, sha256: str) -> Path:
+    """Cache a pinned public fixture only after validating its complete SHA-256 content."""
+    import hashlib
+    import os
+    import tempfile
+    from contextlib import nullcontext
+    import requests
+
+    cache_root = Path(os.environ.get("BIOFLOW_CACHE") or (Path.home() / ".cache/bioflow"))
+    cache = cache_root / "bench_public"
+    cache.mkdir(parents=True, exist_ok=True)
+    if Path(name).name != name or name in {".", ".."}:
+        raise ValueError("expected a fixture filename")
+    path = cache / name
+    try:
+        from filelock import FileLock
+        guard = FileLock(str(cache / f".{name}.lock"))
+    except ImportError:
+        guard = nullcontext()
+    with guard:
+        if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == sha256:
+            return path
+        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as f:
+            tmp = Path(f.name)
+        try:
+            with requests.get(url, stream=True, timeout=60) as response, tmp.open("wb") as out:
+                response.raise_for_status()
+                digest = hashlib.sha256()
+                for chunk in response.iter_content(65536):
+                    digest.update(chunk)
+                    out.write(chunk)
+            if digest.hexdigest() != sha256:
+                raise ValueError(f"{name}: SHA-256 mismatch")
+            tmp.replace(path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        return path
+
+
+def _pbmc():
+    import anndata as ad
+
+    path = _fetch_public_bench(
+        "pbmc3k_raw.h5ad",
+        "https://exampledata.scverse.org/scanpy/pbmc3k_raw.h5ad",
+        "89a96f1beaa2dd83a687666d3f19a4513ac27a2a2d12581fcd77afed7ea653a1",
+    )
+    a = ad.read_h5ad(path)
+    a.obs["sample"] = "PBMC3k"
+    a.obs["condition"] = "untreated"
+    return a
+
+
+@case("public_pbmc3k_qc_cluster", ("scanpy", "igraph", "skmisc"))
+def public_pbmc3k_qc_cluster(params, workdir, cache):
+    """Annotate PBMC3k with canonical markers, validate with a disjoint set of lineage markers."""
+    markers = {
+        "T": ["CD3D", "CD3E", "TRAC"],
+        "B": ["MS4A1", "CD79A", "CD79B"],
+        "Monocyte": ["LYZ", "S100A8", "S100A9"],
+        "NK": ["GNLY", "NKG7", "PRF1"],
+    }
+    heldout = {"T": "CD2", "B": "CD19", "Monocyte": "LST1", "NK": "KLRD1"}
+    a = _run("qc_mad_filtering", _pbmc(), workdir)
+    a = _run("normalize_hvg_pca", a, workdir)
+    a = _run("leiden_marker_annotation", a, workdir, **{"markers": markers, **params})
+    scores = a[:, list(heldout.values())].to_df().groupby(a.obs.cell_type, observed=True).mean()
+    scores = scores.reindex(markers)
+    matched = sum(scores[gene].idxmax() == group for group, gene in heldout.items())
+    return {"lineages": int(scores.dropna().shape[0]), "marker_purity": float(matched / len(markers))}
+
+
+@case("public_pbmc3k_doublet_sanity", ("scanpy", "skimage"))
+def public_pbmc3k_doublet_sanity(params, workdir, cache):
+    a = _run("doublet_scrublet", _pbmc(), workdir, **{**params, "remove": False})
+    rate = float(a.obs.predicted_doublet.mean())
+    return {"flagged": rate, "retained": 1.0 - rate}
+
+
+@case("public_pasilla_knockdown", ("anndata", "pydeseq2", "decoupler"))
+def public_pasilla_knockdown(params, workdir, cache):
+    """Pasilla RNAi vs untreated S2 cultures, controlling for library read layout."""
+    import anndata as ad
+
+    base = "https://raw.githubusercontent.com/bioc/pasilla/87f44574a7dfebb18c02655bb60571bf7334edba/inst/extdata/"
+    name = "pasilla_gene_counts.tsv"
+    counts = pd.read_csv(
+        _fetch_public_bench(
+            name, base + name, "ea0dafbfcc600559644cfe7dd5cc8de809d631eb64ba3089aaa25c2fa0954dad"
+        ),
+        sep="\t",
+        index_col=0,
+    )
+    name = "pasilla_sample_annotation.csv"
+    meta = pd.read_csv(
+        _fetch_public_bench(
+            name, base + name, "1844f871ca5d750f41685c73b87bd7dda291ec0d52304c1afb46a17ae88db745"
+        )
+    )
+    meta["sample"] = meta.file.str.removesuffix("fb")
+    a = ad.AnnData(counts.T, obs=meta.set_index("sample", drop=False).loc[counts.columns])
+    a = _run("bulk_qc_filter", a, workdir)
+    a = _run(
+        "bulk_deseq2",
+        a,
+        workdir,
+        **{"reference": "untreated", "treated": "treated", "covariates": ["type"], **params},
+    )
+    target = a.uns["bulk_de"].set_index("gene").loc["FBgn0261552"]
+    return {"target_log2fc": float(target.log2FoldChange), "target_fdr": float(target.padj)}

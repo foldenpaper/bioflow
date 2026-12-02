@@ -155,6 +155,7 @@ def test_enrichmap_spatial_scoring_planted_and_null(tmp_path):
 
 
 def test_faceted_group_boxplot_planted_and_trap(tmp_path):
+    import numpy as np
     pytest.importorskip("scipy")
     from bioflow import bench_cases
     from types import SimpleNamespace

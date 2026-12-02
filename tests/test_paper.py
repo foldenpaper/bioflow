@@ -163,3 +163,27 @@ def test_paper_web_and_cli(tmp_path, monkeypatch, capsys):
     assert paper.comments(p)[0]["reply"] == "checked against the table" and paper.meta(p)["request"] is None
     cli.main(["paper", "history", "dss"])
     assert "closed c1" in capsys.readouterr().out
+
+
+def test_version_conflict_after_insert_and_wontfix(tmp_path):
+    from bioflow import paper
+    from bioflow.project import init_project
+    import pytest
+
+    p = init_project("edits", tmp_path)
+    (p / "report/report.md").parent.mkdir(exist_ok=True)
+    (p / "report/report.md").write_text("# Draft\n\n## Results\n\nObserved result.\n")
+    paper.draft(p)
+    initial = paper.paragraphs(paper.text(p))
+    i = next(i for i, s in enumerate(initial) if "Observed result" in s)
+    c = paper.add_comment(p, i, "Clarify source", quote="Observed result")
+    revised = paper.text(p).replace("Observed result.", "Inserted paragraph.\n\nObserved result.")
+    paper.save_version(p, revised, wontfix=[c["id"]], replies={c["id"]: "Existing source retained."})
+    with pytest.raises(ValueError, match="changed"):
+        paper.edit_paragraph(p, i, initial[i], "stale replacement")
+    assert paper.comments(p)[0]["status"] == "wontfix"
+    assert "Existing source retained" in str(paper.comments(p)[0])
+    assert paper.anchor(c, paper.paragraphs(revised), 2) == i + 1
+    removed = revised.replace("Observed result.", "")
+    paper.save_version(p, removed)
+    assert paper.anchor(c, paper.paragraphs(paper.text(p)), 3) is None

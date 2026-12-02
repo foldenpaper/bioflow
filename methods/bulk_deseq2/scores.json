@@ -23,10 +23,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.5,
+   "seconds": 2.0,
    "error": "",
    "skipped": "",
-   "date": "2026-12-01T18:18:39+08:00"
+   "date": "2026-12-02T15:46:41+08:00"
   },
   "bulk_null": {
    "case": "bulk_null",
@@ -43,7 +43,7 @@
    "seconds": 0.4,
    "error": "",
    "skipped": "",
-   "date": "2026-12-01T18:18:39+08:00"
+   "date": "2026-12-02T15:46:41+08:00"
   },
   "bulk_reversed": {
    "case": "bulk_reversed",
@@ -60,10 +60,43 @@
    "seconds": 0.4,
    "error": "",
    "skipped": "",
-   "date": "2026-12-01T18:18:39+08:00"
+   "date": "2026-12-02T15:46:41+08:00"
+  },
+  "public_pasilla_knockdown": {
+   "case": "public_pasilla_knockdown",
+   "tier": "public",
+   "why": "Pasilla RNAi vs untreated S2 cells controlling for paired/single-end library type",
+   "metrics": {
+    "target_log2fc": {
+     "value": -1.8666,
+     "rule": "< 0",
+     "ok": true
+    },
+    "target_fdr": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 5.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T15:46:41+08:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-02T15:46:41+08:00",
+   "bioflow": "0.32.0",
+   "commit": "1af69a7f57965adccfaadfc705f66d2cf625bd73",
+   "cases": {
+    "bulk_planted_de": "pass",
+    "bulk_null": "pass",
+    "bulk_reversed": "pass",
+    "public_pasilla_knockdown": "pass"
+   }
+  },
   {
    "date": "2026-12-01T18:18:39+08:00",
    "bioflow": "0.26.0",

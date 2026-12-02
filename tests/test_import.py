@@ -88,3 +88,11 @@ def test_imported_project_draft_report_paper_and_notebook_hooks(tmp_path):
     assert report.check_numbers(proj) == []
     bad_dir = report.check_directions(proj)
     assert len(bad_dir) == 1 and "Cyp7a1" in bad_dir[0]
+
+
+def test_adopted_report_does_not_modify_source_table(tmp_path):
+    p = _make_adopted_project(tmp_path)
+    table = next((p / "results/tables").rglob("*.csv"))
+    original = table.read_bytes()
+    draft.draft_report(p)
+    assert table.read_bytes() == original

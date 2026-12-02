@@ -51,3 +51,9 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench lei
     pass:
       missing_type_mislabelled: "<= 0.1"
       known_types_accuracy: ">= 0.95"
+  - case: public_pbmc3k_qc_cluster
+    tier: public
+    why: 10x PBMC3k must recover all four major immune lineages validated by held-out markers
+    pass:
+      lineages: "== 4"
+      marker_purity: "== 1"

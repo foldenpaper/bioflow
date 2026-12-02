@@ -91,3 +91,11 @@ def test_page_saves_are_logged(tmp_path, monkeypatch, capsys):
     assert "6 条新修改" in out and "改后: scvi_integration" in out
     cli.main(["edits", "ir"])
     assert "没有新的修改" in capsys.readouterr().out
+
+
+def test_two_readers_have_independent_positions(tmp_path):
+    p = _program(tmp_path)
+    edits.record(p, "decision", "A", "B")
+    edits.mark_read(p, agent="first")
+    assert len(edits.unread(p, agent="second")) == 1
+    assert edits.unread(p, agent="first") == []

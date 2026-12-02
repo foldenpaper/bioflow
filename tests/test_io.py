@@ -56,3 +56,20 @@ def test_output_group(tmp_path):
     with output_group("GSE1"):
         assert table_path(tmp_path, "x") == tmp_path / "results" / "tables" / "GSE1" / "x.csv"
     assert table_path(tmp_path, "x").parent.name == "tables"
+
+
+def test_loose_triplet_and_truncated_file(tmp_path):
+    _write_10x(tmp_path / "matrix")
+    files = [p.rename(tmp_path / ("GSM001_" + p.name)) for p in (tmp_path / "matrix").iterdir()]
+    assert bio.read_sample("read_10x_mtx", files, "S1", "Ctrl").shape == (5, 3)
+    next(p for p in files if "matrix.mtx" in p.name).write_bytes(b"")
+    with pytest.raises((EOFError, ValueError, OSError, IndexError)):
+        bio.read_sample("read_10x_mtx", files, "S1", "Ctrl")
+
+
+@pytest.mark.parametrize("invalid", ["0.5", "NA", "-1", "inf"])
+def test_validate_raw_counts_before_collapsing_symbols(tmp_path, invalid):
+    counts = tmp_path / "counts.tsv"
+    counts.write_text(f"gene\tS1\nA\t{invalid}\nA\t{invalid}\n")
+    with pytest.raises(ValueError, match="counts"):
+        bio.read_counts_table(counts, [{"sample": "S1", "condition": "A"}])

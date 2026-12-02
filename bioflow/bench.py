@@ -150,16 +150,26 @@ def load_scores(card: dict) -> dict:
 def summary(card_or_id) -> dict:
     """{'grade': pass|fail|partial|untested, 'passed', 'total', 'date', 'failed': [case …]} from scores.json.
 
-    Only cases still declared in card.yaml count; a case not run yet makes the grade 'partial'."""
+    Only cases still declared in card.yaml count; a case not run yet makes the grade 'partial'.
+    Recorded public-tier failures also mark the card failed, and cards declaring only public
+    benchmarks report their public results once run."""
     card = M.get(card_or_id) if isinstance(card_or_id, str) else card_or_id
-    declared = [c for c in cases_of(card) if c.get("tier") in DEFAULT_TIERS]
-    if not cases_of(card):
+    all_cases = cases_of(card)
+    if not all_cases:
         return {"grade": "untested", "passed": 0, "total": 0, "date": "", "failed": []}
+    declared = [c for c in all_cases if c.get("tier") in DEFAULT_TIERS]
     latest = load_scores(card).get("latest") or {}
-    got = [latest[c["case"]] for c in declared if c["case"] in latest]
+    extra_got = [latest[c["case"]] for c in all_cases if c.get("tier") not in DEFAULT_TIERS and c["case"] in latest]
+    if not declared:
+        declared = all_cases
+        got = extra_got
+        extra_failed = []
+    else:
+        got = [latest[c["case"]] for c in declared if c["case"] in latest]
+        extra_failed = [r["case"] for r in extra_got if not r.get("ok") and not r.get("skipped")]
     passed = sum(1 for r in got if r.get("ok"))
-    failed = [r["case"] for r in got if not r.get("ok") and not r.get("skipped")]
-    dates = sorted(r.get("date", "") for r in got)
+    failed = [r["case"] for r in got if not r.get("ok") and not r.get("skipped")] + extra_failed
+    dates = sorted(r.get("date", "") for r in got + extra_got if r.get("date"))
     if failed:
         grade = "fail"
     elif not got:
