@@ -138,7 +138,6 @@ ASSET_ORDER = (
     "library.js",
     "studio.js",
     "tables.js",
-    "bench.js",
 )
 ASSET_NAMES = set(ASSET_ORDER)
 

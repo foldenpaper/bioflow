@@ -1,14 +1,12 @@
 /* ---------------- paper: draft, comments, revisions ---------------- */
 let PV = {key:"", v:null, cmp:null, sel:null, edit:null, closed:false}, PAPER = null;
 function paperCard(p){
-  const P = p.paper;
-  if (!P) return `<section class="card sec"><div class="hd"><h2>论文 <small>paper/ · 分析完成后由报告起草</small></h2></div>
-    <div class="row" style="justify-content:space-between"><span class="sub">${p.has_report?"报告已有，可以起草论文初稿；之后在页面上批注，让 AI 按批注改。":"先跑完分析并生成报告（bioflow run --report），再起草论文。"}</span>
-    <a class="btn" style="height:34px;display:inline-flex;align-items:center;text-decoration:none" href="#/p/${encodeURIComponent(p.name)}/paper">打开论文</a></div></section>`;
-  return `<section class="card sec"><div class="hd"><h2>论文 <small>paper/ · v${String(P.current).padStart(3,"0")} · 共 ${P.n_versions} 版</small></h2></div>
-    <div class="row" style="justify-content:space-between;flex-wrap:wrap"><div><b style="font:600 16px var(--serif)">${esc(P.title)}</b>
-      <div class="sub" style="margin-top:4px">${P.open?`<span style="color:var(--accent)">${P.open} 条批注待处理</span>`:"批注都已处理"} · 已处理 ${P.closed} 条 · 最新一版 ${esc((P.last.at||"").slice(5,16))} 由 ${P.last.by==="user"?"你":esc(P.last.by)} 保存${P.request?` · <b style="color:var(--accent)">已请 AI 按批注修改</b>`:""}</div></div>
-    <a class="btn" style="height:34px;display:inline-flex;align-items:center;text-decoration:none" href="#/p/${encodeURIComponent(p.name)}/paper">打开论文、批注</a></div></section>`;
+  const P = p.paper, btn = l => `<div class="hact"><a class="btn sm" href="#/p/${encodeURIComponent(p.name)}/paper">${l}</a></div>`;
+  if (!P) return `<section class="card sec mini"><div class="hd"><h2>论文 <small>paper/ · 由报告起草</small></h2>${btn("打开论文")}</div>
+    <div class="sub">${p.has_report?"报告已有，可以起草论文初稿；之后在页面上批注，让 AI 按批注改。":"先跑完分析并生成报告（bioflow run --report），再起草论文。"}</div></section>`;
+  return `<section class="card sec mini"><div class="hd"><h2>论文 <small>v${String(P.current).padStart(3,"0")} · 共 ${P.n_versions} 版</small></h2>${btn("打开论文、批注")}</div>
+    <b class="ptitle">${esc(P.title)}</b>
+    <div class="sub">${P.open?`<span class="c-acc">${P.open} 条批注待处理</span>`:"批注都已处理"} · 已处理 ${P.closed} 条 · 最新一版 ${esc((P.last.at||"").slice(5,16))} 由 ${P.last.by==="user"?"你":esc(P.last.by)} 保存${P.request?` · <b class="c-acc">已请 AI 按批注修改</b>`:""}</div></section>`;
 }
 async function paperFetch(p){
   const q = new URLSearchParams({project:p.name}); if (PV.v) q.set("v", PV.v); if (PV.cmp) q.set("compare", PV.cmp);
@@ -113,7 +111,7 @@ async function paperPage(p){
       ${PV.cite.after?`<div class="q">“${esc(PV.cite.after.slice(0,200))}”</div>`:""}
       <input id="citeIds" list="citeLib" placeholder="PMID、DOI，或文献库里的 key；多个用空格隔开">
       <datalist id="citeLib">${lib.map(e=>`<option value="${esc(e.key)}">${esc(((e.authors||[])[0]||"")+" "+e.year+" · "+(e.title||"").slice(0,80))}</option>`).join("")}</datalist>
-      <div class="sub" style="font-size:12px;margin-top:6px">新的 PMID/DOI 会先到 PubMed 或 Crossref 查到原文再加进文献库，查不到就不插入。</div>
+      <div class="sub note6">新的 PMID/DOI 会先到 PubMed 或 Crossref 查到原文再加进文献库，查不到就不插入。</div>
       <div class="row" style="gap:8px;margin-top:8px"><button class="btn" style="height:30px" data-paper="addcite">插入并存为新一版</button><button class="btn ghost" style="height:30px" data-paper="cancelcite">取消</button></div></div>` : "";
   const form = PV.sel ? `<div class="card cform"><div class="sub" style="margin-bottom:6px">批注第 ${PV.sel.para+1} 段${PV.sel.quote?"：":""}</div>
       ${PV.sel.quote?`<div class="q">“${esc(PV.sel.quote.slice(0,200))}”</div>`:""}
@@ -136,10 +134,10 @@ async function paperPage(p){
         <section class="card sec"><div class="hd"><h2>参考文献 <small>文献库 ${(P.refs&&P.refs.n)||0} 篇</small></h2></div>
           ${refListHtml()}
           <div class="row" style="gap:8px;margin-top:8px">${((P.refs&&P.refs.cited)||[]).some(r=>r.status==="unchecked")?`<button class="mini" data-paper="verify">到 PubMed/Crossref 核对未核实的</button>`:""}</div>
-          <div class="sub" style="font-size:12px;margin-top:8px">导出 BibTeX/RIS（可导入 Zotero）：<code>python -m bioflow refs export ${esc(p.name)} --cited --to bib</code></div></section>
+          <div class="sub note">导出 BibTeX/RIS（可导入 Zotero）：<code>python -m bioflow refs export ${esc(p.name)} --cited --to bib</code></div></section>
         <section class="card sec"><div class="hd"><h2>版本历史</h2></div><ul class="ed">${M.versions.slice().reverse().map(v=>`<li><div class="h"><a href="#" data-pv="${v.v}"><b>${V3(v.v)}</b></a><time>${esc((v.at||"").slice(5,16))}</time><span>${v.by==="user"?"你":esc(v.by)}</span></div>
           ${v.note?`<div class="w">${esc(v.note)}</div>`:""}${(v.addressed||[]).length?`<div class="w">处理了 ${v.addressed.map(esc).join("、")}</div>`:""}</li>`).join("")}</ul>
-          <div class="sub" style="font-size:12px;margin-top:8px">导出 Word：<code>python -m bioflow paper export ${esc(p.name)}</code></div></section></aside></div>`;
+          <div class="sub note">导出 Word：<code>python -m bioflow paper export ${esc(p.name)}</code></div></section></aside></div>`;
   document.title = `论文 · ${p.topic}`;
   if (PV.edit != null){ const t = $("#paraEdit"); if (t) t.focus(); }
   if (PV.sel){ const t = $("#cText"); if (t) t.focus(); }
