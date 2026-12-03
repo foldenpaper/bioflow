@@ -425,7 +425,7 @@ def test_notebook_html_figure_studio_js():
     if node is None:
         pytest.skip("node not available")
     scripts = re.findall(r"<script>([\s\S]*?)</script>", html)
-    assert len(scripts) >= 7
+    assert len(scripts) >= 6  # core, project, paper, library, studio, tables
     for idx, src in enumerate(scripts):
         proc = subprocess.run([node, "--check", "-"], input=src, text=True, encoding="utf-8", capture_output=True)
         assert proc.returncode == 0, f"script[{idx}] failed: {proc.stderr}"

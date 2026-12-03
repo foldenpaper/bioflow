@@ -85,7 +85,7 @@ function figDataTab(p, F){
     h += pds.map(d => {
       const dl = `/api/figure/plotdata?project=${encodeURIComponent(p.name)}&path=${encodeURIComponent(d.path)}&download=1`;
       const tbl = (d.rows || []).length
-        ? `<div style="overflow-x:auto"><table class="mini">${d.rows.map((r, i) => `<tr>${r.map(x => i ? `<td>${esc(x)}</td>` : `<th>${esc(x)}</th>`).join("")}</tr>`).join("")}</table></div>`
+        ? `<div class="hscroll"><table class="mini">${d.rows.map((r, i) => `<tr>${r.map(x => i ? `<td>${esc(x)}</td>` : `<th>${esc(x)}</th>`).join("")}</tr>`).join("")}</table></div>`
         : `<div class="empty">CSV 为空</div>`;
       return `<section class="card sec">
         <div class="hd" style="flex-wrap:wrap">
@@ -97,7 +97,7 @@ function figDataTab(p, F){
         </div>
         ${d.note ? `<div class="box no" style="margin-bottom:10px">${esc(d.note)}</div>` : ""}
         ${tbl}
-        ${d.truncated ? `<div class="sub" style="font-size:12px;margin-top:8px">仅预览前 ${Math.max(0, (d.rows || []).length - 1)} 行（共 ${Number(d.n_rows || 0)} 行），完整数据可点右上角下载 CSV。</div>` : ""}
+        ${d.truncated ? `<div class="sub note">仅预览前 ${Math.max(0, (d.rows || []).length - 1)} 行（共 ${Number(d.n_rows || 0)} 行），完整数据可点右上角下载 CSV。</div>` : ""}
       </section>`;
     }).join("");
   }
@@ -181,18 +181,18 @@ function figViewTab(p, F, ro, isCur){
             <div class="fig-cmp-card">
               <div class="row" style="justify-content:space-between;margin-bottom:8px">
                 <b>${V3(oldObj.v)} · ${oldObj.by==="user"?"你":esc(oldObj.by||"bioflow")}</b>
-                <span class="sub" style="font-size:12px">${esc((oldObj.at||"").slice(5,16))}${oldIss!==null?` · ${oldIss?`${oldIss} 问题`:"检查 ✓"}`:""}</span>
+                <span class="sub xs">${esc((oldObj.at||"").slice(5,16))}${oldIss!==null?` · ${oldIss?`${oldIss} 问题`:"检查 ✓"}`:""}</span>
               </div>
               <img src="${oldUrl}" alt="${esc(F.figure)} ${V3(oldObj.v)}">
-              ${oldObj.note ? `<div class="sub" style="font-size:12px;margin-top:6px">${esc(oldObj.note)}</div>` : ""}
+              ${oldObj.note ? `<div class="sub note6">${esc(oldObj.note)}</div>` : ""}
             </div>
             <div class="fig-cmp-card">
               <div class="row" style="justify-content:space-between;margin-bottom:8px">
                 <b>${V3(newObj.v)} · ${newObj.by==="user"?"你":esc(newObj.by||"bioflow")}</b>
-                <span class="sub" style="font-size:12px">${esc((newObj.at||"").slice(5,16))}${newIss!==null?` · ${newIss?`${newIss} 问题`:"检查 ✓"}`:""}</span>
+                <span class="sub xs">${esc((newObj.at||"").slice(5,16))}${newIss!==null?` · ${newIss?`${newIss} 问题`:"检查 ✓"}`:""}</span>
               </div>
               <img src="${newUrl}" alt="${esc(F.figure)} ${V3(newObj.v)}">
-              ${newObj.note ? `<div class="sub" style="font-size:12px;margin-top:6px">${esc(newObj.note)}</div>` : ""}
+              ${newObj.note ? `<div class="sub note6">${esc(newObj.note)}</div>` : ""}
             </div>
           </div>`}
     </section>`;
@@ -202,7 +202,7 @@ function figViewTab(p, F, ro, isCur){
   const closedCnt = (F.comments || []).filter(c => c.status !== "open" && c.box).length;
   return `<section class="card sec">
     <div class="fig-toolbar">
-      <span class="sub" style="font-size:12.5px">${canDraw ? "在图上按住左键拖拽框选问题区域即可批注，点击已有框可定位" : (ro ? "只读模式下只能查看批注" : "正在查看历史版本，切回最新版可新增批注")}</span>
+      <span class="sub s125">${canDraw ? "在图上按住左键拖拽框选问题区域即可批注，点击已有框可定位" : (ro ? "只读模式下只能查看批注" : "正在查看历史版本，切回最新版可新增批注")}</span>
       <div style="margin-left:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         ${closedCnt ? `<label class="sub" style="font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer"><input type="checkbox" id="figShowClosed" ${FV.showClosed?"checked":""}> 显示已处理框 (${closedCnt})</label>` : ""}
         ${canDraw ? `<button class="btn ghost sm" type="button" data-fig="whole">＋ 整图批注</button>` : ""}
@@ -277,7 +277,7 @@ async function figPage(p, figName){
     <div class="row" style="gap:6px;flex-wrap:wrap">
       <b>${esc(c.id)}</b>
       <span class="chip" style="padding:1px 8px;font-size:11px">${esc(c.region_zh || "整图")}</span>
-      <span class="sub" style="font-size:12px">${V3(c.v)} · ${esc((c.at||"").slice(5,16))}</span>
+      <span class="sub xs">${V3(c.v)} · ${esc((c.at||"").slice(5,16))}</span>
       ${c.status==="open" ? "" : `<span class="chip">${c.status==="done"?"已处理":"不改"}${c.resolved_in?" · "+V3(c.resolved_in):""}</span>`}
     </div>
     ${c.label ? `<div style="font-weight:600;margin-top:4px;font-size:12.5px">${esc(c.label)}</div>` : ""}
@@ -300,7 +300,7 @@ async function figPage(p, figName){
   if (FV.tab === "view") mainTab = figViewTab(p, F, ro, isCur);
   else if (FV.tab === "data") mainTab = figDataTab(p, F);
   else if (FV.tab === "trace") mainTab = traceNode(p, F.trace || {path:"results/figures/"+F.filename, recorded:false}, false)
-    + `<div class="sub" style="font-size:12px;margin-top:6px"><a href="#/p/${encodeURIComponent(p.name)}/trace/${encodeURIComponent("results/figures/"+F.filename)}">打开独立溯源页</a> · 命令行：<code>python -m bioflow trace ${esc(p.name)} results/figures/${esc(F.filename)}</code></div>`;
+    + `<div class="sub note6"><a href="#/p/${encodeURIComponent(p.name)}/trace/${encodeURIComponent("results/figures/"+F.filename)}">打开独立溯源页</a> · 命令行：<code>python -m bioflow trace ${esc(p.name)} results/figures/${esc(F.filename)}</code></div>`;
   else mainTab = figCheckTab(p, F);
 
   $("#app").innerHTML = `<section class="phead"><div style="flex:1;min-width:280px">${back}
@@ -336,7 +336,7 @@ async function figPage(p, figName){
         <section class="card sec">
           <div class="hd"><h2>版本历史 <small>${M.versions.length} 版</small></h2></div>
           <ul class="ed">${M.versions.slice().reverse().map(v => {
-            const chkTxt = v.check_ok === true ? `<span style="color:var(--ok)">✓</span>` : (v.check_ok === false ? `<span style="color:var(--bad)">! ${v.n_issues||1}</span>` : "");
+            const chkTxt = v.check_ok === true ? `<span style="color:var(--ok)">✓</span>` : (v.check_ok === false ? `<span class="c-bad">! ${v.n_issues||1}</span>` : "");
             return `<li><div class="h">
               <a href="#" data-fv="${v.v}"><b>${V3(v.v)}</b></a>
               <time>${esc((v.at||"").slice(5,16))}</time>
@@ -568,12 +568,16 @@ async function studioApi(path, project, query={}, body=null){
 }
 const studioOptions = values => values.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join("");
 async function showStudio(project,tab){
-  const pages={palette:["调色与重绘",paletteView],plan:["方案编辑",planView],tables:["结果表浏览",tablesView],bench:["方法基准",benchView]};
+  const pages={palette:["调色与重绘",paletteView],plan:["方案编辑",planView],tables:["结果表浏览",tablesView]};
   if (!pages[tab]) return;
   const [title,draw] = pages[tab];
-  $("#crumb").textContent = project + " / " + title;
-  $("#app").innerHTML = `<section class="card studio"><a href="#/p/${encodeURIComponent(project)}">返回课题</a>
-  <h1>${title}</h1><div class="studio-controls"></div><div class="studio-results"></div><output role="status"></output></section>`;
+  const p = (S && S.projects || []).find(x=>x.name===project) || {name: project, program: project.split("/")[0], kind: project.includes("/")?"topic":"main", folder: project.split("/").pop(), topic: project};
+  $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / <a href="#/g/${encodeURIComponent(p.program)}">${esc(p.program)}</a> / <a href="#/p/${encodeURIComponent(p.name)}">${esc(p.kind==="main"?"主课题":p.folder)}</a> / ${esc(title)}`;
+  document.title = `${title} · ${p.topic} · BioFlow`;
+  const sub = {palette:"颜色写进课题的 palette_lock.json，从 plot_data 重画，不重算结果。", tables:"results/tables 下的结果表：排序、筛选、点基因名看它在各表里的结果。", plan:"对照组、协变量、纳入样本和 marker 基因集，保存进 plan.yaml，下次 bioflow run 生效。"}[tab];
+  $("#app").innerHTML = `<section class="phead"><div style="flex:1;min-width:280px"><a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a>
+    <h1 style="margin-top:12px">${title}</h1><div class="pmeta">${esc(sub)}</div></div></section>
+    <section class="card sec studio"><div class="studio-controls"></div><div class="studio-results"></div><output role="status"></output></section>`;
   const root=$("#app .studio");
   try { await draw(project,root); } catch(e){root.querySelector("output").textContent=e.message;}
 }
@@ -588,7 +592,7 @@ async function paletteView(project,root){
   const inputs=Object.entries(data.palette).flatMap(([k,v])=>Object.entries(v).map(([label,color])=>
     `<label>${esc(k)} · ${esc(label)} <input type="color" data-group="${esc(k)}" data-label="${esc(label)}" value="${esc(color)}"></label>`));
   controls.innerHTML=inputs.join("")+`<label>样式 <select>${studioOptions(data.styles)}</select></label>
-    <button data-save>保存配色</button><button data-reset>恢复默认</button><button data-redraw>从 plot_data 重绘</button>`;
+    <span class="hact"><button class="btn sm" data-save>保存配色</button><button class="btn ghost sm" data-reset>恢复默认</button><button class="btn ghost sm" data-redraw>从 plot_data 重绘</button></span>`;
   const display=figs=>{result.innerHTML=figs.map(f=>`<figure><figcaption>${esc(f.name)} ·
     <span class="${f.check_ok?"passed":"review"}">${f.n_issues===null?"待检查":esc(f.n_issues)+" 项问题"}</span></figcaption>
     <img alt="${esc(f.stem)}" src="/fig/${encodeURIComponent(project)}/${encodeURIComponent(f.name)}?v=${Date.now()}"></figure>`).join("");};
@@ -627,7 +631,7 @@ async function planView(project,root){
       <label>协变量 <input data-c value="${esc((d.params?.de?.covariates||[]).join(","))}"></label>
       <label>标记基因集 <select data-m><option value="">保留当前绑定</option>${studioOptions((lib.resources||[]).filter(x=>x.kind==="gene_sets"||x.kind==="markers").map(x=>"library:"+x.id))}</select></label>
       <fieldset><legend>纳入样本</legend>${samples.map(s=>`<label><input type="checkbox" data-s="${esc(s.sample)}" ${!s.excluded && !legacyExcl.includes(s)?"checked":""}>${esc(s.sample)}</label>`).join("")}</fieldset>
-      <button data-save>保存方案</button><ul class="review">${(data.issues||[]).map(x=>"<li>"+esc(x)+"</li>").join("")}</ul>`;
+      <div style="margin-top:12px"><button class="btn sm" data-save>保存方案</button></div><ul class="review">${(data.issues||[]).map(x=>"<li>"+esc(x)+"</li>").join("")}</ul>`;
     panel.querySelector("[data-t]").value=curT;
     panel.querySelector("[data-r]").value=curR;
     if(typeof bound==="string" && bound.startsWith("library:"))panel.querySelector("[data-m]").value=bound;

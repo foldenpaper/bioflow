@@ -619,11 +619,13 @@ def test_notebook_server_library_http_api(tmp_path):
     gmt_bytes = b"DirectSet\tdesc\tLMNA\tVCL\n"
 
     with _running_server(base) as (url, port):
-        # Root HTML contains 资料库 & #/lib
+        # The library is a tab of the knowledge base: the header links #/kb, the KB tabs link #/lib
         code, _, html = _http_req(f"{url}/")
         assert code == 200
         html_txt = html.decode("utf-8")
-        assert "资料库" in html_txt and "#/lib" in html_txt
+        assert "知识库" in html_txt and "#/kb" in html_txt
+        code, _, js = _http_req(f"{url}/assets/project.js")
+        assert code == 200 and "资料库" in js.decode("utf-8") and "#/lib" in js.decode("utf-8")
 
         # Upload ZIP
         qs = urllib.parse.urlencode({

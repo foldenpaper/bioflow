@@ -68,8 +68,8 @@ function libKindBadge(kind){
   return `<span class="badge" style="margin:0;${st}">${esc(LIB_KIND_ZH[kind] || kind || "其他")}</span>`;
 }
 function libSearchResultsHtml(){
-  if (!LIB.q) return `<div class="sub" style="font-size:12.5px">输入基因符号（如 <code>YAP1</code>）、基因集名、标签或文件名，即时跨所有资料检索。</div>`;
-  if (LIB.searching && !LIB.hits.length) return `<div class="sub" style="font-size:12.5px">检索中…</div>`;
+  if (!LIB.q) return `<div class="sub s125">输入基因符号（如 <code>YAP1</code>）、基因集名、标签或文件名，即时跨所有资料检索。</div>`;
+  if (LIB.searching && !LIB.hits.length) return `<div class="sub s125">检索中…</div>`;
   if (!LIB.hits.length) return `<div class="empty">没有找到匹配「${esc(LIB.q)}」的基因、基因集或资料</div>`;
   return `<table class="ptab"><thead><tr><th>匹配类型</th><th>资料 / 基因集</th><th>命中内容</th></tr></thead><tbody>
     ${LIB.hits.map(h => {
@@ -79,7 +79,7 @@ function libSearchResultsHtml(){
       return `<tr>
         <td style="white-space:nowrap"><span class="chip">${esc(mtype)}</span></td>
         <td><a href="${href}"><b>${esc(h.resource_title || h.resource_id)}</b></a>
-          <div class="sub" style="font-size:12px">${h.set_name ? `基因集：<b>${esc(h.set_name)}</b> · ${Number(h.n_genes || 0)} 基因` : `${esc(h.resource_id)}${h.n_genes ? ` · ${Number(h.n_genes)} 个去重基因` : ""}`}</div></td>
+          <div class="sub xs">${h.set_name ? `基因集：<b>${esc(h.set_name)}</b> · ${Number(h.n_genes || 0)} 基因` : `${esc(h.resource_id)}${h.n_genes ? ` · ${Number(h.n_genes)} 个去重基因` : ""}`}</div></td>
         <td>${pills ? `<div class="lib-pills" style="margin-top:0">${pills}</div>` : `<span class="sub">—</span>`}</td>
       </tr>`;
     }).join("")}
@@ -113,14 +113,14 @@ async function runLibSearch(){
 async function libPage(){
   const rt = libRoute();
   if (rt.badId){
-    $("#crumb").innerHTML = `/ <a href="#/lib">资料库</a>`;
+    $("#crumb").innerHTML = `/ <a href="#/kb">知识库</a> / <a href="#/lib">资料库</a>`;
     document.title = "资料库 · BioFlow";
     $("#app").innerHTML = `<section class="phead"><a class="back" href="#/lib">← 资料库</a><h1 style="margin-top:12px">无效的资料链接</h1></section>
       <div class="card sec empty">链接编码无效，请返回资料库列表重新选择。</div>`;
     return;
   }
   if (rt.id) return libDetailPage(rt.id);
-  $("#crumb").innerHTML = `/ <a href="#/lib">资料库</a>`;
+  $("#crumb").innerHTML = `/ <a href="#/kb">知识库</a> / <a href="#/lib">资料库</a>`;
   document.title = "资料库 · BioFlow";
   if (STATIC){
     $("#app").innerHTML = `<section class="hero"><div class="eyebrow">Resource Library</div><h1>资料库</h1></section>
@@ -152,8 +152,9 @@ async function libPage(){
   const readonly = !!(STATIC || (S && S.readonly));
   const filtered = LIB.kind ? all.filter(r => r.kind === LIB.kind) : all;
 
-  let h = `<section class="hero"><div class="eyebrow">Resource Library</div><h1>资料库</h1>
-    <p>${all.length} 份资料 · ${totalSets} 个基因集 · ${totalFiles} 个文件（${fsize(totalBytes)}）${LIB.base ? ` · 目录 <code>${esc(LIB.base)}/_library</code>` : ""}</p></section>`;
+  let h = `<section class="hero"><div class="eyebrow">Knowledge Base</div><h1>知识库</h1>
+    <p>资料库放你自己上传的基因集、marker、文献和规程文件，分析里用 <code>library:&lt;id&gt;</code> 引用。</p></section>
+    ${kbTabs("lib")}<div class="sub" style="margin:-4px 0 14px">${all.length} 份资料 · ${totalSets} 个基因集 · ${totalFiles} 个文件（${fsize(totalBytes)}）${LIB.base ? ` · 目录 <code>${esc(LIB.base)}/_library</code>` : ""}</div>`;
 
   h += `<section class="card sec"><div class="hd"><h2>即时基因与资料检索</h2></div>
     <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
@@ -303,15 +304,15 @@ async function libDetailPage(id){
         <div style="margin-top:10px;display:grid;gap:10px">
           ${usageBlocks.map(([lbl, code]) => `<div>
             <div class="row" style="justify-content:space-between;margin-bottom:4px">
-              <span class="sub" style="font-size:12px">${esc(lbl)}</span>
+              <span class="sub xs">${esc(lbl)}</span>
               <button class="mini" type="button" data-lib-copycode="${esc(code)}">复制</button>
             </div>
             <div class="code" style="max-height:none">${hl(code)}</div>
           </div>`).join("")}
-          ${usage.single_set ? `<div class="sub" style="font-size:12px">指定单个基因集：<code>${esc(usage.single_set)}</code></div>` : ""}
+          ${usage.single_set ? `<div class="sub xs">指定单个基因集：<code>${esc(usage.single_set)}</code></div>` : ""}
         </div>
       </details>` : ""}
-      <div style="overflow-x:auto"><table class="ptab"><thead><tr><th>基因集名称</th><th style="white-space:nowrap">基因数</th><th>基因预览与操作</th></tr></thead><tbody>
+      <div class="hscroll"><table class="ptab"><thead><tr><th>基因集名称</th><th style="white-space:nowrap">基因数</th><th>基因预览与操作</th></tr></thead><tbody>
         ${sets.map(s => {
           const sk = `${r.id}\0${s.name}`;
           const isExp = !!LIB.expanded[sk];
@@ -339,7 +340,7 @@ async function libDetailPage(id){
   </section>`;
 
   h += `<section class="card sec"><div class="hd"><h2>文件清单 <small>${files.length} 个文件 · ${fsize(Number(r.total_bytes || 0))}</small></h2></div>
-    ${files.length ? `<div style="overflow-x:auto"><table class="ptab"><thead><tr><th>路径</th><th>类型</th><th style="white-space:nowrap">大小</th><th>操作</th></tr></thead><tbody>
+    ${files.length ? `<div class="hscroll"><table class="ptab"><thead><tr><th>路径</th><th>类型</th><th style="white-space:nowrap">大小</th><th>操作</th></tr></thead><tbody>
       ${files.map(f => {
         const canPreview = LIB_PREVIEW_RE.test(f.ext || "");
         const fUrl = `/api/library/file?id=${encodeURIComponent(r.id)}&path=${encodeURIComponent(f.path)}`;
