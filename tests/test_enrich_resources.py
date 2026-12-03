@@ -67,3 +67,34 @@ def test_resource_pins_bioflow_cache_and_explodes_complexes(tmp_path, monkeypatc
         {"source": "GOBP_X", "target": "C"},
     ]
     pd.testing.assert_frame_equal(frame, enrich.to_net("go_bp"))
+
+
+def test_msigdb_library_cache_offline_load_search_and_to_net(tmp_path, monkeypatch):
+    monkeypatch.setenv("BIOFLOW_CACHE", str(tmp_path / "bioflow_cache"))
+    cache_dir = tmp_path / "_library" / "_msigdb_cache"
+    cache_dir.mkdir(parents=True)
+
+    pd.DataFrame([
+        {"collection": "H", "subcollection": "", "geneset": "HALLMARK_HYPOXIA", "genesymbol": "VEGFA"},
+        {"collection": "H", "subcollection": "", "geneset": "HALLMARK_HYPOXIA", "genesymbol": "HIF1A"},
+        {"collection": "C6", "subcollection": "", "geneset": "CORDENONSI_YAP_CONSERVED_SIGNATURE", "genesymbol": "YAP1"},
+        {"collection": "C6", "subcollection": "", "geneset": "CORDENONSI_YAP_CONSERVED_SIGNATURE", "genesymbol": "CCN2"},
+    ]).to_csv(cache_dir / "msigdb_human.tsv.gz", sep="\t", index=False, compression="gzip")
+
+    pd.DataFrame([
+        {"collection": "M5", "subcollection": "GO:BP", "geneset": "GOBP_HIPPO_SIGNALING", "genesymbol": "Yap1"},
+        {"collection": "M5", "subcollection": "GO:BP", "geneset": "GOBP_HIPPO_SIGNALING", "genesymbol": "Lats1"},
+    ]).to_csv(cache_dir / "msigdb_mouse.tsv.gz", sep="\t", index=False, compression="gzip")
+
+    hs = enrich.load_msigdb("human", collection="C6", base=tmp_path)
+    assert set(hs["genesymbol"]) == {"YAP1", "CCN2"}
+
+    hits = enrich.search_msigdb("YAP|HIPPO", "human", base=tmp_path)
+    assert hits["geneset"].tolist() == ["CORDENONSI_YAP_CONSERVED_SIGNATURE"]
+    assert int(hits.iloc[0]["n_genes"]) == 2
+
+    net_h = enrich.to_net("hallmark", organism="human", base=tmp_path)
+    assert set(net_h["source"]) == {"HALLMARK_HYPOXIA"} and set(net_h["target"]) == {"VEGFA", "HIF1A"}
+
+    net_m = enrich.to_net("go_bp", organism="mouse", base=tmp_path)
+    assert set(net_m["source"]) == {"GOBP_HIPPO_SIGNALING"} and set(net_m["target"]) == {"Yap1", "Lats1"}

@@ -120,7 +120,7 @@ def to_net(sets, organism: str | None = None, weighted: bool = False, base=None)
             p = Path(sets)
             provenance.note_input(p)
             return to_net(library.parse_geneset_file(p), organism=organism, weighted=weighted, base=base)
-        net = _resource_net(sets, organism_name(organism))
+        net = _resource_net(sets, organism_name(organism), base=base)
         return net if weighted or "weight" not in net.columns else net[["source", "target"]]
     rows = []
     for s, genes in sets.items():
@@ -146,11 +146,67 @@ def _explode_complex_targets(net: pd.DataFrame) -> pd.DataFrame:
     return out.drop_duplicates(["source", "target"]).reset_index(drop=True)
 
 
-def _resource_net(name: str, organism: str) -> pd.DataFrame:
+def msigdb_cache_path(organism: str = "human", base=None) -> Path:
+    """Return path to the offline MSigDB TSV.GZ table inside ``_library/_msigdb_cache``."""
+    from . import library
+    org = organism_name(organism)
+    return library.library_dir(base) / "_msigdb_cache" / f"msigdb_{org}.tsv.gz"
+
+
+def load_msigdb(organism: str = "human", *, collection: str | None = None,
+                subcollection: str | None = None, base=None) -> pd.DataFrame:
+    """Load the cached human or mouse MSigDB gene-set table offline."""
+    from . import provenance
+    org = organism_name(organism)
+    p = msigdb_cache_path(org, base=base)
+    if not p.is_file():
+        raise FileNotFoundError(
+            f"MSigDB cache not found at {p}. Export msigdb_{org}.tsv.gz into _library/_msigdb_cache/ first."
+        )
+    provenance.note_input(p, resource_id=f"msigdb_cache:{org}")
+    df = pd.read_csv(p, sep="\t", keep_default_na=False)
+    for col in ("collection", "subcollection", "geneset", "genesymbol"):
+        if col not in df.columns:
+            raise ValueError(f"MSigDB cache {p} missing required column {col!r}")
+    if collection:
+        want_c = str(collection).strip().upper()
+        df = df[df["collection"].astype(str).str.upper() == want_c]
+    if subcollection:
+        want_s = str(subcollection).strip().upper()
+        df = df[df["subcollection"].astype(str).str.upper() == want_s]
+    return df.reset_index(drop=True)
+
+
+def search_msigdb(pattern: str, organism: str = "human", *, collection: str | None = None,
+                  base=None) -> pd.DataFrame:
+    """Regex-search MSigDB gene-set names offline and summarize matched sets with gene counts."""
+    df = load_msigdb(organism, collection=collection, base=base)
+    if not str(pattern or "").strip():
+        sub = df
+    else:
+        mask = df["geneset"].astype(str).str.contains(str(pattern), case=False, regex=True, na=False)
+        sub = df.loc[mask]
+    if sub.empty:
+        return pd.DataFrame(columns=["collection", "subcollection", "geneset", "n_genes"])
+    return (
+        sub.groupby(["collection", "subcollection", "geneset"], sort=False)["genesymbol"]
+        .nunique()
+        .reset_index(name="n_genes")
+        .sort_values(["collection", "geneset"])
+        .reset_index(drop=True)
+    )
+
+
+def _resource_net(name: str, organism: str, base=None) -> pd.DataFrame:
+    import contextlib
     import os
     import tempfile
-    from filelock import FileLock
     from . import provenance
+
+    try:
+        from filelock import FileLock
+    except ModuleNotFoundError:
+        FileLock = None
 
     prefixes = {
         "go_bp": ("GOBP_", "GO_BP_"),
@@ -169,25 +225,47 @@ def _resource_net(name: str, organism: str) -> pd.DataFrame:
     folder = cache_root / "genesets"
     folder.mkdir(exist_ok=True, parents=True)
     path = folder / f"{name}_{organism}.tsv"
-    with FileLock(str(path) + ".lock"):
+    lock_ctx = FileLock(str(path) + ".lock") if FileLock is not None else contextlib.nullcontext()
+    with lock_ctx:
         if not path.exists():
-            import decoupler as dc
-
-            try:
-                if name in prefixes:
-                    raw = dc.op.resource("MSigDB", organism=organism)
-                    keep = raw["geneset"].astype(str).str.startswith(prefixes[name], na=False)
+            net = None
+            allow_lib_cache = (base is not None) or bool(os.environ.get("BIOFLOW_LIBRARY")) or (not os.environ.get("BIOFLOW_CACHE"))
+            if allow_lib_cache and name in {"hallmark", *prefixes}:
+                msig_p = msigdb_cache_path(organism, base=base)
+                if msig_p.is_file():
+                    raw = load_msigdb(organism, base=base)
+                    if name == "hallmark":
+                        keep = (
+                            raw["collection"].astype(str).str.upper().isin({"H", "MH"})
+                            | raw["geneset"].astype(str).str.startswith("HALLMARK_", na=False)
+                        )
+                    else:
+                        keep = raw["geneset"].astype(str).str.startswith(prefixes[name], na=False)
                     net = raw.loc[keep, ["geneset", "genesymbol"]].dropna()
+                    net = net[net["genesymbol"].astype(str).str.strip() != ""]
                     net = net.rename(columns={"geneset": "source", "genesymbol": "target"}).drop_duplicates()
-                else:
-                    net = getattr(dc.op, name)(organism=organism)
-                net = _explode_complex_targets(net)
-                if net.empty:
-                    raise ValueError("resource returned no gene sets")
-            except Exception as exc:
+
+            if net is None:
+                import decoupler as dc
+
+                try:
+                    if name in prefixes:
+                        raw = dc.op.resource("MSigDB", organism=organism)
+                        keep = raw["geneset"].astype(str).str.startswith(prefixes[name], na=False)
+                        net = raw.loc[keep, ["geneset", "genesymbol"]].dropna()
+                        net = net.rename(columns={"geneset": "source", "genesymbol": "target"}).drop_duplicates()
+                    else:
+                        net = getattr(dc.op, name)(organism=organism)
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"Cannot populate {path}. Connect to the resource service or provide a local GMT."
+                    ) from exc
+
+            net = _explode_complex_targets(net)
+            if net.empty:
                 raise RuntimeError(
-                    f"Cannot populate {path}. Connect to the resource service or provide a local GMT."
-                ) from exc
+                    f"Cannot populate {path}. Resource {name!r} returned no gene sets for {organism}."
+                )
             with tempfile.NamedTemporaryFile(dir=folder, delete=False) as f:
                 temp = Path(f.name)
             try:
