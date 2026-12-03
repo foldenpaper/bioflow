@@ -1,6 +1,7 @@
 
 const STATIC = window.__STATIC__ || null;
 let S = null, view = localStorage.getItem("bf.view") || "matrix", showDone = false;
+let loading = false, polling = false;
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const STEP_STATUS_ZH = {todo:"待做", running:"进行中", waiting:"等你决定", done:"完成", failed:"失败", skip:"不做"};
@@ -28,12 +29,38 @@ function applyStyle(st){
 async function load(){
   if (STATIC){ S = STATIC; applyStyle(S.style); render();
     $("#dot").classList.add("off"); $("#syncText").textContent = "只读快照 · " + S.generated; return; }
-  const r = await fetch("/api/state"); S = await r.json(); applyStyle(S.style); render(); synced();
+  if (loading) return;
+  loading = true;
+  const app = $("#app");
+  if (!S && app){
+    app.innerHTML = `<section class="hero"><div class="eyebrow">Research Notebook</div><h1>加载中…</h1><p>正在读取项目目录，请稍候…</p></section>`;
+  }
+  try{
+    const r = await fetch("/api/state");
+    if (!r.ok){
+      let msg = `HTTP ${r.status}`;
+      try{ const j = await r.json(); if (j && j.error) msg = j.error; }catch(_){}
+      throw new Error(msg);
+    }
+    S = await r.json(); applyStyle(S.style); render(); synced();
+  }catch(e){
+    $("#dot").classList.add("off");
+    $("#syncText").textContent = "加载失败";
+    if (!S && app){
+      app.innerHTML = `<div class="card sec"><div class="hd"><h2>项目加载失败</h2></div>
+        <div class="sub">${esc(e && e.message ? e.message : "网络请求失败")}</div>
+        <div style="margin-top:12px"><button class="btn" onclick="load()">重试</button></div></div>`;
+    }
+  }finally{ loading = false; }
 }
 function synced(){ $("#dot").classList.remove("off");
   $("#syncText").textContent = (S&&S.readonly?"只读同步 · ":"实时同步 · ") + new Date().toLocaleTimeString("zh-CN",{hour:"2-digit",minute:"2-digit"}); }
 async function poll(){
-  try{ const j = await (await fetch("/api/version")).json(), v = j.version;
+  if (polling || loading || !S) return;
+  polling = true;
+  try{ const r = await fetch("/api/version");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json(), v = j.version;
     if (j.stale && !window.__staleShown){ window.__staleShown = 1; const d = document.createElement("div");
       d.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99;background:var(--accent);color:white;padding:8px 16px;font-size:13.5px;text-align:center";
       d.innerHTML = `代码已更新到 v${esc(j.stale)}，但笔记本服务还是旧的：在运行它的终端按 Ctrl+C，再执行 <code style="color:white">python -m bioflow notebook</code> 重开。`;
@@ -43,15 +70,16 @@ async function poll(){
     const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName) && (rtPoll.paper || rtPoll.fig || studioOpen || /^#\/lib/.test(location.hash));
     const figBusy = typeof FV !== "undefined" && !!(FV.drawing || FV.draft);
     const libBusy = typeof LIB !== "undefined" && !!(LIB.uploading || LIB.editing);
-    if (v !== S.version && !typing && !figBusy && !libBusy){
+    if (S && v !== S.version && !typing && !figBusy && !libBusy){
       if (studioOpen){
-        const r = await fetch("/api/state"); S = await r.json(); applyStyle(S.style); synced();
+        const sr = await fetch("/api/state"); S = await sr.json(); applyStyle(S.style); synced();
       } else {
         LIB.list = null; LIB.item = {}; await load(); toast("文件有更新，已刷新"); document.body.classList.add("flash");
         setTimeout(()=>document.body.classList.remove("flash"),1200);
       }
     } else synced();
   }catch(e){ $("#dot").classList.add("off"); $("#syncText").textContent = "未连接（服务已关闭？）"; }
+  finally{ polling = false; }
 }
 async function post(url, body){
   if (STATIC){ toast("只读快照，不能修改"); return; }

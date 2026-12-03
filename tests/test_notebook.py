@@ -822,7 +822,7 @@ def test_notebook_markdown_rendering():
     ])
     proc = subprocess.run(
         [node, "-e", js, json.dumps(cases)],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, encoding="utf-8", check=True,
     )
     rendered = json.loads(proc.stdout)
 
@@ -895,3 +895,117 @@ def test_notebook_markdown_rendering():
 
     assert '<hr class="mdhr">' in rendered["hr"]
     assert "<p>---</p>" not in rendered["hr"]
+
+
+def test_version_mtime_matches_snapshot_and_api_version_skips_snapshot(tmp_path, monkeypatch):
+    from http.server import ThreadingHTTPServer
+    from bioflow import edits, figure_review, gate, notebook_server
+    from bioflow.project import new_topic
+
+    prog = _proj(tmp_path, "liver")
+    sub = new_topic(prog, "Neutrophil subset", slug="sub")
+    nb.init_notebook(sub, [{"id": "GSE1", "modality": "scRNA-seq", "role": "主数据集", "status": "analyzing"}])
+
+    fdir = sub / "results" / "figures"
+    fdir.mkdir(parents=True, exist_ok=True)
+    (fdir / "FigA.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    (fdir / "FigA.pdf").write_bytes(b"%PDF-1.4\n")
+    (fdir / "FigA.check.json").write_text(json.dumps({"ok": True, "issues": []}), encoding="utf-8")
+    figure_review.add_comment(sub, "FigA", "Fix label")
+    cid2 = figure_review.add_comment(sub, "FigA", "Done note")["id"]
+    figure_review.set_comment(sub, "FigA", cid2, status="done")
+
+    (sub / "report").mkdir(parents=True, exist_ok=True)
+    (sub / "report" / "report.md").write_text("# Report\n", encoding="utf-8")
+    (sub / "report" / "report.docx").write_bytes(b"PK\x03\x04")
+    (sub / "results" / gate.DIR).mkdir(parents=True, exist_ok=True)
+    (sub / "results" / gate.DIR / "GSE1.json").write_text(json.dumps({"status": "warn"}), encoding="utf-8")
+    edits.record(sub, "待办", "", "test", "新增", "todo.md")
+
+    # Symlinked PNG must be ignored by list_figures()
+    secret = tmp_path / "secret.png"
+    secret.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+    try:
+        (fdir / "Escape.png").symlink_to(secret)
+    except (OSError, NotImplementedError):
+        pass
+
+    figs = figure_review.list_figures(sub)
+    assert [f["name"] for f in figs] == ["FigA.png"]
+    assert figs[0]["formats"] == ["png", "pdf"]
+    assert figs[0]["check_ok"] is True
+    assert figs[0]["open"] == 1 and figs[0]["closed"] == 1
+
+    snap = nb.snapshot(tmp_path)
+    ver = nb.version_mtime(tmp_path)
+    assert ver == snap["version"]
+    assert ver > 0
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), notebook_server.make_handler(tmp_path))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        def _boom(*_a, **_kw):
+            raise AssertionError("nb.snapshot must not be called by /api/version")
+        monkeypatch.setattr(nb, "snapshot", _boom)
+        with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_address[1]}/api/version") as resp:
+            payload = json.load(resp)
+        assert payload["version"] == ver
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_core_js_load_error_and_null_state_poll():
+    import shutil
+    import subprocess
+    import pytest
+    from bioflow import notebook_server
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node not available")
+
+    core_js = (notebook_server.ASSETS / "core.js").read_text(encoding="utf-8")
+    preamble = r"""
+let versionCalls = 0;
+const app = { innerHTML: "" };
+const dot = { classList: { add(){}, remove(){} } };
+const syncText = { textContent: "" };
+const els = { "#app": app, "#dot": dot, "#syncText": syncText };
+global.window = {};
+global.location = { hash: "" };
+global.document = {
+  querySelector: s => els[s] || { classList: { add(){}, remove(){} }, textContent: "", innerHTML: "" },
+  documentElement: { style: { setProperty(){} } },
+  body: { classList: { add(){}, remove(){} } },
+  activeElement: null,
+};
+global.localStorage = { getItem: () => null, setItem(){} };
+global.route = () => ({});
+global.render = () => {};
+global.LIB = { list: null, item: {} };
+global.fetch = async (url) => {
+  if (url === "/api/version") {
+    versionCalls++;
+    return { ok: true, json: async () => ({ version: 1, stale: "" }) };
+  }
+  return { ok: false, status: 500, json: async () => ({ error: "boom" }) };
+};
+"""
+    checks = r"""
+(async () => {
+  await poll();
+  if (versionCalls !== 0) throw new Error("poll fetched /api/version while S === null");
+  await load();
+  if (!app.innerHTML.includes("项目加载失败") || !app.innerHTML.includes("boom")) {
+    throw new Error("load error UI missing: " + app.innerHTML);
+  }
+  console.log("OK");
+})();
+"""
+    script = preamble + "\n" + core_js + "\n" + checks
+    proc = subprocess.run(
+        [node, "-e", script],
+        capture_output=True, text=True, encoding="utf-8", check=True,
+    )
+    assert proc.stdout.strip() == "OK"

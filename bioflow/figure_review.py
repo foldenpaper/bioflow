@@ -14,6 +14,7 @@ import csv
 import hashlib
 import json
 import math
+import os
 import shutil
 import struct
 from datetime import datetime
@@ -552,6 +553,164 @@ def request_revision(project, figure: str, note: str = "") -> dict:
 
 
 # ---------------------------------------------------------------- listing & studio state (read-only)
+def _is_safe_file_entry(entry: os.DirEntry) -> bool:
+    try:
+        return not entry.is_symlink() and entry.is_file(follow_symlinks=False)
+    except OSError:
+        return False
+
+
+def _scan_review_files(fdir: Path) -> tuple[dict[str, dict[str, tuple[Path, float]]], list[float]]:
+    """Single-pass scandir of ``results/figures/review/*/`` for meta.json and comments.json."""
+    review_map: dict[str, dict[str, tuple[Path, float]]] = {}
+    mtimes: list[float] = []
+    rroot = _real_subdir(fdir, DIR)
+    if rroot is None:
+        return review_map, mtimes
+    try:
+        with os.scandir(rroot) as it:
+            subdirs = [e for e in it if not e.is_symlink() and e.is_dir(follow_symlinks=False)]
+    except OSError:
+        return review_map, mtimes
+    for sub in subdirs:
+        sdir = _real_subdir(rroot, sub.name)
+        if sdir is None:
+            continue
+        files: dict[str, tuple[Path, float]] = {}
+        try:
+            with os.scandir(sdir) as sit:
+                for entry in sit:
+                    if entry.name not in ("meta.json", "comments.json") or not _is_safe_file_entry(entry):
+                        continue
+                    try:
+                        mt = entry.stat(follow_symlinks=False).st_mtime
+                    except OSError:
+                        continue
+                    files[entry.name] = (Path(entry.path), mt)
+                    mtimes.append(mt)
+        except OSError:
+            continue
+        if files:
+            review_map[sub.name] = files
+    return review_map, mtimes
+
+
+def has_figures(project) -> bool:
+    """Fast single-pass check for whether ``results/figures/`` has any top-level PNG."""
+    fdir = safe_figures_dir(project)
+    if fdir is None:
+        return False
+    try:
+        with os.scandir(fdir) as it:
+            for entry in it:
+                name = entry.name
+                if name.startswith(".") or not name.lower().endswith(".png"):
+                    continue
+                if _is_safe_file_entry(entry):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def figures_mtimes(project) -> list[float]:
+    """Fast single-pass mtimes for top-level figures/checks/captions and review JSONs."""
+    fdir = safe_figures_dir(project)
+    if fdir is None:
+        return []
+    mtimes: list[float] = []
+    try:
+        with os.scandir(fdir) as it:
+            for entry in it:
+                name = entry.name
+                if name.startswith(".") or not name.lower().endswith((".png", ".check.json", ".caption.md")):
+                    continue
+                if not _is_safe_file_entry(entry):
+                    continue
+                try:
+                    mtimes.append(entry.stat(follow_symlinks=False).st_mtime)
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    _, rev_mtimes = _scan_review_files(fdir)
+    mtimes.extend(rev_mtimes)
+    return mtimes
+
+
+def scan_figures(project) -> tuple[list[dict], list[float]]:
+    """Single-pass scan returning ``(list_figures(), figures_mtimes())`` without repeated resolves."""
+    fdir = safe_figures_dir(project)
+    if fdir is None:
+        return [], []
+    files: dict[str, tuple[Path, float]] = {}
+    pngs: list[tuple[str, Path, float]] = []
+    mtimes: list[float] = []
+    try:
+        with os.scandir(fdir) as it:
+            for entry in it:
+                name = entry.name
+                if name.startswith(".") or not _is_safe_file_entry(entry):
+                    continue
+                try:
+                    mt = entry.stat(follow_symlinks=False).st_mtime
+                except OSError:
+                    continue
+                fp = Path(entry.path)
+                files[name] = (fp, mt)
+                lower = name.lower()
+                if lower.endswith((".png", ".check.json", ".caption.md")):
+                    mtimes.append(mt)
+                if lower.endswith(".png"):
+                    pngs.append((name, fp, mt))
+    except OSError:
+        return [], []
+
+    review_map, rev_mtimes = _scan_review_files(fdir)
+    mtimes.extend(rev_mtimes)
+
+    pngs.sort(key=lambda item: item[0])
+    out = []
+    for name, png, png_mtime in pngs:
+        stem = png.stem
+        rev = review_map.get(stem, {})
+        meta_entry = rev.get("meta.json")
+        cmts_entry = rev.get("comments.json")
+        chk_entry = files.get(f"{stem}.check.json")
+        m = _read_json(meta_entry[0], {}) if meta_entry else {}
+        if not isinstance(m, dict):
+            m = {}
+        vers = m.get("versions") or []
+        cmts = _read_json(cmts_entry[0], []) if cmts_entry else []
+        if not isinstance(cmts, list):
+            cmts = []
+        chk = _read_json(chk_entry[0], None) if chk_entry else None
+        last_v = vers[-1] if vers else {}
+        formats = [ext for ext in FORMATS if f"{stem}.{ext}" in files]
+        n_open = sum(1 for c in cmts if c.get("status") == "open")
+        n_closed = sum(1 for c in cmts if c.get("status") != "open")
+        if isinstance(chk, dict):
+            check_ok = chk.get("ok")
+            n_issues = len(chk.get("issues") or [])
+        else:
+            check_ok = last_v.get("check_ok")
+            n_issues = last_v.get("n_issues")
+        out.append({
+            "name": name,
+            "stem": stem,
+            "current": int(m.get("current") or 1),
+            "n_versions": len(vers) if vers else 1,
+            "open": n_open,
+            "closed": n_closed,
+            "request": m.get("request"),
+            "check_ok": check_ok,
+            "n_issues": n_issues,
+            "formats": formats,
+            "updated": last_v.get("at") or _ts(png_mtime),
+        })
+    return out, mtimes
+
+
 def _top_level_pngs(fdir: Path) -> list[Path]:
     out = []
     for p in sorted(fdir.iterdir()):
@@ -568,43 +727,7 @@ def _top_level_pngs(fdir: Path) -> list[Path]:
 
 def list_figures(project) -> list[dict]:
     """Read-only summary of every top-level PNG in ``results/figures/``."""
-    fdir = safe_figures_dir(project)
-    if fdir is None:
-        return []
-    out = []
-    for png in _top_level_pngs(fdir):
-        stem = png.stem
-        m = meta(project, stem)
-        vers = m.get("versions") or []
-        cmts = comments(project, stem)
-        chk = _read_json(safe_figure_file(project, f"{stem}.check.json"), None)
-        last_v = vers[-1] if vers else {}
-        formats = [
-            ext for ext in FORMATS
-            if safe_figure_file(project, f"{stem}.{ext}") is not None
-        ]
-        n_open = sum(1 for c in cmts if c.get("status") == "open")
-        n_closed = sum(1 for c in cmts if c.get("status") != "open")
-        if isinstance(chk, dict):
-            check_ok = chk.get("ok")
-            n_issues = len(chk.get("issues") or [])
-        else:
-            check_ok = last_v.get("check_ok")
-            n_issues = last_v.get("n_issues")
-        out.append({
-            "name": png.name,
-            "stem": stem,
-            "current": int(m.get("current") or 1),
-            "n_versions": len(vers) if vers else 1,
-            "open": n_open,
-            "closed": n_closed,
-            "request": m.get("request"),
-            "check_ok": check_ok,
-            "n_issues": n_issues,
-            "formats": formats,
-            "updated": last_v.get("at") or _ts(png.stat().st_mtime),
-        })
-    return out
+    return scan_figures(project)[0]
 
 
 def _read_csv_preview(fp: Path, rel_path: str, *, stale: bool = False, note: str = "", inferred: bool = False) -> dict:

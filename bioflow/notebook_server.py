@@ -586,7 +586,7 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     return self._send(200, fp.read_bytes(), "text/csv; charset=utf-8", headers=hdrs)
                 if path == "/api/version":
                     from . import library
-                    ver = max(nb.snapshot(base)["version"], library.library_mtime(base))
+                    ver = max(nb.version_mtime(base), library.library_mtime(base))
                     return self._send(200, {"version": ver, "stale": _stale()})
                 if path.startswith("/fig/"):
                     from . import figure_review

@@ -333,6 +333,103 @@ def init_notebook(project, datasets: list[dict] | None = None) -> None:
         (project / "todo.md").write_text(TODO_HEADER, encoding="utf-8")
 
 
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _report_files(project) -> dict[str, tuple[Path, float]]:
+    """Single-pass scandir of ``report/`` returning ``{name: (path, mtime)}`` without symlink escapes."""
+    try:
+        proj_root = Path(project).resolve(strict=True)
+    except OSError:
+        return {}
+    rdir = proj_root / "report"
+    if rdir.is_symlink() or not rdir.is_dir():
+        return {}
+    try:
+        rdir_res = rdir.resolve(strict=True)
+    except OSError:
+        return {}
+    if rdir_res != rdir:
+        return {}
+    out: dict[str, tuple[Path, float]] = {}
+    try:
+        with os.scandir(rdir_res) as it:
+            for entry in it:
+                try:
+                    fp = Path(entry.path)
+                    if entry.is_symlink() or fp.is_symlink() or not entry.is_file(follow_symlinks=False):
+                        continue
+                    mt = entry.stat(follow_symlinks=False).st_mtime
+                except OSError:
+                    continue
+                out[entry.name] = (fp, mt)
+    except OSError:
+        return {}
+    return out
+
+
+def _gate_mtimes(project: Path) -> list[float]:
+    from . import gate as _gate
+    gdir = project / "results" / _gate.DIR
+    out: list[float] = []
+    try:
+        with os.scandir(gdir) as it:
+            for entry in it:
+                if not entry.name.endswith(".json"):
+                    continue
+                try:
+                    out.append(entry.stat().st_mtime)
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    return out
+
+
+def _topic_mtime(
+    project: Path,
+    *,
+    report_map: dict[str, tuple[Path, float]] | None = None,
+    fig_mtimes: list[float] | None = None,
+) -> float:
+    from . import edits as _ed, figure_review as _fr
+    from .project import program_of
+
+    mtimes: list[float] = []
+    for f in (
+        *FILES,
+        "project.json",
+        "decisions.yaml",
+        "plan.yaml",
+        "import_manifest.json",
+        "paper/paper.json",
+        "paper/comments.json",
+    ):
+        mt = _mtime(project / f)
+        if mt is not None:
+            mtimes.append(mt)
+    rmap = report_map if report_map is not None else _report_files(project)
+    for rname in ("report.md", "report.draft.md", "report.docx", "report.pdf", "report.html"):
+        if rname in rmap:
+            mtimes.append(rmap[rname][1])
+    for extra in (
+        project / "results" / "runs",
+        ledger_path(project),
+        program_of(project) / _ed.FILE,
+        program_of(project) / _ed.READ,
+    ):
+        mt = _mtime(extra)
+        if mt is not None:
+            mtimes.append(mt)
+    mtimes.extend(_gate_mtimes(project))
+    mtimes.extend(fig_mtimes if fig_mtimes is not None else _fr.figures_mtimes(project))
+    return max(mtimes, default=0)
+
+
 def summarize(project) -> dict:
     from .project import is_subtopic, program_of, read_meta, topic_id
     project = Path(project)
@@ -342,35 +439,10 @@ def summarize(project) -> dict:
     todos = read_todos(project)
     rows = [r for rs in prog["datasets"].values() for r in rs if r["status"] != "skip"]
     done = sum(r["status"] == "done" for r in rows)
-    mtimes = [(project / f).stat().st_mtime for f in FILES + ("project.json",)
-              if (project / f).exists()]
-    mtimes += [(project / f).stat().st_mtime for f in (
-        "decisions.yaml", "plan.yaml", "import_manifest.json",
-        "paper/paper.json", "paper/comments.json",
-    ) if (project / f).exists()]
-    for rname in ("report.md", "report.draft.md", "report.docx", "report.pdf", "report.html"):
-        rf = _safe_report_file(project, rname)
-        if rf is not None:
-            mtimes.append(rf.stat().st_mtime)
-    if (project / "results" / "runs").exists():  # a new run appears in the page
-        mtimes.append((project / "results" / "runs").stat().st_mtime)
-    if ledger_path(project).exists():
-        mtimes.append(ledger_path(project).stat().st_mtime)
-    from . import edits as _ed
-    mtimes += [(program_of(project) / f).stat().st_mtime for f in (_ed.FILE, _ed.READ)
-               if (program_of(project) / f).exists()]
-    from . import decisions as _dc, figure_review as _fr, gate as _gate
+    from . import decisions as _dc, edits as _ed, figure_review as _fr, gate as _gate
     dec = _dc.load(project)
     gates = _gate.load_all(project)
-    mtimes += [f.stat().st_mtime for f in (project / "results" / _gate.DIR).glob("*.json")]
-    fdir = _fr.safe_figures_dir(project)
-    if fdir is not None:
-        for pat in ("*.png", "*.check.json", "*.caption.md"):
-            mtimes += [f.stat().st_mtime for f in fdir.glob(pat) if not f.is_symlink() and f.is_file()]
-        rroot = fdir / _fr.DIR
-        if rroot.is_dir() and not rroot.is_symlink():
-            for mf in ("meta.json", "comments.json"):
-                mtimes += [f.stat().st_mtime for f in rroot.glob(f"*/{mf}") if not f.is_symlink() and f.is_file()]
+    report_map = _report_files(project)
     plan = {}
     if (project / "plan.yaml").exists():
         import yaml as _y
@@ -380,8 +452,9 @@ def summarize(project) -> dict:
                 "datasets": [{"id": d.get("id"), "modality": d.get("modality"), "contrast": d.get("contrast"),
                               "features": d.get("features"), "steps": d.get("steps") or []}
                              for d in raw.get("datasets", [])]}
-    fig_meta = _fr.list_figures(project)
+    fig_meta, fig_mtimes = _fr.scan_figures(project)
     figs = [f["name"] for f in fig_meta]
+    mtime = _topic_mtime(project, report_map=report_map, fig_mtimes=fig_mtimes)
     from . import adhoc as _ad
     sub = is_subtopic(project)
     return {
@@ -403,8 +476,8 @@ def summarize(project) -> dict:
         "decisions": dec,
         "gate": gates,
         "plan": plan,
-        "has_report": _safe_report_file(project, "report.md") is not None,
-        "report_exports": [ext for ext in REPORT_EXPORT_FORMATS if _safe_report_file(project, f"report.{ext}") is not None],
+        "has_report": "report.md" in report_map,
+        "report_exports": [ext for ext in REPORT_EXPORT_FORMATS if f"report.{ext}" in report_map],
         "imported": _imported_summary(project),
         "runs": _runs(project),
         "edits": _ed.recent(project),
@@ -422,8 +495,8 @@ def summarize(project) -> dict:
             "gate_block": sum(g.get("status") == "block" for g in gates),
             "gate_warn": sum(g.get("status") == "warn" for g in gates),
         },
-        "updated": datetime.fromtimestamp(max(mtimes)).strftime("%Y-%m-%d %H:%M") if mtimes else "",
-        "mtime": max(mtimes) if mtimes else 0,
+        "updated": datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M") if mtime else "",
+        "mtime": mtime,
     }
 
 
@@ -475,13 +548,24 @@ def _main_has_work(program: Path, s: dict) -> bool:
     return bool(s["plan"] or s["progress"]["datasets"] or s["has_report"] or s["figures"])
 
 
+def _has_main_work_fast(program: Path) -> bool:
+    from . import figure_review as _fr
+    if (program / "plan.yaml").exists():
+        return True
+    if read_progress(program)["datasets"]:
+        return True
+    if _safe_report_file(program, "report.md") is not None:
+        return True
+    return _fr.has_figures(program)
+
+
 def program_topics(program) -> list[Path]:
     """The topic folders of a program: its own folder when it holds work of its own (every
     project made before sub-topics existed), then each topics/<slug>."""
     from .project import list_subtopics
     program = Path(program)
     subs = list_subtopics(program)
-    return ([program] if not subs or _main_has_work(program, summarize(program)) else []) + subs
+    return ([program] if not subs or _has_main_work_fast(program) else []) + subs
 
 
 def all_topics(base) -> list[Path]:
@@ -529,6 +613,17 @@ def snapshot(base) -> dict:
     return {"base": str(base), "projects": projects, "programs": programs,
             "version": max((p["mtime"] for p in projects), default=0),
             "generated": now()}
+
+
+def version_mtime(base) -> float:
+    """Fast mtime-only version matching ``snapshot(base)["version"]`` without reading content."""
+    latest = 0
+    for p in list_projects(base):
+        for t in program_topics(p):
+            mt = _topic_mtime(t)
+            if mt > latest:
+                latest = mt
+    return latest
 
 
 # ---------------------------------------------------------------- Colab round trip

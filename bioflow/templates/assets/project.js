@@ -564,27 +564,28 @@ document.addEventListener("click", async e => {
 });
 
 /* ---------------- colab ---------------- */
-let C = null;
+let C = null, colabLoading = false;
 const kindCls = k => /^GPU/.test(k)?"gpu":/^TPU/.test(k)?"tpu":"cpu";
 function fmtMin(m){ if (m==null) return "—"; const h=Math.floor(m/60), mm=Math.floor(m%60); return h?`${h} 小时 ${mm} 分`:`${mm} 分钟`; }
 function colabChip(){
   const el = $("#colabChip"); if (!el) return;
   if (STATIC){ el.style.display="none"; return; }
   if (!C){ el.className="cchip"; el.lastChild.textContent="Colab …"; return; }
-  const n = C.sessions.length, o = C.orphans.length;
+  const n = (C.sessions||[]).length, o = (C.orphans||[]).length;
   el.className = "cchip" + (o?" warn":n?" live":"");
   el.lastChild.textContent = !C.ok ? "Colab 不可用" : o ? `Colab · ${o} 个未登记运行时` :
     n ? `Colab · ${n} 个运行中 · ${C.sessions.map(s=>s.kind.split(" ")[1]||s.kind).join("/")}` : "Colab 空闲";
 }
 function colabPanel(only){
   if (STATIC || !C) return "";
-  let ss = C.sessions; if (only) ss = ss.filter(s=>s.project===only);
+  let ss = C.sessions || []; if (only) ss = ss.filter(s=>s.project===only);
+  const orphans = C.orphans || [], finished = C.finished || [];
   if (only && !ss.length) return "";
   const bal = C.balance!=null ? `<div class="bal"><span><b>${C.balance.toFixed(1)}</b>计算单元余额</span><span><b>${(C.rate||0).toFixed(2)}</b>单元 / 小时</span></div>` : "";
   let h = `<section class="card colab" id="colab"><div class="hd"><h2>Colab 运行状态</h2><small class="sub" style="font-size:12px">每 15 秒刷新 · colab CLI</small>${bal}</div>`;
   if (!C.ok) h += `<div class="idle">读取失败：${esc(C.error||"")}</div>`;
-  if (!ss.length && C.ok && !C.orphans.length){
-    const f = C.finished[0];
+  if (!ss.length && C.ok && !orphans.length){
+    const f = finished[0];
     h += `<div class="idle">● 没有运行中的运行时，不在计费。${f?`最近一次：<b style="color:var(--ink-deep)">${esc(f.project||"")}</b> · ${esc((f.script||"").split("/").pop())}${f.ended?" · 结束于 "+new Date(f.ended).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"}):""}`:""}</div>`;
   }
   h += ss.map(s => {
@@ -600,7 +601,7 @@ function colabPanel(only){
         <button class="stopbtn" data-stop="${esc(s.name)}">■ 停止并释放</button></div>
       <div><div class="sub" style="font-size:12px;margin-bottom:6px">${s.log.length?"运行日志（最近几行）":"最近执行的单元"}</div><div class="logbox">${log}</div></div></div>`;
   }).join("");
-  if (!only) h += C.orphans.map(o => `<div class="orph"><b>未登记的运行时</b>${esc(o.kind)} · ${esc(o.endpoint)}<span class="sub" style="font-size:12px">仍在计费，但没有会话名（常见于中断的 colab new），colab stop 停不掉</span>
+  if (!only) h += orphans.map(o => `<div class="orph"><b>未登记的运行时</b>${esc(o.kind)} · ${esc(o.endpoint)}<span class="sub" style="font-size:12px">仍在计费，但没有会话名（常见于中断的 colab new），colab stop 停不掉</span>
       <button class="stopbtn" style="margin:0 0 0 auto" data-release="1">释放</button></div>`).join("");
   if (!only) h += ledgerBlock() + paramsBlock();
   return h + `</section>`;
@@ -670,8 +671,10 @@ document.addEventListener("click", async e => {
   try{ await navigator.clipboard.writeText(runCmd()); toast("已复制"); }catch(_){ toast("复制失败，请手动选中"); }
 });
 async function loadColab(){
-  if (STATIC) return;
+  if (STATIC || colabLoading) return;
+  colabLoading = true;
   try{ const r = await fetch("/api/colab"); C = await r.json(); }catch(e){ C = {ok:false,error:"服务未连接",sessions:[],orphans:[],finished:[]}; }
+  finally{ colabLoading = false; }
   colabChip();
   if (/^#\/kb|^#\/lib/.test(location.hash) || route().step || route().run || route().trace || route().fig) return;
   const box = $("#colab");

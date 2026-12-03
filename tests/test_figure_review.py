@@ -427,7 +427,7 @@ def test_notebook_html_figure_studio_js():
     scripts = re.findall(r"<script>([\s\S]*?)</script>", html)
     assert len(scripts) >= 7
     for idx, src in enumerate(scripts):
-        proc = subprocess.run([node, "--check", "-"], input=src, text=True, capture_output=True)
+        proc = subprocess.run([node, "--check", "-"], input=src, text=True, encoding="utf-8", capture_output=True)
         assert proc.returncode == 0, f"script[{idx}] failed: {proc.stderr}"
-    joined = subprocess.run([node, "--check", "-"], input="\n".join(scripts), text=True, capture_output=True)
+    joined = subprocess.run([node, "--check", "-"], input="\n".join(scripts), text=True, encoding="utf-8", capture_output=True)
     assert joined.returncode == 0, joined.stderr
