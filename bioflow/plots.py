@@ -389,7 +389,7 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
 
 
 def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", annotate=False):
-    """Matrix heatmap (rows x columns from the CSV). Strict 1:1 square cells and RdYlBu_r palette."""
+    """Matrix heatmap (rows x columns from the CSV). Strict 1:1 square cells and style.json diverging palette."""
     df = _matrix_df(load_plot_data(project, data))
     fig, ax, own = _start(ax, "single", 55)
     vals = df.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
@@ -1192,7 +1192,7 @@ def dotplot_split(project, data, split_by="condition", group="cell_type", gene="
 
 
 def heatmap_square(project, data, center=0.0, label="Value", ax=None, name=None):
-    """Strict 1:1 square-tile heatmap with RdYlBu_r, white tile borders, #EFEFEF NaN mask, and no cell text."""
+    """Strict 1:1 square-tile heatmap with style.json diverging palette, white tile borders, #EFEFEF NaN mask, and no cell text."""
     df = _matrix_df(load_plot_data(project, data))
     fig, ax, own = _start(ax, "single", max(52, 16 + 5.5 * len(df)))
     values = df.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)

@@ -30,7 +30,9 @@ review `python -m bioflow memory dream` (`skills/learn.md`): it queues proposals
 ## Running on Colab
 
 Every agent drives Colab from the Mac with the `colab` CLI (google-colab-cli), never with
-colab-mcp or a browser tab. Follow `skills/colab.md`: request `--tpu v5e1` first
+colab-mcp or a browser tab. Prefer running BioFlow analyses and figure redraws on a Colab `v5e1` TPU
+rather than locally on the Mac (reuse an active named session via `colab sessions` when available).
+Follow `skills/colab.md`: request `--tpu v5e1` first
 (`colab_monitor new <s>`; if `v5e1` is unavailable, ask the user before switching to T4/L4 GPU or CPU),
 push this repo from the local git clone with `colab upload` (`git archive HEAD`), and run with
 `colab_monitor run <s> <script> --project P [--pull data/…]`: with the rclone remote `gdrive` the VM copies
@@ -165,7 +167,7 @@ run again: answered decisions are not asked twice. The report appends the decisi
 - Condition comparisons use the biological replicate (animal, donor, sample) as the unit;
   pseudobulk for condition-level DE. Never claim a condition effect from cell-level p-values.
 - Cell-cell communication (slot 05) and spatial domains (slot 06) stay separate analyses.
-- Never hard-code colors or fonts; everything visual comes from `style.json`.
+- Never hard-code colors or fonts; everything visual comes from `style.json`. Never modify `style.json`, `styles/`, or figure palettes/colormaps/typography without user review and approval first.
 - Record versions and seed: `bioflow run` does it (`bioflow.provenance`); scripts call `provenance.start_run(project, seed=…)`.
 - Projects live outside this repository (`$BIOFLOW_PROJECTS`, `MyDrive/bioflow_projects`
   on Colab or Google Drive for Desktop on Mac/Windows, else `~/bioflow_projects`). Raw data and results never go into git.
@@ -176,7 +178,7 @@ run again: answered decisions are not asked twice. The report appends the decisi
 - Every `verified` card declares a `benchmark` in card.yaml (toy data with planted truth, and trap data it
   must refuse, flag or stay calibrated on; cases in `bioflow/bench_cases.py`). A failing case is a finding:
   report it, never loosen a pass rule or tune a case to make a card pass.
-- Ask the user only at: plan approval, `ask` decisions, adding a method card, confirming lessons
+- Ask the user only at: plan approval, `ask` decisions, adding a method card, modifying figure styles or palettes (`style.json`, `styles/`), confirming lessons
   (for literature proposals the notebook review is that question; do not ask again in chat),
   and pushing to a shared remote. Do not ask during routine coding or plotting.
 

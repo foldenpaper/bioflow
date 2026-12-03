@@ -9,9 +9,10 @@ Generic CLI reference: run `colab skill` (bundled SKILL.md) or `colab help <cmd>
 
 ## Runtime choice & lifecycle (user rules, updated 2026-12-03)
 
-1. Ask for a **v5e1 TPU** first (`colab new -s $S --tpu v5e1` or `colab_monitor new $S`). Do not waste 3 minutes waiting on G4 GPU first.
-2. If `v5e1` is unavailable, **ask the user** before switching to T4/L4/G4 GPU or CPU. Never fall back silently.
-3. **Never auto-stop or delete a named Colab runtime** after a run or failure (do **not** pass `--stop` and do **not** run `colab stop` automatically). Keep the VM online until the user explicitly decides to stop/delete it. Only clean up unnamed orphan runtimes left by an aborted `colab new` (`colab_monitor orphans --release`).
+1. Prefer running BioFlow analyses and figure redraws on a Colab **v5e1 TPU** rather than locally on the Mac. Check `colab sessions` first and reuse an active named session (`bf`) whenever one is already running.
+2. When no session is active, ask for a **v5e1 TPU** first (`colab new -s $S --tpu v5e1` or `colab_monitor new $S --gpu-wait 0`). Do not waste 3 minutes waiting on G4 GPU first.
+3. If `v5e1` is unavailable, **ask the user** before switching to T4/L4/G4 GPU or CPU. Never fall back silently.
+4. **Never auto-stop or delete a named Colab runtime** after a run or failure (do **not** pass `--stop` and do **not** run `colab stop` automatically). Keep the VM online until the user explicitly decides to stop/delete it (do not run fake/dummy idle-timeout bypass loops). Only clean up unnamed orphan runtimes left by an aborted `colab new` (`colab_monitor orphans --release`).
 
 ## Facts about this setup
 

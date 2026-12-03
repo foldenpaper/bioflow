@@ -1,8 +1,9 @@
 {
-  "version": "1.2",
+  "version": "1.3",
   "name": "arial8_minimal",
   "note": "Restrained, low-saturation 8 pt Arial Regular minimalist journal preset.",
   "changelog": [
+    "1.3 (2026-12-03): restore restrained 5-stop Mineral diverging palette (#2B4C7E -> #7FA3C8 -> #F3F0EA -> #D9967A -> #8C3B4A) for all diverging colormaps (heatmaps and GSEA rank bars), removing RdYlBu_r override.",
     "1.2 (2026-12-02): uniform 8 pt Arial Regular typography (no bold, upright gene labels), white-to-red dotplot gradient, RdYlBu_r diverging heatmap with white tile borders and light-gray empty-group mask."
   ],
   "fonts": {
@@ -174,6 +175,5 @@
     "na": "#D9D9D9",
     "grid_border": "#FFFFFF",
     "empty_group": "#EFEFEF"
-  },
-  "diverging_cmap": "RdYlBu_r"
+  }
 }

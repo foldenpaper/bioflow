@@ -70,11 +70,11 @@ What the user checks when looking (see LESSONS.md):
 - Labels: every data label sits near its point (leader line only when moved), none overlap.
 
 ## 5. Evolve the style
-All look-and-feel lives in `style.json`. When the user likes or dislikes something
-("make it look like this Nature figure", "colors too dark"):
+All look-and-feel lives in `style.json`. **Never modify `style.json`, `styles/`, palettes, colormaps, or typography without presenting the proposed change for user review and approval first.** When the user likes or dislikes something
+("make it look like this Nature figure", "colors too dark") or approves a proposed style change:
 1. Change only `style.json` (palette, sizes, spacing). Never hard-code in plotting code.
 2. Bump `version` and add a `changelog` line saying what changed and why.
-3. Re-run the plots on the toy project (notebook 01) and show before/after.
+3. Re-run the plots on the toy project (notebook 01) or affected figures and show before/after for user confirmation.
 4. If the user confirms, record the preference in `LESSONS.md`.
 Projects that already have `palette_lock.json` keep their colors; call
 `palette_lock(..., refresh=True)` only if the user wants the old project restyled.

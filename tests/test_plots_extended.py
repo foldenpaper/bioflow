@@ -208,3 +208,18 @@ def test_redraw_from_saved_data_respects_gate_and_preserves_caption(tmp_path):
 
     with pytest.raises(ValueError):
         figures.redraw_project(proj, style="../bad")
+
+
+@pytest.mark.parametrize("style", ["default", "arial8_minimal"])
+def test_diverging_cmap_uses_restrained_mineral_palette(style):
+    import matplotlib as mpl
+    import matplotlib.colors as mcolors
+
+    with figures.use_style(style):
+        lock = figures.lock()
+        assert "diverging_cmap" not in lock
+        cm = mpl.colormaps[figures.cmap("diverging")]
+        expected = lock["palettes"]["diverging"]
+        assert mcolors.to_hex(cm(0.0)).upper() == expected[0].upper()
+        assert np.allclose(cm(0.5)[:3], mcolors.to_rgb(expected[2]), atol=0.01)
+        assert mcolors.to_hex(cm(1.0)).upper() == expected[-1].upper()
