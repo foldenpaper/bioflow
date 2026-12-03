@@ -327,3 +327,86 @@ def test_memory_staleness_line_accuracy_concurrency_and_api_validation(tmp_path,
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_incremental_index_skips_unchanged_scopes_and_handles_deletions(tmp_path, monkeypatch):
+    root, base = _seed_workspace(tmp_path)
+    db = tmp_path / "inc_mem.sqlite"
+
+    # build_index must never call slow nb.summarize()
+    monkeypatch.setattr(nb, "summarize", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("nb.summarize called!")))
+
+    info1 = memory.build_index(base=base, root=root, db_path=db)
+    assert info1["incremental"] is False and info1["n_chunks"] > 10
+
+    calls = {"repo": 0, "topic": []}
+    orig_repo = memory._collect_repo_chunks
+    orig_topic = memory._collect_topic_only
+
+    def spy_repo(r):
+        calls["repo"] += 1
+        return orig_repo(r)
+
+    def spy_topic(proj, b):
+        calls["topic"].append(proj.name)
+        return orig_topic(proj, b)
+
+    monkeypatch.setattr(memory, "_collect_repo_chunks", spy_repo)
+    monkeypatch.setattr(memory, "_collect_topic_only", spy_topic)
+
+    # No file edits -> 0 collectors invoked
+    info2 = memory.build_index(base=base, root=root, db_path=db)
+    assert info2["incremental"] is True and info2["updated_scopes"] == []
+    assert calls["repo"] == 0 and calls["topic"] == []
+
+    # Edit only liver_ir -> only liver_ir re-collected (not colon_dss, not __repo__)
+    (base / "liver_ir" / "todo.md").write_text(
+        "- [ ] Check Kupffer markers  @2026-11-29  !\n- [ ] UniqueIncrementalTodoNeedle  @2026-12-03\n",
+        encoding="utf-8",
+    )
+    info3 = memory.build_index(base=base, root=root, db_path=db)
+    assert info3["incremental"] is True
+    assert info3["updated_scopes"] == ["proj:liver_ir"]
+    assert calls["repo"] == 0 and calls["topic"] == ["liver_ir"]
+    assert memory.search("UniqueIncrementalTodoNeedle", db_path=db, base=base, root=root, log_lesson_hits=False)
+
+    # Delete colon_dss -> its chunks vanish from both chunks and FTS
+    shutil.rmtree(base / "colon_dss")
+    info4 = memory.build_index(base=base, root=root, db_path=db)
+    assert "proj:colon_dss" in info4["updated_scopes"]
+    assert not memory.search("GSE2_scRNA", db_path=db, base=base, root=root, log_lesson_hits=False)
+
+
+def test_brief_repo_only_and_project_scope(tmp_path, monkeypatch):
+    root, base = _seed_workspace(tmp_path)
+    db = tmp_path / "scoped_mem.sqlite"
+    hits_log = tmp_path / "scoped_hits.jsonl"
+
+    # Seed an extra needle in colon_dss so we can prove project="liver_ir" excludes it
+    (base / "colon_dss" / "todo.md").write_text("- [ ] ColonOnlyBriefNeedle @2026-12-01\n", encoding="utf-8")
+
+    topic_calls: list[str] = []
+    orig_topic = memory._collect_topic_only
+
+    def spy_topic(proj, b):
+        topic_calls.append(proj.name)
+        return orig_topic(proj, b)
+
+    monkeypatch.setattr(memory, "_collect_topic_only", spy_topic)
+
+    # repo_only skips project folders completely while finding LESSONS.md
+    b_repo = memory.brief("Kupffer", repo_only=True, db_path=db, base=base, root=root,
+                          log_lesson_hits=False, hits_path=hits_log)
+    assert "LESSONS.md:4" in b_repo
+    assert topic_calls == []
+
+    # project="liver_ir" returns both repo LESSONS.md AND liver_ir entries without scanning colon_dss
+    b_proj = memory.brief("Kupffer", project="liver_ir", db_path=db, base=base, root=root,
+                          log_lesson_hits=False, hits_path=hits_log)
+    assert "LESSONS.md:4" in b_proj
+    assert "liver_ir/" in b_proj
+    assert topic_calls == ["liver_ir"]
+    assert "ColonOnlyBriefNeedle" not in memory.brief(
+        "ColonOnlyBriefNeedle", project="liver_ir", db_path=db, base=base, root=root,
+        log_lesson_hits=False, hits_path=hits_log,
+    )

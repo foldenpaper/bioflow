@@ -12,6 +12,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import threading
 import time
 import uuid
@@ -20,7 +21,9 @@ from pathlib import Path
 import yaml
 
 from . import notebook as nb
-from .project import ROOT, default_base, program_of, topic_id
+from .project import ROOT, default_base, program_of, read_meta, topic_id
+
+SCHEMA_VERSION = "2"
 
 _ASCII_TOK = re.compile(r"[A-Za-z0-9_.:/-]+")
 _CJK_RUN = re.compile(r"[\u4e00-\u9fff]+")
@@ -133,77 +136,161 @@ def _find_json_line(lines: list[str], needles: list[str], start: int = 0) -> int
     return 1
 
 
-def _source_fingerprint(root: Path, base: Path) -> str:
-    """Fast hash over source file paths, sizes and mtime_ns to detect index staleness."""
-    paths: dict[str, Path] = {}
+def _stat_reg(p: Path) -> tuple[int, int] | None:
+    """Single-syscall regular-file stat returning (size, mtime_ns), or None."""
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    return (int(st.st_size), int(st.st_mtime_ns))
 
-    def add(p: Path) -> None:
-        if p.exists() and p.is_file():
-            try:
-                key = p.resolve().as_posix()
-            except OSError:
-                key = str(p)
-            paths[key] = p
 
-    add(root / "LESSONS.md")
-    add(root / "learn" / "retired_lessons.md")
-    add(root / "AGENTS.md")
-    add(root / "style.json")
-    if (root / "skills").exists():
-        for sf in (root / "skills").glob("*.md"):
-            add(sf)
-    if (root / "methods").exists():
-        for cf in (root / "methods").glob("*/card.yaml"):
-            add(cf)
+def _scandir_subdirs(d: Path) -> list[Path]:
+    """List immediate non-hidden subdirectories sorted by name without extra stat calls."""
+    try:
+        with os.scandir(d) as it:
+            return sorted(
+                (Path(e.path) for e in it if e.is_dir(follow_symlinks=False) and not e.name.startswith((".", "_"))),
+                key=lambda p: p.name,
+            )
+    except OSError:
+        return []
 
-    if base.exists():
-        for proj in nb.all_topics(base):
-            prog = program_of(proj)
-            add(nb.ledger_path(proj))
-            for fname in ("plan.yaml", "progress.md", "todo.md", "decisions.yaml", "edits.jsonl"):
-                add(proj / fname)
-            for fname in ("decisions.yaml", "edits.jsonl"):
-                add(prog / fname)
-            add(proj / "literature" / "library.json")
-            add(prog / "literature" / "library.json")
-            add(proj / "results" / "run_params.jsonl")
-            rdir = proj / "results" / "runs"
-            if rdir.exists():
-                for rf in rdir.glob("*/*"):
-                    if rf.name in ("run.json", "steps.jsonl", "reflection.json"):
-                        add(rf)
-            adir = proj / "adhoc"
-            if adir.exists():
-                for mf in adir.glob("*/meta.yaml"):
-                    add(mf)
 
-    lib_dir = base / "_library"
-    if lib_dir.exists():
-        for lf in lib_dir.glob("*/*"):
-            if lf.name in ("meta.yaml", "README.md", "genesets.json"):
-                add(lf)
-
+def _hash_manifest_entries(entries: list[tuple[str, int, int]]) -> str:
     h = hashlib.sha256()
-    for k in sorted(paths):
-        try:
-            st = paths[k].stat()
-            h.update(f"{k}|{st.st_size}|{st.st_mtime_ns}\n".encode("utf-8"))
-        except OSError:
-            continue
+    for rel, size, mtime_ns in sorted(entries):
+        h.update(f"{rel}|{size}|{mtime_ns}\n".encode("utf-8"))
     return h.hexdigest()
 
 
-def _needs_rebuild(db: Path, root: Path, base: Path) -> bool:
+def _rel_posix(p: Path, root_dir: Path, fallback: str) -> str:
+    try:
+        return p.relative_to(root_dir).as_posix()
+    except ValueError:
+        try:
+            return p.resolve().relative_to(root_dir.resolve()).as_posix()
+        except ValueError:
+            return fallback
+
+
+def _scope_manifests(root: Path, base: Path, *, only_scopes: set[str] | None = None) -> dict[str, str]:
+    """Per-scope SHA-256 fingerprints over file (rel_path, size, mtime_ns) via single-syscall stat."""
+    out: dict[str, str] = {}
+    want = set(only_scopes) if only_scopes is not None else None
+
+    if want is None or "__repo__" in want:
+        entries: list[tuple[str, int, int]] = []
+        for rel in ("LESSONS.md", "learn/retired_lessons.md", "AGENTS.md", "style.json"):
+            st = _stat_reg(root / rel)
+            if st is not None:
+                entries.append((rel, *st))
+        sdir = root / "skills"
+        if sdir.is_dir():
+            try:
+                with os.scandir(sdir) as it:
+                    for e in it:
+                        if e.name.endswith(".md") and e.is_file(follow_symlinks=False):
+                            st = _stat_reg(Path(e.path))
+                            if st is not None:
+                                entries.append((f"skills/{e.name}", *st))
+            except OSError:
+                pass
+        mdir = root / "methods"
+        if mdir.is_dir():
+            for sub in _scandir_subdirs(mdir):
+                st = _stat_reg(sub / "card.yaml")
+                if st is not None:
+                    entries.append((f"methods/{sub.name}/card.yaml", *st))
+        out["__repo__"] = _hash_manifest_entries(entries)
+
+    if want is None or "__library__" in want:
+        entries = []
+        lib_dir = base / "_library"
+        if lib_dir.is_dir():
+            for sub in _scandir_subdirs(lib_dir):
+                for fname in ("meta.yaml", "README.md", "genesets.json"):
+                    st = _stat_reg(sub / fname)
+                    if st is not None:
+                        entries.append((f"_library/{sub.name}/{fname}", *st))
+        out["__library__"] = _hash_manifest_entries(entries)
+
+    need_projects = want is None or any(s.startswith(("prog:", "proj:")) for s in want)
+    if need_projects and base.is_dir():
+        prog_entries: dict[str, list[tuple[str, int, int]]] = {}
+        seen_progs: set[str] = set()
+        for proj in nb.all_topics(base):
+            prog_root = program_of(proj)
+            prog_scope = f"prog:{prog_root.name}"
+            if (want is None or prog_scope in want) and prog_scope not in seen_progs:
+                seen_progs.add(prog_scope)
+                pent: list[tuple[str, int, int]] = []
+                for fname in ("datasets.yaml", "decisions.yaml", "edits.jsonl", "literature/library.json"):
+                    st = _stat_reg(prog_root / fname)
+                    if st is not None:
+                        pent.append((f"{prog_root.name}/{fname}", *st))
+                prog_entries[prog_scope] = pent
+
+            prefix = _rel_posix(proj, base, topic_id(proj))
+            proj_scope = f"proj:{prefix}"
+            if want is not None and proj_scope not in want:
+                continue
+            tent: list[tuple[str, int, int]] = []
+            local_files = ["project.json", "plan.yaml", "progress.md", "todo.md", "results/run_params.jsonl"]
+            if proj != prog_root:
+                local_files.extend(["datasets.yaml", "decisions.yaml", "edits.jsonl", "literature/library.json"])
+            for fname in local_files:
+                st = _stat_reg(proj / fname)
+                if st is not None:
+                    tent.append((f"{prefix}/{fname}", *st))
+            rdir = proj / "results" / "runs"
+            if rdir.is_dir():
+                for rsub in _scandir_subdirs(rdir):
+                    for fname in ("run.json", "steps.jsonl", "reflection.json"):
+                        st = _stat_reg(rsub / fname)
+                        if st is not None:
+                            tent.append((f"{prefix}/results/runs/{rsub.name}/{fname}", *st))
+            adir = proj / "adhoc"
+            if adir.is_dir():
+                for asub in _scandir_subdirs(adir):
+                    st = _stat_reg(asub / "meta.yaml")
+                    if st is not None:
+                        tent.append((f"{prefix}/adhoc/{asub.name}/meta.yaml", *st))
+            out[proj_scope] = _hash_manifest_entries(tent)
+
+        for pscope, pent in prog_entries.items():
+            out[pscope] = _hash_manifest_entries(pent)
+    return out
+
+
+def _source_fingerprint(root: Path, base: Path) -> str:
+    """Fast hash over source file paths, sizes and mtime_ns to detect index staleness."""
+    scopes = _scope_manifests(root, base)
+    h = hashlib.sha256()
+    for k, v in sorted(scopes.items()):
+        h.update(f"{k}={v}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _needs_rebuild(db: Path, root: Path, base: Path, *, scopes: set[str] | None = None) -> bool:
     if not db.exists():
         return True
     try:
         with contextlib.closing(sqlite3.connect(str(db))) as conn:
             meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+            if meta.get("schema_version") != SCHEMA_VERSION:
+                return True
+            if meta.get("root") != str(root.resolve()) or meta.get("base") != str(base.resolve()):
+                return True
+            if scopes is None:
+                return meta.get("fingerprint") != _source_fingerprint(root, base)
+            stored = dict(conn.execute("SELECT scope, fp FROM scope_hashes").fetchall())
     except sqlite3.Error:
         return True
-    if meta.get("root") != str(root.resolve()) or meta.get("base") != str(base.resolve()):
-        return True
-    return meta.get("fingerprint") != _source_fingerprint(root, base)
+    cur = _scope_manifests(root, base, only_scopes=scopes)
+    return any(stored.get(s) != fp for s, fp in cur.items())
 
 
 def _split_markdown_sections(text: str, rel_path: str, kind: str, title_prefix: str = "",
@@ -373,44 +460,143 @@ def _collect_repo_chunks(root: Path) -> list[dict]:
             "date": "",
             "meta": {},
         })
+    for ch in chunks:
+        ch.setdefault("scope", "__repo__")
     return chunks
 
 
-def _collect_project_data(base: Path) -> tuple[list[dict], list[dict]]:
+def _collect_program_shared(prog_root: Path, base: Path) -> list[dict]:
+    """Collect chunks for shared program-level files (datasets, decisions, edits, literature)."""
+    chunks: list[dict] = []
+    scope = f"prog:{prog_root.name}"
+    shared_tid = topic_id(prog_root)
+    prefix = _rel_posix(prog_root, base, shared_tid)
+
+    df_path = prog_root / "datasets.yaml"
+    if df_path.is_file():
+        raw = df_path.read_text(encoding="utf-8")
+        lines = raw.splitlines()
+        cur = 0
+        for d in nb.read_datasets(prog_root):
+            did = str(d.get("id") or "")
+            ln = _find_yaml_item_line(lines, "id", did, start=cur) if did else 1
+            if did:
+                cur = ln
+            chunks.append({
+                "scope": scope,
+                "kind": "dataset",
+                "title": f"{shared_tid} · {did}: {d.get('title', '')}",
+                "body": yaml.safe_dump(d, sort_keys=False, allow_unicode=True),
+                "source_file": f"{prefix}/datasets.yaml",
+                "source_line": ln,
+                "project": shared_tid,
+                "entity_id": did,
+                "date": "",
+                "meta": {"modality": d.get("modality"), "status": d.get("status")},
+            })
+
+    decf = prog_root / "decisions.yaml"
+    if decf.is_file():
+        raw = decf.read_text(encoding="utf-8")
+        lines = raw.splitlines()
+        try:
+            decs = yaml.safe_load(raw) or []
+        except yaml.YAMLError:
+            decs = []
+        cur = 0
+        for d in (decs if isinstance(decs, list) else []):
+            if not isinstance(d, dict):
+                continue
+            key = str(d.get("key") or "")
+            ln = _find_yaml_item_line(lines, "key", key, start=cur) if key else 1
+            if key:
+                cur = ln
+            chunks.append({
+                "scope": scope,
+                "kind": "decision",
+                "title": f"{shared_tid} · {d.get('title', key)}",
+                "body": f"{key} [{d.get('level')}/{d.get('status')}] {d.get('title', '')} "
+                        f"{d.get('detail', '')} chosen={d.get('chosen')}",
+                "source_file": f"{prefix}/decisions.yaml",
+                "source_line": ln,
+                "project": shared_tid,
+                "entity_id": key,
+                "date": str(d.get("time") or "")[:10],
+                "meta": {"level": d.get("level"), "status": d.get("status"), "chosen": d.get("chosen")},
+            })
+
+    ef = prog_root / "edits.jsonl"
+    if ef.is_file():
+        for ln, line in enumerate(ef.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            try:
+                ed = json.loads(line)
+            except ValueError:
+                continue
+            chunks.append({
+                "scope": scope,
+                "kind": "edit",
+                "title": f"{shared_tid} · edit {ed.get('item', '')}",
+                "body": f"{ed.get('item', '')} {ed.get('action', '')} {ed.get('where', '')} "
+                        f"{ed.get('before', '')} -> {ed.get('after', '')} {ed.get('note', '')}",
+                "source_file": f"{prefix}/edits.jsonl",
+                "source_line": ln,
+                "project": shared_tid,
+                "entity_id": ed.get("where", ""),
+                "date": str(ed.get("at") or "")[:10],
+                "meta": {},
+            })
+
+    lib_f = prog_root / "literature" / "library.json"
+    if lib_f.is_file():
+        raw_lib = lib_f.read_text(encoding="utf-8")
+        lib_lines = raw_lib.splitlines()
+        try:
+            lib = json.loads(raw_lib)
+        except (OSError, ValueError):
+            lib = {}
+        entries = lib.values() if isinstance(lib, dict) else lib if isinstance(lib, list) else []
+        lib_cur = 0
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            key = str(item.get("key") or item.get("pmid") or item.get("doi") or "")
+            ln = _find_json_line(lib_lines, [key, item.get("pmid", ""), item.get("doi", ""),
+                                             item.get("title", "")[:60]], start=lib_cur)
+            lib_cur = ln
+            chunks.append({
+                "scope": scope,
+                "kind": "literature",
+                "title": item.get("title") or key,
+                "body": f"{key} {item.get('title', '')} {item.get('abstract', '')} "
+                        f"PMID:{item.get('pmid', '')} DOI:{item.get('doi', '')}",
+                "source_file": f"{prefix}/literature/library.json",
+                "source_line": ln,
+                "project": shared_tid,
+                "entity_id": key,
+                "date": str(item.get("year") or ""),
+                "meta": {"doi": item.get("doi"), "pmid": item.get("pmid")},
+            })
+    return chunks
+
+
+def _collect_topic_only(proj: Path, base: Path) -> tuple[list[dict], list[dict]]:
+    """Collect chunks and card history for a single topic folder without calling nb.summarize."""
     chunks: list[dict] = []
     card_hist: list[dict] = []
     hist_seen: set[tuple[str, str, str, str, str, str]] = set()
-    seen_shared: set[Path] = set()
-    if not base.exists():
-        return chunks, card_hist
+    tid = topic_id(proj)
+    prog_root = program_of(proj)
+    prefix = _rel_posix(proj, base, tid)
+    scope = f"proj:{prefix}"
+    topic_title = read_meta(proj).get("topic") or tid
 
-    def _rel_to_base(p: Path, fallback: str) -> str:
-        try:
-            return p.resolve().relative_to(base.resolve()).as_posix()
-        except ValueError:
-            return fallback
-
-    def _once(p: Path) -> bool:
-        rp = p.resolve()
-        if rp in seen_shared:
-            return False
-        seen_shared.add(rp)
-        return True
-
-    for proj in nb.all_topics(base):
-        tid = topic_id(proj)
-        prog_root = program_of(proj)
-        shared_tid = topic_id(prog_root) if prog_root != proj else tid
-        prefix = _rel_to_base(proj, tid)
-        meta_info = nb.summarize(proj)
-        topic_title = meta_info.get("topic") or tid
-
-        # datasets.yaml (may be shared by all sub-topics under prog_root)
-        df_path = nb.ledger_path(proj)
-        if df_path.exists() and _once(df_path):
+    if proj != prog_root:
+        df_path = proj / "datasets.yaml"
+        if df_path.is_file():
             raw = df_path.read_text(encoding="utf-8")
             lines = raw.splitlines()
-            ds_rel = _rel_to_base(df_path, f"{prefix}/datasets.yaml")
             cur = 0
             for d in nb.read_datasets(proj):
                 did = str(d.get("id") or "")
@@ -418,144 +604,144 @@ def _collect_project_data(base: Path) -> tuple[list[dict], list[dict]]:
                 if did:
                     cur = ln
                 chunks.append({
+                    "scope": scope,
                     "kind": "dataset",
-                    "title": f"{shared_tid} · {did}: {d.get('title', '')}",
+                    "title": f"{tid} · {did}: {d.get('title', '')}",
                     "body": yaml.safe_dump(d, sort_keys=False, allow_unicode=True),
-                    "source_file": ds_rel,
+                    "source_file": f"{prefix}/datasets.yaml",
                     "source_line": ln,
-                    "project": tid if df_path.parent.resolve() == proj.resolve() else shared_tid,
+                    "project": tid,
                     "entity_id": did,
                     "date": "",
                     "meta": {"modality": d.get("modality"), "status": d.get("status")},
                 })
 
-        # plan.yaml
-        pf = proj / "plan.yaml"
-        if pf.exists():
-            raw = pf.read_text(encoding="utf-8")
-            lines = raw.splitlines()
+    pf = proj / "plan.yaml"
+    if pf.is_file():
+        raw = pf.read_text(encoding="utf-8")
+        lines = raw.splitlines()
+        try:
+            plan = yaml.safe_load(raw) or {}
+        except yaml.YAMLError:
+            plan = {}
+        rel = f"{prefix}/plan.yaml"
+        if plan.get("hypothesis"):
+            chunks.append({
+                "scope": scope,
+                "kind": "plan",
+                "title": f"{tid} · hypothesis",
+                "body": yaml.safe_dump({"topic": plan.get("topic"), "hypothesis": plan["hypothesis"]},
+                                       sort_keys=False, allow_unicode=True),
+                "source_file": rel,
+                "source_line": _find_yaml_item_line(lines, "hypothesis", ""),
+                "project": tid,
+                "entity_id": "hypothesis",
+                "date": "",
+                "meta": {"status": plan.get("status")},
+            })
+        cur = 0
+        for d in plan.get("datasets") or []:
+            did = str(d.get("id") or "")
+            ln = _find_yaml_item_line(lines, "id", did, start=cur) if did else 1
+            if did:
+                cur = ln
+            chunks.append({
+                "scope": scope,
+                "kind": "plan",
+                "title": f"{tid} · plan {did}",
+                "body": yaml.safe_dump({k: d.get(k) for k in ("id", "modality", "contrast", "steps", "params") if k in d},
+                                       sort_keys=False, allow_unicode=True),
+                "source_file": rel,
+                "source_line": ln,
+                "project": tid,
+                "entity_id": did,
+                "date": "",
+                "meta": {"status": plan.get("status")},
+            })
+
+    prog_f = proj / "progress.md"
+    params_by = {}
+    rpf = proj / "results" / "run_params.jsonl"
+    if rpf.is_file():
+        for line in rpf.read_text(encoding="utf-8").splitlines():
             try:
-                plan = yaml.safe_load(raw) or {}
-            except yaml.YAMLError:
-                plan = {}
-            rel = f"{prefix}/plan.yaml"
-            if plan.get("hypothesis"):
+                rec = json.loads(line)
+                params_by[(rec.get("dataset"), rec.get("card"))] = rec.get("params")
+            except ValueError:
+                continue
+    if prog_f.is_file():
+        raw = prog_f.read_text(encoding="utf-8")
+        lines = raw.splitlines()
+        rel = f"{prefix}/progress.md"
+        prog = nb.read_progress(proj)
+        for ds, rows in prog.get("datasets", {}).items():
+            ds_ln = _find_line(lines, f"### {ds}")
+            row_cur = max(0, ds_ln - 1)
+            body_lines = []
+            for r in rows:
+                body_lines.append(f"{r['step']} {r['label']} [{r['status']}] {r['method']} {r['note']}")
+                for m in [x.strip() for x in (r.get("method") or "").split(",") if x.strip()]:
+                    ln = _find_line(lines, m, start=row_cur)
+                    row_cur = ln
+                    hkey = (m, tid, ds, r["step"], r["status"], r.get("updated") or "")
+                    hist_seen.add(hkey)
+                    card_hist.append({
+                        "scope": scope,
+                        "card_id": m,
+                        "project": tid,
+                        "topic": topic_title,
+                        "dataset": ds,
+                        "step": r["step"],
+                        "status": r["status"],
+                        "updated": r.get("updated") or "",
+                        "note": r.get("note") or "",
+                        "params_json": json.dumps(params_by.get((ds, m)) or {}, ensure_ascii=False, default=str),
+                        "source_file": rel,
+                        "source_line": ln,
+                    })
+            chunks.append({
+                "scope": scope,
+                "kind": "progress",
+                "title": f"{tid} · progress {ds}",
+                "body": "\n".join(body_lines),
+                "source_file": rel,
+                "source_line": ds_ln,
+                "project": tid,
+                "entity_id": ds,
+                "date": "",
+                "meta": {},
+            })
+
+    tf = proj / "todo.md"
+    if tf.is_file():
+        rel = f"{prefix}/todo.md"
+        for ln, line in enumerate(tf.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("- ["):
+                dm = re.search(r"@(\d{4}-\d{2}-\d{2})", line)
                 chunks.append({
-                    "kind": "plan",
-                    "title": f"{tid} · hypothesis",
-                    "body": yaml.safe_dump({"topic": plan.get("topic"), "hypothesis": plan["hypothesis"]},
-                                           sort_keys=False, allow_unicode=True),
-                    "source_file": rel,
-                    "source_line": _find_yaml_item_line(lines, "hypothesis", ""),
-                    "project": tid,
-                    "entity_id": "hypothesis",
-                    "date": "",
-                    "meta": {"status": plan.get("status")},
-                })
-            cur = 0
-            for d in plan.get("datasets") or []:
-                did = str(d.get("id") or "")
-                ln = _find_yaml_item_line(lines, "id", did, start=cur) if did else 1
-                if did:
-                    cur = ln
-                chunks.append({
-                    "kind": "plan",
-                    "title": f"{tid} · plan {did}",
-                    "body": yaml.safe_dump({k: d.get(k) for k in ("id", "modality", "contrast", "steps", "params") if k in d},
-                                           sort_keys=False, allow_unicode=True),
+                    "scope": scope,
+                    "kind": "todo",
+                    "title": f"{tid} · todo",
+                    "body": line.strip(),
                     "source_file": rel,
                     "source_line": ln,
                     "project": tid,
-                    "entity_id": did,
-                    "date": "",
-                    "meta": {"status": plan.get("status")},
-                })
-
-        # progress.md + run_params.jsonl -> chunks & card_history
-        prog_f = proj / "progress.md"
-        params_by = {}
-        rpf = proj / "results" / "run_params.jsonl"
-        if rpf.exists():
-            for line in rpf.read_text(encoding="utf-8").splitlines():
-                try:
-                    rec = json.loads(line)
-                    params_by[(rec.get("dataset"), rec.get("card"))] = rec.get("params")
-                except ValueError:
-                    continue
-        if prog_f.exists():
-            raw = prog_f.read_text(encoding="utf-8")
-            lines = raw.splitlines()
-            rel = f"{prefix}/progress.md"
-            prog = nb.read_progress(proj)
-            for ds, rows in prog.get("datasets", {}).items():
-                ds_ln = _find_line(lines, f"### {ds}")
-                row_cur = max(0, ds_ln - 1)
-                body_lines = []
-                for r in rows:
-                    body_lines.append(f"{r['step']} {r['label']} [{r['status']}] {r['method']} {r['note']}")
-                    for m in [x.strip() for x in (r.get("method") or "").split(",") if x.strip()]:
-                        ln = _find_line(lines, m, start=row_cur)
-                        row_cur = ln
-                        hkey = (m, tid, ds, r["step"], r["status"], r.get("updated") or "")
-                        hist_seen.add(hkey)
-                        card_hist.append({
-                            "card_id": m,
-                            "project": tid,
-                            "topic": topic_title,
-                            "dataset": ds,
-                            "step": r["step"],
-                            "status": r["status"],
-                            "updated": r.get("updated") or "",
-                            "note": r.get("note") or "",
-                            "params_json": json.dumps(params_by.get((ds, m)) or {}, ensure_ascii=False, default=str),
-                            "source_file": rel,
-                            "source_line": ln,
-                        })
-                chunks.append({
-                    "kind": "progress",
-                    "title": f"{tid} · progress {ds}",
-                    "body": "\n".join(body_lines),
-                    "source_file": rel,
-                    "source_line": ds_ln,
-                    "project": tid,
-                    "entity_id": ds,
-                    "date": "",
+                    "entity_id": f"todo_{ln}",
+                    "date": dm.group(1) if dm else "",
                     "meta": {},
                 })
 
-        # todo.md
-        tf = proj / "todo.md"
-        if tf.exists():
-            rel = f"{prefix}/todo.md"
-            for ln, line in enumerate(tf.read_text(encoding="utf-8").splitlines(), 1):
-                if line.lstrip().startswith("- ["):
-                    dm = re.search(r"@(\d{4}-\d{2}-\d{2})", line)
-                    chunks.append({
-                        "kind": "todo",
-                        "title": f"{tid} · todo",
-                        "body": line.strip(),
-                        "source_file": rel,
-                        "source_line": ln,
-                        "project": tid,
-                        "entity_id": f"todo_{ln}",
-                        "date": dm.group(1) if dm else "",
-                        "meta": {},
-                    })
-
-        # decisions.yaml (topic + shared program decisions)
-        for decf in (proj / "decisions.yaml", prog_root / "decisions.yaml"):
-            if not decf.exists() or not _once(decf):
-                continue
+    if proj != prog_root:
+        decf = proj / "decisions.yaml"
+        if decf.is_file():
             raw = decf.read_text(encoding="utf-8")
             lines = raw.splitlines()
-            dec_tid = tid if decf.parent.resolve() == proj.resolve() else shared_tid
-            rel = _rel_to_base(decf, f"{prefix}/decisions.yaml")
             try:
                 decs = yaml.safe_load(raw) or []
             except yaml.YAMLError:
                 decs = []
             cur = 0
-            for d in decs:
+            for d in (decs if isinstance(decs, list) else []):
                 if not isinstance(d, dict):
                     continue
                 key = str(d.get("key") or "")
@@ -563,24 +749,21 @@ def _collect_project_data(base: Path) -> tuple[list[dict], list[dict]]:
                 if key:
                     cur = ln
                 chunks.append({
+                    "scope": scope,
                     "kind": "decision",
-                    "title": f"{dec_tid} · {d.get('title', key)}",
+                    "title": f"{tid} · {d.get('title', key)}",
                     "body": f"{key} [{d.get('level')}/{d.get('status')}] {d.get('title', '')} "
                             f"{d.get('detail', '')} chosen={d.get('chosen')}",
-                    "source_file": rel,
+                    "source_file": f"{prefix}/decisions.yaml",
                     "source_line": ln,
-                    "project": dec_tid,
+                    "project": tid,
                     "entity_id": key,
                     "date": str(d.get("time") or "")[:10],
                     "meta": {"level": d.get("level"), "status": d.get("status"), "chosen": d.get("chosen")},
                 })
 
-        # edits.jsonl (topic + shared program edits)
-        for ef in (proj / "edits.jsonl", prog_root / "edits.jsonl"):
-            if not ef.exists() or not _once(ef):
-                continue
-            ed_tid = tid if ef.parent.resolve() == proj.resolve() else shared_tid
-            rel = _rel_to_base(ef, f"{prefix}/edits.jsonl")
+        ef = proj / "edits.jsonl"
+        if ef.is_file():
             for ln, line in enumerate(ef.read_text(encoding="utf-8").splitlines(), 1):
                 if not line.strip():
                     continue
@@ -589,24 +772,21 @@ def _collect_project_data(base: Path) -> tuple[list[dict], list[dict]]:
                 except ValueError:
                     continue
                 chunks.append({
+                    "scope": scope,
                     "kind": "edit",
-                    "title": f"{ed_tid} · edit {ed.get('item', '')}",
+                    "title": f"{tid} · edit {ed.get('item', '')}",
                     "body": f"{ed.get('item', '')} {ed.get('action', '')} {ed.get('where', '')} "
                             f"{ed.get('before', '')} -> {ed.get('after', '')} {ed.get('note', '')}",
-                    "source_file": rel,
+                    "source_file": f"{prefix}/edits.jsonl",
                     "source_line": ln,
-                    "project": ed_tid,
+                    "project": tid,
                     "entity_id": ed.get("where", ""),
                     "date": str(ed.get("at") or "")[:10],
                     "meta": {},
                 })
 
-        # literature/library.json (topic + shared program library)
-        for lib_f in (proj / "literature" / "library.json", prog_root / "literature" / "library.json"):
-            if not lib_f.exists() or not _once(lib_f):
-                continue
-            lib_tid = tid if lib_f.parent.parent.resolve() == proj.resolve() else shared_tid
-            rel = _rel_to_base(lib_f, f"{prefix}/literature/library.json")
+        lib_f = proj / "literature" / "library.json"
+        if lib_f.is_file():
             raw_lib = lib_f.read_text(encoding="utf-8")
             lib_lines = raw_lib.splitlines()
             try:
@@ -623,123 +803,147 @@ def _collect_project_data(base: Path) -> tuple[list[dict], list[dict]]:
                                                  item.get("title", "")[:60]], start=lib_cur)
                 lib_cur = ln
                 chunks.append({
+                    "scope": scope,
                     "kind": "literature",
                     "title": item.get("title") or key,
                     "body": f"{key} {item.get('title', '')} {item.get('abstract', '')} "
                             f"PMID:{item.get('pmid', '')} DOI:{item.get('doi', '')}",
-                    "source_file": rel,
+                    "source_file": f"{prefix}/literature/library.json",
                     "source_line": ln,
-                    "project": lib_tid,
+                    "project": tid,
                     "entity_id": key,
                     "date": str(item.get("year") or ""),
                     "meta": {"doi": item.get("doi"), "pmid": item.get("pmid")},
                 })
 
-        # runs, steps.jsonl card history, & reflections
-        rdir = proj / "results" / "runs"
-        if rdir.exists():
-            for run_folder in sorted(p for p in rdir.iterdir() if p.is_dir()):
-                rid = run_folder.name
-                rj = run_folder / "run.json"
-                if rj.exists():
-                    try:
-                        rdata = json.loads(rj.read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
-                        rdata = {}
-                    chunks.append({
-                        "kind": "run",
-                        "title": f"{tid} · run {rid} ({rdata.get('status', '')})",
-                        "body": f"run {rid} status={rdata.get('status')} seed={rdata.get('seed')} "
-                                f"datasets={','.join(rdata.get('datasets') or [])}",
-                        "source_file": f"{prefix}/results/runs/{rid}/run.json",
-                        "source_line": 1,
-                        "project": tid,
-                        "entity_id": rid,
-                        "date": str(rdata.get("started") or "")[:10],
-                        "meta": {"status": rdata.get("status")},
-                    })
-                stf = run_folder / "steps.jsonl"
-                if stf.exists():
-                    st_rel = f"{prefix}/results/runs/{rid}/steps.jsonl"
-                    for ln, line in enumerate(stf.read_text(encoding="utf-8").splitlines(), 1):
-                        if not line.strip():
-                            continue
-                        try:
-                            sr = json.loads(line)
-                        except ValueError:
-                            continue
-                        cid = str(sr.get("card") or "")
-                        ds_s = str(sr.get("dataset") or "")
-                        step_s = str(sr.get("slot") or "")[:2] or str(sr.get("id") or "")
-                        status_s = str(sr.get("status") or "")
-                        upd_s = str(sr.get("ended") or sr.get("started") or "")[:10]
-                        if not cid:
-                            continue
-                        hkey = (cid, tid, ds_s, step_s, status_s, upd_s)
-                        if hkey in hist_seen:
-                            continue
-                        hist_seen.add(hkey)
-                        card_hist.append({
-                            "card_id": cid,
-                            "project": tid,
-                            "topic": topic_title,
-                            "dataset": ds_s,
-                            "step": step_s,
-                            "status": status_s,
-                            "updated": upd_s,
-                            "note": str(sr.get("note") or ""),
-                            "params_json": json.dumps(sr.get("params") or {}, ensure_ascii=False, default=str),
-                            "source_file": st_rel,
-                            "source_line": ln,
-                        })
-                rf = run_folder / "reflection.json"
-                if rf.exists():
-                    raw_rf = rf.read_text(encoding="utf-8")
-                    ref_lines = raw_rf.splitlines()
-                    try:
-                        ref_data = json.loads(raw_rf)
-                    except (OSError, ValueError):
-                        ref_data = {}
-                    ref_cur = max(0, _find_line(ref_lines, '"entries"') - 1)
-                    for entry in ref_data.get("entries") or []:
-                        ln = _find_json_line(ref_lines, [entry.get("id", ""), entry.get("cause_key", "")],
-                                             start=ref_cur)
-                        ref_cur = ln
-                        chunks.append({
-                            "kind": "reflection",
-                            "title": f"{tid} · {entry.get('cause_key', '')} ({entry.get('dataset', '')})",
-                            "body": f"{entry.get('category', '')} {entry.get('cause_key', '')} "
-                                    f"{entry.get('issue', '')} {entry.get('cause', '')} {entry.get('action', '')} "
-                                    f"card={entry.get('card') or ''} outcome={entry.get('outcome', '')}",
-                            "source_file": f"{prefix}/results/runs/{rid}/reflection.json",
-                            "source_line": ln,
-                            "project": tid,
-                            "entity_id": entry.get("cause_key") or entry.get("id") or rid,
-                            "date": str((entry.get("source") or {}).get("date") or ref_data.get("time") or "")[:10],
-                            "meta": {"card": entry.get("card"), "dataset": entry.get("dataset"),
-                                     "outcome": entry.get("outcome"), "helped": entry.get("helped")},
-                        })
-
-        # adhoc steps (if any)
-        adir = proj / "adhoc"
-        if adir.exists():
-            for mf in sorted(adir.glob("*/meta.yaml")):
+    rdir = proj / "results" / "runs"
+    if rdir.is_dir():
+        for run_folder in _scandir_subdirs(rdir):
+            rid = run_folder.name
+            rj = run_folder / "run.json"
+            if rj.is_file():
                 try:
-                    m = yaml.safe_load(mf.read_text(encoding="utf-8")) or {}
-                except yaml.YAMLError:
-                    m = {}
+                    rdata = json.loads(rj.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    rdata = {}
                 chunks.append({
-                    "kind": "adhoc",
-                    "title": f"{tid} · adhoc:{m.get('step', mf.parent.name)}",
-                    "body": yaml.safe_dump(m, sort_keys=False, allow_unicode=True),
-                    "source_file": f"{prefix}/adhoc/{mf.parent.name}/meta.yaml",
+                    "scope": scope,
+                    "kind": "run",
+                    "title": f"{tid} · run {rid} ({rdata.get('status', '')})",
+                    "body": f"run {rid} status={rdata.get('status')} seed={rdata.get('seed')} "
+                            f"datasets={','.join(rdata.get('datasets') or [])}",
+                    "source_file": f"{prefix}/results/runs/{rid}/run.json",
                     "source_line": 1,
                     "project": tid,
-                    "entity_id": m.get("step") or mf.parent.name,
-                    "date": str(m.get("created") or "")[:10],
-                    "meta": {"slot": m.get("slot")},
+                    "entity_id": rid,
+                    "date": str(rdata.get("started") or "")[:10],
+                    "meta": {"status": rdata.get("status")},
                 })
+            stf = run_folder / "steps.jsonl"
+            if stf.is_file():
+                st_rel = f"{prefix}/results/runs/{rid}/steps.jsonl"
+                for ln, line in enumerate(stf.read_text(encoding="utf-8").splitlines(), 1):
+                    if not line.strip():
+                        continue
+                    try:
+                        sr = json.loads(line)
+                    except ValueError:
+                        continue
+                    cid = str(sr.get("card") or "")
+                    ds_s = str(sr.get("dataset") or "")
+                    step_s = str(sr.get("slot") or "")[:2] or str(sr.get("id") or "")
+                    status_s = str(sr.get("status") or "")
+                    upd_s = str(sr.get("ended") or sr.get("started") or "")[:10]
+                    if not cid:
+                        continue
+                    hkey = (cid, tid, ds_s, step_s, status_s, upd_s)
+                    if hkey in hist_seen:
+                        continue
+                    hist_seen.add(hkey)
+                    card_hist.append({
+                        "scope": scope,
+                        "card_id": cid,
+                        "project": tid,
+                        "topic": topic_title,
+                        "dataset": ds_s,
+                        "step": step_s,
+                        "status": status_s,
+                        "updated": upd_s,
+                        "note": str(sr.get("note") or ""),
+                        "params_json": json.dumps(sr.get("params") or {}, ensure_ascii=False, default=str),
+                        "source_file": st_rel,
+                        "source_line": ln,
+                    })
+            rf = run_folder / "reflection.json"
+            if rf.is_file():
+                raw_rf = rf.read_text(encoding="utf-8")
+                ref_lines = raw_rf.splitlines()
+                try:
+                    ref_data = json.loads(raw_rf)
+                except (OSError, ValueError):
+                    ref_data = {}
+                ref_cur = max(0, _find_line(ref_lines, '"entries"') - 1)
+                for entry in ref_data.get("entries") or []:
+                    ln = _find_json_line(ref_lines, [entry.get("id", ""), entry.get("cause_key", "")],
+                                         start=ref_cur)
+                    ref_cur = ln
+                    chunks.append({
+                        "scope": scope,
+                        "kind": "reflection",
+                        "title": f"{tid} · {entry.get('cause_key', '')} ({entry.get('dataset', '')})",
+                        "body": f"{entry.get('category', '')} {entry.get('cause_key', '')} "
+                                f"{entry.get('issue', '')} {entry.get('cause', '')} {entry.get('action', '')} "
+                                f"card={entry.get('card') or ''} outcome={entry.get('outcome', '')}",
+                        "source_file": f"{prefix}/results/runs/{rid}/reflection.json",
+                        "source_line": ln,
+                        "project": tid,
+                        "entity_id": entry.get("cause_key") or entry.get("id") or rid,
+                        "date": str((entry.get("source") or {}).get("date") or ref_data.get("time") or "")[:10],
+                        "meta": {"card": entry.get("card"), "dataset": entry.get("dataset"),
+                                 "outcome": entry.get("outcome"), "helped": entry.get("helped")},
+                    })
 
+    adir = proj / "adhoc"
+    if adir.is_dir():
+        for asub in _scandir_subdirs(adir):
+            mf = asub / "meta.yaml"
+            if not mf.is_file():
+                continue
+            try:
+                m = yaml.safe_load(mf.read_text(encoding="utf-8")) or {}
+            except yaml.YAMLError:
+                m = {}
+            chunks.append({
+                "scope": scope,
+                "kind": "adhoc",
+                "title": f"{tid} · adhoc:{m.get('step', asub.name)}",
+                "body": yaml.safe_dump(m, sort_keys=False, allow_unicode=True),
+                "source_file": f"{prefix}/adhoc/{asub.name}/meta.yaml",
+                "source_line": 1,
+                "project": tid,
+                "entity_id": m.get("step") or asub.name,
+                "date": str(m.get("created") or "")[:10],
+                "meta": {"slot": m.get("slot")},
+            })
+
+    return chunks, card_hist
+
+
+def _collect_project_data(base: Path) -> tuple[list[dict], list[dict]]:
+    chunks: list[dict] = []
+    card_hist: list[dict] = []
+    seen_progs: set[Path] = set()
+    if not base.exists():
+        return chunks, card_hist
+    for proj in nb.all_topics(base):
+        prog_root = program_of(proj)
+        rp = prog_root.resolve()
+        if rp not in seen_progs:
+            seen_progs.add(rp)
+            chunks.extend(_collect_program_shared(prog_root, base))
+        tc, th = _collect_topic_only(proj, base)
+        chunks.extend(tc)
+        card_hist.extend(th)
     return chunks, card_hist
 
 
@@ -820,37 +1024,31 @@ def _collect_library_chunks(base: Path) -> list[dict]:
                     title_prefix=f"资料库 · {title}",
                     entity_id=rid,
                 ))
+    for ch in chunks:
+        ch.setdefault("scope", "__library__")
     return chunks
 
 
-def _populate_conn(conn: sqlite3.Connection, all_chunks: list[dict], card_hist: list[dict],
-                   built_at: str, root: Path, base: Path, fp: str) -> dict[str, int]:
-    conn.execute("DROP TABLE IF EXISTS meta")
-    conn.execute("DROP TABLE IF EXISTS chunks")
-    conn.execute("DROP TABLE IF EXISTS chunks_fts")
-    conn.execute("DROP TABLE IF EXISTS card_history")
-    conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
-    conn.execute(
-        "CREATE TABLE chunks ("
-        "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-        "kind TEXT, title TEXT, body TEXT, source_file TEXT, source_line INTEGER, "
-        "project TEXT, entity_id TEXT, date TEXT, meta_json TEXT)"
-    )
-    conn.execute(
-        "CREATE VIRTUAL TABLE chunks_fts USING fts5("
-        "title_tok, body_tok, kind UNINDEXED, project UNINDEXED, entity_id UNINDEXED)"
-    )
-    conn.execute(
-        "CREATE TABLE card_history ("
-        "card_id TEXT, project TEXT, topic TEXT, dataset TEXT, step TEXT, "
-        "status TEXT, updated TEXT, note TEXT, params_json TEXT, source_file TEXT, source_line INTEGER)"
-    )
-    counts: dict[str, int] = {}
+def _collect_scope(scope: str, root: Path, base: Path) -> tuple[list[dict], list[dict]]:
+    if scope == "__repo__":
+        return _collect_repo_chunks(root), []
+    if scope == "__library__":
+        return _collect_library_chunks(base), []
+    if scope.startswith("prog:"):
+        prog_root = base / scope.split(":", 1)[1]
+        return (_collect_program_shared(prog_root, base) if prog_root.is_dir() else []), []
+    if scope.startswith("proj:"):
+        proj = base / Path(scope.split(":", 1)[1])
+        return _collect_topic_only(proj, base) if proj.is_dir() else ([], [])
+    return [], []
+
+
+def _insert_rows(conn: sqlite3.Connection, all_chunks: list[dict], card_hist: list[dict]) -> None:
     for ch in all_chunks:
         cur = conn.execute(
-            "INSERT INTO chunks (kind, title, body, source_file, source_line, project, entity_id, date, meta_json) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (ch["kind"], ch["title"], ch["body"], ch["source_file"], int(ch["source_line"]),
+            "INSERT INTO chunks (scope, kind, title, body, source_file, source_line, project, entity_id, date, meta_json) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (ch.get("scope", ""), ch["kind"], ch["title"], ch["body"], ch["source_file"], int(ch["source_line"]),
              ch["project"], ch["entity_id"], ch["date"],
              json.dumps(ch.get("meta") or {}, ensure_ascii=False, default=str)),
         )
@@ -860,48 +1058,168 @@ def _populate_conn(conn: sqlite3.Connection, all_chunks: list[dict], card_hist: 
             (rowid, _fts_tokens(ch["title"]), _fts_tokens(ch["body"]),
              ch["kind"], ch["project"], ch["entity_id"]),
         )
-        counts[ch["kind"]] = counts.get(ch["kind"], 0) + 1
     for r in card_hist:
         conn.execute(
-            "INSERT INTO card_history (card_id, project, topic, dataset, step, status, updated, note, "
-            "params_json, source_file, source_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (r["card_id"], r["project"], r["topic"], r["dataset"], r["step"], r["status"],
+            "INSERT INTO card_history (scope, card_id, project, topic, dataset, step, status, updated, note, "
+            "params_json, source_file, source_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (r.get("scope", ""), r["card_id"], r["project"], r["topic"], r["dataset"], r["step"], r["status"],
              r["updated"], r["note"], r["params_json"], r["source_file"], int(r["source_line"])),
         )
+
+
+def _refresh_meta(conn: sqlite3.Connection, built_at: str, root: Path, base: Path) -> tuple[dict[str, int], int, int]:
+    counts: dict[str, int] = {}
+    for kind, cnt in conn.execute("SELECT kind, COUNT(*) FROM chunks GROUP BY kind").fetchall():
+        counts[str(kind)] = int(cnt)
+    n_chunks = int(sum(counts.values()))
+    n_hist = int(conn.execute("SELECT COUNT(*) FROM card_history").fetchone()[0])
+    scope_rows = conn.execute("SELECT scope, fp FROM scope_hashes ORDER BY scope").fetchall()
+    h = hashlib.sha256()
+    for sc, sfp in scope_rows:
+        h.update(f"{sc}={sfp}\n".encode("utf-8"))
+    fp = h.hexdigest()
     conn.executemany(
-        "INSERT INTO meta (key, value) VALUES (?, ?)",
+        "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
         [
+            ("schema_version", SCHEMA_VERSION),
             ("built_at", built_at),
             ("root", str(root.resolve())),
             ("base", str(base.resolve())),
             ("fingerprint", fp),
             ("counts", json.dumps(counts, ensure_ascii=False)),
-            ("n_chunks", str(len(all_chunks))),
-            ("n_card_history", str(len(card_hist))),
+            ("n_chunks", str(n_chunks)),
+            ("n_card_history", str(n_hist)),
         ],
     )
+    return counts, n_chunks, n_hist
+
+
+def _populate_conn(conn: sqlite3.Connection, all_chunks: list[dict], card_hist: list[dict],
+                   built_at: str, root: Path, base: Path, scope_fps: dict[str, str]) -> dict[str, int]:
+    conn.execute("DROP TABLE IF EXISTS meta")
+    conn.execute("DROP TABLE IF EXISTS chunks")
+    conn.execute("DROP TABLE IF EXISTS chunks_fts")
+    conn.execute("DROP TABLE IF EXISTS card_history")
+    conn.execute("DROP TABLE IF EXISTS scope_hashes")
+    conn.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute(
+        "CREATE TABLE chunks ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT, scope TEXT DEFAULT '', "
+        "kind TEXT, title TEXT, body TEXT, source_file TEXT, source_line INTEGER, "
+        "project TEXT, entity_id TEXT, date TEXT, meta_json TEXT)"
+    )
+    conn.execute("CREATE INDEX idx_chunks_scope ON chunks(scope)")
+    conn.execute(
+        "CREATE VIRTUAL TABLE chunks_fts USING fts5("
+        "title_tok, body_tok, kind UNINDEXED, project UNINDEXED, entity_id UNINDEXED)"
+    )
+    conn.execute(
+        "CREATE TABLE card_history ("
+        "scope TEXT DEFAULT '', card_id TEXT, project TEXT, topic TEXT, dataset TEXT, step TEXT, "
+        "status TEXT, updated TEXT, note TEXT, params_json TEXT, source_file TEXT, source_line INTEGER)"
+    )
+    conn.execute("CREATE INDEX idx_card_history_scope ON card_history(scope)")
+    conn.execute("CREATE TABLE scope_hashes (scope TEXT PRIMARY KEY, fp TEXT)")
+    _insert_rows(conn, all_chunks, card_hist)
+    conn.executemany("INSERT INTO scope_hashes (scope, fp) VALUES (?, ?)", sorted(scope_fps.items()))
+    counts, _, _ = _refresh_meta(conn, built_at, root, base)
     return counts
 
 
-def build_index(base=None, root: Path = ROOT, db_path=None) -> dict:
-    """Build or rebuild the SQLite FTS5 index atomically from source files on disk."""
+def _sync_scopes_in_place(db: Path, root: Path, base: Path, *, scopes: set[str] | None = None) -> dict | None:
+    try:
+        with contextlib.closing(sqlite3.connect(str(db), timeout=5.0)) as conn:
+            meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+            if meta.get("schema_version") != SCHEMA_VERSION:
+                return None
+            if meta.get("root") != str(root.resolve()) or meta.get("base") != str(base.resolve()):
+                return None
+            stored = dict(conn.execute("SELECT scope, fp FROM scope_hashes").fetchall())
+    except sqlite3.Error:
+        return None
+
+    cur = _scope_manifests(root, base, only_scopes=scopes)
+    removed = (set(stored) - set(cur)) if scopes is None else set()
+    dirty = [sc for sc, sfp in cur.items() if stored.get(sc) != sfp]
+    if not removed and not dirty:
+        return {
+            "db_path": str(db),
+            "built_at": meta.get("built_at", ""),
+            "n_chunks": int(meta.get("n_chunks") or 0),
+            "n_card_history": int(meta.get("n_card_history") or 0),
+            "counts": json.loads(meta.get("counts") or "{}"),
+            "incremental": True,
+            "updated_scopes": [],
+        }
+
+    new_chunks: list[dict] = []
+    new_hist: list[dict] = []
+    for sc in dirty:
+        ch, chist = _collect_scope(sc, root, base)
+        new_chunks.extend(ch)
+        new_hist.extend(chist)
+
+    built_at = _now()
+    to_delete = sorted(removed | set(dirty))
+    with contextlib.closing(sqlite3.connect(str(db), timeout=5.0)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for sc in to_delete:
+            conn.execute("DELETE FROM chunks_fts WHERE rowid IN (SELECT id FROM chunks WHERE scope = ?)", (sc,))
+            conn.execute("DELETE FROM chunks WHERE scope = ?", (sc,))
+            conn.execute("DELETE FROM card_history WHERE scope = ?", (sc,))
+            conn.execute("DELETE FROM scope_hashes WHERE scope = ?", (sc,))
+        _insert_rows(conn, new_chunks, new_hist)
+        conn.executemany(
+            "INSERT OR REPLACE INTO scope_hashes (scope, fp) VALUES (?, ?)",
+            [(sc, cur[sc]) for sc in dirty],
+        )
+        counts, n_chunks, n_hist = _refresh_meta(conn, built_at, root, base)
+        conn.commit()
+
+    return {
+        "db_path": str(db),
+        "built_at": built_at,
+        "n_chunks": n_chunks,
+        "n_card_history": n_hist,
+        "counts": counts,
+        "incremental": True,
+        "updated_scopes": sorted(to_delete),
+    }
+
+
+def build_index(base=None, root: Path = ROOT, db_path=None, *,
+                force: bool = False, scopes: set[str] | None = None) -> dict:
+    """Build or incrementally update the SQLite FTS5 index from source files on disk."""
     root = Path(root)
     base = Path(base) if base is not None else default_base()
     db = Path(db_path) if db_path is not None else default_db_path()
     db.parent.mkdir(parents=True, exist_ok=True)
 
     with _BUILD_LOCK:
+        if db.exists() and not force:
+            inc = _sync_scopes_in_place(db, root, base, scopes=scopes)
+            if inc is not None:
+                return inc
+
         tmp_db = db.with_name(f".{db.name}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp")
-        repo_chunks = _collect_repo_chunks(root)
-        proj_chunks, card_hist = _collect_project_data(base)
-        lib_chunks = _collect_library_chunks(base)
-        all_chunks = repo_chunks + proj_chunks + lib_chunks
+        scope_fps = _scope_manifests(root, base, only_scopes=scopes)
+        all_chunks: list[dict] = []
+        card_hist: list[dict] = []
+        if scopes is None:
+            all_chunks.extend(_collect_repo_chunks(root))
+            proj_chunks, card_hist = _collect_project_data(base)
+            all_chunks.extend(proj_chunks)
+            all_chunks.extend(_collect_library_chunks(base))
+        else:
+            for sc in sorted(scope_fps):
+                ch, chist = _collect_scope(sc, root, base)
+                all_chunks.extend(ch)
+                card_hist.extend(chist)
         built_at = _now()
-        fp = _source_fingerprint(root, base)
 
         try:
             with contextlib.closing(sqlite3.connect(str(tmp_db))) as conn:
-                counts = _populate_conn(conn, all_chunks, card_hist, built_at, root, base, fp)
+                counts = _populate_conn(conn, all_chunks, card_hist, built_at, root, base, scope_fps)
                 conn.commit()
             last_err: PermissionError | None = None
             for _ in range(5):
@@ -916,7 +1234,7 @@ def build_index(base=None, root: Path = ROOT, db_path=None) -> dict:
                 # Fallback if another process temporarily locked db on Windows
                 with contextlib.closing(sqlite3.connect(str(db), timeout=5.0)) as conn:
                     conn.execute("BEGIN IMMEDIATE")
-                    counts = _populate_conn(conn, all_chunks, card_hist, built_at, root, base, fp)
+                    counts = _populate_conn(conn, all_chunks, card_hist, built_at, root, base, scope_fps)
                     conn.commit()
                 tmp_db.unlink(missing_ok=True)
         except BaseException:
@@ -929,6 +1247,8 @@ def build_index(base=None, root: Path = ROOT, db_path=None) -> dict:
         "n_chunks": len(all_chunks),
         "n_card_history": len(card_hist),
         "counts": counts,
+        "incremental": False,
+        "updated_scopes": sorted(scope_fps),
     }
 
 
@@ -988,18 +1308,68 @@ def _log_lesson_hits(hits: list[dict], query: str, hits_path: Path) -> None:
             }, ensure_ascii=False) + "\n")
 
 
+def _resolve_project_scopes(base: Path, project: str) -> tuple[set[str], list[str]] | None:
+    """Resolve a project/topic name or path into matching scopes and SQL project ids."""
+    from .project import _is_project_dir, resolve_topic
+    raw = str(project).strip()
+    if not raw or not base.is_dir():
+        return None
+    cand_paths: list[Path] = []
+    p = Path(raw)
+    if p.is_dir() and _is_project_dir(p):
+        cand_paths.append(p)
+    elif "/" in raw:
+        try:
+            rp = resolve_topic(base, raw)
+            if _is_project_dir(rp):
+                cand_paths.append(rp)
+        except ValueError:
+            pass
+    elif _is_project_dir(base / raw):
+        prog_dir = base / raw
+        cand_paths.extend(nb.program_topics(prog_dir))
+    if not cand_paths:
+        for t in nb.all_topics(base):
+            tid = topic_id(t)
+            if raw in (tid, t.name, program_of(t).name):
+                cand_paths.append(t)
+    if not cand_paths:
+        return None
+    scopes = {"__repo__", "__library__"}
+    proj_ids: list[str] = []
+    for t in cand_paths:
+        prog_root = program_of(t)
+        scopes.add(f"prog:{prog_root.name}")
+        scopes.add(f"proj:{_rel_posix(t, base, topic_id(t))}")
+        proj_ids.extend([topic_id(t), prog_root.name])
+    return scopes, sorted(set(proj_ids))
+
+
+def _target_scopes_for(base: Path, project: str | None, repo_only: bool) -> tuple[set[str] | None, list[str]]:
+    if repo_only:
+        return {"__repo__"}, []
+    if project:
+        resolved = _resolve_project_scopes(base, project)
+        if resolved is not None:
+            return resolved
+        return {"__repo__", "__library__"}, [str(project).strip()]
+    return None, []
+
+
 def search(query: str, *, kind: str | None = None, project: str | None = None, limit: int = 8,
            db_path=None, base=None, root: Path = ROOT, auto_build: bool = True,
-           log_lesson_hits: bool = True, hits_path=None) -> list[dict]:
+           log_lesson_hits: bool = True, hits_path=None,
+           repo_only: bool = False, include_global: bool = False) -> list[dict]:
     """Full-text search across indexed BioFlow files with exact source_file:source_line pointers."""
     eff_root = Path(root)
     eff_base = Path(base) if base is not None else default_base()
     db = Path(db_path) if db_path is not None else default_db_path()
     limit = max(1, min(100, int(limit)))
-    if not db.exists() or (auto_build and _needs_rebuild(db, eff_root, eff_base)):
+    target_scopes, proj_ids = _target_scopes_for(eff_base, project, repo_only)
+    if not db.exists() or (auto_build and _needs_rebuild(db, eff_root, eff_base, scopes=target_scopes)):
         if not auto_build:
             return []
-        build_index(base=eff_base, root=eff_root, db_path=db)
+        build_index(base=eff_base, root=eff_root, db_path=db, scopes=target_scopes)
 
     q_str = (query or "").strip()
     if not q_str:
@@ -1008,12 +1378,18 @@ def search(query: str, *, kind: str | None = None, project: str | None = None, l
     terms = _query_terms(q_str)
     where = []
     extra_params: list = []
+    if repo_only:
+        where.append("c.scope = '__repo__'")
     if kind:
         where.append("c.kind = ?")
         extra_params.append(kind)
-    if project:
-        where.append("c.project = ?")
-        extra_params.append(project)
+    if project and not repo_only:
+        ids = proj_ids or [project]
+        if include_global:
+            ids = ["", *ids]
+        marks = ", ".join("?" for _ in ids)
+        where.append(f"c.project IN ({marks})")
+        extra_params.extend(ids)
     extra_sql = (" AND " + " AND ".join(where)) if where else ""
 
     rows = []
@@ -1070,9 +1446,17 @@ def search(query: str, *, kind: str | None = None, project: str | None = None, l
     return results
 
 
-def brief(query: str, limit: int = 5, **kw) -> str:
+def brief(query: str, limit: int = 5, *, project: str | None = None,
+          repo_only: bool = False, **kw) -> str:
     """Compact progressive-disclosure text summary with source pointers."""
-    hits = search(query, limit=limit, **kw)
+    hits = search(
+        query,
+        limit=limit,
+        project=project,
+        repo_only=repo_only,
+        include_global=bool(project),
+        **kw,
+    )
     if not hits:
         return "no matching memory entries"
     lines = []

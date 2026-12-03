@@ -13,6 +13,12 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="bioflow")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    a = sub.add_parser("status", help="fast 1-second read-only snapshot of all projects or one project")
+    a.add_argument("project", nargs="?", default=None, help="project name, topic slug, or path (omit for workspace overview)")
+    a.add_argument("--base", default=None)
+    a.add_argument("--live-colab", action="store_true", help="query live `colab sessions` (adds ~5-8s network call)")
+    a.add_argument("--json", action="store_true")
+
     a = sub.add_parser("synthesize", help="meta-analysis across matched independent cohorts")
     a.add_argument("project")
     a.add_argument("--orthologs", help="one-to-one mouse,human CSV mapping")
@@ -328,7 +334,9 @@ def main(argv=None):
     a = sub.add_parser("memory", help="rebuildable FTS5 memory index over bioflow files and stale lesson pruning")
     msub = a.add_subparsers(dest="mcmd", required=True)
     b = msub.add_parser("index", help="build or rebuild the SQLite FTS5 index from files on disk")
-    b.add_argument("--base", default=None); b.add_argument("--db", default=None); b.add_argument("--json", action="store_true")
+    b.add_argument("--base", default=None); b.add_argument("--db", default=None)
+    b.add_argument("--force", action="store_true", help="force full rebuild instead of incremental scope sync")
+    b.add_argument("--json", action="store_true")
     for name in ("ask", "search"):
         b = msub.add_parser(name, help="full-text search with source_file:line provenance")
         b.add_argument("query")
@@ -338,6 +346,8 @@ def main(argv=None):
         b.add_argument("--no-log", action="store_true"); b.add_argument("--json", action="store_true")
     b = msub.add_parser("brief", help="start-of-task recall: top lessons, rules, cards and past runs for a query")
     b.add_argument("query"); b.add_argument("-n", "--limit", type=int, default=6)
+    b.add_argument("--project", default=None, help="limit project scan/hits to one project plus repo rules/lessons")
+    b.add_argument("--repo-only", action="store_true", help="search only repo rules, LESSONS.md, skills and method cards (skips Drive scan)")
     b.add_argument("--base", default=None); b.add_argument("--db", default=None)
     b = msub.add_parser("dream", help="weekly memory review: queue lesson proposals, write learn/dreams/<date>.md")
     b.add_argument("--days", type=int, default=7); b.add_argument("--stale-days", type=int, default=90)
@@ -400,6 +410,22 @@ def main(argv=None):
     b.add_argument("id"); b.add_argument("--base", default=None)
 
     args = ap.parse_args(argv)
+    if args.cmd == "status":
+        from . import status
+        try:
+            data = (
+                status.project_status(args.project, base=args.base, live_colab=args.live_colab)
+                if args.project
+                else status.overview(base=args.base, live_colab=args.live_colab)
+            )
+        except FileNotFoundError as exc:
+            print(str(exc), file=sys.stderr)
+            raise SystemExit(1) from exc
+        if args.json:
+            print(json.dumps(data, indent=2, ensure_ascii=False, default=str))
+        else:
+            print(status.format_project(data) if args.project else status.format_overview(data))
+        return
     if args.cmd == "synthesize":
         from .synthesis import synthesize
         print(synthesize(args.project, args.orthologs))
@@ -433,7 +459,7 @@ def main(argv=None):
         base = args.base if getattr(args, "base", None) else default_base()
         db = getattr(args, "db", None)
         if args.mcmd == "index":
-            info = memory.build_index(base=base, db_path=db)
+            info = memory.build_index(base=base, db_path=db, force=args.force)
             print(json.dumps(info, indent=2, ensure_ascii=False) if args.json
                   else f"indexed {info['n_chunks']} chunks, {info['n_card_history']} card runs -> {info['db_path']}")
         elif args.mcmd in ("ask", "search"):
@@ -447,7 +473,8 @@ def main(argv=None):
                 if not hits:
                     print("no matching memory entries")
         elif args.mcmd == "brief":
-            print(memory.brief(args.query, limit=args.limit, db_path=db, base=base))
+            print(memory.brief(args.query, limit=args.limit, project=args.project,
+                               repo_only=args.repo_only, db_path=db, base=base))
         elif args.mcmd == "dream":
             from . import dream
             r = dream.dream(base=base, days=args.days, stale_days=args.stale_days, private_dirs=args.private,

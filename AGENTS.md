@@ -10,10 +10,7 @@ with figures, key findings, candidate targets, next experiments and references.
 
 ## Before anything
 
-Read `LESSONS.md`. Lessons there override defaults in method cards. Before starting a topic, a step or
-a method change, run `python -m bioflow memory brief "<topic, step or card>"`: it recalls matching lessons,
-rules, cards and earlier runs with `file:line` (and counts the lessons it returns as used). A lesson you
-relied on that the search did not return: `memory cite-lesson <id>`.
+Read `LESSONS.md`. Lessons there override defaults in method cards. Run `python -m bioflow status [project]` for a fast 1-second read-only snapshot of projects, unread edits, open todos, existing DE tables, figures, scripts, `_library` and `rclone` status before exploring files manually. Before starting a topic, a step or a method change, run `python -m bioflow memory brief "<topic, step or card>"` (use `--project <name>` to scope to one project + repo rules, or `--repo-only` when no Drive scan is needed): it recalls matching lessons, rules, cards and earlier runs with `file:line` (and counts the lessons it returns as used). A lesson you relied on that the search did not return: `memory cite-lesson <id>`.
 
 ## Memory (where things are remembered)
 
@@ -202,4 +199,5 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | `bioflow/edits.py` | Edit log of the user's saves in the page (`edits.jsonl`, `python -m bioflow edits`) |
 | `bioflow/baidu_sync.py` | Zero-local-traffic Baidu Netdisk -> Google Drive cloud pull via Colab CPU (`python -m bioflow baidu`) |
 | `bioflow/doctor.py` | Read-only environment, method-card, benchmark, and project/sub-topic health diagnostics (`python -m bioflow doctor`) |
+| `bioflow/status.py` | Fast 1-second read-only workspace and project overview (`python -m bioflow status [project]`) |
 | `bioflow/synthesis.py` | Cross-cohort DerSimonian-Laird and sample-size-weighted signed Stouffer meta-analysis (`python -m bioflow synthesize`) |
