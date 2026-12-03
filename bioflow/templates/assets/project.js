@@ -40,7 +40,7 @@ function topicTree(T){  // derived topics sit under the topic they came from
 function programPage(g){
   $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / ${esc(g.name)}`;
   const T = g.topics.map(byId).filter(Boolean), st = g.stats;
-  let h = `<section class="phead"><div style="flex:1;min-width:280px"><div class="eyebrow">大项目</div>
+  let h = `<section class="phead"><div style="flex:1;min-width:280px"><div class="eyebrow">大项目 · 数据与台账</div>
     <h1>${esc(g.topic)}</h1><div class="pmeta">${[
       `<b>${st.steps_done}</b>/${st.steps_total} 步完成`,
       st.running?`<span class="c-acc">${st.running} 进行中</span>`:"", st.failed?`<span class="c-bad">${st.failed} 失败</span>`:"",
@@ -48,22 +48,11 @@ function programPage(g){
       g.created?`创建 ${esc(g.created.slice(0,10))}`:"", `<span title="项目目录">📁 ${esc(g.name)}</span>`].filter(Boolean).join(" · ")}</div></div>
     ${ring(st.pct, 64, 6)}</section>`;
   h += `<div data-tid="${esc(g.name)}">` + decisionPanel({decisions: g.decisions}) + `</div>`;
-  // topics
-  h += `<section class="card sec"><div class="hd"><h2>课题 <small>每个课题有自己的问题、方案、结果和报告；处理好的数据从大项目里拿</small></h2></div>
-    <div class="tgrid">${topicTree(T).map(([t, d]) => { const f = t.derived_from, pl = t.plan||{};
-      const ps = !pl.status ? "未建方案" : pl.status === "approved" ? "方案已确认" : "方案草稿";
-      return `<a class="card tcard ${t.kind}" href="#/p/${encodeURIComponent(t.name)}" style="${d?`margin-left:${Math.min(d,3)*18}px`:""}">
-        <div class="row" style="align-items:flex-start"><div style="flex:1;min-width:0">
-          <div class="sub xxs">${tLabel(t)} · ${esc(t.kind==="main"?t.name:t.folder)}</div><h4>${esc(t.topic)}</h4></div>${ring(t.stats.pct, 44, 5, false)}</div>
-        ${f?`<div class="from">↳ 派生自 <b>${esc((byId(f.topic)||{}).topic||f.topic)}</b>${f.result?` · ${esc(f.result.split("/").pop())}`:""}${f.note?`<br>${esc(f.note)}`:""}</div>`:""}
-        <div class="meta"><span class="chip">${ps}</span><span><b>${t.stats.steps_done}</b>/${t.stats.steps_total} 步</span><span><b>${t.stats.todo_open}</b> 待办</span>
-          ${t.stats.waiting?`<span class="c-acc"><b style="color:inherit">${t.stats.waiting}</b> 待决策</span>`:""}
-          ${t.stats.gate_block?`<span class="c-bad"><b style="color:inherit">${t.stats.gate_block}</b> 结果被拦下</span>`:""}</div></a>`;}).join("")}</div>
-    ${STATIC?"":`<form class="newtopic" id="newTopic" data-prog="${esc(g.name)}">
+  h += STATIC ? "" : `<section class="card sec"><div class="hd"><h2>新建小课题 <small>从大项目方案或某个课题派生；处理好的数据从这里拿</small></h2></div>
+    <form class="newtopic" id="newTopic" data-prog="${esc(g.name)}">
       <input id="ntQ" placeholder="新小课题的问题，例如：中性粒细胞 THBS1 通讯" autocomplete="off">
       <select id="ntFrom"><option value="">从大项目方案开始</option>${T.map(t=>`<option value="${esc(t.name)}">派生自：${esc(t.topic)}</option>`).join("")}</select>
-      <input id="ntNote" placeholder="为什么做（可选）" autocomplete="off"><button class="btn">新建小课题</button></form>`}
-  </section>`;
+      <input id="ntNote" placeholder="为什么做（可选）" autocomplete="off"><button class="btn">新建小课题</button></form></section>`;
   h += programMatrix(T);
   h += sharedSection(g);
   h += `<div data-tid="${esc(g.name)}">` + ledgerSection({datasets: g.datasets}) + decisionLog({decisions: g.decisions}) + `</div>`;
@@ -109,69 +98,104 @@ function sharedSection(g){
   return `<section class="card sec"><div class="hd"><h2>共用数据 <small>data/processed · 质控到注释只算一次</small></h2></div>${body}</section>`;
 }
 
-/* ---------------- project (topic page): header, then four tabs ---------------- */
-let ptab = sessionStorage.getItem("bf.ptab") || "overview";
-const PTABS = [["overview","概览"],["results","结果"],["plan","方案与数据"],["log","记录"]];
+/* ---------------- topic page: header, a pipeline timeline in the middle, a rail on the right ---------------- */
 function project(p){
   const g = prog(p.program), f = p.derived_from, inh = (p.plan||{}).inherits, pl = p.plan||{};
   $("#crumb").innerHTML = `/ <a href="#/">全部项目</a> / <a href="#/g/${encodeURIComponent(p.program)}">${esc(p.program)}</a> / ${esc(p.kind==="main"?"主课题":p.folder)}`;
-  const st = p.stats, dsCount = p.datasets.length;
+  const st = p.stats, dsCount = p.datasets.length, R = p.runs || [];
   const last = p.progress.log[0] ? p.progress.log[0].split(" · ")[0] : p.updated;
+  const where = R[0] ? (R[0].colab ? `在 Colab ${accel(R[0].accelerator)} 运行` : `在本机 ${accel(R[0].accelerator)} 运行`) : "还没运行";
   const planSt = !pl.status ? (p.has_plan ? "有 plan.md" : "未建方案") : pl.status === "approved" ? "方案已确认" : `<span class="c-acc">方案草稿，待确认</span>`;
   const meta = [
-    f ? `<span title="${esc(f.note||"")}">↳ 派生自 <a href="#/p/${encodeURIComponent(f.topic)}">${esc((byId(f.topic)||{}).topic||f.topic)}</a>${f.result?" · "+esc(f.result.split("/").pop()):""}</span>` : "",
+    f ? `<span title="${esc(f.note||"")}">↳ 派生自 <a href="#/p/${encodeURIComponent(f.topic)}">${esc((byId(f.topic)||{}).topic||f.topic)}</a></span>` : "",
     inh ? `方案起点：${esc((byId(inh.from)||{}).topic||inh.from)}` : "",
-    p.status ? esc(PROJ_ZH[p.status]||p.status) : "", planSt,
-    `<b>${st.steps_done}</b>/${st.steps_total} 步`,
+    planSt, `<b>${st.steps_done}</b>/${st.steps_total} 步`,
     st.running ? `<span class="c-acc">${st.running} 进行中</span>` : "", st.failed ? `<span class="c-bad">${st.failed} 失败</span>` : "",
-    `${st.n_datasets} 个数据集${dsCount>st.n_datasets?`（${dsCount-st.n_datasets} 排除）`:""}`,
-    last ? `更新于 ${esc(last)}` : "", `<span title="课题目录">📁 ${esc(p.name)}</span>`].filter(Boolean).join(" · ");
-  const rp = `#/p/${encodeURIComponent(p.name)}`;
+    `${st.n_datasets} 个数据集${dsCount>st.n_datasets?`（${dsCount-st.n_datasets} 排除）`:""}`, esc(where),
+    last ? `更新于 ${esc(last)}` : ""].filter(Boolean).join(" · ");
+  const rp = `#/p/${encodeURIComponent(p.name)}`, pinned = PINS().includes(p.name);
   let h = `<section class="phead"><div style="flex:1;min-width:280px"><div class="eyebrow">${tLabel(p)} · <a href="#/g/${encodeURIComponent(p.program)}">${esc(g?g.topic:p.program)}</a></div>
     <h1>${esc(p.topic)}</h1><div class="pmeta">${meta}</div></div>
-    <div class="pact"><a class="btn ghost sm" href="${rp}/report">${p.has_report?"报告":"起草报告"}</a><a class="btn ghost sm" href="${rp}/paper">${p.paper?"论文":"起草论文"}</a></div></section>`;
+    <div class="pact"><button class="btn ghost sm" data-pin="${esc(p.name)}" title="置顶到左栏">${pinned?"★ 已置顶":"☆ 置顶"}</button>
+      <a class="btn ghost sm" href="${rp}/info">方案与记录</a><a class="btn ghost sm" href="${rp}/report">${p.has_report?"报告":"起草报告"}</a><a class="btn ghost sm" href="${rp}/paper">${p.paper?"论文":"起草论文"}</a></div></section>`;
   h += colabPanel(p.name);
-  h += decisionPanel(p);
-  const G = p.gate||[], gBad = G.filter(x=>x.status==="block"||x.status==="warn");
-  if (gBad.length) h += gateSection(p);   // only when something was stopped or flagged; otherwise a pill on the progress card
-  const nFig = p.figures.length;
-  const tab = PTABS.some(([k])=>k===ptab) ? ptab : "overview";
-  h += `<div class="tabs ptabs">${PTABS.map(([k,l])=>`<button data-ptab="${k}" class="${k===tab?"on":""}">${l}${k==="results"&&nFig?` <small>${nFig} 张图</small>`:""}${k==="overview"&&st.todo_open?` <small>${st.todo_open} 待办</small>`:""}</button>`).join("")}</div>`;
-  if (tab === "overview"){
-    const pill = G.length && !gBad.length ? `<span class="okpill" title="出图前的统计检查：样本量、批次混杂、多重检验校正、伪重复">结果把关 · ${G.length} 个数据集通过</span>` : "";
-    h += `<div class="cols"><div>${progressSection(p, pill)}</div><div>${todoSection(p)}${logSection(p)}</div></div>`;
-  } else if (tab === "results"){
-    h += `<div class="duo">${reportCard(p)}${paperCard(p)}</div>`;
-    h += figuresSection(p);
-  } else if (tab === "plan"){
-    h += planSection(p) || `<section class="card sec"><div class="hd"><h2>分析方案</h2></div><div class="empty">还没有 plan.yaml。运行 <code>python -m bioflow plan ${esc(p.name)}</code> 起草，确认后才会开跑。</div></section>`;
-    h += datasetBrief(p, g);
-    const shared = new Set(((g||{}).decisions||[]).map(d=>d.key));
-    h += decisionLog({decisions: (p.decisions||[]).filter(d=>!shared.has(d.key))},
-      shared.size ? `样本、质控和设计的决策记在<a href="#/g/${encodeURIComponent(p.program)}">大项目页</a>` : "");
-  } else {
-    h += runsSection(p);
-    h += editsSection(p);
-  }
+  const G = p.gate||[];
+  if (G.some(x=>x.status==="block"||x.status==="warn")) h += gateSection(p);   // only when something was stopped or flagged
+  const draft = pl.status && pl.status !== "approved";   // a draft plan is the first thing to look at: show it, with its approve button
+  h += `<div class="pgrid"><div class="pmain">${draft ? planSection(p) : ""}${timeline(p)}</div><aside class="prail">${railFor(p)}</aside></div>`;
   return h;
 }
-function figuresSection(p){
-  const tools = STATIC ? "" : `<div class="hact"><a class="btn ghost sm" href="#/studio/${encodeURIComponent(p.name)}/palette">调色与重绘</a><a class="btn ghost sm" href="#/studio/${encodeURIComponent(p.name)}/tables">结果表浏览</a></div>`;
-  if (!p.figures.length) return `<section class="card sec"><div class="hd"><h2>图表</h2>${tools}</div><div class="empty">results/figures 里还没有 PNG</div></section>`;
+/* one section per dataset: its steps in pipeline order, each step's outputs under it */
+function timeline(p){
+  const ds = Object.entries(p.progress.datasets), rp = `#/p/${encodeURIComponent(p.name)}`, R = p.runs || [];
+  let h = "";
+  if (R[0]){ const r = R[0];
+    h += `<div class="runbar"><span class="sd ${r.status==="failed"?"bad":r.status==="running"?"run":"done"}"></span>最近一次运行
+      <a href="${rp}/run/${encodeURIComponent(r.id)}"><b>${esc(tstr(r.started).slice(0,16))}</b></a> · ${esc({done:"完成",running:"进行中",failed:"失败"}[r.status]||r.status||"")}
+      · ${esc(r.kind==="plan"?"bioflow run":"脚本")}${r.quick?" · 轻量":""} · ${r.n_outputs ?? 0} 个产出
+      <a class="sm" href="${rp}/info">全部 ${R.length} 次运行 →</a></div>`; }
+  if (!ds.length) return h + `<section class="card sec"><div class="empty">还没有登记分析步骤。方案确认后运行 <code>bioflow run</code>，每一步和它的产出会按顺序出现在这里。</div></section>`;
   const fMeta = Object.fromEntries((p.figure_meta || []).map(x => [x.name, x]));
-  return `<section class="card sec"><div class="hd"><h2>图表 <small>results/figures · ${p.figures.length} 张 · 点击进工作台框选批注</small></h2>${tools}</div>
-    <div class="figs">${p.figures.map(f=>{const stem = f.replace(/\.png$/i,""), fm = fMeta[f] || {};
-      const u = STATIC ? "" : `/fig/${encodeURIComponent(p.name)}/${encodeURIComponent(f)}`;
-      const studio = `#/p/${encodeURIComponent(p.name)}/fig/${encodeURIComponent(stem)}`;
-      const tr = `#/p/${encodeURIComponent(p.name)}/trace/${encodeURIComponent("results/figures/"+f)}`;
-      const badges = [
-        (fm.n_versions || 1) > 1 ? `<span class="fbadge">${V3(fm.current||1)}</span>` : "",
-        fm.open ? `<span class="fbadge open">${fm.open} 批注</span>` : "",
-        fm.request ? `<span class="fbadge req">待改图</span>` : "",
-        fm.check_ok === false ? `<span class="fbadge warn">! ${fm.n_issues||1}</span>` : (fm.check_ok === true ? `<span class="fbadge ok">✓</span>` : ""),
-      ].filter(Boolean).join("");
-      return `<div class="fig"><a class="thumb" href="${STATIC?(u||"#"):studio}">${badges?`<span class="fig-badges">${badges}</span>`:""}${u?`<img loading="lazy" src="${u}">`:`<div class="thumb-ph">PNG</div>`}</a><div class="fmeta"><b title="${esc(stem)}">${esc(stem)}</b>${STATIC?"":`<span class="flinks"><a href="${studio}">批注</a><a href="${tr}" title="这张图用了哪些数据、方法和参数">溯源</a><a href="${u}" target="_blank" rel="noopener noreferrer">原图</a></span>`}</div></div>`}).join("")}</div></section>`;
+  const used = new Set();
+  const figCard = f => { used.add(f); const stem = f.replace(/\.png$/i,""), fm = fMeta[f] || {};
+    const u = STATIC ? "" : `/fig/${encodeURIComponent(p.name)}/${encodeURIComponent(f)}`;
+    const ok = fm.check_ok === false ? `<span class="c-bad">${fm.n_issues||1} 项待修</span>` : fm.check_ok === true ? `<span class="c-ok">✓ 检查通过</span>` : "";
+    return `<div class="ocard"><a class="oth" href="${STATIC?(u||"#"):`${rp}/fig/${encodeURIComponent(stem)}`}">${u?`<img loading="lazy" src="${u}">`:""}</a>
+      <div><b>${esc(stem)}</b><div class="sub xxs">${ok}${fm.open?` · <span class="c-acc">${fm.open} 条批注</span>`:""}${(fm.n_versions||1)>1?` · ${V3(fm.current||1)}`:""}</div>
+      ${STATIC?"":`<div class="olinks"><a href="${rp}/fig/${encodeURIComponent(stem)}">批注</a><a href="${rp}/trace/${encodeURIComponent("results/figures/"+f)}">溯源</a><a href="${u}" target="_blank" rel="noopener noreferrer">原图</a></div>`}</div></div>`; };
+  h += ds.map(([id, rows]) => {
+    const meta = p.datasets.find(x=>String(x.id)===id) || {};
+    const act = rows.filter(r=>r.status!=="skip"), d = act.filter(r=>r.status==="done").length;
+    const skip = rows.filter(r=>r.status==="skip");
+    const figs = p.figures.filter(f => f.includes(id));
+    const order = S.steps.map(([k])=>k), by = r => order.indexOf(r.step);
+    const evs = act.slice().sort((a,b)=>by(a)-by(b)).map(r => {
+      const out = r.step.startsWith("09") && figs.length ? `<div class="outs">${figs.map(figCard).join("")}</div>` : "";
+      return `<li class="ev s-${esc(r.status)}"><a class="evh" href="${rp}/s/${encodeURIComponent(id)}/${r.step}"><b>${esc(r.label)}</b><span class="est">${STEP_STATUS_ZH[r.status]||esc(r.status)}</span></a>
+        ${r.method||r.note||r.updated?`<div class="sub xs">${[r.method?`<code>${esc(r.method)}</code>`:"", esc(r.note||""), esc((r.updated||"").slice(5,16))].filter(Boolean).join(" · ")}</div>`:""}${out}</li>`; }).join("");
+    return `<section class="card sec tlc"><div class="hd"><h2>${esc(id)} <small>${esc(meta.modality||"")}${meta.samples?` · ${esc(meta.samples)} 样本`:""}${meta.design?` · ${esc(meta.design)}`:""}</small></h2>
+        <div class="pbar" style="margin-left:auto">${d}/${act.length}<span><i style="width:${act.length?Math.round(100*d/act.length):0}%"></i></span></div></div>
+      <ol class="tl2">${evs}</ol>${skip.length?`<div class="sub xs skipl">不做：${skip.map(r=>esc(r.label)).join("、")}</div>`:""}</section>`;
+  }).join("");
+  const rest = p.figures.filter(f => !used.has(f));
+  if (rest.length) h += `<section class="card sec tlc"><div class="hd"><h2>其他图 <small>results/figures</small></h2></div><div class="outs">${rest.map(figCard).join("")}</div></section>`;
+  const P = p.paper;
+  h += `<section class="card sec tlc"><div class="hd"><h2>报告与论文</h2></div><ol class="tl2">
+    <li class="ev s-${p.has_report?"done":"todo"}"><a class="evh" href="${rp}/report"><b>分析报告</b><span class="est">${p.has_report?"已生成":"未生成"}</span></a>
+      <div class="sub xs">${p.has_report?"在线阅读、核验数字和统计单位、导出 DOCX":"进入报告页一键起草，或运行 <code>bioflow draft</code>"}</div></li>
+    <li class="ev s-${P?"done":"todo"}"><a class="evh" href="${rp}/paper"><b>论文</b><span class="est">${P?V3(P.current)+" · 共 "+P.n_versions+" 版":"未起草"}</span></a>
+      <div class="sub xs">${P?`${esc(P.title)}${P.open?` · <span class="c-acc">${P.open} 条批注待处理</span>`:""}`:"报告完成后由报告起草"}</div></li></ol></section>`;
+  return h;
 }
+function railFor(p){
+  const rp = `#/p/${encodeURIComponent(p.name)}`, G = p.gate||[], E = p.edits||[], nNew = E.filter(e=>e.unread).length;
+  let h = decisionPanel(p);
+  h += todoSection(p);
+  const pl = p.plan||{};
+  const links = [
+    [`${rp}/info`, "方案与数据", !pl.status ? "未建" : pl.status==="approved" ? "已确认" : `<span class="c-acc">待确认</span>`],
+    [`${rp}/info`, "运行记录", `${(p.runs||[]).length} 次`],
+    [`${rp}/info`, "修改记录", `${E.length} 条${nNew?` · <span class="c-acc">${nNew} 新</span>`:""}`],
+  ];
+  if (!STATIC) links.push([`#/studio/${encodeURIComponent(p.name)}/palette`, "调色与重绘", ""], [`#/studio/${encodeURIComponent(p.name)}/tables`, "结果表浏览", ""]);
+  h += `<section class="card sec"><div class="hd"><h2>课题资料</h2></div><div class="rl">${links.map(([u,l,r])=>`<a href="${u}">${l}<span class="sm">${r}</span></a>`).join("")}</div>
+    ${G.length?`<div class="sub xs" style="margin-top:10px">结果把关：${G.filter(x=>x.status==="pass"||x.status==="info").length}/${G.length} 个数据集通过</div>`:""}</section>`;
+  return h;
+}
+/* the secondary page: plan, datasets, decisions, runs, activity and edits */
+function infoPage(p){
+  const g = prog(p.program), shared = new Set(((g||{}).decisions||[]).map(d=>d.key));
+  let h = `<section class="phead"><div style="flex:1;min-width:280px"><a class="back" href="#/p/${encodeURIComponent(p.name)}">← ${esc(p.topic)}</a>
+    <h1 style="margin-top:12px">方案与记录</h1><div class="pmeta">分析方案、数据集、这个课题自己的决策、每次运行的环境和你在页面上的修改。</div></div></section>`;
+  h += planSection(p) || `<section class="card sec"><div class="hd"><h2>分析方案</h2></div><div class="empty">还没有 plan.yaml。运行 <code>python -m bioflow plan ${esc(p.name)}</code> 起草，确认后才会开跑。</div></section>`;
+  h += datasetBrief(p, g);
+  h += decisionLog({decisions: (p.decisions||[]).filter(d=>!shared.has(d.key))},
+    shared.size ? `样本、质控和设计的决策记在<a href="#/g/${encodeURIComponent(p.program)}">数据与台账</a>` : "");
+  h += `<div id="runs"></div>` + runsSection(p);
+  h += `<div class="cols"><div><div id="edits"></div>${editsSection(p)}</div><div>${logSection(p)}</div></div>`;
+  return h;
+}
+
 /* the ledger itself lives on the big-project page; a topic lists its datasets and links there */
 function datasetBrief(p, g){
   const rows = p.datasets;
@@ -324,14 +348,66 @@ function logSection(p){
 
 /* ---------------- render + events ---------------- */
 function route(){ const g = location.hash.match(/^#\/g\/([^/]+)$/); if (g) return {prog: decodeURIComponent(g[1])};
-  const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+)|\/(paper)|\/(report)|\/run\/([^/]+)|\/trace\/([^/]+)|\/fig\/([^/]+))?$/);
+  const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+)|\/(paper)|\/(report)|\/run\/([^/]+)|\/trace\/([^/]+)|\/fig\/([^/]+)|\/(info))?$/);
   return m ? {name: decodeURIComponent(m[1]), ds: m[2] && decodeURIComponent(m[2]), step: m[3], paper: !!m[4], report: !!m[5],
-              run: m[6] && decodeURIComponent(m[6]), trace: m[7] && decodeURIComponent(m[7]), fig: m[8] && decodeURIComponent(m[8])} : {}; }
+              run: m[6] && decodeURIComponent(m[6]), trace: m[7] && decodeURIComponent(m[7]), fig: m[8] && decodeURIComponent(m[8]), info: !!m[9]} : {}; }
 function current(){ if (!S) return null; const r = route(); return r.name ? S.projects.find(p=>p.name===r.name) : null; }
-function navOn(){
-  const kb = /^#\/(kb|lib)/.test(location.hash);
-  const a = $("#navP"), b = $("#navK"); if (a) a.classList.toggle("on", !kb && location.hash !== "#/colab"); if (b) b.classList.toggle("on", kb);
+/* ---------------- sidebar: the whole hierarchy, always visible ---------------- */
+const PINS = () => { try { return JSON.parse(localStorage.getItem("bf.pins")||"[]"); } catch(_){ return []; } };
+const SHUT = () => { try { return JSON.parse(localStorage.getItem("bf.shut")||"[]"); } catch(_){ return []; } };
+let sideQ = "";
+function topicDot(t){
+  const s = t.stats||{}, pl = t.plan||{};
+  if (s.failed || s.gate_block) return "bad"; if (s.waiting) return "acc";
+  if (s.running) return "run"; if (!pl.status || pl.status !== "approved") return "draft";
+  return s.steps_total && s.steps_done === s.steps_total ? "done" : "ok";
 }
+function topicRow(t, d, on, pinned){
+  const s = t.stats||{}, pl = t.plan||{};
+  const right = s.waiting ? `<span class="sm c-acc">${s.waiting} 待定</span>` : !pl.status ? `<span class="sm">未建方案</span>` : pl.status !== "approved" ? `<span class="sm">草稿</span>` : `<span class="sm">${s.steps_done}/${s.steps_total}</span>`;
+  const label = pinned ? t.topic : (t.kind === "main" ? "主课题" : t.topic);
+  return `<a class="sit t${d?" d"+Math.min(d,3):""} ${on?"on":""}" href="#/p/${encodeURIComponent(t.name)}" title="${esc(t.topic)}${pinned?" · "+esc(t.program):""}"><i class="sd ${topicDot(t)}"></i><span class="lbl">${esc(label)}</span>${right}</a>`;
+}
+function renderSide(){
+  const box = $("#sideTree"); if (!box || !S) return;
+  const r = route(), st = location.hash.match(/^#\/studio\/([^/]+)/), cur = r.name || (st ? decodeURIComponent(st[1]) : ""), gOn = r.prog || "";
+  const G = (S.programs||[]).slice().sort((a,b)=>String(b.updated||"").localeCompare(String(a.updated||"")));
+  const q = sideQ.trim().toLowerCase(), hit = t => !q || (t.topic+" "+t.name).toLowerCase().includes(q);
+  const pins = PINS().map(byId).filter(Boolean).filter(hit), shut = new Set(SHUT());
+  let h = "";
+  if (pins.length) h += `<div class="sgrp">置顶</div>` + pins.map(t=>topicRow(t, 0, t.name===cur, true)).join("");
+  h += `<div class="sgrp">项目</div>`;
+  h += G.map(g => {
+    const T = topicTree(g.topics.map(byId).filter(Boolean)).filter(([t])=>hit(t) || (q && g.topic.toLowerCase().includes(q)));
+    if (q && !T.length) return "";
+    const open = q || !shut.has(g.name) || (byId(cur)||{}).program === g.name || gOn === g.name;
+    return `<div class="sfold ${open?"open":""}"><button class="sit f" data-fold="${esc(g.name)}" title="${esc(g.topic)}"><span class="car">${open?"▾":"▸"}</span><span class="lbl">${esc(g.topic)}</span><span class="sm">${g.topics.length} 课题</span></button>
+      ${open ? T.map(([t,d])=>topicRow(t, d, t.name===cur, false)).join("") +
+        `<a class="sit t sub2 ${gOn===g.name?"on":""}" href="#/g/${encodeURIComponent(g.name)}"><span class="ico">⚙</span><span class="lbl">数据与台账</span>${g.stats.waiting?`<span class="sm c-acc">${g.stats.waiting} 待定</span>`:""}</a>` : ""}</div>`;
+  }).join("") || `<div class="sub xs" style="padding:6px 10px">${q?"没有匹配的课题":"还没有项目"}</div>`;
+  box.innerHTML = h;
+  const k = $("#navK"); if (k) k.classList.toggle("on", /^#\/(kb|lib)/.test(location.hash));
+  const kc = $("#kbCount"); if (kc) kc.textContent = KB && KB.inbox_count ? `${KB.inbox_count} 待审核` : "";
+  colabChip();
+}
+document.addEventListener("click", e => {
+  const f = e.target.closest("[data-fold]"); if (!f) return;
+  const sh = new Set(SHUT()), n = f.dataset.fold; sh.has(n) ? sh.delete(n) : sh.add(n);
+  localStorage.setItem("bf.shut", JSON.stringify([...sh])); renderSide();
+});
+document.addEventListener("input", e => { if (e.target.id === "sideFind"){ sideQ = e.target.value; renderSide(); } });
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-pin]"); if (!b) return;
+  const P = PINS(), n = b.dataset.pin, i = P.indexOf(n); i >= 0 ? P.splice(i,1) : P.unshift(n);
+  localStorage.setItem("bf.pins", JSON.stringify(P)); render(); toast(i >= 0 ? "已取消置顶" : "已置顶");
+});
+/* the home page opens the topic you were last on, else the most recently changed one */
+function homeTopic(){
+  const last = localStorage.getItem("bf.last"); if (last && byId(last)) return last;
+  const T = (S.projects||[]).slice().sort((a,b)=>String(b.updated||"").localeCompare(String(a.updated||"")));
+  return T.length ? T[0].name : null;
+}
+function navOn(){ renderSide(); }
 function render(){
   if (!S) return;
   navOn();
@@ -350,7 +426,11 @@ function render(){
   if (p && rt.run){ runPage(p, rt.run); return; }
   if (p && rt.trace){ tracePage(p, rt.trace); return; }
   if (p && rt.fig){ figPage(p, rt.fig); return; }
+  if (p && rt.info){ $("#app").innerHTML = infoPage(p); document.title = `方案与记录 · ${p.topic}`; return; }
   const g = rt.prog ? prog(rt.prog) : null;
+  if (!p && !g){   // home: open the last topic; with nothing yet, say how to start
+    const h = homeTopic(); if (h){ location.replace(`#/p/${encodeURIComponent(h)}`); return; } }
+  if (p) localStorage.setItem("bf.last", p.name);
   $("#app").innerHTML = (p ? project(p) : g ? programPage(g) : overview()) + `<div class="foot">数据来自 ${esc(S.base)} 下各项目和 topics/ 里各小课题的 datasets.yaml · progress.md · todo.md，任何 agent 或手动修改都会在几秒内显示。</div>`;
   if (focus !== null){ const el = $("#todoText"); el.value = focus; el.focus(); }
   document.title = p ? `${p.topic} · BioFlow 笔记本` : g ? `${g.topic} · BioFlow 笔记本` : "BioFlow · 项目笔记本";
@@ -358,8 +438,6 @@ function render(){
 const tidOf = (el, p) => (el && el.closest("[data-tid]") || {}).dataset?.tid || (p && p.name);
 document.addEventListener("click", e => {
   const p = current();
-  const pt = e.target.closest("[data-ptab]");
-  if (pt){ ptab = pt.dataset.ptab; sessionStorage.setItem("bf.ptab", ptab); window.scrollTo({top:0}); return render(); }
   const v = e.target.closest("[data-view]");
   if (v){ view = v.dataset.view; localStorage.setItem("bf.view", view); return render(); }
   const mi = e.target.closest(".menu button");
@@ -597,9 +675,9 @@ function fmtMin(m){ if (m==null) return "—"; const h=Math.floor(m/60), mm=Math
 function colabChip(){
   const el = $("#colabChip"); if (!el) return;
   if (STATIC){ el.style.display="none"; return; }
-  if (!C){ el.className="cchip"; el.lastChild.textContent="Colab …"; return; }
+  if (!C){ el.className="sit cchip"; el.lastChild.textContent="Colab …"; return; }
   const n = (C.sessions||[]).length, o = (C.orphans||[]).length;
-  el.className = "cchip" + (o?" warn":n?" live":"");
+  el.className = "sit cchip" + (o?" warn":n?" live":"") + (location.hash==="#/colab"?" on":"");
   el.lastChild.textContent = !C.ok ? "Colab 不可用" : o ? `Colab · ${o} 个未登记运行时` :
     n ? `Colab · ${n} 个运行中 · ${C.sessions.map(s=>s.kind.split(" ")[1]||s.kind).join("/")}` : "Colab 空闲";
 }

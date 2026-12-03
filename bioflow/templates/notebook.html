@@ -8,14 +8,19 @@
 <link rel="stylesheet" href="/assets/app.css">
 </head>
 <body>
-<header class="top"><div class="wrap">
+<div class="shell">
+<aside class="side" id="side">
   <a class="brand" href="#/"><b>BioFlow</b><span>项目笔记本</span></a>
-  <a class="navlink" id="navP" href="#/">项目</a><a class="navlink" id="navK" href="#/kb" title="方法库、经验、规程、配色和你的资料库">知识库</a>
-  <div class="crumb" id="crumb"></div>
-  <a class="cchip" id="colabChip" href="#/colab" title="Colab 运行状态、连接记录与运行参数" style="margin-left:auto"><i></i><span>Colab …</span></a>
-  <div class="sync" style="margin-left:14px"><i class="dot" id="dot"></i><span id="syncText">连接中…</span></div>
-</div></header>
+  <input class="sfind" id="sideFind" type="search" placeholder="找课题…" autocomplete="off">
+  <nav id="sideTree"></nav>
+  <div class="sgrp">工作台</div>
+  <a class="sit" id="navK" href="#/kb" title="方法库、经验、规程、配色和你的资料库"><span class="ico">📚</span>知识库<span class="sm" id="kbCount"></span></a>
+  <a class="sit cchip-row" id="colabChip" href="#/colab" title="Colab 运行状态、连接记录与运行参数"><i></i><span>Colab …</span></a>
+  <div class="sync"><i class="dot" id="dot"></i><span id="syncText">连接中…</span></div>
+  <div class="crumb" id="crumb" hidden></div>
+</aside>
 <main class="wrap" id="app"></main>
+</div>
 <div class="toast" id="toast"></div>
 
 <script src="/assets/core.js"></script>
