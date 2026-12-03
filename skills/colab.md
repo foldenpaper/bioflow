@@ -7,11 +7,11 @@ description: Run BioFlow on Google Colab from the Mac with the `colab` CLI (goog
 
 Generic CLI reference: run `colab skill` (bundled SKILL.md) or `colab help <cmd>`. This file only adds what is specific to BioFlow on this Mac.
 
-## Runtime choice (user rule, 2026-11-28)
+## Runtime choice & lifecycle (user rules, updated 2026-12-03)
 
-1. Ask for a **G4 GPU** first and wait at most 3 minutes for it.
-2. If none is assigned in time, `colab stop -s $S`, then ask for a **v5e1 TPU**.
-3. If neither is available, **ask the user** before falling back to CPU. Do not use CPU silently.
+1. Ask for a **v5e1 TPU** first (`colab new -s $S --tpu v5e1` or `colab_monitor new $S`). Do not waste 3 minutes waiting on G4 GPU first.
+2. If `v5e1` is unavailable, **ask the user** before switching to T4/L4/G4 GPU or CPU. Never fall back silently.
+3. **Never auto-stop or delete a named Colab runtime** after a run or failure (do **not** pass `--stop` and do **not** run `colab stop` automatically). Keep the VM online until the user explicitly decides to stop/delete it. Only clean up unnamed orphan runtimes left by an aborted `colab new` (`colab_monitor orphans --release`).
 
 ## Facts about this setup
 
@@ -42,13 +42,15 @@ moves the data inside Google's network (`bioflow/drive_sync.py`), nothing big go
   merged by `note sync` (todo.md stays local).
 - **credentials**: only the `[gdrive]` section of rclone.conf goes to the VM, as `/tmp/.bioflow_rclone.conf`
   (chmod 600), uploaded before each copy and deleted right after it (script `finally` + a second delete from
-  the Mac), so it is not on the VM while the analysis runs; never under `/content/bioflow_projects` or git.
-  `--stop` ends the VM.
-- **no `gdrive` remote**: `--transfer auto` (default) falls back to the tar route through the Mac:
-  `--pull` paths are uploaded from the local Drive mirror, the whole project comes back and is `note sync`'d.
-  `--transfer rclone` refuses instead of falling back; `--transfer none` moves nothing (old behaviour).
+  the Mac), so it is not on the VM while the analysis runs.
+- **always prefer `rclone` on the VM**: `rclone` executes **inside the Colab VM** on Google's datacenter network
+  (seconds per copy) and never traverses the Mac's proxy or broadband. Never switch to `--transfer upload` just
+  because a local `rclone` command on the Mac hits a proxy TLS error.
+- **no `gdrive` remote**: `--transfer auto` (default) falls back to the tar route through the Mac only when no
+  `gdrive` remote exists in `rclone.conf`. `--transfer rclone` refuses instead of falling back; `--transfer none`
+  moves nothing (old behaviour).
 
-- **lost connection**: the colab client sometimes prints `RuntimeError: Connection was lost.` and then hangs instead of exiting. Each copy runs under a watchdog: 20 s after such an error (or after `BIOFLOW_RCLONE_TIMEOUT`, default 6 h) the client is killed and the copy runs once more (rclone copy is idempotent); a second failure stops the run, still pushes what exists, and `--stop` still ends the VM.
+- **lost connection**: the colab client sometimes prints `RuntimeError: Connection was lost.` and then hangs instead of exiting. Each copy runs under a watchdog: 20 s after such an error (or after `BIOFLOW_RCLONE_TIMEOUT`, default 6 h) the client is killed and the copy runs once more (rclone copy is idempotent); a second failure stops the run and still pushes what exists, while keeping the VM online for inspection unless `--stop` was explicitly requested.
 
 Check it without starting a VM: `$PY -m bioflow.colab_monitor drive` (exit 0 = direct route ready).
 
@@ -85,34 +87,32 @@ PY=$REPO/.venv/bin/python # Mac env with BioFlow installed (uv venv; system pyth
 S=bf                      # always name the session
 W=$(mktemp -d)            # local scratch, never write into the repo
 
-# 1. runtime: G4 GPU (3-minute limit) -> v5e1 TPU -> ask the user before CPU.
-#    `colab_monitor new` does the fallback, cleans up a timed-out request (`colab stop` + orphan
-#    release: a `colab new` killed mid-assignment leaves a billed runtime with no session name),
-#    and writes every attempt to the connection ledger (_runs/allocations.jsonl) that the
-#    notebook's Colab panel shows (success rate, wait times, by hour). Exit code 3 = ask the user.
-(cd "$REPO" && $PY -m bioflow.colab_monitor new $S) \
-  || echo "No G4 or v5e1: ask the user before using CPU"
+# 1. runtime: v5e1 TPU first (user rule 2026-12-03); ask the user before switching to T4/L4/G4 or CPU.
+#    `colab_monitor new` cleans up a timed-out request (`colab stop` + orphan release: a `colab new`
+#    killed mid-assignment leaves a billed runtime with no session name), and writes every attempt to
+#    the connection ledger (_runs/allocations.jsonl) that the notebook's Colab panel shows.
+#    Exit code 3 = ask the user.
+(cd "$REPO" && $PY -m bioflow.colab_monitor new $S --gpu-wait 0) \
+  || echo "No v5e1 available: ask the user before switching to T4/L4 or CPU"
 
 # 2. push code: the committed HEAD of the local clone (no GitHub token ever goes to the VM;
-#    commit first, uncommitted edits are not in the archive)
+#    commit first, uncommitted edits are not in the archive). Unpack to bioflow_src/ so /content/bioflow
+#    does not shadow the bioflow Python package.
 git -C $REPO pull --rebase --autostash
-git -C $REPO archive --format=tar.gz --prefix=bioflow/ -o $W/bioflow.tgz HEAD
+git -C $REPO archive --format=tar.gz --prefix=bioflow_src/ -o $W/bioflow.tgz HEAD
 colab upload -s $S $W/bioflow.tgz /content/bioflow.tgz
-printf '%s\n' '%%bash' 'cd /content && rm -rf bioflow && tar -xzf bioflow.tgz && ls bioflow' | colab exec -s $S
+printf '%s\n' '%%bash' 'cd /content && rm -rf bioflow bioflow_src && tar -xzf bioflow.tgz && pip install -q --no-deps -e /content/bioflow_src' | colab exec -s $S
 
 # 3. an approved plan.yaml (the usual case): ONE command sets the run parameters in the VM
 #    (BIOFLOW_PROJECTS=/content/bioflow_projects, BIOFLOW_PROJECT, BIOFLOW_QUICK, BIOFLOW_DATA,
 #    BIOFLOW_SKIP_INSTALL, any --env KEY=VALUE), registers the run for the panel, brings the notebook
-#    files and every --pull input to the VM, runs every dataset, the figures, the report draft and
-#    report.docx, pushes the results to Drive, `note sync`s the notebook files, and with --stop ends the VM
-#    (all of it also after a failure). P = project folder name, or <project>/topics/<slug> for a sub-topic.
-#    --pull: inputs the run needs that are already on Drive, e.g. the big project's processed objects
-#    (`bioflow topic list $PROG` shows them with size and settings signature) or downloaded raw data
-#    (then --data /content/bioflow_projects/$PROG/data/raw). --quick is the default for framework checks.
+#    files and every --pull input directly from Drive via rclone, runs every dataset, the figures,
+#    the report draft and report.docx, pushes results directly to Drive via rclone, and `note sync`s
+#    the notebook files. Do NOT pass --stop: keep the VM alive until the user decides to delete it.
 P=<project>; PROG=${P%%/*}
 (cd "$REPO" && $PY -m bioflow.colab_monitor run $S notebooks/run_plan.py --project $P --quick \
-   --pull data/processed/<dataset> --log $W/run.log --stop)
-#    The panel's "运行参数" box builds this command; add --pull and --stop to it.
+   --transfer rclone --pull data/processed/<dataset> --log $W/run.log)
+#    The panel's "运行参数" box builds this command; add --pull (and omit --stop).
 # 3b. other scripts or the verification notebook: same command with that script
 #     (`run $S my_step.py --project $P ...`); without --project nothing is moved:
 cp "$REPO/notebooks/01_verify_sc_spatial.ipynb" $W/
@@ -122,9 +122,9 @@ colab exec -s $S -f $W/01_verify_sc_spatial.ipynb --timeout 900 > $W/run.log 2>&
 # 4. relay what needs the user (AGENTS.md "Decisions"): pending asks and new notices
 (cd "$REPO" && $PY -m bioflow decisions "$DRIVE/bioflow_projects/$P")
 
-# 5. always release the VM (already done by --stop; harmless twice), then mark the run finished
-colab stop -s $S
-(cd "$REPO" && $PY -m bioflow.colab_monitor end $S)
+# 5. ONLY release the VM when the user explicitly asks to stop/delete it:
+# colab stop -s $S
+# (cd "$REPO" && $PY -m bioflow.colab_monitor end $S)
 ```
 
 Manual tar route (old way, still what `--transfer upload` does; use by hand only for unusual layouts):
@@ -158,6 +158,6 @@ Then set `BIOFLOW_PROJECTS=/content/drive/MyDrive/bioflow_projects` and run with
 
 ## Safety
 
-- `colab stop -s <name>` at the end of every run, also after failures; `colab sessions` must show nothing left.
-- `colab run script.py` (new + exec + stop) suits a self-contained script that needs no uploaded code.
+- **Never auto-stop a named runtime**: do not pass `--stop` or run `colab stop -s <name>` automatically after runs or errors; keep the session alive until the user explicitly tells you to delete/stop it. Always check `colab sessions` and report active sessions to the user.
+- Only release unnamed orphan runtimes left by failed/aborted `colab new` calls (`colab_monitor orphans --release`).
 - Never run `colab repl`, bare `colab ssh`, or `colab auth` from an agent.

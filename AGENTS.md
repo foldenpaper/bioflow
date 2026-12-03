@@ -30,12 +30,15 @@ review `python -m bioflow memory dream` (`skills/learn.md`): it queues proposals
 ## Running on Colab
 
 Every agent drives Colab from the Mac with the `colab` CLI (google-colab-cli), never with
-colab-mcp or a browser tab. Follow `skills/colab.md`: `colab new -s <name> --gpu G4` (if no G4 within
-3 minutes: `colab stop`, then `--tpu v5e1`; if neither, ask the user before using CPU), push this repo
-from the local git clone with `colab upload` (`git archive HEAD`), run with
-`colab_monitor run <s> <script> --project P [--pull data/…] --stop`: with the rclone remote `gdrive` the VM copies
-inputs from and results to Drive itself (`bioflow.drive_sync`: copy, never sync; notebook files only via `note sync`),
-else it moves them through the Mac; always end with `colab stop`.
+colab-mcp or a browser tab. Follow `skills/colab.md`: request `--tpu v5e1` first
+(`colab_monitor new <s>`; if `v5e1` is unavailable, ask the user before switching to T4/L4 GPU or CPU),
+push this repo from the local git clone with `colab upload` (`git archive HEAD`), and run with
+`colab_monitor run <s> <script> --project P [--pull data/…]`: with the rclone remote `gdrive` the VM copies
+inputs from and results to Drive directly inside Google's network (`bioflow.drive_sync`: copy, never sync;
+notebook files only via `note sync`; **never** fall back to `--transfer upload` through the Mac due to a local Mac
+proxy error, because `rclone` runs on the VM, not the Mac).
+**Never auto-stop or release a named Colab runtime** (omit `--stop` and do not call `colab stop` automatically
+after runs or failures); keep the machine online until the user explicitly decides to delete it.
 Exception: `python -m bioflow baidu ls|pull` only moves files, so it starts a CPU runtime
 without asking (`skills/baidu.md`).
 Mounting Drive on the VM (`colab drivemount`) needs the user's click, so use it only when no

@@ -11,14 +11,14 @@ Sources, all local:
     python -m bioflow.colab_monitor end <session>          # after `colab stop`
     python -m bioflow.colab_monitor orphans [--release]   # runtimes no named session owns
 
-Connection ledger: `new` asks for a runtime by the user's rule (G4 GPU for at most 3 minutes,
-then v5e1 TPU) and appends every attempt to <projects>/_runs/allocations.jsonl (accelerator,
+Connection ledger: `new` asks for a runtime by the user's rule (v5e1 TPU first, optional G4 GPU
+fallback) and appends every attempt to <projects>/_runs/allocations.jsonl (accelerator,
 seconds waited, ok/timeout/failed). Google publishes no live capacity, so this ledger is the
 only way to see how easy each accelerator is to get, and at which hours.
 
-    python -m bioflow.colab_monitor new bf               # exit 3: neither G4 nor v5e1, ask the user
+    python -m bioflow.colab_monitor new bf               # exit 3: unavailable, ask the user
     python -m bioflow.colab_monitor run bf notebooks/run_plan.py --project P --quick --log $W/run.log \
-        --pull data/processed/GSE1 --stop
+        --pull data/processed/GSE1                       # keep VM alive until user decides to stop
     python -m bioflow.colab_monitor drive                # is the rclone route (gdrive remote) ready?
 
 `run` sets the run parameters (BIOFLOW_* environment variables, see PARAMS) in the VM kernel,
@@ -297,12 +297,12 @@ def _request(session: str, flag: str, accel: str, wait: int, base) -> bool:
 
 
 def new_runtime(session: str, base, gpu_wait: int = GPU_WAIT, tpu_wait: int = TPU_WAIT) -> str | None:
-    """G4 GPU first (gpu_wait seconds), then v5e1 TPU; None means ask the user before CPU."""
+    """v5e1 TPU first (user rule, 2026-12-03), then G4 GPU if gpu_wait > 0; None means ask the user."""
     _CACHE["t"] = 0
-    if _request(session, "--gpu", "G4", gpu_wait, base):
-        return "G4"
     if _request(session, "--tpu", "v5e1", tpu_wait, base):
         return "v5e1"
+    if gpu_wait and _request(session, "--gpu", "G4", gpu_wait, base):
+        return "G4"
     return None
 
 
@@ -407,7 +407,7 @@ def main(argv=None):
     a.add_argument("session"); a.add_argument("--project"); a.add_argument("--script"); a.add_argument("--log")
     a = sub.add_parser("end"); a.add_argument("session")
     a = sub.add_parser("orphans"); a.add_argument("--release", action="store_true")
-    a = sub.add_parser("new", help="G4 GPU (3 min) -> v5e1 TPU, every attempt goes into the ledger")
+    a = sub.add_parser("new", help="v5e1 TPU first (optional G4 fallback), every attempt goes into the ledger")
     a.add_argument("session"); a.add_argument("--gpu-wait", type=int, default=GPU_WAIT)
     a.add_argument("--tpu-wait", type=int, default=TPU_WAIT)
     a = sub.add_parser("run", help="set run parameters in the session, register and execute a script")

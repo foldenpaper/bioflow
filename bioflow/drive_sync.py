@@ -231,7 +231,7 @@ def _check(r: subprocess.CompletedProcess, what: str) -> str:
 
 
 def _exec_code(session: str, code: str, what: str, timeout: int = 300) -> str:
-    return _check(_colab("exec", "-s", session, input=code, timeout=timeout), what)
+    return _check(_colab("exec", "-s", session, "--timeout", str(timeout), input=code, timeout=timeout), what)
 
 
 def _upload(session: str, local: Path, remote: str, what: str) -> None:

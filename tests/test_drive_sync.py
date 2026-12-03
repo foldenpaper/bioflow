@@ -211,6 +211,7 @@ def test_upload_route_without_remote(tmp_path, monkeypatch):
     with tarfile.open(fileobj=io.BytesIO(fake.uploaded["/content/in.tgz"])) as t:
         assert "prog/data/processed/GSE1/a.h5ad" in t.getnames()
     tar_cell = [c for c in fake.calls if c[1] == "exec" and "-f" not in c][-1]
+    assert "--timeout" in tar_cell and tar_cell[tar_cell.index("--timeout") + 1] == "1800"
     assert (base / "prog" / "progress.md").exists()
 
 

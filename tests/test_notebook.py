@@ -157,22 +157,23 @@ def test_colab_allocation_ledger_and_fallback(tmp_path, monkeypatch):
 
     def fake_run(cmd, **kw):
         calls.append(cmd[1:])
-        if cmd[1] == "new" and "G4" in cmd:
+        if cmd[1] == "new" and "v5e1" in cmd:
             raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
         return subprocess.CompletedProcess(cmd, 0, "assigned", "")
     monkeypatch.setattr(cm, "colab_bin", lambda: "colab")
     monkeypatch.setattr(cm.subprocess, "run", fake_run)
     monkeypatch.setattr(cm, "_run", lambda *a, **k: calls.append(list(a)) or "")
     monkeypatch.setattr(cm, "orphans", lambda release=False: calls.append(["orphans", release]) or [])
-    assert cm.new_runtime("bf", tmp_path, gpu_wait=1) == "v5e1"
-    assert ["stop", "-s", "bf"] in calls and ["orphans", True] in calls   # G4 timeout cleaned up
+    assert cm.new_runtime("bf", tmp_path, tpu_wait=1, gpu_wait=1) == "G4"
+    assert ["stop", "-s", "bf"] in calls and ["orphans", True] in calls   # v5e1 timeout cleaned up
     a = cm.allocations(tmp_path)
-    assert a["summary"]["G4"] == {"attempts": 1, "ok": 0, "timeout": 1, "failed": 0,
-                                  "median_wait": None, "max_wait": None}
-    assert a["summary"]["v5e1"]["ok"] == 1 and [r["result"] for r in a["recent"]] == ["timeout", "ok"]
-    cm.record_allocation(tmp_path, "G4", 40, "ok")
-    cm.record_allocation(tmp_path, "G4", 60, "ok")
-    assert cm.allocations(tmp_path)["summary"]["G4"]["median_wait"] == 50
+    assert a["summary"]["v5e1"] == {"attempts": 1, "ok": 0, "timeout": 1, "failed": 0,
+                                    "median_wait": None, "max_wait": None}
+    assert a["summary"]["G4"]["ok"] == 1 and [r["result"] for r in a["recent"]] == ["timeout", "ok"]
+    assert cm.new_runtime("bf", tmp_path, tpu_wait=1, gpu_wait=0) is None
+    cm.record_allocation(tmp_path, "v5e1", 40, "ok")
+    cm.record_allocation(tmp_path, "v5e1", 60, "ok")
+    assert cm.allocations(tmp_path)["summary"]["v5e1"]["median_wait"] == 50
 
 
 def test_colab_run_params(tmp_path, monkeypatch):
