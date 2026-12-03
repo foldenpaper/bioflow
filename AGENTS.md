@@ -10,7 +10,10 @@ with figures, key findings, candidate targets, next experiments and references.
 
 ## Before anything
 
-Read `LESSONS.md`. Lessons there override defaults in method cards. Run `python -m bioflow status [project]` for a fast 1-second read-only snapshot of projects, unread edits, open todos, existing DE tables, figures, scripts, `_library` and `rclone` status before exploring files manually. Before starting a topic, a step or a method change, run `python -m bioflow memory brief "<topic, step or card>"` (use `--project <name>` to scope to one project + repo rules, or `--repo-only` when no Drive scan is needed): it recalls matching lessons, rules, cards and earlier runs with `file:line` (and counts the lessons it returns as used). A lesson you relied on that the search did not return: `memory cite-lesson <id>`.
+Read `LESSONS.md`. Lessons there override defaults in method cards. Run `python -m bioflow status [project]` for a fast 1-second read-only snapshot of projects, unread edits, open todos, existing DE tables, figures, scripts, `_library` and `rclone` status before exploring files manually.
+
+- **Incremental analysis fast-track**: When a project already has `results/tables/` or `data/processed/` and the request only runs downstream GSEA/ORA, adds/redraws figures from existing tables or `plot_data/`, or inspects specific genes (without editing method cards or `style.json`), startup is just 2 calls: read `LESSONS.md` + run `python -m bioflow status <project>` (if `status` reports `unread_edits`, open `!` todos, or pending `ask` decisions, read/handle them before running). Query gene sets offline via `bioflow.enrich.search_msigdb()` / `load_msigdb()` (`_library/_msigdb_cache/`) and follow the newest script in `scripts/` instead of re-reading BioFlow source internals or full clinical tables.
+- **Full workflow** (new topics, `plan.yaml` changes, method-card edits, or cross-project reviews): also run `python -m bioflow memory brief "<topic, step or card>"` (use `--project <name>` to scope to one project + repo rules, or `--repo-only` when no Drive scan is needed) and follow the corresponding `skills/*.md` procedure. A lesson you relied on that the search did not return: `memory cite-lesson <id>`.
 
 ## Memory (where things are remembered)
 
@@ -24,18 +27,22 @@ goes into the repository through `learn/inbox/` (`learn propose-lesson … --sou
 review `python -m bioflow memory dream` (`skills/learn.md`): it queues proposals and writes
 `learn/dreams/<date>.md`; the user accepts them in the notebook.
 
-## Running on Colab
+## Compute routing & Running on Colab
 
-Every agent drives Colab from the Mac with the `colab` CLI (google-colab-cli), never with
-colab-mcp or a browser tab. Prefer running BioFlow analyses and figure redraws on a Colab `v5e1` TPU
-rather than locally on the Mac (reuse an active named session via `colab sessions` when available).
+Route BioFlow execution in two tiers (user rule, 2026-12-03):
+
+- **Tier 1 — Local Python / `.venv` direct run (~1–2 min)**: Pure-CPU lightweight downstream tasks (expected < 2 min, < 6 GB RAM) reusing existing DE tables or `plot_data/`: pre-ranked GSEA/ORA (using offline `_library/_msigdb_cache/`), figure redraws/supplements, and gene-level summaries. Still run under `provenance.start_run()`, `.check.json`, and visual PNG inspection.
+- **Tier 2 — Colab `v5e1` TPU / GPU**: Full-cohort PyDESeq2, scRNA-seq QC/integration/annotation/CellTypist/scVI, spatial deconvolution (Cell2location), downloading large GEO/PRIDE/Baidu datasets, any heavy job (> 2 min or > 6 GB RAM), or whenever the user explicitly asks for Colab (or an active named Colab session is already online and convenient).
+
+For Tier 2 / Colab jobs, every agent drives Colab via the `colab` CLI (google-colab-cli), never with
+colab-mcp or a browser tab (reuse an active named session via `colab sessions` when available).
 Follow `skills/colab.md`: request `--tpu v5e1` first
 (`colab_monitor new <s>`; if `v5e1` is unavailable, ask the user before switching to T4/L4 GPU or CPU),
 push this repo from the local git clone with `colab upload` (`git archive HEAD`), and run with
 `colab_monitor run <s> <script> --project P [--pull data/…]`: with the rclone remote `gdrive` the VM copies
 inputs from and results to Drive directly inside Google's network (`bioflow.drive_sync`: copy, never sync;
-notebook files only via `note sync`; **never** fall back to `--transfer upload` through the Mac due to a local Mac
-proxy error, because `rclone` runs on the VM, not the Mac).
+notebook files only via `note sync`; **never** fall back to `--transfer upload` through the local machine due to a local
+proxy error, because `rclone` runs on the VM, not locally).
 **Never auto-stop or release a named Colab runtime** (omit `--stop` and do not call `colab stop` automatically
 after runs or failures); keep the machine online until the user explicitly decides to delete it.
 Exception: `python -m bioflow baidu ls|pull` only moves files, so it starts a CPU runtime
