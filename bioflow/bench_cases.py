@@ -1014,3 +1014,240 @@ def _register_paired(mode: str, trap: bool):
 for _mode in ("multiomics_concordance", "multiomics_joint_pca", "target_prioritization"):
     for _trap in (True, False):
         _register_paired(_mode, _trap)
+
+
+# ---------------------------------------------------------------- NetBID2 hidden driver activity
+def _make_netbid2_toy(seed: int = 7, *, null: bool = False):
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    n_per = 6
+    samples = [f"Ctrl_{i}" for i in range(n_per)] + [f"Trt_{i}" for i in range(n_per)]
+    conds = ["Control"] * n_per + ["Treated"] * n_per
+    genes = ["MYC", "SIG_UP"] + [f"G{i}" for i in range(158)]
+    X = rng.normal(6.0, 0.45, size=(len(samples), len(genes)))
+    if not null:
+        trt = np.arange(n_per, 2 * n_per)
+        # MYC mRNA stays flat (hidden driver), while its signed regulon shifts strongly
+        X[np.ix_(trt, np.arange(2, 12))] += 2.0    # G0..G9 positive targets
+        X[np.ix_(trt, np.arange(12, 17))] -= 2.0   # G10..G14 negative targets
+        # SIG_UP mRNA AND targets shift concordantly (canonical driver)
+        X[trt, 1] += 2.2
+        X[np.ix_(trt, np.arange(22, 34))] += 2.0   # G20..G31 positive targets
+
+    tf_rows = []
+    for g in [f"G{i}" for i in range(10)]:
+        tf_rows.append({"source": "MYC", "target": g, "MI": 0.62, "spearman": 0.81, "p-value": 1e-6})
+    for g in [f"G{i}" for i in range(10, 15)]:
+        tf_rows.append({"source": "MYC", "target": g, "MI": 0.54, "spearman": -0.76, "p-value": 1e-5})
+    for k in range(5):
+        base = 40 + k * 10
+        for j in range(10):
+            tf_rows.append({
+                "source": f"NULL_TF{k}",
+                "target": f"G{base + j}",
+                "MI": 0.45,
+                "spearman": 0.65 if j % 2 == 0 else -0.65,
+                "p-value": 1e-4,
+            })
+
+    sig_rows = []
+    for g in [f"G{i}" for i in range(20, 32)]:
+        sig_rows.append({"source": "SIG_UP", "target": g, "MI": 0.58, "spearman": 0.79, "p-value": 1e-6})
+    for k in range(5):
+        base = 95 + k * 10
+        for j in range(10):
+            sig_rows.append({
+                "source": f"NULL_SIG{k}",
+                "target": f"G{base + j}",
+                "MI": 0.42,
+                "spearman": 0.62 if j % 2 == 0 else -0.62,
+                "p-value": 1e-4,
+            })
+
+    obs = pd.DataFrame({"sample": samples, "condition": conds}, index=samples)
+    a = ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=genes))
+    a.layers["log_cpm"] = X.copy()
+    return a, pd.DataFrame(tf_rows), pd.DataFrame(sig_rows)
+
+
+@case("netbid2_planted_hidden_driver", packages=("anndata", "scipy"))
+def netbid2_planted_hidden_driver(params, workdir, cache):
+    """Planted hidden TF (flat mRNA) + canonical SIG driver vs exact NetBID2 weightedmean formula."""
+    a, tf_net, sig_net = _make_netbid2_toy(seed=7, null=False)
+    out = _run(
+        "netbid2_driver_activity",
+        a,
+        workdir,
+        treated="Treated",
+        reference="Control",
+        tf_network=tf_net,
+        sig_network=sig_net,
+        **params,
+    )
+    da = out.uns["netbid2_da"].set_index("driver")
+    act = out.uns["netbid2_activity"]
+
+    # Independent exact check of NetBID2 cal.Activity(..., es.method='weightedmean', std=TRUE)
+    X = a.layers["log_cpm"]
+    Z = (X - X.mean(axis=1, keepdims=True)) / X.std(axis=1, ddof=1, keepdims=True)
+    myc_edges = tf_net[tf_net["source"] == "MYC"]
+    idx = [a.var_names.get_loc(g) for g in myc_edges["target"]]
+    w = myc_edges["MI"].to_numpy(float) * np.sign(myc_edges["spearman"].to_numpy(float))
+    expected_myc = (Z[:, idx] * w[None, :]).mean(axis=1)
+    exact_ok = bool(np.allclose(act["MYC_TF"].to_numpy(float), expected_myc, rtol=1e-12, atol=1e-12))
+
+    hidden_ok = bool(
+        da.loc["MYC_TF", "padj"] < 0.05
+        and da.loc["MYC_TF", "z_score"] > 0
+        and da.loc["MYC_TF", "driver_class"] == "hidden_driver"
+    )
+    canon_ok = bool(
+        da.loc["SIG_UP_SIG", "padj"] < 0.05
+        and da.loc["SIG_UP_SIG", "z_score"] > 0
+        and da.loc["SIG_UP_SIG", "driver_class"] == "canonical_driver"
+    )
+    nulls = [d for d in da.index if d.startswith("NULL_")]
+    null_fp = float((da.loc[nulls, "padj"] < 0.05).mean()) if nulls else 0.0
+    return {
+        "hidden_driver_found": float(hidden_ok),
+        "canonical_driver_found": float(canon_ok),
+        "exact_weightedmean": float(exact_ok),
+        "null_fp_share": null_fp,
+    }
+
+
+@case("netbid2_null_calibrated", packages=("anndata", "scipy"))
+def netbid2_null_calibrated(params, workdir, cache):
+    """Pure null expression across 30 seeds with a fixed external interactome stays calibrated."""
+    from . import methods
+
+    _, tf_net, sig_net = _make_netbid2_toy(seed=1, null=True)
+    rejections = []
+    for seed in range(30):
+        a, _, _ = _make_netbid2_toy(seed=100 + seed, null=True)
+        methods.run(
+            "netbid2_driver_activity",
+            a,
+            treated="Treated",
+            reference="Control",
+            tf_network=tf_net,
+            sig_network=sig_net,
+            **params,
+        )
+        rejections.append(bool((a.uns["netbid2_da"]["padj"] < 0.05).any()))
+    return {"null_rejection_rate": float(np.mean(rejections))}
+
+
+@case("netbid2_sign_reversal", packages=("anndata", "scipy"))
+def netbid2_sign_reversal(params, workdir, cache):
+    """Flipping contrast negates DA exactly, and weightedmean captures balanced mixed-sign regulons."""
+    import anndata as ad
+    from . import methods
+
+    rng = np.random.default_rng(23)
+    n_per = 6
+    samples = [f"C{i}" for i in range(n_per)] + [f"T{i}" for i in range(n_per)]
+    conds = ["Control"] * n_per + ["Treated"] * n_per
+    genes = [f"G{i}" for i in range(120)]
+    X = rng.normal(5.0, 0.4, size=(len(samples), len(genes)))
+    trt = np.arange(n_per, 2 * n_per)
+    # Exactly balanced mixed-sign regulon: +2.0 on G0..G7, -2.0 on G8..G15
+    X[np.ix_(trt, np.arange(0, 8))] += 2.0
+    X[np.ix_(trt, np.arange(8, 16))] -= 2.0
+
+    rows = []
+    for i in range(8):
+        rows.append({"source": "MIX", "target": f"G{i}", "MI": 0.6, "spearman": 0.8})
+    for i in range(8, 16):
+        rows.append({"source": "MIX", "target": f"G{i}", "MI": 0.6, "spearman": -0.8})
+    for k in range(6):
+        base = 20 + k * 14
+        for j in range(12):
+            rows.append({"source": f"BG{k}", "target": f"G{base + j}", "MI": 0.5, "spearman": 0.7 if j % 2 == 0 else -0.7})
+    net = pd.DataFrame(rows)
+    obs = pd.DataFrame({"sample": samples, "condition": conds}, index=samples)
+
+    a1 = ad.AnnData(X=X.copy(), obs=obs.copy(), var=pd.DataFrame(index=genes))
+    a2 = ad.AnnData(X=X.copy(), obs=obs.copy(), var=pd.DataFrame(index=genes))
+    a3 = ad.AnnData(X=X.copy(), obs=obs.copy(), var=pd.DataFrame(index=genes))
+
+    methods.run("netbid2_driver_activity", a1, treated="Treated", reference="Control", tf_network=net, es_method="weightedmean")
+    methods.run("netbid2_driver_activity", a2, treated="Control", reference="Treated", tf_network=net, es_method="weightedmean")
+    methods.run("netbid2_driver_activity", a3, treated="Treated", reference="Control", tf_network=net, es_method="mean")
+
+    d1 = a1.uns["netbid2_da"].set_index("driver")
+    d2 = a2.uns["netbid2_da"].set_index("driver").loc[d1.index]
+    d3 = a3.uns["netbid2_da"].set_index("driver")
+
+    rev_ok = bool(
+        np.allclose(d1["da_diff"], -d2["da_diff"], rtol=1e-12, atol=1e-12)
+        and np.allclose(d1["da_stat"], -d2["da_stat"], rtol=1e-12, atol=1e-12)
+        and np.allclose(d1["z_score"], -d2["z_score"], rtol=1e-12, atol=1e-12)
+    )
+    wm_beats_mean = bool(
+        d1.loc["MIX_TF", "padj"] < 0.01
+        and d1.loc["MIX_TF", "z_score"] > 3.0
+        and d3.loc["MIX_TF", "padj"] >= 0.05
+    )
+    return {"reversed": float(rev_ok), "weightedmean_beats_mean": float(wm_beats_mean)}
+
+
+@case("netbid2_guardrails_refuse", packages=("anndata", "scipy"))
+def netbid2_guardrails_refuse(params, workdir, cache):
+    """Raw counts, confounded batch, non-overlapping IDs, n=1 group, and missing contrast are refused."""
+    import anndata as ad
+
+    a, tf_net, _ = _make_netbid2_toy(seed=11, null=True)
+    checks = []
+
+    # 1. Raw integer counts without log_cpm layer
+    raw = ad.AnnData(X=np.round(np.exp(a.X)).astype(float), obs=a.obs.copy(), var=a.var.copy())
+    try:
+        _run("netbid2_driver_activity", raw, workdir, treated="Treated", reference="Control", tf_network=tf_net)
+        checks.append(False)
+    except ValueError as err:
+        checks.append("raw integer counts" in str(err))
+
+    # 2. Confounded batch covariate
+    conf = a.copy()
+    conf.obs["batch"] = np.where(conf.obs["condition"] == "Treated", "B2", "B1")
+    try:
+        _run(
+            "netbid2_driver_activity",
+            conf,
+            workdir,
+            treated="Treated",
+            reference="Control",
+            covariates=["batch"],
+            tf_network=tf_net,
+        )
+        checks.append(False)
+    except ValueError as err:
+        checks.append("confounded" in str(err) or "collinear" in str(err))
+
+    # 3. Zero overlapping target genes
+    bad_net = tf_net.copy()
+    bad_net["target"] = ["UNMATCHED_" + str(i) for i in range(len(bad_net))]
+    try:
+        _run("netbid2_driver_activity", a.copy(), workdir, treated="Treated", reference="Control", tf_network=bad_net)
+        checks.append(False)
+    except ValueError as err:
+        checks.append("overlap" in str(err))
+
+    # 4. Single biological replicate in one group
+    one = a[a.obs["sample"].isin(["Ctrl_0", "Trt_0", "Trt_1", "Trt_2"])].copy()
+    try:
+        _run("netbid2_driver_activity", one, workdir, treated="Treated", reference="Control", tf_network=tf_net)
+        checks.append(False)
+    except ValueError as err:
+        checks.append("replicates" in str(err))
+
+    # 5. Missing explicit treated/reference
+    try:
+        _run("netbid2_driver_activity", a.copy(), workdir, tf_network=tf_net)
+        checks.append(False)
+    except ValueError as err:
+        checks.append("treated and reference are required" in str(err))
+
+    return {"refused": float(all(checks))}

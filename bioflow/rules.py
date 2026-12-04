@@ -116,9 +116,16 @@ def _bulk_steps(f: dict) -> list[dict]:
     if known:
         steps.append(_step("enrichment", "gsea_prerank", "pre-ranked GSEA of the Wald statistic on MSigDB Hallmark",
                            [(None, "skip")]))
+        act_alts = [(None, "skip")]
+        if f.get("modality") in ("bulk", "bulk RNA-seq", "proteomics"):
+            act_alts.insert(
+                0,
+                ("netbid2_driver_activity",
+                 "sample-level TF/SIG hidden driver activity with a context-specific interactome (SJARACNe / TCGA / GTEx)"),
+            )
         steps.append(_step("activity", "tf_pathway_activity",
                            "TF (CollecTRI) and pathway (PROGENy) activity from the same statistic",
-                           [(None, "skip")]))
+                           act_alts))
     else:
         steps.append(_step("enrichment", None, f"no curated gene sets for {f.get('organism')}",
                            [("gsea_prerank", "with gene sets given in the plan")]))
