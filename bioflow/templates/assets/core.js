@@ -68,9 +68,10 @@ async function poll(){
     const rtPoll = route();
     const studioOpen = /^#\/studio\//.test(location.hash);
     const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName) && (rtPoll.paper || rtPoll.fig || studioOpen || /^#\/lib/.test(location.hash));
+    const chatting = typeof CHAT !== "undefined" && (!!CHAT.live || (document.activeElement && document.activeElement.id === "chatIn"));
     const figBusy = typeof FV !== "undefined" && !!(FV.drawing || FV.draft);
     const libBusy = typeof LIB !== "undefined" && !!(LIB.uploading || LIB.editing);
-    if (S && v !== S.version && !typing && !figBusy && !libBusy){
+    if (S && v !== S.version && !typing && !figBusy && !libBusy && !chatting){
       if (studioOpen){
         const sr = await fetch("/api/state"); S = await sr.json(); applyStyle(S.style); synced();
       } else {

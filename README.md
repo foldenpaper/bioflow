@@ -44,6 +44,8 @@ python -m bioflow note todo <课题目录> "下载 GSE216189 原始矩阵" --due
 python -m bioflow note step <课题目录> GSE216189 00 done --note "8 个样本"
 ```
 
+课题页中栏顶部有「问 Antigravity」对话框：在 BioFlow 仓库里调用 Antigravity CLI（`agy`，用 Google 账号登录，不要 API Key），自动带上当前课题，流式显示回复和它用的工具，同一课题接着上次对话（「新对话」重开），记录在 `<课题>/agent/chat.jsonl`。需要批准的写入操作网页里不批准，页面会提示到 Antigravity 桌面端或 `agy --conversation <id>` 里批准。没装 agy 时对话框会说怎么装；装在别处可设 `BIOFLOW_AGY=路径`，换模型设 `BIOFLOW_AGY_MODEL`。`--readonly` 模式下不能对话。
+
 你在页面上的每次保存（待办、步骤状态、数据集、方案方法、决策、新建小课题）都记进大项目的 `edits.jsonl`：时间、课题、哪一项、改前、改后。页面上“修改记录”能看到，agent 开工前运行 `python -m bioflow edits <项目>` 读上次以来的修改。
 
 分析完成后写论文：课题页“论文”→“从报告起草论文”生成 v001；在论文页选中文字或整段写批注，点“让 AI 按批注修改”，再对任意 agent 说“按批注改论文 <课题>”（规程 `skills/paper.md`）。每一版都保留，可对比上一版，批注有已处理/不改/待处理状态和 AI 的回复。命令行：`python -m bioflow paper draft|comments|save|check|export <课题>`。

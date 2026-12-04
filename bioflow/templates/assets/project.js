@@ -122,7 +122,7 @@ function project(p){
   const G = p.gate||[];
   if (G.some(x=>x.status==="block"||x.status==="warn")) h += gateSection(p);   // only when something was stopped or flagged
   const draft = pl.status && pl.status !== "approved";   // a draft plan is the first thing to look at: show it, with its approve button
-  h += `<div class="pgrid"><div class="pmain">${draft ? planSection(p) : ""}${timeline(p)}</div><aside class="prail">${railFor(p)}</aside></div>`;
+  h += `<div class="pgrid"><div class="pmain">${draft ? planSection(p) : ""}${typeof chatSection === "function" ? chatSection() : ""}${timeline(p)}</div><aside class="prail">${railFor(p)}</aside></div>`;
   return h;
 }
 /* one section per dataset: its steps in pipeline order, each step's outputs under it */
@@ -470,6 +470,7 @@ function render(){
   if (p) localStorage.setItem("bf.last", p.name);
   $("#app").innerHTML = (p ? project(p) : g ? programPage(g) : overview()) + `<div class="foot">数据来自 ${esc(S.base)} 下各项目和 topics/ 里各小课题的 datasets.yaml · progress.md · todo.md，任何 agent 或手动修改都会在几秒内显示。</div>`;
   if (focus !== null){ const el = $("#todoText"); el.value = focus; el.focus(); }
+  if (p && typeof loadChat === "function"){ loadChat(); const cl = $("#clog"); if (cl) cl.scrollTop = cl.scrollHeight; }
   document.title = p ? `${p.topic} · BioFlow 笔记本` : g ? `${g.topic} · BioFlow 笔记本` : "BioFlow · 项目笔记本";
 }
 const tidOf = (el, p) => (el && el.closest("[data-tid]") || {}).dataset?.tid || (p && p.name);

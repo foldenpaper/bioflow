@@ -615,3 +615,23 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 .envf{margin-top:6px}
 .envsteps{margin-top:12px;font-size:13px}
 .envsteps>summary{cursor:pointer;font-weight:600;color:var(--ink-deep);margin-bottom:6px}
+/* 问 Antigravity chat box (agent.js) */
+.chat{margin-bottom:16px}
+.chat .hd{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.chat .hd .sm{color:var(--muted);font-size:12px}
+.clog{max-height:460px;overflow:auto;margin:6px 0 10px;padding-right:4px;display:flex;flex-direction:column;gap:10px}
+.cmsg{font-size:13.5px;line-height:1.7}
+.cmsg.u{align-self:flex-end;max-width:85%;background:color-mix(in srgb,var(--info) 18%,var(--card));border:1px solid var(--line);border-radius:12px 12px 4px 12px;padding:7px 12px;white-space:pre-wrap}
+.cmsg.a{align-self:stretch;border-left:3px solid var(--lav);padding:2px 0 2px 12px}
+.cmsg.a .md p{margin:4px 0}
+.ctools{display:flex;flex-direction:column;gap:3px;margin-bottom:6px}
+.ctool summary{cursor:pointer;font-size:12px;color:var(--muted);display:flex;gap:8px;align-items:baseline;overflow:hidden;white-space:nowrap}
+.ctool summary code{overflow:hidden;text-overflow:ellipsis;font-size:11.5px}
+.ctool .tn{color:var(--ink);font-weight:600}
+.ctool.bad .tn{color:var(--bad)}
+.ctool pre,.cnote pre{max-height:220px;overflow:auto;background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:11.5px;white-space:pre-wrap;margin:4px 0}
+.cnote{font-size:12.5px;border:1px dashed var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:8px;padding:6px 10px;margin:6px 0}
+.cnote.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 7%,transparent)}
+.csep{text-align:center;font-size:11.5px;color:var(--muted);border-top:1px dashed var(--line);padding-top:4px}
+.cin{display:flex;gap:8px;align-items:flex-end}
+.cin textarea{flex:1;font:13.5px/1.6 var(--sans);border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--card);resize:vertical;color:var(--ink)}

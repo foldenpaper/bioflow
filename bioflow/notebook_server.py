@@ -135,6 +135,7 @@ ASSET_ORDER = (
     "core.js",
     "project.js",
     "env.js",
+    "agent.js",
     "paper.js",
     "library.js",
     "studio.js",
@@ -367,6 +368,14 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
                     proj = self._project(q["project"]) if q.get("project") else None
                     return self._send(200, envinspect.panel(base, proj))
+                if path == "/api/agent":
+                    from . import agent_chat
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    out = {"status": agent_chat.status(), "history": agent_chat.history(proj),
+                           "running": agent_chat.is_running(q["project"]), "readonly": readonly,
+                           "conversation_id": agent_chat.last_conversation(proj)}
+                    return self._send(200, out)
                 if path == "/api/kb":
                     from . import knowledge
                     return self._send(200, knowledge.index(base))
@@ -762,6 +771,28 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
             except (KeyError, ValueError) as e:
                 return self._send(400, {"error": _sanitize_error(e, base, proj)})
 
+        def _agent_stream(self, events):
+            """Stream a chat turn as NDJSON. If the page goes away the turn still finishes and is recorded."""
+            first = next(events)  # errors before agy starts (busy, empty message) become a 400
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Accel-Buffering", "no")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            ev = first
+            try:
+                while True:
+                    self.wfile.write((json.dumps(_clean_json(ev), ensure_ascii=False) + "\n").encode("utf-8"))
+                    self.wfile.flush()
+                    ev = next(events)
+            except StopIteration:
+                return None
+            except OSError:  # browser closed or reloaded: let the turn finish in the background
+                threading.Thread(target=lambda: [None for _ in events], daemon=True).start()
+                return None
+
         def do_POST(self):
             path = urlparse(self.path).path
             ok, _ = self._check_auth()
@@ -866,6 +897,19 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                         return self._send(200, {"ok": True, "resources": library.list_resources(base=base)})
                     except (zipfile.BadZipFile, ET.ParseError, OSError, yaml.YAMLError) as e:
                         return self._send(400, {"error": _sanitize_error(e, base, proj)})
+                if path.startswith("/api/agent/"):
+                    from . import agent_chat
+                    tid = str(req["project"])
+                    proj = self._project(tid)
+                    if path == "/api/agent/chat":
+                        return self._agent_stream(agent_chat.chat(base, tid, proj, str(req.get("message", "")),
+                                                                  new=bool(req.get("new"))))
+                    if path == "/api/agent/stop":
+                        return self._send(200, {"ok": agent_chat.stop(tid)})
+                    if path == "/api/agent/new":
+                        agent_chat.new_conversation(proj)
+                        return self._send(200, {"ok": True})
+                    return self._send(404, {"error": "not found"})
                 if path == "/api/env/refresh":
                     from . import colab_monitor, envinspect
                     name = str(req["session"])
