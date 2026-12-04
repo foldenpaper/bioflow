@@ -117,6 +117,7 @@ function project(p){
   let h = `<section class="phead"><div style="flex:1;min-width:280px"><div class="eyebrow">${tLabel(p)} · <a href="#/g/${encodeURIComponent(p.program)}">${esc(g?g.topic:p.program)}</a></div>
     <h1>${esc(p.topic)}</h1><div class="pmeta">${meta}</div></div>
     <div class="pact"><button class="btn ghost sm" data-pin="${esc(p.name)}" title="置顶到左栏">${pinned?"★ 已置顶":"☆ 置顶"}</button>
+      <a class="btn ghost sm" href="${rp}/workbench" title="多智能体假设生成、Elo 辩论、内联溯源与可控引导">Co-Scientist${p.co_scientist&&p.co_scientist.n_hypotheses?` · ${p.co_scientist.n_hypotheses}`:""}</a>
       <a class="btn ghost sm" href="${rp}/info">方案与记录</a><a class="btn ghost sm" href="${rp}/report">${p.has_report?"报告":"起草报告"}</a><a class="btn ghost sm" href="${rp}/paper">${p.paper?"论文":"起草论文"}</a></div></section>`;
   h += colabPanel(p.name);
   const G = p.gate||[];
@@ -170,6 +171,7 @@ function timeline(p){
 function railFor(p){
   const rp = `#/p/${encodeURIComponent(p.name)}`, G = p.gate||[], E = p.edits||[], nNew = E.filter(e=>e.unread).length;
   let h = decisionPanel(p);
+  h += typeof cosciRailCard === "function" ? cosciRailCard(p) : "";
   h += todoSection(p);
   const pl = p.plan||{};
   const links = [
@@ -348,9 +350,9 @@ function logSection(p){
 
 /* ---------------- render + events ---------------- */
 function route(){ const g = location.hash.match(/^#\/g\/([^/]+)$/); if (g) return {prog: decodeURIComponent(g[1])};
-  const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+)|\/(paper)|\/(report)|\/run\/([^/]+)|\/trace\/([^/]+)|\/fig\/([^/]+)|\/(info))?$/);
+  const m = location.hash.match(/^#\/p\/([^/]+)(?:\/s\/([^/]+)\/([^/]+)|\/(paper)|\/(report)|\/run\/([^/]+)|\/trace\/([^/]+)|\/fig\/([^/]+)|\/(info)|\/(workbench))?$/);
   return m ? {name: decodeURIComponent(m[1]), ds: m[2] && decodeURIComponent(m[2]), step: m[3], paper: !!m[4], report: !!m[5],
-              run: m[6] && decodeURIComponent(m[6]), trace: m[7] && decodeURIComponent(m[7]), fig: m[8] && decodeURIComponent(m[8]), info: !!m[9]} : {}; }
+              run: m[6] && decodeURIComponent(m[6]), trace: m[7] && decodeURIComponent(m[7]), fig: m[8] && decodeURIComponent(m[8]), info: !!m[9], workbench: !!m[10]} : {}; }
 function current(){ if (!S) return null; const r = route(); return r.name ? S.projects.find(p=>p.name===r.name) : null; }
 /* ---------------- sidebar: the whole hierarchy, always visible ---------------- */
 const PINS = () => { try { return JSON.parse(localStorage.getItem("bf.pins")||"[]"); } catch(_){ return []; } };
@@ -426,6 +428,7 @@ function render(){
   if (p && rt.run){ runPage(p, rt.run); return; }
   if (p && rt.trace){ tracePage(p, rt.trace); return; }
   if (p && rt.fig){ figPage(p, rt.fig); return; }
+  if (p && rt.workbench){ workbenchPage(p); return; }
   if (p && rt.info){ $("#app").innerHTML = infoPage(p); document.title = `方案与记录 · ${p.topic}`; return; }
   const g = rt.prog ? prog(rt.prog) : null;
   if (!p && !g){   // home: open the last topic; with nothing yet, say how to start

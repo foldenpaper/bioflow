@@ -409,6 +409,81 @@ def main(argv=None):
     b = libsub.add_parser("remove", help="delete a resource from _library/")
     b.add_argument("id"); b.add_argument("--base", default=None)
 
+    a = sub.add_parser("cosci", aliases=["workbench"],
+                       help="Co-Scientist Workbench: hypothesis generation, critique, Elo tournament, evolution & steering")
+    csub = a.add_subparsers(dest="ccmd", required=True)
+    b = csub.add_parser("init", help="initialize Co-Scientist Workbench for a project/topic")
+    b.add_argument("project"); b.add_argument("--goal", default="")
+    b.add_argument("--effort", choices=["quick", "standard", "deep"], default="standard")
+    b.add_argument("--tier", choices=["auto", "local", "colab"], default="auto")
+    b.add_argument("--constraint", action="append", default=None)
+    b.add_argument("--focus", action="append", default=None)
+    b.add_argument("--avoid", action="append", default=None)
+    b = csub.add_parser("status", help="show leaderboard, steering, clusters & empirical checks")
+    b.add_argument("project"); b.add_argument("--json", action="store_true")
+    b = csub.add_parser("steer", help="update steering goal, effort, constraints or add a wet-lab note")
+    b.add_argument("project"); b.add_argument("--goal", default=None)
+    b.add_argument("--effort", choices=["quick", "standard", "deep"], default=None)
+    b.add_argument("--tier", choices=["auto", "local", "colab"], default=None)
+    b.add_argument("--constraint", action="append", default=None)
+    b.add_argument("--focus", action="append", default=None)
+    b.add_argument("--avoid", action="append", default=None)
+    b.add_argument("--note", default=None, help="add a timestamped collaborator steering directive")
+    b.add_argument("--role", choices=["user", "wet_lab", "computational", "pi", "agent"], default="wet_lab")
+    b.add_argument("--by", default="user")
+    b = csub.add_parser("add", help="add a structured hypothesis with inline citations and testable predictions")
+    b.add_argument("project"); b.add_argument("--title", required=True); b.add_argument("--statement", required=True)
+    b.add_argument("--mechanism", default=""); b.add_argument("--genes", default="")
+    b.add_argument("--pathways", default=""); b.add_argument("--cell-types", dest="cell_types", default="")
+    b.add_argument("--predict", action="append", default=[],
+                   help="gene:SYM:up[:CellType] | fraction:CellType:up | pathway:NAME:up | free-text assay")
+    b.add_argument("--cite", action="append", default=[], help="library citation key(s)")
+    b.add_argument("--evidence", action="append", default=[], help="results/tables/... or results/figures/... or note")
+    b.add_argument("--by", default="generation_agent"); b.add_argument("--json", action="store_true")
+    b = csub.add_parser("seed", help="auto-seed data-driven starter hypotheses from results/tables & literature")
+    b.add_argument("project"); b.add_argument("-n", type=int, default=4); b.add_argument("--json", action="store_true")
+    b = csub.add_parser("review", help="record a Reflection Agent / human peer review (1-5 scores)")
+    b.add_argument("project"); b.add_argument("id")
+    b.add_argument("--novelty", type=float, required=True); b.add_argument("--plausibility", type=float, required=True)
+    b.add_argument("--testability", type=float, required=True); b.add_argument("--grounding", type=float, required=True)
+    b.add_argument("--verdict", choices=["strong", "revise", "weak", "reject"], default="revise")
+    b.add_argument("--strength", action="append", default=[]); b.add_argument("--weakness", action="append", default=[])
+    b.add_argument("--flaw", action="append", default=[]); b.add_argument("--suggestion", action="append", default=[])
+    b.add_argument("--evidence", action="append", default=[]); b.add_argument("--reviewer", default="reflection_agent")
+    b = csub.add_parser("proximity", help="compute Proximity Agent similarity graph and clusters")
+    b.add_argument("project"); b.add_argument("--threshold", type=float, default=0.28); b.add_argument("--json", action="store_true")
+    b = csub.add_parser("match", help="suggest optimal Swiss/proximity-aware pairwise matchups")
+    b.add_argument("project"); b.add_argument("-n", type=int, default=3); b.add_argument("--json", action="store_true")
+    b = csub.add_parser("debate", help="record a pairwise tournament debate and update Elo ratings")
+    b.add_argument("project"); b.add_argument("a"); b.add_argument("b")
+    b.add_argument("--winner", required=True, help="winning hypothesis ID or 'draw'")
+    b.add_argument("--rationale", required=True); b.add_argument("--diff", action="append", default=[])
+    b.add_argument("--evidence", action="append", default=[]); b.add_argument("--judge", default="ranking_agent")
+    b = csub.add_parser("evolve", help="create an evolved hypothesis from one or more parent hypotheses")
+    b.add_argument("project"); b.add_argument("parents", nargs="+")
+    b.add_argument("--mode", choices=["refine", "combine", "contrast"], default="refine")
+    b.add_argument("--title", required=True); b.add_argument("--statement", required=True)
+    b.add_argument("--mechanism", default=""); b.add_argument("--genes", default=None)
+    b.add_argument("--pathways", default=None); b.add_argument("--cell-types", dest="cell_types", default=None)
+    b.add_argument("--predict", action="append", default=None); b.add_argument("--cite", action="append", default=[])
+    b.add_argument("--evidence", action="append", default=[]); b.add_argument("--by", default="evolution_agent")
+    b = csub.add_parser("verify", help="empirically verify hypotheses against results/tables and results/summary")
+    b.add_argument("project"); b.add_argument("--id", dest="hid", default=None)
+    b.add_argument("--padj", type=float, default=0.05); b.add_argument("--json", action="store_true")
+    b = csub.add_parser("auto-tournament", help="run deterministic empirical/review-grounded ranking matches")
+    b.add_argument("project"); b.add_argument("-n", type=int, default=None); b.add_argument("--json", action="store_true")
+    b = csub.add_parser("meta-review", help="draft or save Meta-Review Agent synthesis")
+    b.add_argument("project"); b.add_argument("--draft", action="store_true")
+    b.add_argument("--file", default=None); b.add_argument("--text", default=None)
+    b = csub.add_parser("brief", help="emit structured prompt context for one of the 6 Co-Scientist roles")
+    b.add_argument("project"); b.add_argument("role", choices=["generate", "reflect", "proximity", "rank", "evolve", "meta_review"])
+    b.add_argument("--json", action="store_true")
+    b = csub.add_parser("promote", help="promote winning hypothesis predictions into plan.yaml")
+    b.add_argument("project"); b.add_argument("id")
+    b = csub.add_parser("spawn", help="spawn a BioFlow sub-topic to computationally test a hypothesis")
+    b.add_argument("project"); b.add_argument("id"); b.add_argument("--question", default=None)
+    b.add_argument("--datasets", nargs="*", default=None); b.add_argument("--note", default="")
+
     args = ap.parse_args(argv)
     if args.cmd == "status":
         from . import status
@@ -447,6 +522,9 @@ def main(argv=None):
         return
     if args.cmd in ("fig", "figures"):
         _fig_cmd(args)
+        return
+    if args.cmd in ("cosci", "workbench"):
+        _cosci_cmd(args)
         return
     if args.cmd == "trace":
         from . import provenance as pv
@@ -1139,6 +1217,163 @@ def _library_cmd(args) -> None:
     if args.libcmd == "remove":
         library.delete_resource(args.id, base=base)
         print(f"removed {args.id}")
+        return
+
+
+def _cosci_cmd(args) -> None:
+    from pathlib import Path
+    from . import co_scientist as cs
+
+    if args.ccmd == "init":
+        wb = cs.init_workbench(
+            args.project, args.goal, effort=args.effort, compute_tier=args.tier,
+            constraints=args.constraint, focus_areas=args.focus, avoid=args.avoid,
+        )
+        print(f"Co-Scientist Workbench ready: {cs.cosci_dir(args.project)}")
+        print(f"  goal={wb['goal']} | effort={wb['effort']} | tier={wb['compute_tier']}")
+        return
+    if args.ccmd == "status":
+        st = cs.state(args.project)
+        if args.json:
+            print(json.dumps(st, indent=2, ensure_ascii=False, default=str))
+            return
+        wb = st["workbench"]
+        hyps = [h for h in st["hypotheses"] if h.get("status") != "archived"]
+        print(f"Co-Scientist Workbench · {st['project']} | effort={wb['effort']} | tier={wb['compute_tier']} | round={wb['round']}")
+        print(f"  Goal: {wb['goal']}")
+        if wb.get("focus_areas"):
+            print(f"  Focus: {', '.join(wb['focus_areas'])}")
+        if wb.get("constraints"):
+            print(f"  Constraints: {', '.join(wb['constraints'])}")
+        if wb.get("avoid"):
+            print(f"  Avoid: {', '.join(wb['avoid'])}")
+        print(f"  Hypotheses ({len(hyps)}) · Reviews ({len(st['reviews'])}) · Debates ({len(st['debates'])}) · Clusters ({len((st['proximity'] or {}).get('clusters') or [])}):")
+        for i, h in enumerate(hyps, 1):
+            emp = (h.get("empirical") or {}).get("status", "untested")
+            cl = f"C{h['cluster']}" if h.get("cluster") else "-"
+            print(f"    {i}. [{h['id']}] Elo={h['elo']:.1f} ({h['wins']}-{h['losses']}-{h['draws']}) "
+                  f"{cl} emp={emp} status={h['status']}  {h['title']}")
+        return
+    if args.ccmd == "steer":
+        wb = cs.update_steering(
+            args.project, goal=args.goal, effort=args.effort, compute_tier=args.tier,
+            constraints=args.constraint, focus_areas=args.focus, avoid=args.avoid,
+        )
+        note = None
+        if args.note:
+            note = cs.add_steering_note(args.project, args.note, by=args.by, role=args.role)
+        print(f"updated steering: effort={wb['effort']} tier={wb['compute_tier']}"
+              + (f" + note {note['id']}" if note else ""))
+        return
+    if args.ccmd == "add":
+        h = cs.add_hypothesis(
+            args.project, args.title, args.statement, mechanism=args.mechanism,
+            genes=args.genes, pathways=args.pathways, cell_types=args.cell_types,
+            predictions=args.predict, evidence=args.evidence, citations=args.cite, by=args.by,
+        )
+        print(json.dumps(h, indent=2, ensure_ascii=False) if args.json
+              else f"added {h['id']} (Elo {h['elo']:.1f}): {h['title']}")
+        return
+    if args.ccmd == "seed":
+        created = cs.seed_from_results(args.project, max_hypotheses=args.n)
+        if args.json:
+            print(json.dumps(created, indent=2, ensure_ascii=False))
+        else:
+            print(f"seeded {len(created)} hypothesis(es): " + ", ".join(h["id"] for h in created))
+        return
+    if args.ccmd == "review":
+        r = cs.add_review(
+            args.project, args.id,
+            novelty=args.novelty, plausibility=args.plausibility,
+            testability=args.testability, grounding=args.grounding,
+            verdict=args.verdict, strengths=args.strength, weaknesses=args.weakness,
+            flaws=args.flaw, suggestions=args.suggestion, evidence=args.evidence,
+            reviewer=args.reviewer,
+        )
+        print(f"recorded review {r['id']} for {r['hypothesis_id']}: overall={r['scores']['overall']}/5 ({r['verdict']})")
+        return
+    if args.ccmd == "proximity":
+        prox = cs.compute_proximity(args.project, threshold=args.threshold)
+        if args.json:
+            print(json.dumps(prox, indent=2, ensure_ascii=False))
+        else:
+            print(f"{len(prox['clusters'])} cluster(s), {len(prox['near_duplicates'])} near-duplicate pair(s)")
+            for c in prox["clusters"]:
+                print(f"  C{c['id']} ({c['label']}): {', '.join(c['members'])}")
+        return
+    if args.ccmd == "match":
+        ms = cs.suggest_matches(args.project, n=args.n)
+        if args.json:
+            print(json.dumps(ms, indent=2, ensure_ascii=False))
+        else:
+            for m in ms:
+                print(f"  {m['a']} ({m['a_elo']:.1f}) vs {m['b']} ({m['b_elo']:.1f})  gap={m['elo_gap']}")
+        return
+    if args.ccmd == "debate":
+        d = cs.record_debate(
+            args.project, args.a, args.b, args.winner, args.rationale,
+            key_differences=args.diff, decisive_evidence=args.evidence, judge=args.judge,
+        )
+        print(
+            f"match {d['id']} (winner={d['winner']}): "
+            f"{d['a']} {d['elo_before'][d['a']]:.1f}->{d['elo_after'][d['a']]:.1f} ({d['delta'][d['a']]:+.1f}), "
+            f"{d['b']} {d['elo_before'][d['b']]:.1f}->{d['elo_after'][d['b']]:.1f} ({d['delta'][d['b']]:+.1f})"
+        )
+        return
+    if args.ccmd == "evolve":
+        h = cs.evolve_hypothesis(
+            args.project, args.parents, args.title, args.statement,
+            mode=args.mode, mechanism=args.mechanism,
+            genes=args.genes, pathways=args.pathways, cell_types=args.cell_types,
+            predictions=args.predict, evidence=args.evidence, citations=args.cite, by=args.by,
+        )
+        print(f"evolved {h['id']} ({h['evolution_mode']} from {','.join(h['parents'])}, Elo {h['elo']:.1f}): {h['title']}")
+        return
+    if args.ccmd == "verify":
+        res = cs.verify_empirical(args.project, hid=args.hid, padj_cutoff=args.padj)
+        if args.json:
+            print(json.dumps([{"id": h["id"], "empirical": h["empirical"]} for h in res], indent=2, ensure_ascii=False))
+        else:
+            for h in res:
+                e = h["empirical"]
+                print(f"  {h['id']}: {e['status']} — {e['summary']}")
+        return
+    if args.ccmd == "auto-tournament":
+        res = cs.run_empirical_tournament(args.project, n_matches=args.n)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"ran {len(res)} empirical tournament match(es)")
+            for d in res:
+                print(f"  {d['id']}: {d['a']} vs {d['b']} -> {d['winner']} ({d['rationale']})")
+        return
+    if args.ccmd == "meta-review":
+        if args.file:
+            p = cs.write_meta_review(args.project, Path(args.file).read_text(encoding="utf-8"))
+            print(p)
+        elif args.text:
+            p = cs.write_meta_review(args.project, args.text)
+            print(p)
+        else:
+            txt = cs.draft_meta_review(args.project)
+            print(txt)
+        return
+    if args.ccmd == "brief":
+        b = cs.agent_brief(args.project, args.role)
+        if args.json:
+            print(json.dumps(b, indent=2, ensure_ascii=False))
+        else:
+            print(f"[{b['role']}] {b['project']}\n{b['instruction']}\n")
+            print(json.dumps({k: v for k, v in b.items() if k not in ("role", "project", "instruction")},
+                             indent=2, ensure_ascii=False))
+        return
+    if args.ccmd == "promote":
+        res = cs.promote_to_plan(args.project, args.id)
+        print(f"promoted {res['hypothesis']} -> plan.yaml (+{len(res['added'])} predictions, total {res['total_plan_hypotheses']})")
+        return
+    if args.ccmd == "spawn":
+        t = cs.spawn_subtopic(args.project, args.id, question=args.question, datasets=args.datasets, note=args.note)
+        print(t)
         return
 
 

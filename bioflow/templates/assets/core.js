@@ -67,7 +67,7 @@ async function poll(){
       document.body.appendChild(d); }
     const rtPoll = route();
     const studioOpen = /^#\/studio\//.test(location.hash);
-    const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName) && (rtPoll.paper || rtPoll.fig || studioOpen || /^#\/lib/.test(location.hash));
+    const typing = document.activeElement && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName) && (rtPoll.paper || rtPoll.fig || rtPoll.workbench || studioOpen || /^#\/lib/.test(location.hash));
     const figBusy = typeof FV !== "undefined" && !!(FV.drawing || FV.draft);
     const libBusy = typeof LIB !== "undefined" && !!(LIB.uploading || LIB.editing);
     if (S && v !== S.version && !typing && !figBusy && !libBusy){

@@ -238,7 +238,11 @@ def _scope_manifests(root: Path, base: Path, *, only_scopes: set[str] | None = N
             if want is not None and proj_scope not in want:
                 continue
             tent: list[tuple[str, int, int]] = []
-            local_files = ["project.json", "plan.yaml", "progress.md", "todo.md", "results/run_params.jsonl"]
+            local_files = [
+                "project.json", "plan.yaml", "progress.md", "todo.md", "results/run_params.jsonl",
+                "co_scientist/workbench.yaml", "co_scientist/hypotheses.json",
+                "co_scientist/reviews.jsonl", "co_scientist/debates.jsonl", "co_scientist/meta_review.md",
+            ]
             if proj != prog_root:
                 local_files.extend(["datasets.yaml", "decisions.yaml", "edits.jsonl", "literature/library.json"])
             for fname in local_files:
@@ -925,6 +929,58 @@ def _collect_topic_only(proj: Path, base: Path) -> tuple[list[dict], list[dict]]
                 "date": str(m.get("created") or "")[:10],
                 "meta": {"slot": m.get("slot")},
             })
+
+    cdir = proj / "co_scientist"
+    if cdir.is_dir():
+        hf = cdir / "hypotheses.json"
+        if hf.is_file():
+            raw_h = hf.read_text(encoding="utf-8")
+            h_lines = raw_h.splitlines()
+            try:
+                hstore = json.loads(raw_h)
+            except ValueError:
+                hstore = {}
+            h_cur = 0
+            for h in (hstore.get("hypotheses") or []):
+                if not isinstance(h, dict) or not h.get("id"):
+                    continue
+                hid = str(h["id"])
+                ln = _find_json_line(h_lines, [hid, h.get("title", "")[:50]], start=h_cur)
+                h_cur = ln
+                emp = (h.get("empirical") or {}).get("status", "untested")
+                chunks.append({
+                    "scope": scope,
+                    "kind": "hypothesis",
+                    "title": f"{tid} · {hid}: {h.get('title', '')}",
+                    "body": (
+                        f"{h.get('statement', '')} {h.get('mechanism', '')} "
+                        f"genes={','.join(h.get('genes') or [])} "
+                        f"pathways={','.join(h.get('pathways') or [])} "
+                        f"elo={h.get('elo')} status={h.get('status')} empirical={emp}"
+                    ),
+                    "source_file": f"{prefix}/co_scientist/hypotheses.json",
+                    "source_line": ln,
+                    "project": tid,
+                    "entity_id": hid,
+                    "date": str(h.get("updated") or h.get("created") or "")[:10],
+                    "meta": {"elo": h.get("elo"), "status": h.get("status"), "empirical": emp},
+                })
+        mf_cs = cdir / "meta_review.md"
+        if mf_cs.is_file():
+            mtxt = mf_cs.read_text(encoding="utf-8").strip()
+            if mtxt:
+                chunks.append({
+                    "scope": scope,
+                    "kind": "hypothesis",
+                    "title": f"{tid} · Co-Scientist Meta-Review",
+                    "body": mtxt,
+                    "source_file": f"{prefix}/co_scientist/meta_review.md",
+                    "source_line": 1,
+                    "project": tid,
+                    "entity_id": "meta_review",
+                    "date": "",
+                    "meta": {"doc": "meta_review"},
+                })
 
     return chunks, card_hist
 

@@ -615,6 +615,22 @@ def draft_report(project, title: str | None = None) -> Path:
             "Study counts, direction agreement and heterogeneity are recorded in meta_de.csv.",
             "",
         ]
+    from . import co_scientist as _cs
+    cs_lines = _cs.report_section(project)
+    if cs_lines:
+        hyps = _cs.load_hypotheses(project, include_archived=False)
+        cs_nums = [
+            ("hypotheses", len(hyps)),
+            ("reviews", len(_cs.load_reviews(project))),
+            ("debates", len(_cs.load_debates(project))),
+            *[(f"{h['id']} elo", float(h["elo"])) for h in hyps[:6]],
+            *[(f"{h['id']} wins", int(h["wins"])) for h in hyps[:6]],
+            *[(f"{h['id']} losses", int(h["losses"])) for h in hyps[:6]],
+            *[(f"{h['id']} draws", int(h["draws"])) for h in hyps[:6]],
+        ]
+        _numbers_table(project, "_co_scientist", cs_nums)
+        idx = L.index("## Decision log")
+        L[idx:idx] = cs_lines
     waiting = [q for q in decisions.pending(project)]
     if waiting:
         L.insert(2, "> **Waiting for decisions:** " + "; ".join(f"{q.get('dataset') or ''} {q['title']}"

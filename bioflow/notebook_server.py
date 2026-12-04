@@ -135,6 +135,7 @@ ASSET_ORDER = (
     "core.js",
     "project.js",
     "paper.js",
+    "workbench.js",
     "library.js",
     "studio.js",
     "tables.js",
@@ -424,6 +425,16 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                         return self._send(200, {"exists": False, "has_report": (proj / "report" / "report.md").exists()})
                     return self._send(200, dict(paper.state(proj, q.get("v") or None, q.get("compare") or None),
                                                 exists=True))
+                if path == "/api/cosci":
+                    from . import co_scientist as cs
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    return self._send(200, cs.state(proj))
+                if path == "/api/cosci/brief":
+                    from . import co_scientist as cs
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    return self._send(200, cs.agent_brief(proj, q.get("role") or "generate"))
                 if path == "/api/report":
                     q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
                     proj = self._project(q["project"])
@@ -690,6 +701,159 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 raise KeyError(act)
             return dict(figure_review.state(proj, stem), ok=True, state=_state(base, readonly=readonly))
 
+        def _cosci(self, proj, path, req) -> dict:
+            from . import co_scientist as cs
+            from .project import topic_id
+            act = path[len("/api/cosci/"):]
+            extra: dict = {}
+            if act == "init":
+                wb = cs.init_workbench(
+                    proj, str(req.get("goal") or ""),
+                    effort=str(req.get("effort") or "standard"),
+                    compute_tier=str(req.get("compute_tier") or "auto"),
+                    constraints=req.get("constraints"),
+                    focus_areas=req.get("focus_areas"),
+                    avoid=req.get("avoid"),
+                )
+                edits.record(proj, "Co-Scientist 工作台", "", wb["goal"], "初始化", "co_scientist/workbench.yaml")
+            elif act == "steer":
+                before = cs.load_workbench(proj)
+                wb = cs.update_steering(
+                    proj,
+                    goal=req.get("goal"),
+                    effort=req.get("effort"),
+                    compute_tier=req.get("compute_tier"),
+                    constraints=req.get("constraints"),
+                    focus_areas=req.get("focus_areas"),
+                    avoid=req.get("avoid"),
+                )
+                note = None
+                if str(req.get("note") or "").strip():
+                    note = cs.add_steering_note(
+                        proj, str(req["note"]),
+                        by=str(req.get("by") or "user"),
+                        role=str(req.get("role") or "wet_lab"),
+                    )
+                    extra["note"] = note
+                    edits.record(proj, "工作台引导", "", f"[{note['role']}] {note['text']}", "新增引导",
+                                 f"co_scientist/workbench.yaml {note['id']}")
+                else:
+                    edits.record(
+                        proj, "工作台引导",
+                        f"effort={before['effort']} tier={before['compute_tier']}",
+                        f"effort={wb['effort']} tier={wb['compute_tier']} goal={wb['goal'][:60]}",
+                        where="co_scientist/workbench.yaml",
+                    )
+            elif act == "note/status":
+                note = cs.set_steering_note_status(proj, str(req["id"]), str(req["status"]))
+                edits.record(proj, "工作台引导", "", f"{note['id']} -> {note['status']}", "更新状态",
+                             f"co_scientist/workbench.yaml {note['id']}")
+            elif act == "hypothesis":
+                h = cs.add_hypothesis(
+                    proj, str(req["title"]), str(req["statement"]),
+                    mechanism=str(req.get("mechanism") or ""),
+                    genes=req.get("genes"),
+                    pathways=req.get("pathways"),
+                    cell_types=req.get("cell_types"),
+                    predictions=req.get("predictions"),
+                    evidence=req.get("evidence"),
+                    citations=req.get("citations"),
+                    evolution_mode=str(req.get("evolution_mode") or "human"),
+                    by=str(req.get("by") or "user"),
+                )
+                cs.compute_proximity(proj)
+                extra["hypothesis"] = h
+                edits.record(proj, "科学假设", "", f"{h['id']}: {h['title']}", "新增", "co_scientist/hypotheses.json")
+            elif act == "vote":
+                h = cs.vote_hypothesis(proj, str(req["id"]), str(req["action"]))
+                extra["hypothesis"] = h
+                edits.record(proj, "科学假设", "", f"{h['id']} {req['action']}", "评价",
+                             f"co_scientist/hypotheses.json {h['id']}")
+            elif act == "comment":
+                c = cs.comment_hypothesis(
+                    proj, str(req["id"]), str(req["text"]),
+                    by=str(req.get("by") or "user"),
+                    role=str(req.get("role") or "wet_lab"),
+                )
+                extra["comment"] = c
+                edits.record(proj, "假设协作讨论", "", f"{req['id']} [{c['role']}]: {c['text']}", "新增",
+                             f"co_scientist/hypotheses.json {req['id']}")
+            elif act == "review":
+                r = cs.add_review(
+                    proj, str(req["id"]),
+                    novelty=float(req["novelty"]),
+                    plausibility=float(req["plausibility"]),
+                    testability=float(req["testability"]),
+                    grounding=float(req["grounding"]),
+                    verdict=str(req.get("verdict") or "revise"),
+                    strengths=req.get("strengths"),
+                    weaknesses=req.get("weaknesses"),
+                    flaws=req.get("flaws"),
+                    suggestions=req.get("suggestions"),
+                    evidence=req.get("evidence"),
+                    reviewer=str(req.get("reviewer") or "user"),
+                )
+                extra["review"] = r
+                edits.record(proj, "假设评审", "", f"{r['hypothesis_id']} {r['scores']['overall']}/5 ({r['verdict']})",
+                             "评审", f"co_scientist/reviews.jsonl {r['id']}")
+            elif act == "debate":
+                d = cs.record_debate(
+                    proj, str(req["a"]), str(req["b"]), str(req["winner"]), str(req["rationale"]),
+                    key_differences=req.get("key_differences"),
+                    decisive_evidence=req.get("decisive_evidence"),
+                    judge=str(req.get("judge") or "user"),
+                )
+                extra["debate"] = d
+                edits.record(proj, "假设锦标赛", "", f"{d['a']} vs {d['b']} -> {d['winner']}", "辩论裁决",
+                             f"co_scientist/debates.jsonl {d['id']}")
+            elif act == "evolve":
+                parents = req.get("parents") or ([req["parent"]] if req.get("parent") else [])
+                h = cs.evolve_hypothesis(
+                    proj, [str(x) for x in parents], str(req["title"]), str(req["statement"]),
+                    mode=str(req.get("mode") or "refine"),
+                    mechanism=str(req.get("mechanism") or ""),
+                    genes=req.get("genes"),
+                    pathways=req.get("pathways"),
+                    cell_types=req.get("cell_types"),
+                    predictions=req.get("predictions"),
+                    evidence=req.get("evidence"),
+                    citations=req.get("citations"),
+                    by=str(req.get("by") or "user"),
+                )
+                cs.compute_proximity(proj)
+                extra["hypothesis"] = h
+                edits.record(proj, "假设演化", ",".join(h["parents"]), f"{h['id']}: {h['title']}", h["evolution_mode"],
+                             "co_scientist/hypotheses.json")
+            elif act == "proximity":
+                extra["proximity"] = cs.compute_proximity(proj, threshold=float(req.get("threshold") or 0.28))
+            elif act == "verify":
+                cs.verify_empirical(proj, hid=req.get("id") or None)
+            elif act == "seed":
+                extra["seeded"] = cs.seed_from_results(proj, max_hypotheses=int(req.get("n") or 4))
+            elif act == "tournament":
+                extra["matches"] = cs.run_empirical_tournament(proj, n_matches=req.get("n"))
+            elif act == "meta-review":
+                if req.get("draft"):
+                    cs.draft_meta_review(proj)
+                else:
+                    cs.write_meta_review(proj, str(req.get("text") or ""))
+                edits.record(proj, "元评审", "", "更新 Co-Scientist Meta-Review", "保存", "co_scientist/meta_review.md")
+            elif act == "promote":
+                extra["promoted"] = cs.promote_to_plan(proj, str(req["id"]), by="user")
+                edits.record(proj, "采纳假设到方案", "", f"{req['id']} -> plan.yaml", "采纳", "plan.yaml")
+            elif act == "spawn":
+                t = cs.spawn_subtopic(
+                    proj, str(req["id"]),
+                    question=req.get("question") or None,
+                    datasets=req.get("datasets") or None,
+                    note=str(req.get("note") or ""),
+                )
+                extra["topic_id"] = topic_id(t)
+                edits.record(proj, "假设派生小课题", str(req["id"]), topic_id(t), "派生", f"topics/{t.name}")
+            else:
+                raise KeyError(act)
+            return dict(cs.state(proj), ok=True, state=_state(base, readonly=readonly), **extra)
+
         def do_POST(self):
             path = urlparse(self.path).path
             ok, _ = self._check_auth()
@@ -863,6 +1027,8 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     return self._send(200, self._paper(proj, path, req))
                 if path.startswith("/api/figure/"):
                     return self._send(200, self._figure(proj, path, req))
+                if path.startswith("/api/cosci/"):
+                    return self._send(200, self._cosci(proj, path, req))
                 if path == "/api/report/draft":
                     from . import draft
                     rdir = proj.resolve() / "report"

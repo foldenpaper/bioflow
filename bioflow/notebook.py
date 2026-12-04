@@ -427,6 +427,8 @@ def _topic_mtime(
             mtimes.append(mt)
     mtimes.extend(_gate_mtimes(project))
     mtimes.extend(fig_mtimes if fig_mtimes is not None else _fr.figures_mtimes(project))
+    from . import co_scientist as _cs
+    mtimes.extend(_cs.mtimes(project))
     return max(mtimes, default=0)
 
 
@@ -455,7 +457,7 @@ def summarize(project) -> dict:
     fig_meta, fig_mtimes = _fr.scan_figures(project)
     figs = [f["name"] for f in fig_meta]
     mtime = _topic_mtime(project, report_map=report_map, fig_mtimes=fig_mtimes)
-    from . import adhoc as _ad
+    from . import adhoc as _ad, co_scientist as _cs
     sub = is_subtopic(project)
     return {
         "name": topic_id(project),
@@ -472,6 +474,7 @@ def summarize(project) -> dict:
         "figures": figs,
         "figure_meta": fig_meta,
         "adhoc": _ad.list_steps(project),
+        "co_scientist": _cs.summary(project),
         "has_plan": (project / "plan.md").exists() or (project / "plan.yaml").exists(),
         "decisions": dec,
         "gate": gates,
@@ -718,6 +721,8 @@ def _sync_one(src: Path, dst: Path) -> None:
         if item.is_dir():
             if item.name == "results":
                 _copy_results_preserving_review(item, dst / item.name)
+            elif item.name == "co_scientist" and (dst / item.name).exists():
+                continue  # keep local human steering & workbench state on Colab sync
             else:
                 shutil.copytree(item, dst / item.name, dirs_exist_ok=True)
         elif not (item.name == "project.json" and (dst / item.name).exists()):

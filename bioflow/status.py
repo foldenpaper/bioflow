@@ -220,6 +220,8 @@ def overview(base=None, *, live_colab: bool = False) -> dict:
             pending_asks = sum(1 for d in decs if d.get("level") == "ask" and d.get("status") == "pending")
             n_figs = len(_scandir_files(proj / "results" / "figures", exts=(".png",)))
             n_scripts = len(_scandir_files(proj / "scripts", exts=_SCRIPT_EXTS))
+            from . import co_scientist as _cs
+            cs_sum = _cs.summary(proj)
             projects.append({
                 "id": tid,
                 "program": program_of(proj).name,
@@ -234,6 +236,7 @@ def overview(base=None, *, live_colab: bool = False) -> dict:
                 "pending_asks": pending_asks,
                 "n_figures": n_figs,
                 "n_scripts": n_scripts,
+                "co_scientist": cs_sum,
             })
     return {
         "env": _local_env(eff_base, live_colab=live_colab),
@@ -426,8 +429,14 @@ def project_status(target, base=None, *, live_colab: bool = False) -> dict:
         "scripts": scripts,
         "palette_lock": palette_keys,
         "latest_run": _latest_run(proj),
+        "co_scientist": _cosci_summary(proj),
         "env": _local_env(eff_base, live_colab=live_colab),
     }
+
+
+def _cosci_summary(proj: Path) -> dict | None:
+    from . import co_scientist as _cs
+    return _cs.summary(proj)
 
 
 def _format_env_lines(env: dict) -> list[str]:
@@ -464,6 +473,9 @@ def format_overview(data: dict) -> str:
             flags.append(f"todo={p['todo_open']}")
         if p["pending_asks"]:
             flags.append(f"ask={p['pending_asks']}")
+        cs_s = p.get("co_scientist")
+        if cs_s and cs_s.get("n_hypotheses"):
+            flags.append(f"cosci={cs_s['n_hypotheses']}")
         flag_s = ("  [" + ", ".join(flags) + "]") if flags else ""
         lines.append(
             f"  {p['id']:<38} {p['pct']:>3}% ({p['steps_done']}/{p['steps_total']}) "
@@ -540,6 +552,16 @@ def format_project(data: dict) -> str:
         lines.append(
             f"\nLatest run: {lr.get('id')} status={lr.get('status')} "
             f"runtime={lr.get('runtime_min')}m accel={lr.get('accelerator')}"
+        )
+
+    cs_s = data.get("co_scientist")
+    if cs_s:
+        top = cs_s.get("top")
+        top_s = f" | top={top['id']} (Elo {top['elo']:.1f}, {top['status']}): {top['title']}" if top else ""
+        lines.append(
+            f"\nCo-Scientist Workbench: effort={cs_s['effort']} tier={cs_s['compute_tier']} "
+            f"hypotheses={cs_s['n_hypotheses']} reviews={cs_s['n_reviews']} debates={cs_s['n_debates']} "
+            f"supported={cs_s['n_supported']}{top_s}"
         )
 
     return "\n".join(lines)
