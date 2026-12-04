@@ -134,6 +134,7 @@ ASSET_ORDER = (
     "app.css",
     "core.js",
     "project.js",
+    "env.js",
     "paper.js",
     "library.js",
     "studio.js",
@@ -361,6 +362,11 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                 if path == "/api/colab":
                     from . import colab_monitor
                     return self._send(200, colab_monitor.status(base))
+                if path == "/api/env":
+                    from . import envinspect
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"]) if q.get("project") else None
+                    return self._send(200, envinspect.panel(base, proj))
                 if path == "/api/kb":
                     from . import knowledge
                     return self._send(200, knowledge.index(base))
@@ -794,6 +800,15 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                         return self._send(200, {"ok": True, "resources": library.list_resources(base=base)})
                     except (zipfile.BadZipFile, ET.ParseError, OSError, yaml.YAMLError) as e:
                         return self._send(400, {"error": _sanitize_error(e, base, proj)})
+                if path == "/api/env/refresh":
+                    from . import colab_monitor, envinspect
+                    name = str(req["session"])
+                    live = {x["name"]: x for x in colab_monitor.status(base)["sessions"]}
+                    if name not in live:
+                        return self._send(404, {"error": "这个会话不在运行"})
+                    envinspect.snapshot(base, name, live[name].get("project"), source="manual")
+                    proj = self._project(req["project"]) if req.get("project") else None
+                    return self._send(200, dict(envinspect.panel(base, proj), ok=True))
                 if path.startswith("/api/colab/"):
                     from . import colab_monitor
                     if path == "/api/colab/stop":

@@ -209,6 +209,8 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
         note = f"{out.n_obs:,} × {out.n_vars:,}"
     notebook.record_method_run(project, card, dataset, "done", note or "", auto_note=auto, params=used)
     if project is not None:  # every table and plot-data file this step wrote, with its checksum
+        from .envinspect import describe_step  # what the step returned, for the notebook's 环境 pane
         provenance.end_step(project, sid, "done", note or "",
-                            shape=[int(out.n_obs), int(out.n_vars)] if hasattr(out, "n_obs") else None)
+                            shape=[int(out.n_obs), int(out.n_vars)] if hasattr(out, "n_obs") else None,
+                            obj=describe_step(out))
     return out
