@@ -203,6 +203,7 @@ run again: answered decisions are not asked twice. The report appends the decisi
 | `bioflow/refs.py` | Reference library (`literature/library.json`, `support.json`), PubMed/Crossref verification, `[@key]` citations, numbering, BibTeX/RIS, Zotero (`python -m bioflow refs`) |
 | `bioflow/paper.py`, `bundle.py` | Manuscript versions, user comments, revisions (`<topic>/paper/`, `python -m bioflow paper`), and journal submission bundles (`paper bundle`) |
 | `bioflow/figure_review.py` | Figure visual box annotations, immutable version snapshots, and Figure Studio bundles (`results/figures/review/`, `python -m bioflow fig`) |
+| `bioflow/archive.py` | Reversible archiving of superseded figures, tables, and plot_data into `results/_archive/<bundle>/` out of main view (`python -m bioflow archive list\|put\|restore`, Notebook archive drawer) |
 | `bioflow/edits.py` | Edit log of the user's saves in the page (`edits.jsonl`, `python -m bioflow edits`) |
 | `bioflow/baidu_sync.py` | Zero-local-traffic Baidu Netdisk -> Google Drive cloud pull via Colab CPU (`python -m bioflow baidu`) |
 | `bioflow/doctor.py` | Read-only environment, method-card, benchmark, and project/sub-topic health diagnostics (`python -m bioflow doctor`) |

@@ -391,6 +391,8 @@ def project_status(target, base=None, *, live_colab: bool = False) -> dict:
         except (OSError, ValueError):
             palette_keys = {}
 
+    from . import archive as _ar
+    arch = _ar.list_archives(proj)
     return {
         "id": topic_id(proj),
         "path": str(proj),
@@ -421,6 +423,14 @@ def project_status(target, base=None, *, live_colab: bool = False) -> dict:
         "progress": progress_compact,
         "tables": _scan_tables(proj),
         "figures": figures,
+        "archive": {
+            "n_bundles": arch["n_bundles"],
+            "n_items": arch["n_items"],
+            "n_figures": arch["n_figures"],
+            "n_tables": arch["n_tables"],
+            "n_plot_data": arch["n_plot_data"],
+            "bundles": [b["id"] for b in arch["bundles"]],
+        },
         "next_figure_hint": next_hint,
         "processed": processed,
         "scripts": scripts,
@@ -521,6 +531,13 @@ def format_project(data: dict) -> str:
     for f in figs:
         chk = f"ok={f['ok']} v{f['style_version']} issues={f['n_issues']}" if f["ok"] is not None else "no check"
         lines.append(f"  - {f['name']} ({chk})")
+
+    arch = data.get("archive") or {}
+    if arch.get("n_items"):
+        lines.append(
+            f"\nArchived: {arch['n_bundles']} bundle(s) ({', '.join(arch.get('bundles') or [])}) · "
+            f"figs={arch.get('n_figures', 0)} tables={arch.get('n_tables', 0)} plot_data={arch.get('n_plot_data', 0)}"
+        )
 
     if data["scripts"]:
         lines.append(f"\nScripts ({len(data['scripts'])}):")

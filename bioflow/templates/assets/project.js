@@ -137,12 +137,13 @@ function timeline(p){
   if (!ds.length) return h + `<section class="card sec"><div class="empty">还没有登记分析步骤。方案确认后运行 <code>bioflow run</code>，每一步和它的产出会按顺序出现在这里。</div></section>`;
   const fMeta = Object.fromEntries((p.figure_meta || []).map(x => [x.name, x]));
   const used = new Set();
+  const ro = Boolean(STATIC || (S && S.readonly));
   const figCard = f => { used.add(f); const stem = f.replace(/\.png$/i,""), fm = fMeta[f] || {};
     const u = STATIC ? "" : `/fig/${encodeURIComponent(p.name)}/${encodeURIComponent(f)}`;
     const ok = fm.check_ok === false ? `<span class="c-bad">${fm.n_issues||1} 项待修</span>` : fm.check_ok === true ? `<span class="c-ok">✓ 检查通过</span>` : "";
     return `<div class="ocard"><a class="oth" href="${STATIC?(u||"#"):`${rp}/fig/${encodeURIComponent(stem)}`}">${u?`<img loading="lazy" src="${u}">`:""}</a>
       <div><b>${esc(stem)}</b><div class="sub xxs">${ok}${fm.open?` · <span class="c-acc">${fm.open} 条批注</span>`:""}${(fm.n_versions||1)>1?` · ${V3(fm.current||1)}`:""}</div>
-      ${STATIC?"":`<div class="olinks"><a href="${rp}/fig/${encodeURIComponent(stem)}">批注</a><a href="${rp}/trace/${encodeURIComponent("results/figures/"+f)}">溯源</a><a href="${u}" target="_blank" rel="noopener noreferrer">原图</a></div>`}</div></div>`; };
+      ${STATIC?"":`<div class="olinks"><a href="${rp}/fig/${encodeURIComponent(stem)}">批注</a><a href="${rp}/trace/${encodeURIComponent("results/figures/"+f)}">溯源</a><a href="${u}" target="_blank" rel="noopener noreferrer">原图</a>${ro?"":`<button type="button" class="olnk" data-archive-fig="${esc(stem)}" data-proj="${esc(p.name)}">归档</button>`}</div>`}</div></div>`; };
   h += ds.map(([id, rows]) => {
     const meta = p.datasets.find(x=>String(x.id)===id) || {};
     const act = rows.filter(r=>r.status!=="skip"), d = act.filter(r=>r.status==="done").length;
@@ -165,7 +166,41 @@ function timeline(p){
       <div class="sub xs">${p.has_report?"在线阅读、核验数字和统计单位、导出 DOCX":"进入报告页一键起草，或运行 <code>bioflow draft</code>"}</div></li>
     <li class="ev s-${P?"done":"todo"}"><a class="evh" href="${rp}/paper"><b>论文</b><span class="est">${P?V3(P.current)+" · 共 "+P.n_versions+" 版":"未起草"}</span></a>
       <div class="sub xs">${P?`${esc(P.title)}${P.open?` · <span class="c-acc">${P.open} 条批注待处理</span>`:""}`:"报告完成后由报告起草"}</div></li></ol></section>`;
+  h += archiveSection(p);
   return h;
+}
+function archiveSection(p){
+  const A = p.archive;
+  if (!A || !A.n_items) return "";
+  const ro = Boolean(STATIC || (S && S.readonly));
+  const parts = [];
+  if (A.n_figures) parts.push(`${A.n_figures} 张图`);
+  if (A.n_tables) parts.push(`${A.n_tables} 张表`);
+  if (A.n_plot_data) parts.push(`${A.n_plot_data} 个绘图数据`);
+  const fmtBytes = b => b >= 1048576 ? `${(b/1048576).toFixed(1)} MB` : b >= 1024 ? `${Math.round(b/1024)} KB` : `${b} B`;
+  const kindZh = {figure:"图", table:"表", plot_data:"数据"};
+  const blocks = (A.bundles || []).map(b => {
+    const figs = (b.items || []).filter(it => it.kind === "figure");
+    const others = (b.items || []).filter(it => it.kind !== "figure");
+    const figHtml = figs.length ? `<div class="outs" style="margin-top:8px">${figs.map(it => {
+      const thumb = (!STATIC && it.has_png)
+        ? `<img loading="lazy" src="/api/archive/file?project=${encodeURIComponent(p.name)}&bundle=${encodeURIComponent(b.id)}&item=${encodeURIComponent(it.id)}">`
+        : "";
+      return `<div class="ocard"><div class="oth">${thumb}</div><div><b>${esc(it.name)}</b>
+        <div class="sub xxs">${it.n_entries} 个文件 · ${fmtBytes(it.bytes||0)}${it.note?` · ${esc(it.note)}`:""}</div>
+        ${ro?"":`<div class="olinks"><button type="button" class="olnk" data-archive-restore="${esc(b.id)}" data-item="${esc(it.id)}" data-proj="${esc(p.name)}">还原至主线</button></div>`}</div></div>`;
+    }).join("")}</div>` : "";
+    const otherHtml = others.length ? `<div class="arch-list">${others.map(it =>
+      `<div class="arch-row"><span class="chip">${esc(kindZh[it.kind]||it.kind)}</span><code>${esc(it.name)}</code>
+        <span class="sub xxs">${fmtBytes(it.bytes||0)}${it.note?` · ${esc(it.note)}`:""}</span>
+        ${ro?"":`<button type="button" class="olnk" style="margin-left:auto" data-archive-restore="${esc(b.id)}" data-item="${esc(it.id)}" data-proj="${esc(p.name)}">还原</button>`}</div>`
+    ).join("")}</div>` : "";
+    return `<div class="arch-bundle"><div class="arch-bhd"><div><b>${esc(b.id)}</b>${b.title?` · ${esc(b.title)}`:""}
+        <div class="sub xxs">${esc((b.updated||b.created||"").slice(0,16).replace("T"," "))}${b.note?` · ${esc(b.note)}`:""}</div></div>
+      ${ro?"":`<button type="button" class="btn ghost sm" data-archive-restore="${esc(b.id)}" data-proj="${esc(p.name)}">全部还原</button>`}</div>
+      ${figHtml}${otherHtml}</div>`;
+  }).join("");
+  return `<section class="card sec tlc"><details class="arch-box"><summary>已归档结果 <small>results/_archive · ${A.n_bundles} 组 · ${parts.join(" · ")}（不参与主线展示）</small></summary>${blocks}</details></section>`;
 }
 function railFor(p){
   const rp = `#/p/${encodeURIComponent(p.name)}`, G = p.gate||[], E = p.edits||[], nNew = E.filter(e=>e.unread).length;
@@ -180,7 +215,8 @@ function railFor(p){
   ];
   if (!STATIC) links.push([`#/studio/${encodeURIComponent(p.name)}/palette`, "调色与重绘", ""], [`#/studio/${encodeURIComponent(p.name)}/tables`, "结果表浏览", ""]);
   h += `<section class="card sec"><div class="hd"><h2>课题资料</h2></div><div class="rl">${links.map(([u,l,r])=>`<a href="${u}">${l}<span class="sm">${r}</span></a>`).join("")}</div>
-    ${G.length?`<div class="sub xs" style="margin-top:10px">结果把关：${G.filter(x=>x.status==="pass"||x.status==="info").length}/${G.length} 个数据集通过</div>`:""}</section>`;
+    ${G.length?`<div class="sub xs" style="margin-top:10px">结果把关：${G.filter(x=>x.status==="pass"||x.status==="info").length}/${G.length} 个数据集通过</div>`:""}
+    ${p.archive&&p.archive.n_items?`<div class="sub xs" style="margin-top:6px">已归档：${p.archive.n_items} 项（折叠于页底，可随时还原）</div>`:""}</section>`;
   return h;
 }
 /* the secondary page: plan, datasets, decisions, runs, activity and edits */
@@ -1426,4 +1462,37 @@ document.addEventListener("click", e => {
   const fm = e.target.closest("[data-fmod]"), fs = e.target.closest("[data-fstatus]"), sk = e.target.closest("[data-skill]");
   if (fm){ kbFilter.mod = fm.dataset.fmod; render(); } else if (fs){ kbFilter.status = fs.dataset.fstatus; render(); }
   else if (sk){ kbFilter.skill = sk.dataset.skill; render(); }
+});
+document.addEventListener("click", async e => {
+  const af = e.target.closest("[data-archive-fig]");
+  if (af && !af.disabled){
+    if (STATIC || (S && S.readonly)){ toast("只读模式，不能修改"); return; }
+    const stem = af.dataset.archiveFig, proj = af.dataset.proj;
+    const note = window.prompt(`归档图表「${stem}」出主线（连同 PDF/检查/批注历史一并移入 results/_archive/，随时可还原）。\n可填归档备注（留空亦可，点取消放弃）：`, "");
+    if (note === null) return;
+    af.disabled = true;
+    try{
+      const r = await fetch("/api/archive/put", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({project: proj, kind: "figure", target: stem, note: note.trim()})});
+      const j = await r.json();
+      if (!r.ok || !j.ok){ toast("归档失败：" + (j.error || r.status)); af.disabled = false; return; }
+      if (j.state) S = j.state;
+      toast(`已归档至 results/_archive/${j.result.bundle}`); render();
+    } catch(_){ toast("归档请求失败"); af.disabled = false; }
+    return;
+  }
+  const ar = e.target.closest("[data-archive-restore]");
+  if (ar && !ar.disabled){
+    if (STATIC || (S && S.readonly)){ toast("只读模式，不能修改"); return; }
+    const bundle = ar.dataset.archiveRestore, item = ar.dataset.item || null, proj = ar.dataset.proj;
+    ar.disabled = true;
+    try{
+      const r = await fetch("/api/archive/restore", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({project: proj, bundle, item})});
+      const j = await r.json();
+      if (!r.ok || !j.ok){ toast("还原失败：" + (j.error || r.status)); ar.disabled = false; return; }
+      if (j.state) S = j.state;
+      toast(`已还原 ${j.restored.n_items} 项回主线`); render();
+    } catch(_){ toast("还原请求失败"); ar.disabled = false; }
+  }
 });

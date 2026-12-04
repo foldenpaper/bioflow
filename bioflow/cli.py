@@ -228,6 +228,25 @@ def main(argv=None):
     b.add_argument("project"); b.add_argument("figure")
     b = fsub.add_parser("redraw", help="redraw project figures from plot_data using style.json")
     b.add_argument("project"); b.add_argument("--dataset", default=None); b.add_argument("--style", default=None)
+    a = sub.add_parser("archive", help="archive superseded figures/tables out of main view (reversible)")
+    arsub = a.add_subparsers(dest="arcmd", required=True)
+    b = arsub.add_parser("list", help="list archived bundles and items in results/_archive/")
+    b.add_argument("project"); b.add_argument("--json", action="store_true")
+    b = arsub.add_parser("put", help="move figures, tables, or plot_data into results/_archive/<bundle>/")
+    b.add_argument("project")
+    b.add_argument("--bundle", default=None, help="archive bundle id (default: archived_YYYYMMDD)")
+    b.add_argument("--title", default="", help="short title for the archive bundle")
+    b.add_argument("--note", default="", help="reason for archiving")
+    b.add_argument("--fig", action="append", default=[], help="figure stem or filename in results/figures/ (repeatable)")
+    b.add_argument("--table", action="append", default=[], help="table path or glob under results/tables/ (repeatable)")
+    b.add_argument("--plot-data", dest="plot_data", action="append", default=[], help="plot_data path or glob under results/figures/plot_data/ (repeatable)")
+    b.add_argument("--by", default="agent")
+    b.add_argument("--json", action="store_true")
+    b = arsub.add_parser("restore", help="restore an archived item or entire bundle back to main results/")
+    b.add_argument("project"); b.add_argument("bundle")
+    b.add_argument("--item", default=None, help="single item id (e.g. a001); omit to restore whole bundle")
+    b.add_argument("--overwrite", action="store_true", help="overwrite live files if they already exist")
+    b.add_argument("--json", action="store_true")
     a = sub.add_parser("refs", help="reference library: add, import, verify, check citations, export BibTeX/RIS, Zotero")
     rsub = a.add_subparsers(dest="rcmd", required=True)
     b = rsub.add_parser("list", help="every entry with its verification"); b.add_argument("project")
@@ -517,6 +536,8 @@ def main(argv=None):
         return
     if args.cmd == "repro":
         return _repro(args)
+    if args.cmd == "archive":
+        return _archive_cmd(args)
     if args.cmd == "adhoc":
         from . import adhoc
         if args.acmd == "init":
@@ -1040,6 +1061,81 @@ def _fig_cmd(args) -> None:
     if args.fcmd == "redraw":
         rep = figures.redraw_project(proj, style=args.style, dataset=args.dataset)
         print(json.dumps(rep, indent=2, ensure_ascii=False))
+        return
+
+
+def _archive_cmd(args) -> None:
+    from pathlib import Path
+    from . import archive as ar, edits
+    from .project import default_base, resolve_topic
+
+    proj = Path(args.project)
+    proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
+
+    if args.arcmd == "list":
+        data = ar.list_archives(proj)
+        if args.json:
+            print(json.dumps(data, indent=2, ensure_ascii=False))
+            return
+        if not data["bundles"]:
+            print("no archived results in results/_archive/")
+            return
+        print(
+            f"Archive: {data['n_bundles']} bundle(s) · {data['n_items']} item(s) "
+            f"(figures={data['n_figures']}, tables={data['n_tables']}, plot_data={data['n_plot_data']})"
+        )
+        for b in data["bundles"]:
+            meta_s = f" — {b['title']}" if b.get("title") else ""
+            note_s = f" ({b['note']})" if b.get("note") else ""
+            print(f"\n[{b['id']}]{meta_s}{note_s}")
+            for it in b["items"]:
+                print(f"  {it['id']}  {it['kind']:<9}  {it['name']}  ({it['n_entries']} file/dir)")
+        return
+
+    if args.arcmd == "put":
+        figs = list(args.fig or [])
+        tbls = ar.expand_patterns(proj, args.table or [], base_prefix="results/tables/") if args.table else []
+        pds = ar.expand_patterns(proj, args.plot_data or [], base_prefix="results/figures/plot_data/") if args.plot_data else []
+        if not figs and not tbls and not pds:
+            sys.exit("specify at least one --fig, --table, or --plot-data to archive")
+        added = []
+        bundle_used = args.bundle
+        for f in figs:
+            res = ar.archive_figure(proj, f, bundle=bundle_used, title=args.title, note=args.note, by=args.by)
+            bundle_used = res["bundle"]
+            added.append(res["item"])
+        for t in tbls:
+            res = ar.archive_table(proj, t, bundle=bundle_used, title=args.title, note=args.note, by=args.by)
+            bundle_used = res["bundle"]
+            added.append(res["item"])
+        for pd_rel in pds:
+            res = ar.archive_plot_data(proj, pd_rel, bundle=bundle_used, title=args.title, note=args.note, by=args.by)
+            bundle_used = res["bundle"]
+            added.append(res["item"])
+        edits.record(
+            proj, "归档", "", f"归档 {len(added)} 项至 results/_archive/{bundle_used}",
+            "归档", f"results/_archive/{bundle_used}", by=args.by, note=args.note,
+        )
+        out = {"bundle": bundle_used, "n_archived": len(added), "items": added}
+        if args.json:
+            print(json.dumps(out, indent=2, ensure_ascii=False))
+        else:
+            print(f"archived {len(added)} item(s) -> results/_archive/{bundle_used}/")
+            for it in added:
+                print(f"  {it['id']}  {it['kind']:<9}  {it['name']}  ({len(it['entries'])} entry/entries)")
+        return
+
+    if args.arcmd == "restore":
+        res = ar.restore(proj, args.bundle, item_id=args.item, overwrite=bool(args.overwrite))
+        edits.record(
+            proj, "归档", f"results/_archive/{args.bundle}",
+            f"还原 {res['n_items']} 项（{', '.join(res['restored_names'][:3])}{'…' if len(res['restored_names']) > 3 else ''}）",
+            "还原", f"results/_archive/{args.bundle}", by="agent",
+        )
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"restored {res['n_items']} item(s) ({res['n_entries']} entry/entries) from {args.bundle}")
         return
 
 

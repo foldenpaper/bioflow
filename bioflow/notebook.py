@@ -427,6 +427,8 @@ def _topic_mtime(
             mtimes.append(mt)
     mtimes.extend(_gate_mtimes(project))
     mtimes.extend(fig_mtimes if fig_mtimes is not None else _fr.figures_mtimes(project))
+    from . import archive as _ar
+    mtimes.extend(_ar.archive_mtimes(project))
     return max(mtimes, default=0)
 
 
@@ -439,7 +441,7 @@ def summarize(project) -> dict:
     todos = read_todos(project)
     rows = [r for rs in prog["datasets"].values() for r in rs if r["status"] != "skip"]
     done = sum(r["status"] == "done" for r in rows)
-    from . import decisions as _dc, edits as _ed, figure_review as _fr, gate as _gate
+    from . import archive as _ar, decisions as _dc, edits as _ed, figure_review as _fr, gate as _gate
     dec = _dc.load(project)
     gates = _gate.load_all(project)
     report_map = _report_files(project)
@@ -471,6 +473,7 @@ def summarize(project) -> dict:
         "todos": todos,
         "figures": figs,
         "figure_meta": fig_meta,
+        "archive": _ar.list_archives(project),
         "adhoc": _ad.list_steps(project),
         "has_plan": (project / "plan.md").exists() or (project / "plan.yaml").exists(),
         "decisions": dec,

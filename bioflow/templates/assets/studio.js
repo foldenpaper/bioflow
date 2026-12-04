@@ -317,6 +317,7 @@ async function figPage(p, figName){
       <select id="fVer" title="查看版本">${vOpts}</select>
       <button class="btn ghost sm" type="button" data-fig="cmp" ${F.v > 1 ? "" : "disabled"}>${FV.cmp ? "退出对比" : "对比上一版"}</button>
       ${!ro ? `<button class="btn sm" type="button" data-fig="request" ${open.length && isCur ? "" : "disabled"}>让 AI 按批注改图</button>` : ""}
+      ${!ro ? `<button class="btn ghost sm" type="button" data-fig="archive">归档此图</button>` : ""}
       ${dlBtns}
     </div></section>
     ${M.request ? `<div class="card sec" style="padding:12px 18px;margin-bottom:16px;font-size:13px">已记下改图请求。对 Claude、Antigravity 等任意 agent 说“按批注改图 ${esc(p.name)} ${esc(F.figure)}”即可（规程见 <code>skills/figures.md</code>，它会运行 <code>python -m bioflow fig comments ${esc(p.name)} ${esc(F.figure)}</code> 查看框选坐标，从 <code>plot_data</code> 重画后用 <code>fig save</code> 存为新一版）。</div>` : ""}
@@ -554,6 +555,21 @@ document.addEventListener("click", async e => {
   }
   else if (act === "latest"){ FV.v = null; FV.cmp = null; figPage(p, FIG.figure); }
   else if (act === "closed"){ FV.closedFold = !FV.closedFold; figPage(p, FIG.figure); }
+  else if (act === "archive"){
+    if (STATIC || (S && S.readonly)){ toast("只读模式，不能修改"); return; }
+    const note = window.prompt(`归档图表「${FIG.figure}」出主线（连同 PDF/检查/批注历史一并移入 results/_archive/，随时可还原）。\n可填备注（点取消放弃）：`, "");
+    if (note === null) return;
+    try{
+      const r = await fetch("/api/archive/put", {method:"POST", headers:{"Content-Type":"application/json"},
+        body: JSON.stringify({project: p.name, kind: "figure", target: FIG.figure, note: note.trim()})});
+      const j = await r.json();
+      if (!r.ok || !j.ok){ toast("归档失败：" + (j.error || r.status)); return; }
+      if (j.state) S = j.state;
+      FIG = null; FV.key = "";
+      toast(`已归档至 results/_archive/${j.result.bundle}`);
+      location.hash = `#/p/${encodeURIComponent(p.name)}`;
+    } catch(_){ toast("归档请求失败"); }
+  }
 });
 
 async function studioApi(path, project, query={}, body=null){

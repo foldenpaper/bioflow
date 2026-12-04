@@ -589,6 +589,19 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                         safe = re.sub(r"[^A-Za-z0-9._-]+", "_", fp.name).strip("._") or "plot_data.csv"
                         hdrs["Content-Disposition"] = f'attachment; filename="{safe}"'
                     return self._send(200, fp.read_bytes(), "text/csv; charset=utf-8", headers=hdrs)
+                if path == "/api/archive":
+                    from . import archive as ar
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    return self._send(200, ar.list_archives(proj))
+                if path == "/api/archive/file":
+                    from . import archive as ar
+                    q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+                    proj = self._project(q["project"])
+                    fp = ar.safe_archived_png(proj, q["bundle"], q["item"])
+                    if fp is None:
+                        return self._send(404, {"error": "not found"})
+                    return self._send(200, fp.read_bytes(), "image/png", headers={"X-Content-Type-Options": "nosniff"})
                 if path == "/api/version":
                     from . import library
                     ver = max(nb.version_mtime(base), library.library_mtime(base))
@@ -695,6 +708,59 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
             else:
                 raise KeyError(act)
             return dict(figure_review.state(proj, stem), ok=True, state=_state(base, readonly=readonly))
+
+        def _archive(self, proj, path, req):
+            from . import archive as ar
+            act = path[len("/api/archive/"):]
+            try:
+                if act == "put":
+                    kind = str(req.get("kind") or "figure").strip().lower()
+                    target = str(req["target"])
+                    bundle = req.get("bundle") or None
+                    title = str(req.get("title") or "")
+                    note = str(req.get("note") or "")
+                    if kind == "figure":
+                        res = ar.archive_figure(proj, target, bundle=bundle, title=title, note=note, by="user")
+                    elif kind == "table":
+                        res = ar.archive_table(proj, target, bundle=bundle, title=title, note=note, by="user")
+                    elif kind == "plot_data":
+                        res = ar.archive_plot_data(proj, target, bundle=bundle, title=title, note=note, by="user")
+                    else:
+                        return self._send(400, {"error": f"unsupported archive kind: {kind}"})
+                    it = res["item"]
+                    edits.record(
+                        proj, "归档", it["name"], f"results/_archive/{res['bundle']}",
+                        "归档", f"results/_archive/{res['bundle']} · {it['id']}", by="user", note=note,
+                    )
+                    return self._send(200, {
+                        "ok": True,
+                        "result": res,
+                        "archive": ar.list_archives(proj),
+                        "state": _state(base, readonly=readonly),
+                    })
+                if act == "restore":
+                    bundle = str(req["bundle"])
+                    item_id = req.get("item") or None
+                    overwrite = bool(req.get("overwrite", False))
+                    res = ar.restore(proj, bundle, item_id=item_id, overwrite=overwrite)
+                    edits.record(
+                        proj, "归档", f"results/_archive/{bundle}",
+                        f"还原 {res['n_items']} 项（{', '.join(res['restored_names'][:3])}）",
+                        "还原", f"results/_archive/{bundle}", by="user",
+                    )
+                    return self._send(200, {
+                        "ok": True,
+                        "restored": res,
+                        "archive": ar.list_archives(proj),
+                        "state": _state(base, readonly=readonly),
+                    })
+                return self._send(404, {"error": "not found"})
+            except FileExistsError as e:
+                return self._send(409, {"error": _sanitize_error(e, base, proj)})
+            except FileNotFoundError as e:
+                return self._send(404, {"error": _sanitize_error(e, base, proj)})
+            except (KeyError, ValueError) as e:
+                return self._send(400, {"error": _sanitize_error(e, base, proj)})
 
         def do_POST(self):
             path = urlparse(self.path).path
@@ -878,6 +944,8 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     return self._send(200, self._paper(proj, path, req))
                 if path.startswith("/api/figure/"):
                     return self._send(200, self._figure(proj, path, req))
+                if path.startswith("/api/archive/"):
+                    return self._archive(proj, path, req)
                 if path == "/api/report/draft":
                     from . import draft
                     rdir = proj.resolve() / "report"
