@@ -365,6 +365,11 @@ def run_script(base, session: str, script: str, env: dict, project: str | None, 
             rc = subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode
         return rc
     finally:
+        try:  # the kernel's object inventory for the notebook's 环境 pane (a few KB, also after a failure)
+            from . import envinspect
+            envinspect.snapshot(base, session, project, source="auto", timeout=90)
+        except Exception as e:  # noqa: BLE001
+            print(f"environment snapshot skipped: {e}"[:200], flush=True)
         try:
             if mode != "none":
                 synced = ds.stage_out(session, base, project, mode, remote, log)
@@ -424,6 +429,8 @@ def main(argv=None):
     a.add_argument("--stop", action="store_true", help="colab stop at the end, also after a failure")
     a = sub.add_parser("drive", help="check the rclone route (local rclone.conf with the gdrive remote)")
     a.add_argument("--remote", default="gdrive")
+    a = sub.add_parser("env", help="object inventory of the session's kernel for the notebook's 环境 pane")
+    a.add_argument("session"); a.add_argument("--project")
     sub.add_parser("allocations", help="connection ledger summary")
     sub.add_parser("status")
     args = ap.parse_args(argv)
@@ -447,6 +454,14 @@ def main(argv=None):
         print(f"Drive 位置: {st['remote']}:{st['root']}")
         print("状态: 可以直连（VM <-> Drive）" if st["ok"] else f"状态: 退回经本机传输。{st['why']}")
         sys.exit(0 if st["ok"] else 1)
+    elif args.cmd == "env":
+        from . import envinspect
+        snap = envinspect.snapshot(base, args.session, args.project)
+        mb = lambda b: f"{(b or 0) / 1e6:,.1f} MB"
+        for v in snap["vars"]:
+            shape = f"{v['n_obs']:,} × {v['n_vars']:,}" if "n_obs" in v else "×".join(map(str, v.get("shape", [])))
+            print(f"{v['name']:<24} {v['type']:<28} {shape:<18} {mb(v.get('bytes'))}")
+        print(f"→ {envinspect.env_dir(base) / (args.session + '.json')}")
     elif args.cmd == "allocations":
         print(json.dumps(allocations(base)["summary"], ensure_ascii=False, indent=2))
     elif args.cmd == "orphans":

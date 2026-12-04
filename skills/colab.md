@@ -120,6 +120,11 @@ cp "$REPO/notebooks/01_verify_sc_spatial.ipynb" $W/
 colab exec -s $S -f $W/01_verify_sc_spatial.ipynb --timeout 900 > $W/run.log 2>&1
 #     outputs are saved to $W/01_verify_sc_spatial_output.ipynb
 
+# 3c. the notebook's 环境 pane (RStudio-like object list): `run` takes a snapshot of the kernel after every
+#     script by itself (a few KB JSON: names, types, shapes, memory, AnnData obs/var/layers/obsm keys;
+#     nothing is downloaded). After your own `colab exec` cells take one by hand:
+(cd "$REPO" && $PY -m bioflow.colab_monitor env $S)
+
 # 4. relay what needs the user (AGENTS.md "Decisions"): pending asks and new notices
 (cd "$REPO" && $PY -m bioflow decisions "$DRIVE/bioflow_projects/$P")
 

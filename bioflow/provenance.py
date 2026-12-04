@@ -432,7 +432,7 @@ def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str
         return None
 
 
-def end_step(project, sid: str | None, status: str, note: str = "", shape=None) -> None:
+def end_step(project, sid: str | None, status: str, note: str = "", shape=None, obj: dict | None = None) -> None:
     """Close a step: sweep the files it wrote, write it to steps.jsonl."""
     if not sid:
         return
@@ -452,6 +452,8 @@ def end_step(project, sid: str | None, status: str, note: str = "", shape=None) 
         run.setdefault("step_metrics", []).append(metrics)
         st.update(duration_s=duration, peak_rss_mb=metrics["peak_rss_mb"])
         st.update(status=status, ended=now(), seconds=round(time.time() - t0, 1), note=note, shape=shape)
+        if obj:
+            st["object"] = obj
         _append(run["dir"] / "steps.jsonl", st)
         if status == "done":
             run["last_step"][st["dataset"]] = sid

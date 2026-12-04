@@ -171,6 +171,7 @@ function railFor(p){
   const rp = `#/p/${encodeURIComponent(p.name)}`, G = p.gate||[], E = p.edits||[], nNew = E.filter(e=>e.unread).length;
   let h = decisionPanel(p);
   h += todoSection(p);
+  h += envSection();
   const pl = p.plan||{};
   const links = [
     [`${rp}/info`, "方案与数据", !pl.status ? "未建" : pl.status==="approved" ? "已确认" : `<span class="c-acc">待确认</span>`],
@@ -724,7 +725,7 @@ function colabPage(){
   document.title = "Colab · BioFlow";
   $("#app").innerHTML = `<section class="hero"><div class="eyebrow">Colab</div><h1>Colab 运行</h1>
     <p>运行时、连接记录和运行参数。分析在 Colab 上跑（优先 v5e1 TPU），命令由 agent 或你在终端执行；这里只看状态、复制命令。</p></section>`
-    + (STATIC ? `<div class="card sec empty">只读快照没有 Colab 状态。</div>` : C ? colabPanel(null, "full") : `<div class="card sec empty">读取 Colab 状态中…</div>`);
+    + (STATIC ? `<div class="card sec empty">只读快照没有 Colab 状态。</div>` : C ? colabPanel(null, "full") + envSection("full") : `<div class="card sec empty">读取 Colab 状态中…</div>`);
 }
 /* connection ledger: every `colab_monitor new` attempt, bucketed by the viewer's local hour */
 const RES_ZH = {ok:"连上", timeout:"超时", failed:"失败"};
