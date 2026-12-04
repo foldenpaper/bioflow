@@ -1,0 +1,80 @@
+id: netbid2_driver_activity
+title: NetBID2 sample-level hidden driver activity and differential activity (TF/SIG interactomes)
+slot: 11_enrichment
+modalities:
+- bulk
+- proteomics
+- multiomics
+status: verified
+default: false
+language: python
+when_to_use: >
+  Bulk RNA-seq, proteomics, or matched multi-omics cohorts when you want sample-level regulatory
+  activity scores and replicate-level Differential Activity (DA) for both transcription factors (TF)
+  and signaling proteins (SIG — kinases, receptors, epigenetic/metabolic regulators) using a
+  context-specific interactome (SJARACNe or NetBID2's 145 prebuilt TCGA/GTEx/TARGET networks),
+  specifically to expose "hidden drivers" whose network activity changes significantly even when
+  their own mRNA or protein abundance is flat.
+when_not_to_use: >
+  Unnormalized raw integer counts (pass log_cpm / VST / log2 intensities instead); single-replicate
+  or cell-level pseudo-replicated contrasts; contrasts where the interactome was reverse-engineered
+  across the exact same case-vs-control samples being tested (in-sample double-dipping inflates DA
+  p-values — prefer an external context-matched network such as TCGA-COADREAD or build the network
+  within a single homogeneous tissue/condition); cross-organ bulk comparisons (e.g. liver metastasis
+  vs colon primary) without accounting for host-parenchyma contamination.
+requires:
+  obs:
+  - sample
+  - condition
+  min_reps_per_group: 2
+  packages:
+  - scipy>=1.10
+inputs:
+- AnnData with log-normalized expression (layers['log_cpm'] or continuous log-scale .X), obs['sample'], obs['condition'], and optional covariates (e.g. batch, pair_patient)
+- "Context-specific interactome: `tf_network` and/or `sig_network` (merged with _TF / _SIG suffixes), or unified `network` — SJARACNe `consensus_network_ncol_.txt` (source, target, MI, spearman), generic signed weighted CSV/TSV/DataFrame, dict, or library:<id>"
+- Optional DE table in uns[de_key] (or auto-computed via limma moderated t on the same design) to classify hidden vs canonical vs discordant drivers; optional `extra_da` dict for multi-omics Stouffer/Fisher integration
+outputs:
+- uns['netbid2_da'], results/tables/netbid2_da.csv (driver, driver_gene, driver_type, n_targets, da_diff, da_stat, z_score, pvalue, padj, de_log2FoldChange, de_padj, driver_class)
+- uns['netbid2_activity'], results/tables/netbid2_activity.csv (samples x drivers activity matrix)
+- uns['netbid2_network_qc'], results/tables/netbid2_network_qc.csv (driver/edge counts, target size summary, scale-free R^2)
+- plot data netbid2_da, netbid2_hidden_drivers (and netbid2_combined_da when extra_da is passed)
+pitfalls:
+- "In-sample circularity (double-dipping): reconstructing SJARACNe on the pooled case+control cohort and then testing case vs control DA on the same samples inflates MI and DA significance. Prefer an external context-matched network (e.g. NetBID2's prebuilt TCGA/GTEx networks, such as TCGA COADREAD.T n=568 for CRC) or reconstruct within a single homogeneous tissue state (N > 20 recommended; ideally >= 100)."
+- "Bulk tissue/organ composition confounding: NetBID2's curated SIG list (~10,586 genes) includes secreted plasma/metabolic/tissue-specific proteins (e.g. ALB, FGA, APOB). Comparing bulk tumors from different host organs (e.g. liver metastasis vs primary colon tumor) produces massive parenchyma-driven false driver hits unless paired with tumor-purity / deconvolution checks."
+- "Multiple testing: NetBID2's R default plots display unadjusted P.Value across 2,000-10,000+ TF/SIG drivers; BioFlow always ranks and gates by BH FDR (padj) and enforces covariate/paired linear designs (e.g. ~ batch + condition or ~ pair_patient + condition)."
+- "Pure-Python faithful implementation of NetBID2 cal.Activity (weightedmean/mean/absmean/maxmean, per-sample ddof=1 z-standardization), limma empirical Bayes DA (bioflow.omics.moderated_t), and Stouffer/Fisher combineDE; SJARACNe network reconstruction itself remains an external/Colab Tier-2 step (jyyulab/SJARACNe), and MCMCglmm BID ordinal models are not replicated here."
+- "Activity aggregates indirect as well as direct co-regulated targets and assumes driver expression varied in the network-building cohort; individual targets are secondary results and candidate hidden drivers require experimental validation."
+source:
+  citation: "Dong X, Ding L, Thrasher A, et al. NetBID2 provides comprehensive hidden driver analysis. Nat Commun 14:2581 (2023); Khatamian A, Paull EO, Califano A, Yu J. SJARACNe: a scalable software tool for gene network reverse engineering from big data. Bioinformatics 35(12):2165-2166 (2019)"
+  doi: 10.1038/s41467-023-38335-6
+  pmid: '37142594'
+  repo: https://github.com/jyyulab/NetBID
+receipts:
+  test: tests/test_netbid2.py::test_netbid2_planted_hidden_driver_and_exact_formula
+  verified_on: "2026-12-04: pure-Python NetBID2 cal.Activity + moderated-t DA + Stouffer multi-omics integration verified on planted hidden driver, null calibration, sign-reversal, and guardrail benchmarks"
+  versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench netbid2_driver_activity
+  - case: netbid2_planted_hidden_driver
+    tier: toy
+    why: planted hidden TF (flat mRNA, shifted mixed-sign regulon) and canonical SIG driver recovered with exact weightedmean formula and low null false positives
+    pass:
+      hidden_driver_found: "== 1"
+      canonical_driver_found: "== 1"
+      exact_weightedmean: "== 1"
+      null_fp_share: "<= 0.05"
+  - case: netbid2_null_calibrated
+    tier: trap
+    why: pure null expression across 30 seeds with an external fixed interactome must keep BH FDR calibrated
+    pass:
+      null_rejection_rate: "<= 0.10"
+  - case: netbid2_sign_reversal
+    tier: trap
+    why: flipping the contrast negates every driver DA diff/stat/z-score identically, and weightedmean captures a balanced mixed-sign regulon where unweighted mean cancels to zero
+    pass:
+      reversed: "== 1"
+      weightedmean_beats_mean: "== 1"
+  - case: netbid2_guardrails_refuse
+    tier: trap
+    why: raw integer counts, confounded batch covariates, non-overlapping gene IDs, n=1 replicates, and missing explicit contrasts are refused
+    pass:
+      refused: "== 1"

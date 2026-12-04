@@ -62,6 +62,10 @@ METHOD_TEXT = {
                     "GSEA in decoupler (normalized enrichment score, permutation P, BH across sets)",
     "tf_pathway_activity": "Transcription-factor (CollecTRI) and pathway (PROGENy) activities were inferred "
                            "from the DE statistic with decoupler's univariate linear model",
+    "netbid2_driver_activity": "Sample-level transcription-factor (TF) and signaling-protein (SIG) driver "
+                               "activities were inferred with NetBID2 weighted-mean aggregation on a "
+                               "context-specific interactome, followed by replicate-level empirical-Bayes "
+                               "moderated-t differential activity (BH FDR) and DE-vs-DA hidden driver classification",
     "bulk_deconvolution_nnls": "Cell-type mRNA fractions per bulk sample were estimated by non-negative least "
                                "squares on CPM against a signature of marker genes from the annotated "
                                "single-cell dataset {reference}",

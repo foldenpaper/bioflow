@@ -108,6 +108,10 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
             kw = dict(p.get(step) or {})
             if card != "adhoc":
                 kw.update(de_key="bulk_de", organism=org)
+                if card == "netbid2_driver_activity":
+                    kw.setdefault("treated", c["treated"])
+                    kw.setdefault("reference", c["reference"])
+                    kw.setdefault("condition_key", cond_key)
             a = run_step_card(project, d, step, card, a, ds, **kw)
             if card == "adhoc":
                 ran_built.append(step)
@@ -115,13 +119,16 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
             _step(project, ds, "11", "failed", card, f"{type(e).__name__}: {str(e)[:120]}")
             decisions.notify(project, f"{ds}:{step}:failed", f"{card} failed, run went on", str(e)[:200],
                              dataset=ds, step="11")
-    for key, name in (("gsea", "gsea"), ("tf_activity", "tf"), ("pathway_activity", "pathways")):
+    for key, name in (("gsea", "gsea"), ("tf_activity", "tf"), ("pathway_activity", "pathways"), ("netbid2_da", "drivers")):
         t = a.uns.get(key)
         if isinstance(t, pd.DataFrame):
-            col = "set" if "set" in t else "source"
+            col = "driver" if "driver" in t else ("set" if "set" in t else "source")
             sig = t[t["padj"] < 0.05]
-            summary[name] = {"n_significant": int(len(sig)), "tested": int(len(t)),
-                             "up": list(sig[sig.score > 0][col].head(5)), "down": list(sig[sig.score < 0][col].head(5))}
+            entry = {"n_significant": int(len(sig)), "tested": int(len(t)),
+                     "up": list(sig[sig.score > 0][col].head(5)), "down": list(sig[sig.score < 0][col].head(5))}
+            if "driver_class" in t.columns:
+                entry["n_hidden"] = int((t["driver_class"] == "hidden_driver").sum())
+            summary[name] = entry
     ref_id = (p.get("deconvolution") or {}).get("reference")
     deconv_card = rules.card_for(d.get("steps"), "deconvolution", None)
     if deconv_card:
@@ -160,8 +167,8 @@ def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Pat
     P = f"{ds}/"
     pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
     has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
-    bottom = [k for k, n in (("gsea", "gsea"), ("tf", "tf_activity"), ("pw", "pathway_activity"),
-                             ("dc", "deconvolution")) if has(n)][:2]
+    bottom = [k for k, n in (("gsea", "gsea"), ("tf", "tf_activity"), ("nb", "netbid2_da"),
+                             ("pw", "pathway_activity"), ("dc", "deconvolution")) if has(n)][:2]
     fig, ax = layout("AB;CD" + (";" + "EF"[:max(len(bottom), 1)] * (2 // max(len(bottom), 1)) if bottom else ""),
                      width="double", height_mm=200 if bottom else 140,
                      height_ratios=[1, 1.1, 0.8] if bottom else [1, 1.1])
@@ -174,12 +181,14 @@ def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Pat
     else:
         ax["C"].set_axis_off()
         ax["D"].set_axis_off()
-    titles = {"gsea": "GSEA (NES)", "tf": "TF activity (ULM t)", "pw": "Pathway activity (ULM t)"}
+    titles = {"gsea": "GSEA (NES)", "tf": "TF activity (ULM t)", "nb": "NetBID2 drivers (DA Z)",
+              "pw": "Pathway activity (ULM t)"}
     for k, kind in zip("EF", bottom):
         if kind == "dc":
             plots.composition(project, P + "deconvolution", color="cell_type", weight="fraction", ax=ax[k])
         else:
-            plots.enrichment(project, P + {"gsea": "gsea", "tf": "tf_activity", "pw": "pathway_activity"}[kind],
+            plots.enrichment(project, P + {"gsea": "gsea", "tf": "tf_activity", "nb": "netbid2_da",
+                                           "pw": "pathway_activity"}[kind],
                              ax=ax[k], title=titles[kind], pretty=kind == "gsea")
     out = Path(project) / "results" / "figures" / (name or f"Figure_{ds}")
     save_figure(fig, out)
@@ -198,6 +207,7 @@ def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Pat
         sets = genesets_label(gs, full=False)
         cap += {"gsea": f"{L}, pre-ranked GSEA of the DE statistic on {sets} (top by padj). ",
                 "tf": f"{L}, transcription-factor activity (CollecTRI, ULM on the DE statistic). ",
+                "nb": f"{L}, NetBID2 sample-level TF/SIG hidden driver differential activity (weighted mean + empirical Bayes moderated t, BH FDR). ",
                 "pw": f"{L}, pathway activity (PROGENy, ULM). ",
                 "dc": f"{L}, estimated cell-type mRNA fractions per sample (NNLS on the "
                       f"{(summary.get('deconvolution') or {}).get('reference', 'sc')} signature)."}[kind]
