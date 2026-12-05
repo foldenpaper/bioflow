@@ -138,6 +138,8 @@ Colab and local runs never overwrite each other on `note sync`.
 - `python -m bioflow repro runs|show|env|compare|rerun <project> …`: list runs, compare the environment
   now with a run's, check that two runs gave the same results (checksums, then numbers; figures by their
   plot data), or rerun a recorded plan with its seed and settings and compare.
+- `python -m bioflow origin <project> <file>`: the 出处 of one output in one view (run, the script as it ran,
+  steps, inputs, environment, review); the Antigravity file viewer shows it as tabs with the agent conversation.
 - The notebook shows the runs on each topic page, a run page (environment, comparison with the previous
   run, inputs, steps, outputs) and a 溯源 link on every figure and on each step's outputs.
 

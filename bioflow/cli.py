@@ -363,6 +363,10 @@ def main(argv=None):
     a.add_argument("project"); a.add_argument("file", help="path inside the project, e.g. results/figures/Figure_X.png")
     a.add_argument("--json", action="store_true")
 
+    a = sub.add_parser("origin", help="出处 of a figure or table: run, code (kept script), steps, inputs, environment, review")
+    a.add_argument("project"); a.add_argument("file", help="path inside the project, or absolute")
+    a.add_argument("--json", action="store_true")
+
     a = sub.add_parser("memory", help="rebuildable FTS5 memory index over bioflow files and stale lesson pruning")
     msub = a.add_subparsers(dest="mcmd", required=True)
     b = msub.add_parser("index", help="build or rebuild the SQLite FTS5 index from files on disk")
@@ -484,6 +488,15 @@ def main(argv=None):
         from . import provenance as pv
         node = pv.trace(args.project, args.file)
         print(json.dumps(node, indent=2, ensure_ascii=False, default=str) if args.json else pv.trace_text(node))
+        return
+    if args.cmd == "origin":
+        from pathlib import Path
+        from . import origin as og
+        from .project import default_base, resolve_topic
+        proj = Path(args.project)
+        proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
+        o = og.origin(proj, args.file)
+        print(json.dumps(o, indent=2, ensure_ascii=False, default=str) if args.json else og.text(o))
         return
     if args.cmd == "memory":
         from . import memory

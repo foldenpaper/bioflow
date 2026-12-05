@@ -301,15 +301,35 @@ def start_run(project, seed=None, kind: str = "script", plan: dict | None = None
     for f in ("decisions.yaml",):
         if (project / f).exists():
             shutil.copy2(project / f, d / f)
+    script = _snapshot_script(d, argv if argv is not None else sys.argv)
     rec = {"id": rid, "kind": kind, "status": "running", "started": now(), "ended": None,
            "seed": seed, "seeded": seeded, "argv": list(argv if argv is not None else sys.argv),
            "cwd": os.getcwd(), "plan_sha256": plan_sha,
            "bioflow_env": {k: v for k, v in os.environ.items() if k.startswith("BIOFLOW_") and "TOKEN" not in k},
-           "env": env, **(extra or {})}
+           "env": env, **({"script": script} if script else {}), **(extra or {})}
     (d / "run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     _ACTIVE[_key(project)] = {"id": rid, "dir": d, "project": project, "t0": time.time(),
                               "recorded": set(), "last_step": {}, "n": 0}
     return rid
+
+
+def _snapshot_script(d: Path, argv) -> dict | None:
+    """Keep the hand-written script a run started from (the code tab of 出处): scripts change later.
+    BioFlow's own entry points are not copied; their code is the recorded commit."""
+    try:
+        f = Path(list(argv)[0]) if argv else None
+        if not f or f.suffix.lower() not in (".py", ".r") or not f.is_file():
+            return None
+        f = f.resolve()
+        if ROOT in f.parents and "bioflow" in f.relative_to(ROOT).parts[:1]:
+            return None
+        if f.stat().st_size > 2_000_000:
+            return {"path": str(f), "copied": False, "sha256": sha256(f)}
+        shutil.copy2(f, d / ("script" + f.suffix.lower()))
+        return {"path": str(f), "copied": "script" + f.suffix.lower(), "sha256": sha256(f)}
+    except Exception as e:  # noqa: BLE001
+        _warn(e)
+        return None
 
 
 def finish_run(project, status: str = "done", extra: dict | None = None) -> str | None:
