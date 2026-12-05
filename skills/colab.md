@@ -114,6 +114,11 @@ P=<project>; PROG=${P%%/*}
 (cd "$REPO" && $PY -m bioflow.colab_monitor run $S notebooks/run_plan.py --project $P --quick \
    --transfer rclone --pull data/processed/<dataset> --log $W/run.log)
 #    The panel's "运行参数" box builds this command; add --pull (and omit --stop).
+#    Long runs (more than a few minutes) in Antigravity: add --detach. The command returns at once, the run
+#    goes on in its own process (output: _runs/$S.out), and when it ends (done, failed or crashed) one line
+#    goes into <projects>/_runs/events.jsonl. The BioFlow plugin watches that file and wakes the conversation
+#    that started the run with the exit code and the log tail. So: start with --detach, tell the user it is
+#    running and that you will be woken, end your turn. Do not poll, sleep or keep the chat busy.
 # 3b. other scripts or the verification notebook: same command with that script
 #     (`run $S my_step.py --project $P ...`); without --project nothing is moved:
 cp "$REPO/notebooks/01_verify_sc_spatial.ipynb" $W/
