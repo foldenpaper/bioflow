@@ -14,7 +14,10 @@ when_to_use: >
   and signaling proteins (SIG — kinases, receptors, epigenetic/metabolic regulators) using a
   context-specific interactome (SJARACNe or NetBID2's 145 prebuilt TCGA/GTEx/TARGET networks),
   specifically to expose "hidden drivers" whose network activity changes significantly even when
-  their own mRNA or protein abundance is flat.
+  their own mRNA or protein abundance is flat. Versus tf_pathway_activity (the default): pick this one
+  only for a cohort (about 20+ samples per group) with a network built outside the tested samples, and
+  when per-sample activity or signalling proteins matter; for a small animal study (3-6 per group) or
+  a quick signed TF / pathway summary, keep tf_pathway_activity.
 when_not_to_use: >
   Unnormalized raw integer counts (pass log_cpm / VST / log2 intensities instead); single-replicate
   or cell-level pseudo-replicated contrasts; contrasts where the interactome was reverse-engineered

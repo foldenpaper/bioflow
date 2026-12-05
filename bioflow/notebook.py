@@ -32,6 +32,7 @@ STEPS = [
     ("08_trajectory", "轨迹"),
     ("11_enrichment", "通路富集"),
     ("12_composition", "细胞组成"),
+    ("13_targets", "候选靶点"),
     ("23_multiomics", "多组学整合"),
     ("24_docking", "分子对接"),
     ("09_figures", "出图"),

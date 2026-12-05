@@ -797,6 +797,15 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
                                extra={"quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
     try:
         out = _run_blocks(project, plan, blocks, ctx, only, reflect=reflect, run_id=rid)
+        if plan.get("joint") and not only:
+            from .recipes_joint import run_joint
+            joint = run_joint(project, plan, ctx)
+            if joint:
+                sdir = project / "results" / "summary"
+                sdir.mkdir(parents=True, exist_ok=True)
+                (sdir / "joint.json").write_text(json.dumps(joint, indent=2, default=str, ensure_ascii=False),
+                                                 encoding="utf-8")
+                out["joint"] = joint
     except BaseException:
         provenance.finish_run(project, "failed")
         raise

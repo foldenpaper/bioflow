@@ -27,6 +27,7 @@ SLOTS = {
     # steps shared by every omics layer (the modality is in each card's `modalities`)
     "11_enrichment": "Gene set enrichment, pathway and transcription-factor activity",
     "12_composition": "Cell-type composition of bulk samples (deconvolution)",
+    "13_targets": "Candidate target ranking from combined evidence (hypotheses, not validation)",
     "23_multiomics": "Multi-omics and multimodal integration",
     "24_docking": "Molecular docking and structure-based screening",
 }

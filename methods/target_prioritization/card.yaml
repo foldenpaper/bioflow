@@ -1,6 +1,6 @@
 id: target_prioritization
 title: Multi-evidence candidate target prioritization
-slot: 11_enrichment
+slot: 13_targets
 modalities:
 - bulk RNA-seq
 - proteomics

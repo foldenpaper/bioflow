@@ -187,6 +187,10 @@ def draft(project, gses, organism: str | None = None, topic: str | None = None,
             "seed": old.get("seed", 0), "status": "draft",
             "hypothesis": old.get("hypothesis", []),  # e.g. [{cell_type: Neutrophil, measure: fraction, direction: up}]
             "datasets": datasets, "skipped": notes}
+    joint = old.get("joint") or ({"steps": rules.joint_steps(datasets), "params": {}}
+                                 if rules.joint_steps(datasets) else None)
+    if joint:  # steps across datasets (bioflow.recipes_joint), only with two or more omics layers
+        plan["joint"] = joint
     plan_path(project).write_text(yaml.safe_dump(plan, sort_keys=False, allow_unicode=True, width=100),
                                   encoding="utf-8")
     return plan_path(project)
@@ -414,9 +418,12 @@ def set_step_card(project, dataset: str, step: str, card, by: str = "user") -> d
     """Switch a step's method (notebook click). The card must be the current one or an alternative."""
     plan = load(project)
     raw_id = dataset.split("__", 1)[0]
-    d = next((x for x in plan["datasets"] if x["id"] == dataset), None) or next(
-        x for x in plan["datasets"] if x["id"] == raw_id
-    )
+    if dataset == "joint" and plan.get("joint"):  # steps across datasets (bioflow.recipes_joint)
+        d = plan["joint"]
+    else:
+        d = next((x for x in plan["datasets"] if x["id"] == dataset), None) or next(
+            x for x in plan["datasets"] if x["id"] == raw_id
+        )
     st = next(x for x in d.get("steps", []) if x["step"] == step)
     allowed = {st["card"], *(a["card"] for a in st.get("alternatives", []))}
     if card not in allowed:
