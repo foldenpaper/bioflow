@@ -529,8 +529,16 @@ def bulk_reversed(params, workdir, cache):
 
 
 # ---------------------------------------------------------------- figures
+def _faceted(adata, workdir, **params):
+    from . import plots
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        return plots.faceted_boxplot(adata, _project(workdir), **params)
+
+
 class _ObsContainer:
-    """Minimal AnnData-compatible obs/uns container for plotting cards without requiring anndata."""
+    """Minimal AnnData-compatible obs/uns container for the figure helpers without requiring anndata.
+    The two faceted-boxplot fixtures below are used by tests, not by a card benchmark."""
 
     def __init__(self, obs: pd.DataFrame):
         self.obs = obs
@@ -540,7 +548,6 @@ class _ObsContainer:
         self.n_vars = 0
 
 
-@case("faceted_boxplot_planted_contrast", packages=("matplotlib", "scipy"))
 def faceted_boxplot_planted_contrast(params, workdir, cache):
     """2 slices x 2 regions with planted positive, negative and null signature scores."""
     rng = np.random.default_rng(7)
@@ -560,8 +567,7 @@ def faceted_boxplot_planted_contrast(params, workdir, cache):
                 })
     obs = pd.DataFrame(rows).set_index("spot_id")
     a = _ObsContainer(obs)
-    out = _run(
-        "faceted_group_boxplot",
+    out = _faceted(
         a,
         workdir,
         **{
@@ -594,7 +600,6 @@ def faceted_boxplot_planted_contrast(params, workdir, cache):
     }
 
 
-@case("faceted_boxplot_null_and_trap", packages=("matplotlib", "scipy"))
 def faceted_boxplot_null_and_trap(params, workdir, cache):
     """Pure Gaussian noise across 5 signatures + single-group refusal trap."""
     rng = np.random.default_rng(19)
@@ -608,8 +613,7 @@ def faceted_boxplot_null_and_trap(params, workdir, cache):
                     rec[s] = float(rng.normal(0.0, 1.0))
                 rows.append(rec)
     obs = pd.DataFrame(rows).set_index("spot_id")
-    out = _run(
-        "faceted_group_boxplot",
+    out = _faceted(
         _ObsContainer(obs),
         workdir,
         **{
@@ -629,8 +633,7 @@ def faceted_boxplot_null_and_trap(params, workdir, cache):
     obs_one["region"] = "OnlyOneGroup"
     refused = 0.0
     try:
-        _run(
-            "faceted_group_boxplot",
+        _faceted(
             _ObsContainer(obs_one),
             workdir,
             **{"group_key": "region", "score_cols": sigs, "save_plot": False},

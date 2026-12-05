@@ -46,7 +46,7 @@ def choose(f: dict, recipe: str) -> list[dict]:
         steps.append(_step("qc", "qc_mad_filtering",
                            "per-sample MAD on counts, genes, top-20 share; mt cap "
                            + ("5 % (nuclei)" if sn else "from the data (median + 3 MAD, 10–50 %)")))
-        steps.append(_step("doublets", "doublet_scrublet", "droplet data: Scrublet per sample",
+        steps.append(_step("doublets", "doublet_scrublet", "droplet data: Scrublet per sample (benchmark: flags about 1 in 5 doublets, so removal is partial)",
                            [(None, "skip (plate-based or already filtered)")]))
         steps.append(_step("normalize", "normalize_hvg_pca", "log-normalize, seurat_v3 HVGs per sample, PCA"))
         if f["n_batches"] <= 1:

@@ -8,7 +8,7 @@ pytest.importorskip("scanpy")
 pytest.importorskip("decoupler")
 pytest.importorskip("pydeseq2")
 
-from bioflow import methods, toydata  # noqa: E402
+from bioflow import methods, plots, toydata  # noqa: E402
 from bioflow.project import init_project  # noqa: E402
 
 warnings.filterwarnings("ignore")
@@ -83,7 +83,6 @@ def test_spatial_stats_find_domains(tmp_path):
 
 def test_composite_figure_passes_checks(sc_result):
     import json
-    from bioflow import plots
     from bioflow.figures import layout, save_figure
     proj, _ = sc_result
     fig, ax = layout("AC;B;DE", width="double", height_mm=175)
@@ -160,14 +159,14 @@ def test_faceted_group_boxplot_planted_and_trap(tmp_path):
     from bioflow import bench_cases
     from types import SimpleNamespace
 
-    planted = bench_cases.REGISTRY["faceted_boxplot_planted_contrast"]["fn"]({}, tmp_path / "planted", {})
+    planted = bench_cases.faceted_boxplot_planted_contrast({}, tmp_path / "planted", {})
     assert planted["up_auroc"] >= 0.95
     assert planted["down_auroc"] <= 0.05
     assert planted["null_min_pvalue"] >= 0.05
     assert planted["figure_check_ok"] == 1.0
     assert planted["outputs_written"] == 1.0
 
-    trap = bench_cases.REGISTRY["faceted_boxplot_null_and_trap"]["fn"]({}, tmp_path / "trap", {})
+    trap = bench_cases.faceted_boxplot_null_and_trap({}, tmp_path / "trap", {})
     assert trap["false_positive_fdr05_rate"] <= 0.05
     assert trap["single_group_refused"] == 1.0
 
@@ -190,8 +189,7 @@ def test_faceted_group_boxplot_planted_and_trap(tmp_path):
     obs = pd.DataFrame(rows).set_index("id")
     obj = SimpleNamespace(obs=obs, obs_names=obs.index, uns={}, n_obs=len(obs), n_vars=0)
     proj = init_project("toy_multi_box", tmp_path / "multi")
-    out = methods.run(
-        "faceted_group_boxplot",
+    out = plots.faceted_boxplot(
         obj,
         proj,
         group_key="region",
