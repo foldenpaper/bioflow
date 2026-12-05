@@ -125,3 +125,16 @@ def test_only_runs_some_sections_and_keeps_the_rest(tmp_path):
     carried = [i for i in res["items"] if i["section"] == "decisions"]
     assert carried and carried[0]["carried"]            # last full review's item kept, not re-checked
     assert levels(res, "claims") == []
+
+
+def test_same_kind_items_collapse_to_one_line(tmp_path):
+    p = project(tmp_path)
+    f = p / "results" / "figures"
+    f.mkdir(parents=True)
+    for n in range(1, 29):
+        (f / f"14d__Figure{n:02d}_x.png").write_bytes(b"png")
+    res = rv.review(p)
+    assert len([i for i in res["items"] if i["section"] == "figures"]) == 28
+    figs = [g for g in res["groups"] if g["section"] == "figures"]
+    assert len(figs) == 1 and figs[0]["count"] == 28 and "×28" in figs[0]["msg"]
+    assert rv.format_text(res).count("\n") < 6

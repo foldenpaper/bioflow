@@ -57,8 +57,14 @@ SKIP_FILES = {"agents.md", "lessons.md", "claude.md", "gemini.md", "readme.md", 
               "progress.md", "datasets.yaml", "decisions.yaml", "plan.yaml", "report.md", "card.yaml"}
 
 
-def _item(section, level, msg, fix="", where=""):
-    return {"section": section, "level": level, "msg": msg, "fix": fix, "where": where}
+def _item(section, level, msg, fix="", where="", kind=""):
+    """`kind`: items of one kind (same section and level) are shown as one line with a count."""
+    return {"section": section, "level": level, "msg": msg, "fix": fix, "where": where, "kind": kind}
+
+
+KIND_LABEL = {"fig_no_check": "图没有检查结果（.check.json）", "fig_fails": "图的作图检查没过",
+              "fig_stale": "图比它的检查结果新，检查过期了", "decision": "等你决定的事", "reflect": "运行复盘记下的问题",
+              "gate_warn": "结果把关的提醒（要写进图注和报告局限性）"}
 
 
 def _now() -> str:
@@ -92,7 +98,7 @@ def check_gate(project) -> list[dict]:
                                  f"results/gate/{g.get('dataset')}.json"))
             elif lvl == "warn" or (lvl == "block" and i.get("accepted")):
                 out.append(_item("gate", "warn", f"{g.get('dataset')}: {i.get('zh') or i.get('en')}",
-                                 "图注和报告的局限性里要写明", f"results/gate/{g.get('dataset')}.json"))
+                                 "图注和报告的局限性里要写明", f"results/gate/{g.get('dataset')}.json", "gate_warn"))
     return out
 
 
@@ -115,7 +121,7 @@ def check_figures(project, since: float | None = None) -> list[dict]:
         chk = png.with_suffix(".check.json")
         if not chk.exists():
             out.append(_item("figures", "block" if since is not None else "warn", f"{png.name} 没有检查结果（.check.json）",
-                             "用 bioflow.figures 的 save_figure(check=True) 重新保存", rel))
+                             "用 bioflow.figures 的 save_figure(check=True) 重新保存", rel, "fig_no_check"))
             continue
         try:
             c = json.loads(chk.read_text(encoding="utf-8"))
@@ -125,14 +131,14 @@ def check_figures(project, since: float | None = None) -> list[dict]:
         bad = [str(i) for i in c.get("issues") or [] if not str(i).startswith("note:")]
         if bad:
             out.append(_item("figures", "block", f"{png.name}：{len(bad)} 个作图问题，例如「{bad[0]}」",
-                             "按 skills/figures.md 修好后重新保存；不改数值、阈值和顺序", rel))
+                             "按 skills/figures.md 修好后重新保存；不改数值、阈值和顺序", rel, "fig_fails"))
         elif chk.stat().st_mtime + 5 < png.stat().st_mtime:
-            out.append(_item("figures", "warn", f"{png.name} 比它的检查结果新，检查过期了", "重新保存并检查", rel))
+            out.append(_item("figures", "warn", f"{png.name} 比它的检查结果新，检查过期了", "重新保存并检查", rel, "fig_stale"))
     return out
 
 
 REPORT_LEVEL = {"errors": "block", "numbers": "block", "directions": "block", "units": "block", "warnings": "warn"}
-REPORT_NAME = {"errors": "数字和表格对不上", "numbers": "表格里找不到的数字", "directions": "上调/下调方向和表格相反",
+REPORT_NAME = {"errors": "数字和表格对不上", "xref": "报告提到的图/表找不到", "numbers": "表格里找不到的数字", "directions": "上调/下调方向和表格相反",
                "units": "统计单位用了细胞/spot（伪重复）", "warnings": "提醒"}
 
 
@@ -142,7 +148,8 @@ def _report_items(section, res: dict, where: str) -> list[dict]:
         if kind == "result checks" or kind not in REPORT_LEVEL:
             continue  # gate blocks are reported once, under 结果把关
         for b in bad:
-            out.append(_item(section, REPORT_LEVEL[kind], f"{REPORT_NAME[kind]}：{b}", "", where))
+            k = "xref" if kind == "errors" and str(b).startswith("Missing") else kind
+            out.append(_item(section, REPORT_LEVEL[kind], f"{REPORT_NAME[k]}：{b}", "", where, f"report_{k}"))
     return out
 
 
@@ -155,7 +162,7 @@ CITE_NAME = {"retracted": "引用了已撤稿文章", "not_in_library": "引用�
 
 
 def _cite_items(section, res: dict, where: str) -> list[dict]:
-    return [_item(section, CITE_LEVEL.get(k, "warn"), f"{CITE_NAME.get(k, k)}：{x}", "", where)
+    return [_item(section, CITE_LEVEL.get(k, "warn"), f"{CITE_NAME.get(k, k)}：{x}", "", where, f"cite_{k}")
             for k, v in res.items() for x in v]
 
 
@@ -198,14 +205,15 @@ def check_reflect(project) -> list[dict]:
     out = []
     for e in r.get("entries") or []:
         lvl = "warn" if e.get("outcome") in ("escalated_ask", "flagged") else "note"
-        out.append(_item("reflect", lvl, f"{e.get('dataset', '')}: {e.get('issue', '')}", e.get("action", ""), where))
+        out.append(_item("reflect", lvl, f"{e.get('dataset', '')}: {e.get('issue', '')}", e.get("action", ""), where, "reflect"))
     return out
 
 
 def check_decisions(project) -> list[dict]:
     from . import decisions
     return [_item("decisions", "warn", f"{d.get('title', d.get('key'))}（推荐：{d.get('recommended', '-')}）",
-                  "原样转告用户，用户回答后 `bioflow decisions <项目> --resolve KEY OPTION`", "decisions.yaml")
+                  "原样转告用户，用户回答后 `bioflow decisions <项目> --resolve KEY OPTION`", "decisions.yaml",
+                  "decision")
             for d in decisions.pending(project)]
 
 
@@ -335,6 +343,29 @@ def check_claims(project, claims: str, since: float | None = None, commands: lis
 
 
 # ---------------------------------------------------------------- the review
+def group(items: list[dict], examples: int = 2) -> list[dict]:
+    """One line per kind: 28 figures without a check become one line with ×28 and two examples."""
+    out, at = [], {}
+    for i in items:
+        k = i.get("kind")
+        key = (i["section"], i["level"], k)
+        if not k or key not in at:
+            if k:
+                at[key] = len(out)
+            out.append({**i, "count": 1, "examples": [i["msg"]]})
+            continue
+        g = out[at[key]]
+        g["count"] += 1
+        if len(g["examples"]) < examples:
+            g["examples"].append(i["msg"])
+    for g in out:
+        if g["count"] > 1:
+            label = KIND_LABEL.get(g["kind"]) or REPORT_NAME.get(g["kind"][7:]) or CITE_NAME.get(g["kind"][5:]) or g["kind"]
+            g["msg"] = f"{label} ×{g['count']}，例如：" + "；".join(e.split("：", 1)[-1] for e in g["examples"])
+            g["where"] = ""
+    return out
+
+
 def verdict(items: list[dict]) -> str:
     lv = {i["level"] for i in items}
     return "block" if "block" in lv else "warn" if "warn" in lv else "pass"
@@ -381,7 +412,7 @@ def review(project, claims: str | None = None, since=None, commands: list[str] |
     res = {"project": _topic_id(project), "time": _now(), "verdict": verdict(items),
            "counts": {lv: sum(1 for i in items if i["level"] == lv) for lv in LEVELS},
            "since": t, "reconciled": bool(claims) and "claims" in want, "items": items,
-           "skipped": [x for x in SECTIONS if x not in want], "errors": errors,
+           "skipped": [x for x in SECTIONS if x not in want], "groups": group(items), "errors": errors,
            "sections": {s: SECTIONS[s] for s in SECTIONS}}
     if save:
         write(project, res)
@@ -426,9 +457,10 @@ def format_text(res: dict, limit: int | None = None) -> str:
              + ("" if res.get("reconciled") else " · 未对账（没有给回答文本）")]
     shown = 0
     cur = None
-    for i in res["items"]:
+    rows = res.get("groups") or group(res["items"])
+    for i in rows:
         if limit is not None and shown >= limit:
-            lines.append(f"…还有 {len(res['items']) - shown} 条，完整结果在 results/review/latest.json")
+            lines.append(f"…还有 {len(rows) - shown} 条，完整结果在 results/review/latest.json")
             break
         if i["section"] != cur:
             cur = i["section"]
