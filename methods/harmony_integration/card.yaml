@@ -4,7 +4,7 @@ slot: 02_integration
 modalities:
 - scRNA-seq
 - snRNA-seq
-status: contract
+status: verified
 default: true
 language: python
 when_to_use: Several samples or batches of the same tissue with moderate batch effects; fast first choice.
@@ -30,6 +30,17 @@ source:
   pmid: ''
   repo: https://github.com/slowkow/harmonypy
 receipts:
-  test: ''
-  verified_on: ''
+  test: tests/test_bench.py::test_new_default_card_benchmarks
+  verified_on: '2026-12-05: toy with a planted 6x run effect on 120 genes (one Sham and one IR sample per run):
+    same-type cross-run mixing 0.24 -> 0.68, cell-type kNN purity 1.0; no-batch trap keeps purity 1.0.
+    Fixed a crash on scanpy >= 1.13 (harmony moved to sc.pp.harmony_integrate).'
   versions: {}
+benchmark:
+  - case: sc_harmony_planted_batch
+    tier: toy
+    why: cells of one type must mix across sequencing runs while cell types stay apart
+    pass: {mixing: '>= 0.6', type_purity: '>= 0.9'}
+  - case: sc_harmony_no_batch
+    tier: trap
+    why: with no batch effect Harmony must not blur cell types (over-correction)
+    pass: {type_purity: '>= 0.9'}

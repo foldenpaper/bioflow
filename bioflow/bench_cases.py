@@ -1251,3 +1251,238 @@ def netbid2_guardrails_refuse(params, workdir, cache):
         checks.append("treated and reference are required" in str(err))
 
     return {"refused": float(all(checks))}
+
+
+# ---------------------------------------------------------------- doublets (doublet_scrublet)
+def _with_doublets(workdir, cache, share: float, seed: int = 21):
+    """QC-filtered toy cells plus planted heterotypic doublets (two cells of different types summed)."""
+    import anndata as ad
+
+    a = _sc_stage("qc", workdir, cache)
+    a.obs["is_planted_doublet"] = False
+    if share <= 0:
+        return a
+    rng = np.random.default_rng(seed)
+    X = np.asarray(a.X.toarray() if hasattr(a.X, "toarray") else a.X)
+    rows, obs = [], []
+    for s in a.obs["sample"].cat.categories:
+        idx = np.flatnonzero(a.obs["sample"].to_numpy() == s)
+        types = a.obs["true_cell_type"].to_numpy()[idx]
+        for k in range(int(round(share * len(idx)))):
+            i = rng.choice(idx)
+            j = rng.choice(idx[types != a.obs["true_cell_type"].to_numpy()[i]])
+            rows.append(X[i] + X[j])
+            obs.append({**a.obs.iloc[i].to_dict(), "is_planted_doublet": True})
+    extra = ad.AnnData(np.asarray(rows, dtype=np.float32), obs=pd.DataFrame(obs), var=a.var.copy())
+    extra.obs.index = [f"doublet{k:05d}" for k in range(extra.n_obs)]
+    out = ad.concat([a, extra], merge="same")
+    for c in ("sample", "condition", "true_cell_type"):
+        out.obs[c] = out.obs[c].astype("category")
+    return out
+
+
+def _doublet_metrics(a) -> dict:
+    from scipy.stats import mannwhitneyu
+
+    truth = a.obs["is_planted_doublet"].to_numpy(bool)
+    pred = a.obs["predicted_doublet"].to_numpy(bool)
+    score = a.obs["doublet_score"].to_numpy(float)
+    out = {"singlets_flagged": float(pred[~truth].mean())}
+    if truth.any():
+        u = mannwhitneyu(score[truth], score[~truth]).statistic
+        out.update(auroc=float(u / (truth.sum() * (~truth).sum())), recall=float(pred[truth].mean()))
+    return out
+
+
+@case("sc_doublet_planted", packages=("scanpy", "skimage"))
+def sc_doublet_planted(params, workdir, cache):
+    """6 toy samples with 8 % planted heterotypic doublets: scores must rank them high, singlets stay."""
+    a = _run("doublet_scrublet", _with_doublets(workdir, cache, 0.08), workdir, **{**params, "remove": False})
+    return _doublet_metrics(a)
+
+
+@case("sc_doublet_none", packages=("scanpy", "skimage"))
+def sc_doublet_none(params, workdir, cache):
+    """No planted doublets: the automatic threshold must not discard a real share of singlets."""
+    a = _run("doublet_scrublet", _with_doublets(workdir, cache, 0.0), workdir, **{**params, "remove": False})
+    return _doublet_metrics(a)
+
+
+# ---------------------------------------------------------------- integration (harmony_integration)
+def _knn_shares(emb, batch, label, k: int = 15):
+    from sklearn.neighbors import NearestNeighbors
+
+    nn = NearestNeighbors(n_neighbors=k + 1).fit(emb).kneighbors(emb, return_distance=False)[:, 1:]
+    batch, label = np.asarray(batch), np.asarray(label)
+    same_type = label[nn] == label[:, None]
+    other_batch = (batch[nn] != batch[:, None]) & same_type
+    # share of same-type neighbours from the other batch, relative to that batch's share of the cells
+    expected = np.array([(batch != b).mean() for b in batch])
+    mixing = float(np.mean(other_batch.sum(1) / np.maximum(same_type.sum(1), 1) / expected))
+    return mixing, float(same_type.mean())
+
+
+def _harmony_toy(workdir, cache, planted: bool, params: dict, seed: int = 5):
+    a = _sc_stage("qc", workdir, cache)
+    # batch = sequencing run: one Sham and one IR sample per run, so batch is not condition
+    a.obs["batch"] = np.where(a.obs["sample"].astype(str).str.endswith("_1"), "run1", "run2")
+    if planted:
+        rng = np.random.default_rng(seed)
+        factors = np.ones(a.n_vars, dtype=np.float32)
+        bg = np.flatnonzero(a.var_names.str.startswith("Gene"))
+        factors[rng.choice(bg, 120, replace=False)] = 6.0
+        X = np.asarray(a.X.toarray() if hasattr(a.X, "toarray") else a.X)
+        m = a.obs["batch"].eq("run1").to_numpy()
+        X[m] = rng.poisson(X[m] * factors)
+        a.X = X.astype(np.float32)
+    a = _run("normalize_hvg_pca", a, workdir)
+    before = _knn_shares(a.obsm["X_pca"], a.obs["batch"], a.obs["true_cell_type"])
+    a = _run("harmony_integration", a, workdir, **params)
+    after = _knn_shares(a.obsm["X_pca_harmony"], a.obs["batch"], a.obs["true_cell_type"])
+    return before, after
+
+
+@case("sc_harmony_planted_batch", packages=("scanpy", "harmonypy"))
+def sc_harmony_planted_batch(params, workdir, cache):
+    """Two sequencing runs (one Sham and one IR sample each), 120 genes 6x up in run1.
+    After Harmony on samples, cells must mix across runs within each type and types stay apart."""
+    before, after = _harmony_toy(workdir, cache, True, params)
+    return {"mixing_before": before[0], "mixing": after[0], "type_purity": after[1]}
+
+
+@case("sc_harmony_no_batch", packages=("scanpy", "harmonypy"))
+def sc_harmony_no_batch(params, workdir, cache):
+    """No batch effect at all: Harmony must leave cell types separated (no over-correction)."""
+    _, after = _harmony_toy(workdir, cache, False, params)
+    return {"type_purity": after[1]}
+
+
+# ---------------------------------------------------------------- cell communication (liana_consensus_ccc)
+LR_TOY = pd.DataFrame({"ligand": ["Lig1", "Lig2", "Lig3", "Lig4"],
+                       "receptor": ["Rec1", "Rec2", "Rec3", "Rec4"]})
+
+
+def _ccc_toy(planted: bool, seed: int = 31, n_per_type: int = 150):
+    """Three cell types, 200 background genes and four ligand-receptor pairs.
+    planted: Lig1 only in Sender, Rec1 only in Receiver. Lig2/Rec2 are expressed everywhere,
+    Lig3/Rec3 nowhere, Lig4 in Receiver and Rec4 in Sender (the reverse direction)."""
+    import anndata as ad
+    import scanpy as sc
+
+    rng = np.random.default_rng(seed)
+    types = ["Sender", "Receiver", "Bystander"]
+    genes = [g for p in LR_TOY.itertuples() for g in (p.ligand, p.receptor)] + [f"Gene{i:04d}" for i in range(200)]
+    gi = {g: i for i, g in enumerate(genes)}
+    base = rng.gamma(0.8, 1.0, len(genes))
+    X, labels = [], []
+    for t in types:
+        for _ in range(n_per_type):
+            mu = base.copy()
+            for g in ("Lig1", "Rec1", "Lig3", "Rec3", "Lig4", "Rec4"):
+                mu[gi[g]] = 0.05
+            mu[gi["Lig2"]] = mu[gi["Rec2"]] = 4.0
+            if planted:
+                if t == "Sender":
+                    mu[gi["Lig1"]], mu[gi["Rec4"]] = 12.0, 12.0
+                if t == "Receiver":
+                    mu[gi["Rec1"]], mu[gi["Lig4"]] = 12.0, 12.0
+            X.append(rng.poisson(mu * rng.lognormal(0, 0.2)))
+            labels.append(t)
+    a = ad.AnnData(np.asarray(X, dtype=np.float32), obs=pd.DataFrame({"cell_type": labels}),
+                   var=pd.DataFrame(index=genes))
+    a.obs.index = [f"c{i}" for i in range(a.n_obs)]
+    a.obs["cell_type"] = a.obs["cell_type"].astype("category")
+    sc.pp.normalize_total(a, target_sum=1e4)
+    sc.pp.log1p(a)
+    return a
+
+
+def _ccc_rank(a):
+    res = a.uns["liana_res"].sort_values("magnitude_rank").reset_index(drop=True)
+    hit = (res.source.eq("Sender") & res.target.eq("Receiver")
+           & res.ligand_complex.eq("Lig1") & res.receptor_complex.eq("Rec1"))
+    rev = (res.source.eq("Receiver") & res.target.eq("Sender")
+           & res.ligand_complex.eq("Lig1") & res.receptor_complex.eq("Rec1"))
+    return res, (int(np.flatnonzero(hit)[0]) + 1 if hit.any() else 10**6), bool(rev.any())
+
+
+@case("ccc_planted_pair", packages=("liana",))
+def ccc_planted_pair(params, workdir, cache):
+    """Lig1 only in Sender and Rec1 only in Receiver: Sender->Receiver Lig1-Rec1 must rank first;
+    the reverse Receiver->Sender Lig1-Rec1 must not be reported (Lig1 is absent in Receiver)."""
+    a = _run("liana_consensus_ccc", _ccc_toy(True), workdir, **{"resource": LR_TOY, **params})
+    _, rank, reverse = _ccc_rank(a)
+    return {"planted_rank": float(rank), "reverse_reported": float(reverse)}
+
+
+@case("ccc_no_specific_pair", packages=("liana",))
+def ccc_no_specific_pair(params, workdir, cache):
+    """No cell-type-specific ligand or receptor: few interactions may look specific."""
+    a = _run("liana_consensus_ccc", _ccc_toy(False), workdir, **{"resource": LR_TOY, **params})
+    res = a.uns["liana_res"]
+    return {"specific_share": float((res["specificity_rank"] <= 0.05).mean()) if len(res) else 0.0}
+
+
+@case("ccc_requires_resource", packages=("liana",))
+def ccc_requires_resource(params, workdir, cache):
+    """No resource and no organism: the card must refuse instead of assuming human."""
+    try:
+        _run("liana_consensus_ccc", _ccc_toy(True), workdir)
+    except ValueError as err:
+        return {"refused": float("resource_name" in str(err))}
+    return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- trajectory (paga_dpt_trajectory)
+def _trajectory_toy(seed: int = 41, n: int = 600):
+    """One lineage: true time t in [0, 1]; 30 genes rise, 30 fall, 20 peak in the middle; 5 stages."""
+    import anndata as ad
+    import scanpy as sc
+
+    rng = np.random.default_rng(seed)
+    t = np.sort(rng.uniform(0, 1, n))
+    rise = 1 / (1 + np.exp(-12 * (t[:, None] - rng.uniform(0.2, 0.8, 30))))
+    fall = 1 - 1 / (1 + np.exp(-12 * (t[:, None] - rng.uniform(0.2, 0.8, 30))))
+    peak = np.exp(-((t[:, None] - 0.5) ** 2) / 0.02) * np.ones(20)
+    mu = np.hstack([rise, fall, peak]) * 15 + 0.3
+    mu = np.hstack([mu, rng.gamma(0.6, 0.6, (1, 200)).repeat(n, 0)])
+    X = rng.poisson(mu * rng.lognormal(0, 0.2, (n, 1))).astype(np.float32)
+    genes = [f"Rise{i}" for i in range(30)] + [f"Fall{i}" for i in range(30)] + \
+            [f"Peak{i}" for i in range(20)] + [f"Gene{i:04d}" for i in range(200)]
+    a = ad.AnnData(X, obs=pd.DataFrame({"true_time": t}), var=pd.DataFrame(index=genes))
+    a.obs.index = [f"c{i}" for i in range(n)]
+    a.obs["leiden"] = pd.Categorical([f"s{int(x)}" for x in np.minimum(t * 5, 4)])
+    sc.pp.normalize_total(a, target_sum=1e4)
+    sc.pp.log1p(a)
+    sc.pp.pca(a, n_comps=20, random_state=0)
+    sc.pp.neighbors(a, n_neighbors=15, random_state=0)
+    return a
+
+
+def _pseudotime_rho(a):
+    from scipy.stats import spearmanr
+    return float(spearmanr(a.obs["dpt_pseudotime"], a.obs["true_time"]).statistic)
+
+
+@case("trajectory_planted_order", packages=("scanpy",))
+def trajectory_planted_order(params, workdir, cache):
+    """Root in the earliest stage: pseudotime must follow the true time."""
+    a = _run("paga_dpt_trajectory", _trajectory_toy(), workdir, **{"root_group": "s0", **params})
+    return {"spearman": _pseudotime_rho(a)}
+
+
+@case("trajectory_root_flip", packages=("scanpy",))
+def trajectory_root_flip(params, workdir, cache):
+    """Root in the last stage: the order must reverse, so the root choice is visible, not hidden."""
+    a = _run("paga_dpt_trajectory", _trajectory_toy(), workdir, **{"root_group": "s4", **params})
+    return {"spearman": _pseudotime_rho(a)}
+
+
+@case("trajectory_requires_root", packages=("scanpy",))
+def trajectory_requires_root(params, workdir, cache):
+    """No root given: the card must refuse instead of picking one."""
+    try:
+        _run("paga_dpt_trajectory", _trajectory_toy(), workdir)
+    except ValueError as err:
+        return {"refused": float("root_group" in str(err))}
+    return {"refused": 0.0}
