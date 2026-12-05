@@ -5,7 +5,9 @@ description: Write the final standardized report for a topic from results tables
 
 # Report writer
 
-1. Create the report: `python -m bioflow report <project> --title "..."`.
+1. Draft the report from the run: `python -m bioflow draft <project> --title "..."` (`bioflow run --report`
+   already did this). It fills data, methods, results and captions; you finish every `<!-- AGENT -->` item.
+   `bioflow report <project>` without `--check` only writes an empty template: use it only when there is no run.
 2. Fill every section from files, not memory: numbers from `results/tables/`,
    figures from `results/figures/`, versions from `results/run_manifest.json`,
    references from `literature/papers.json` plus any you verified during the work.
