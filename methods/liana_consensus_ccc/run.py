@@ -23,11 +23,11 @@ def _resolve_resource(resource_name, organism) -> str:
 
 def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
-    import liana as li
     if p["resource"] is not None:
         src = dict(resource=p["resource"][["ligand", "receptor"]])
-    else:
+    else:  # refuse before importing liana, so a missing resource is reported even without the package
         src = dict(resource_name=_resolve_resource(p["resource_name"], p["organism"]))
+    import liana as li
     li.mt.rank_aggregate(adata, groupby=p["groupby"], **src,
                          expr_prop=p["expr_prop"], use_raw=False, verbose=False, seed=p["seed"])
     if project is not None:
