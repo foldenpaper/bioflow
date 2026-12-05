@@ -24,6 +24,19 @@ from . import provenance as pv
 MAX_SCRIPT = 40_000
 
 
+def _short(v, depth: int = 0):
+    """A parameter value short enough to read: long lists and gene sets become a count."""
+    if isinstance(v, dict):
+        if depth or len(v) > 8:
+            return f"{len(v)} 项" if not depth else {k: _short(x, 1) for k, x in list(v.items())[:8]}
+        return {k: _short(x, depth + 1) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return list(v) if len(v) <= 6 and all(not isinstance(x, (list, dict)) for x in v) else f"{len(v)} 个"
+    if isinstance(v, str) and len(v) > 120:
+        return v[:117] + "…"
+    return v
+
+
 def _ts(iso) -> float | None:
     try:
         return datetime.fromisoformat(str(iso).replace("Z", "+00:00")).timestamp()
@@ -143,7 +156,7 @@ def origin(project, path) -> dict:
     out["log"] = {
         "steps": [{"run": s["run"], "id": s.get("id"), "dataset": s.get("dataset"), "card": s.get("card"),
                    "slot": s.get("slot"), "status": s.get("status"), "started": s.get("started"),
-                   "seconds": s.get("seconds"), "note": s.get("note"), "changed": s.get("changed") or {},
+                   "seconds": s.get("seconds"), "note": s.get("note"), "changed": {k: _short(v) for k, v in (s.get("changed") or {}).items()},
                    "card_status": (s.get("card_version") or {}).get("status")} for s in acc["steps"]],
         "inputs": [{"dataset": i.get("dataset"), "file": i.get("file"), "sha256": (i.get("sha256") or "")[:16],
                     "url": i.get("url")} for i in acc["inputs"].values()],
