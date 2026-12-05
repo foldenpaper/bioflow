@@ -5,7 +5,7 @@ slot: 01_qc_preprocessing          # one of bioflow/methods.py SLOTS
 modalities: [scRNA-seq]            # scRNA-seq, snRNA-seq, spatial, bulk, proteomics, metabolomics, multiomics, docking
 status: draft                      # draft: idea only | contract: run.py written against the real API, not run | verified: passes a toy-data test
 default: false                     # true if this is the default choice for its slot
-language: python                   # python | r (R runner reserved, not implemented yet)
+language: python                   # python | r (run.R via bioflow/r_runner.R: run(X, obs, var, params) -> list(tables, obs, uns); needs Rscript + Matrix, jsonlite; requires.r_packages)
 when_to_use: >
   Situations where this method is the right choice.
 when_not_to_use: >

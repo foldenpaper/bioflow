@@ -84,6 +84,18 @@ def test_figure_traces_to_plot_data_step_params_and_inputs(tmp_path):
     assert table["fingerprint"]["rows"] == 3
     text = pv.trace_text(node)
     assert "qc_mad_filtering" in text and "nmads=3" in text and "raw.tsv" in text
+    # `origin --chain` and the old `trace` print the same chain
+    import contextlib
+    import io
+    from bioflow import cli
+    outs = []
+    for argv in (["origin", str(tmp_path), "results/figures/Fig1.png", "--chain"],
+                 ["trace", str(tmp_path), "results/figures/Fig1.png"]):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cli.main(argv)
+        outs.append(buf.getvalue())
+    assert outs[0] == outs[1] and "qc_mad_filtering" in outs[0]
     # a later edit of the plot data shows up: the figure is stale
     (tmp_path / "results/figures/plot_data/GSE1/scatter.csv").write_text("x,y\n9,9\n", encoding="utf-8")
     assert "改" in pv.trace(tmp_path, "results/figures/Fig1.png")["from"][0]["note"]

@@ -5,14 +5,21 @@ description: Write the final standardized report for a topic from results tables
 
 # Report writer
 
-1. Create the report: `python -m bioflow report <project> --title "..."`.
+1. Draft the report from the run: `python -m bioflow draft <project> --title "..."` (`bioflow run --report`
+   already did this). It fills data, methods, results and captions; you finish every `<!-- AGENT -->` item.
+   `bioflow report <project>` without `--check` only writes an empty template: use it only when there is no run.
 2. Fill every section from files, not memory: numbers from `results/tables/`,
    figures from `results/figures/`, versions from `results/run_manifest.json`,
    references from `literature/papers.json` plus any you verified during the work.
 3. Writing style: plain, specific, past tense for what was done, present tense for
    what the data show. No hype words ("groundbreaking", "novel insights", "comprehensive").
    Every claim has a number, a figure panel or a citation.
-4. Candidate targets table: rank by consistency across datasets, not by fold change alone.
+4. Key findings: write each one as a conclusion card first
+   (`python -m bioflow conclude <project> --add "<claim>" --genes A B --direction up`, or edit
+   `conclusions.yaml`), then `python -m bioflow conclude <project>` scores it against every DE table. Report strong and
+   moderate cards as results, weak ones only as trends, explain mixed ones, never report a contradicted one.
+   `draft` puts the scored table into section 5 when conclusions.yaml exists.
+   Candidate targets table: rank by consistency across datasets, not by fold change alone.
    Mark a target "docking ready" only if a structure exists (PDB or AlphaFold) and
    the binding site is known.
 5. Limitations are mandatory and specific.

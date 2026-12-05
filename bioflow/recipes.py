@@ -1,6 +1,6 @@
 """Generic analysis recipes that `bioflow run` executes from plan.yaml.
 
-Generalized from notebooks/02_ir_liver_gse315482.py (the worked real-data example).
+Generalized from docs/examples/02_ir_liver_gse315482.py (the worked real-data example).
 
 - sc_condition: download -> QC (MAD) -> doublets -> normalize/HVG/PCA -> [Harmony] ->
   Leiden + marker annotation -> composition -> pseudobulk DESeq2 per cell type -> figure.

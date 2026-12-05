@@ -182,23 +182,28 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
     card = get(card_id)
     if dataset is None and hasattr(adata, "uns"):
         dataset = adata.uns.get("dataset")
-    if card.get("language") == "r":
-        raise NotImplementedError("R runners (run.R via rpy2) are reserved but not implemented yet")
     if card["status"] == "draft":
         raise RuntimeError(f"{card_id} is a draft card without code")
     missing = check_requires(card, adata, params)
     if missing and not force:
         raise ValueError(f"{card_id} requirements not met: " + "; ".join(missing))
-    spec = importlib.util.spec_from_file_location(f"bioflow_method_{card_id}", card["_dir"] / "run.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    is_r = card.get("language") == "r"
+    if is_r:
+        missing_r = check_r(card)
+        if missing_r:
+            raise RuntimeError(f"{card_id}: " + "; ".join(missing_r))
+        mod = None
+    else:
+        spec = importlib.util.spec_from_file_location(f"bioflow_method_{card_id}", card["_dir"] / "run.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
     from . import notebook, provenance
     from .project import output_group
-    used = {**getattr(mod, "DEFAULTS", {}), **params}  # exact thresholds, for the notebook detail page
+    used = {**((card.get("defaults") or {}) if is_r else getattr(mod, "DEFAULTS", {})), **params}  # exact thresholds
     sid = provenance.begin_step(project, card, dataset, used) if project is not None else None
     try:
         with output_group(dataset), provenance.dataset(dataset):
-            out = mod.run(adata, project=project, **params)
+            out = run_r(card, adata, project=project, **used) if is_r else mod.run(adata, project=project, **params)
     except Exception as e:
         notebook.record_method_run(project, card, dataset, "failed", f"{type(e).__name__}: {e}"[:160])
         if project is not None:
@@ -214,3 +219,69 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
                             shape=[int(out.n_obs), int(out.n_vars)] if hasattr(out, "n_obs") else None,
                             obj=describe_step(out))
     return out
+
+
+# ---------------------------------------------------------------- R cards (language: r)
+R_RUNNER = Path(__file__).with_name("r_runner.R")
+
+
+def rscript_bin() -> str | None:
+    import os
+    import shutil
+    return os.environ.get("BIOFLOW_RSCRIPT") or shutil.which("Rscript")
+
+
+def check_r(card: dict) -> list[str]:
+    """Rscript on PATH and the card's R packages (requires.r_packages) plus Matrix and jsonlite."""
+    import subprocess
+    exe = rscript_bin()
+    if not exe:
+        return ["Rscript not found: install R (Colab: !apt-get -qq install r-base-core r-cran-matrix r-cran-jsonlite)"]
+    if not (card["_dir"] / "run.R").exists():
+        return [f"{card['id']} has no run.R"]
+    pkgs = ["Matrix", "jsonlite", *((card.get("requires") or {}).get("r_packages") or [])]
+    expr = "cat(Filter(function(p) !requireNamespace(p, quietly=TRUE), c(%s)), sep='\\n')" % \
+        ",".join(f"'{p}'" for p in pkgs)
+    r = subprocess.run([exe, "--vanilla", "-e", expr], capture_output=True, text=True, timeout=120)
+    miss = [x for x in r.stdout.split() if x]
+    return [f"R packages missing: {', '.join(miss)}"] if miss else []
+
+
+def run_r(card: dict, adata, project=None, timeout: int = 0, **params):
+    """Run a card's run.R through bioflow/r_runner.R: AnnData -> X.mtx/obs.csv/var.csv/params.json -> R ->
+    tables (results/tables/[<dataset>/]<name>.csv), new obs columns, uns[<card id>]. Returns the AnnData."""
+    import json
+    import subprocess
+    import tempfile
+
+    import pandas as pd
+    import scipy.io
+    import scipy.sparse as sp
+
+    from .project import table_path
+    layer = params.pop("layer", None) or (card.get("requires") or {}).get("layer")
+    X = adata.layers[layer] if layer else adata.X
+    with tempfile.TemporaryDirectory(prefix=f"bioflow_r_{card['id']}_") as tmp:
+        w = Path(tmp)
+        scipy.io.mmwrite(str(w / "X.mtx"), sp.csr_matrix(X))
+        adata.obs.to_csv(w / "obs.csv")
+        pd.DataFrame(index=adata.var_names).assign(**{c: adata.var[c] for c in adata.var.columns}).to_csv(w / "var.csv")
+        (w / "params.json").write_text(json.dumps(params, default=str), encoding="utf-8")
+        r = subprocess.run([rscript_bin(), "--vanilla", str(R_RUNNER), str(card["_dir"] / "run.R"), str(w)],
+                           capture_output=True, text=True, timeout=timeout or None)
+        if r.returncode:
+            raise RuntimeError(f"{card['id']} run.R failed:\n" + (r.stderr or r.stdout)[-1500:])
+        out = w / "out"
+        if project is not None:
+            for f in sorted((out / "tables").glob("*.csv")):
+                pd.read_csv(f).to_csv(table_path(project, f.stem), index=False)
+        tabs = {f.stem: pd.read_csv(f) for f in sorted((out / "tables").glob("*.csv"))}
+        if (out / "obs.csv").exists():
+            new = pd.read_csv(out / "obs.csv", index_col=0)
+            new.index = new.index.astype(str)
+            for c in new.columns:
+                adata.obs[c] = new[c].reindex(adata.obs_names.astype(str)).to_numpy()
+        uns = json.loads((out / "uns.json").read_text(encoding="utf-8")) if (out / "uns.json").exists() else {}
+        rv = (out / "r_version.txt").read_text().strip() if (out / "r_version.txt").exists() else ""
+    adata.uns[card["id"]] = {**uns, "tables": {k: v for k, v in tabs.items()}, "r_version": rv}
+    return adata

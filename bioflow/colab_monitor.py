@@ -350,6 +350,22 @@ def run_script(base, session: str, script: str, env: dict, project: str | None, 
         env = {"BIOFLOW_PROJECTS": ds.VM_BASE, **env}
         print(f"transfer: {mode}" + (f" ({why})" if why else ""), flush=True)
     rc = 1
+    _LAST_RC.pop(session, None)
+    try:
+        return _run_script(exe, base, session, script, env, project, log, timeout, mode, pulls, remote, stop_after)
+    except Exception as e:  # noqa: BLE001
+        rc = f"error: {e}"[:300]
+        raise
+    finally:
+        record_end(base, session, project, script, log, rc if isinstance(rc, str) else _LAST_RC.get(session, 1))
+
+
+_LAST_RC: dict = {}
+
+
+def _run_script(exe, base, session, script, env, project, log, timeout, mode, pulls, remote, stop_after) -> int:
+    from . import drive_sync as ds
+    rc = 1
     try:
         r = subprocess.run([exe, "exec", "-s", session], input=env_cell(env), capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=120)
@@ -363,6 +379,7 @@ def run_script(base, session: str, script: str, env: dict, project: str | None, 
                 rc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT).returncode
         else:
             rc = subprocess.run(cmd, stdin=subprocess.DEVNULL).returncode
+        _LAST_RC[session] = rc
         return rc
     finally:
         try:  # the kernel's object inventory for the notebook's 环境 pane (a few KB, also after a failure)
@@ -392,6 +409,45 @@ def register(base, session: str, project: str | None, script: str | None, log: s
                              "started": datetime.now(timezone.utc).isoformat(timespec="seconds")},
                             ensure_ascii=False, indent=2), encoding="utf-8")
     return f
+
+
+def record_end(base, session: str, project: str | None, script: str | None, log: str | None, rc) -> dict:
+    """A run ended (finished, failed or crashed): note it in _runs/<session>.json and append one line to
+    _runs/events.jsonl. The Antigravity plugin's sidecar watches that file and wakes the conversation
+    that started the run, so nobody has to keep a chat open while Colab works."""
+    d = _runs_dir(base)
+    d.mkdir(parents=True, exist_ok=True)
+    ended = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    f = d / f"{session}.json"
+    rec = {}
+    if f.exists():
+        try:
+            rec = json.loads(f.read_text(encoding="utf-8"))
+        except ValueError:
+            rec = {}
+    rec.update(ended=ended, rc=rc)
+    f.write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+    ev = {"event": "run_end", "session": session, "project": project, "script": script, "rc": rc,
+          "ok": rc == 0, "started": rec.get("started"), "ended": ended,
+          "log": str(Path(log).resolve()) if log else None, "log_tail": _tail(log, 15) if log else []}
+    with open(d / "events.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(ev, ensure_ascii=False) + "\n")
+    return ev
+
+
+def detach(argv: list[str], base, session: str) -> Path:
+    """Start `colab_monitor run …` in its own process group and return at once (the run goes on after the
+    agent's command, and the shell, end). Output goes to _runs/<session>.out."""
+    d = _runs_dir(base)
+    d.mkdir(parents=True, exist_ok=True)
+    out = d / f"{session}.out"
+    args = [a for a in argv if a != "--detach"]
+    kw = {"start_new_session": True} if os.name != "nt" else {
+        "creationflags": getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+    with open(out, "w", encoding="utf-8") as fh:
+        subprocess.Popen([sys.executable, "-m", "bioflow.colab_monitor", *args], stdin=subprocess.DEVNULL,
+                         stdout=fh, stderr=subprocess.STDOUT, cwd=str(Path(__file__).resolve().parent.parent), **kw)
+    return out
 
 
 def finish(base, session: str) -> None:
@@ -427,6 +483,9 @@ def main(argv=None):
                    help="input inside the big project to copy to the VM first, e.g. data/processed/GSE1")
     a.add_argument("--remote", default="gdrive", help="rclone remote for Google Drive")
     a.add_argument("--stop", action="store_true", help="colab stop at the end, also after a failure")
+    a.add_argument("--detach", action="store_true",
+                   help="start in the background and return at once; the end goes into _runs/events.jsonl, "
+                        "which the Antigravity plugin watches to wake the conversation")
     a = sub.add_parser("drive", help="check the rclone route (local rclone.conf with the gdrive remote)")
     a.add_argument("--remote", default="gdrive")
     a = sub.add_parser("env", help="object inventory of the session's kernel for the notebook's 环境 pane")
@@ -443,6 +502,13 @@ def main(argv=None):
         got = new_runtime(args.session, base, args.gpu_wait, args.tpu_wait)
         print(got or "No G4 or v5e1: ask the user before using CPU")
         sys.exit(0 if got else 3)
+    elif args.cmd == "run" and args.detach:
+        argv = list(sys.argv[1:] if argv is None else argv)
+        if args.base is None:
+            argv = ["--base", str(base), *argv]
+        out = detach(argv, base, args.session)
+        print(f"started in the background; output: {out}\nWhen it ends, a line goes into "
+              f"{_runs_dir(base) / 'events.jsonl'} (the BioFlow plugin wakes this conversation).")
     elif args.cmd == "run":
         env = run_env(args.project, args.quick, args.data, args.skip_install, args.env)
         sys.exit(run_script(base, args.session, args.script, env, args.project, args.log, args.timeout,

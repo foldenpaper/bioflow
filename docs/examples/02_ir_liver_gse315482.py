@@ -7,7 +7,7 @@
 #   mapping is not stated on GEO, so they are left out (see todo.md).
 # - Visium: Sham_1, Sham_2, IR_1, IR_2 sections (2 vs 2).
 #
-# Runs anywhere (Colab CPU, Mac, Linux): `python notebooks/02_ir_liver_gse315482.py`.
+# Runs anywhere (Colab CPU, Mac, Linux): `python docs/examples/02_ir_liver_gse315482.py`.
 # Env: BIOFLOW_PROJECTS (output base), BIOFLOW_DATA (download cache), BIOFLOW_TOPIC,
 #      BIOFLOW_QUICK=1 (subsample for a fast smoke test).
 

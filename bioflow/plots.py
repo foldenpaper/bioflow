@@ -814,7 +814,7 @@ def faceted_group_boxplot(
     else:
         rows = ["_all"]
 
-    apply_style()
+    font = apply_style()
     L = lock()
     P = L["palettes"]
 
@@ -861,7 +861,7 @@ def faceted_group_boxplot(
 
     rc_8pt_arial = {
         "font.family": "sans-serif",
-        "font.sans-serif": ["Arial"],
+        "font.sans-serif": [font],  # the style lock's font (Arial, else Liberation Sans), never hard-coded
         "font.weight": "normal",
         "font.style": "normal",
         "axes.titleweight": "normal",
