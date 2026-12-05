@@ -47,3 +47,14 @@ def test_missing_and_uncited_cross_references(tmp_path):
     md.write_text("Fig. 9z and Supplementary Table S1.\n", encoding="utf-8")
     issues = report.check_cross_references(tmp_path, md)
     assert len(issues) == 3 and any("WARN" in x for x in issues)
+
+
+def test_prefixed_zero_padded_figure_files_match_mentions(tmp_path):
+    """`14d__Figure01_volcano.png` is Figure 1: no word boundary after '_', and 01 == 1."""
+    figs = tmp_path / "results" / "figures"
+    figs.mkdir(parents=True)
+    (figs / "14d__Figure01_volcano.png").touch()
+    (figs / "14d__Figure02b_gsea.png").touch()
+    md = tmp_path / "report.md"
+    md.write_text("See Figure 1 and Fig. 2b.\n", encoding="utf-8")
+    assert report.check_cross_references(tmp_path, md) == []

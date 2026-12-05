@@ -24,3 +24,7 @@ description: Write the final standardized report for a topic from results tables
    - result checks: no dataset may still be blocked by `bioflow.gate` (see `skills/figures.md` §0).
    The gate's warnings are already listed under Limitations; keep them and explain each one.
 7. Every figure referenced must have a `.check.json` with `"ok": true`.
+8. Last, run `python -m bioflow review <project>` (add `--claims` with your summary to the user). It
+   reads the gate, figures, report, citations, paper and pending decisions in one list and reconciles
+   what you wrote with the record. Hand over only when it shows no block, or say plainly which block
+   remains and why.

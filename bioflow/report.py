@@ -414,14 +414,16 @@ def check_cross_references(project, report=None) -> list[str]:
 
     embedded_names = {Path(u.split("?")[0]).stem.lower() for u in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", raw_body)}
     fig_re = re.compile(r"\bfig(?:ures?|s)?\.?[ _-]*(\d+)([a-z]?)(?![a-z0-9])", re.I)
-    mentions = {(n, p.lower()) for n, p in fig_re.findall(body)}
+    # file names: "14d__Figure01_volcano" has no word boundary before "Figure" (underscore is a word character)
+    file_re = re.compile(r"(?<![a-z])fig(?:ures?|s)?\.?[ _-]*(\d+)([a-z]?)(?![a-z0-9])", re.I)
+    mentions = {(str(int(n)), p.lower()) for n, p in fig_re.findall(body)}
     panels: set[tuple[str, str]] = set()
     has_panel_meta: set[str] = set()
     files: dict[tuple[str, str], list[Path]] = {}
     for p in figures:
-        m = fig_re.search(p.stem)
+        m = file_re.search(p.stem)
         if m:
-            num, sub = m.group(1), m.group(2).lower()
+            num, sub = str(int(m.group(1))), m.group(2).lower()  # Figure01 is Figure 1
             files.setdefault((num, sub), []).append(p)
             sidecar = p.with_suffix(".check.json")
             if sidecar.is_file():

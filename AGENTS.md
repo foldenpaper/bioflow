@@ -138,6 +138,8 @@ Colab and local runs never overwrite each other on `note sync`.
 - `python -m bioflow repro runs|show|env|compare|rerun <project> …`: list runs, compare the environment
   now with a run's, check that two runs gave the same results (checksums, then numbers; figures by their
   plot data), or rerun a recorded plan with its seed and settings and compare.
+- `python -m bioflow origin <project> <file>`: the 出处 of one output in one view (run, the script as it ran,
+  steps, inputs, environment, review); the Antigravity file viewer shows it as tabs with the agent conversation.
 - The notebook shows the runs on each topic page, a run page (environment, comparison with the previous
   run, inputs, steps, outputs) and a 溯源 link on every figure and on each step's outputs.
 
@@ -157,6 +159,14 @@ about anything the rules decide. After every `bioflow run`, read
 with its options and the recommended one, and the "[done, you can change it]" items in one line.
 Record a relayed answer with `python -m bioflow decisions <project> --resolve KEY OPTION`, then
 run again: answered decisions are not asked twice. The report appends the decision log by itself.
+
+## One review (审稿) before you say you are done
+
+`python -m bioflow review <project> [--claims answer.md]` reads every check in one list (block/warn/note):
+gate, figure checks, report, citations, paper, run reflection, pending decisions. `--claims` also reconciles
+your answer with the record (对账): numbers, directions and units vs tables, "I ran it" vs run records,
+file names, citations, "all done" vs `progress.md`, "checks pass" vs the checks. Run it before you report;
+fix every block or tell the user why not. The Antigravity plugin runs it after every answer.
 
 ## Hard rules
 
@@ -188,24 +198,5 @@ run again: answered decisions are not asked twice. The report appends the decisi
 
 ## Map
 
-| Path | Purpose |
-| --- | --- |
-| `LESSONS.md` | User-confirmed lessons, read first |
-| `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `paper.md`, `learn.md`; `colab.md` for running on Colab via the CLI; `baidu.md` for Baidu Netdisk -> Drive cloud sync; `import.md` for adopting irregular legacy projects |
-| `methods/<id>/` | `card.yaml` (metadata, status, requires, benchmark) + `scores.json` (latest benchmark result, `bioflow bench`) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
-| `learn/` | Literature watch and memory review: `watch.yaml` (topics, priorities, search asks), `seen.json` (every screened paper), `state.json` (last runs), `inbox/` (proposals waiting for review), `digests/`, `dreams/` (weekly memory review reports), `retired_lessons.md` (pruned or replaced lessons, kept for audit), `review_log.jsonl` |
-| `style.json` | Fonts, sizes, palettes, export settings |
-| `docs/baseline.md` | Which standard workflows (plugin skills, scverse) each step follows, and what BioFlow adds |
-| `bioflow/` | `bench` + `bench_cases` (method-card benchmarks on toy and trap data, scores per card) · `reflect` (post-run evaluator, bounded error/quality retries, attempt disclosure, recurring lessons) · `adhoc` (temporary `<topic>/adhoc/<step>/run.py` runner, toy smoke test, guardrails, benchmark-gated promotion to `learn/inbox/`) · `memory` (rebuildable SQLite FTS5 index over `.md`/`.yaml`/`.json` files with `source_file:line`, `brief` recall, cross-project card history, stale `LESSONS.md` pruning proposals) · `dream` (weekly memory review: recurring problems, overridden recommendations, stale/unsourced/duplicate lessons, private notes to move into the repo → `learn/inbox/`, `learn/dreams/`) · `gate` (result checks before figures and report: replicates, batch, multiple testing, pseudoreplication; `results/gate/`) · `provenance` (run records, environment lock, lineage, `trace`, `repro`) · `shared` (processed objects reused across sub-topics) · `drive_sync` (rclone VM ↔ Drive data route for `colab_monitor run`) · `envinspect` + `_envprobe` (notebook 环境 pane: a few-KB object inventory of the Colab kernel after each run or on 刷新, each method step's returned AnnData in `steps.jsonl`, linked to its step and Drive archive; `colab_monitor env <s>`) · `decisions` (auto/notify/ask log, `decisions.yaml`) · `learn` (literature watch, proposals, review) · `rules` (method choice per step from data features) · `search` (PubMed, GEO) · `geo` (series profile: design, replicates, formats, score, sample sheet) · `plan` (plan.yaml draft/check) · `recipes` (`sc_condition`, `spatial_condition`, `run_plan`) · `recipes_bulk` (`bulk_condition`) · `recipes_omics` (`omics_condition`: proteomics, metabolomics) · `omics` (sample QC, limma moderated t, DE outputs shared by protein/metabolite layers) · `repos` (PRIDE and Metabolomics Workbench profiles) · `enrich` (gene-set networks, BH) · `draft` (report draft, docx export) · `io` (download, 10x matrix, Visium h5 + spatial, bulk count tables incl. GEO NCBI-generated counts, MaxQuant/DIA-NN protein tables, MWB matrices → AnnData) · `project` (intake, layout, manifest, `output_group`) · `methods` (cards, requires, runner) · `figures` (style, layout, check, plot_data, palette lock) · `plots` (UMAP, dotplot, composition, volcano, per-sample box, spatial, heatmap, PCA, enrichment bars) · `report` (template, number/direction/unit checks) · `toydata` (synthetic data with known answers) · `cli` |
-| `notebooks/` | Colab entry notebooks; `run_plan.py` runs any approved plan (Colab one-command entry); `02_ir_liver_gse315482.py` is the hand-written example the recipes were generalized from |
-| `bioflow/notebook.py`, `notebook_server.py`, `notebook_studio.py`, `templates/` | Project notebook files, local web view, and Studio views (`templates/assets/`) |
-| `bioflow/library.py` | `_library/` user resource library for curated gene sets, reference papers, GMT/XLSX/ZIP import, `library:<id>` in enrichment, CLI `python -m bioflow library`, notebook `资料库` tab |
-| `bioflow/refs.py` | Reference library (`literature/library.json`, `support.json`), PubMed/Crossref verification, `[@key]` citations, numbering, BibTeX/RIS, Zotero (`python -m bioflow refs`) |
-| `bioflow/paper.py`, `bundle.py` | Manuscript versions, user comments, revisions (`<topic>/paper/`, `python -m bioflow paper`), and journal submission bundles (`paper bundle`) |
-| `bioflow/figure_review.py` | Figure visual box annotations, immutable version snapshots, and Figure Studio bundles (`results/figures/review/`, `python -m bioflow fig`) |
-| `bioflow/archive.py` | Reversible archiving of superseded figures, tables, and plot_data into `results/_archive/<bundle>/` out of main view (`python -m bioflow archive list\|put\|restore`, Notebook archive drawer) |
-| `bioflow/edits.py` | Edit log of the user's saves in the page (`edits.jsonl`, `python -m bioflow edits`) |
-| `bioflow/baidu_sync.py` | Zero-local-traffic Baidu Netdisk -> Google Drive cloud pull via Colab CPU (`python -m bioflow baidu`) |
-| `bioflow/doctor.py` | Read-only environment, method-card, benchmark, and project/sub-topic health diagnostics (`python -m bioflow doctor`) |
-| `bioflow/status.py` | Fast 1-second read-only workspace and project overview (`python -m bioflow status [project]`) |
-| `bioflow/synthesis.py` | Cross-cohort DerSimonian-Laird and sample-size-weighted signed Stouffer meta-analysis (`python -m bioflow synthesize`) |
+Where each module, folder and file lives: [docs/map.md](docs/map.md). Read it when you need to find something;
+keep this file under 24,000 bytes (Antigravity truncates longer rule files).

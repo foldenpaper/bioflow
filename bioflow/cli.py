@@ -169,6 +169,19 @@ def main(argv=None):
     a.add_argument("--dataset", default=None)
     a.add_argument("--json", action="store_true")
 
+    a = sub.add_parser("review", help="one review: gate, figures, report, citations, paper, reflection, decisions, "
+                                      "plus reconciliation of an agent answer against the record")
+    a.add_argument("project")
+    a.add_argument("--claims", default=None, help="file with the agent's answer to reconcile ('-' = stdin)")
+    a.add_argument("--since", default=None, help="only work since this time (epoch seconds or ISO): new figures, runs")
+    a.add_argument("--commands", default=None, help="file with the commands the agent ran, one per line")
+    a.add_argument("--recheck", action="store_true", help="re-run the result gate from files first")
+    a.add_argument("--no-save", action="store_true", help="do not write results/review/latest.json")
+    a.add_argument("--json", action="store_true")
+    a.add_argument("--limit", type=int, default=None, help="print at most this many items")
+    a.add_argument("--only", default=None, help="comma list of sections: claims,gate,figures,report,citations,paper,"
+                                                "reflect,decisions (default all)")
+
     a = sub.add_parser("edits", help="what the user changed in the notebook page since you last read (改前/改后)")
     a.add_argument("project", nargs="?", help="big project or <program>/<slug>; omit for every project")
     a.add_argument("--all", action="store_true", help="the whole log, not only unread entries")
@@ -350,6 +363,10 @@ def main(argv=None):
     a.add_argument("project"); a.add_argument("file", help="path inside the project, e.g. results/figures/Figure_X.png")
     a.add_argument("--json", action="store_true")
 
+    a = sub.add_parser("origin", help="出处 of a figure or table: run, code (kept script), steps, inputs, environment, review")
+    a.add_argument("project"); a.add_argument("file", help="path inside the project, or absolute")
+    a.add_argument("--json", action="store_true")
+
     a = sub.add_parser("memory", help="rebuildable FTS5 memory index over bioflow files and stale lesson pruning")
     msub = a.add_subparsers(dest="mcmd", required=True)
     b = msub.add_parser("index", help="build or rebuild the SQLite FTS5 index from files on disk")
@@ -471,6 +488,15 @@ def main(argv=None):
         from . import provenance as pv
         node = pv.trace(args.project, args.file)
         print(json.dumps(node, indent=2, ensure_ascii=False, default=str) if args.json else pv.trace_text(node))
+        return
+    if args.cmd == "origin":
+        from pathlib import Path
+        from . import origin as og
+        from .project import default_base, resolve_topic
+        proj = Path(args.project)
+        proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
+        o = og.origin(proj, args.file)
+        print(json.dumps(o, indent=2, ensure_ascii=False, default=str) if args.json else og.text(o))
         return
     if args.cmd == "memory":
         from . import memory
@@ -812,6 +838,22 @@ def main(argv=None):
             if not args.peek:
                 ed.mark_read(t, args.agent)
         return
+    if args.cmd == "review":
+        from pathlib import Path
+        from . import review as rv
+        from .project import default_base, resolve_topic
+        proj = Path(args.project)
+        proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
+        claims = None
+        if args.claims == "-":
+            claims = sys.stdin.read()
+        elif args.claims:
+            claims = Path(args.claims).read_text(encoding="utf-8")
+        cmds = Path(args.commands).read_text(encoding="utf-8").splitlines() if args.commands else None
+        res = rv.review(proj, claims=claims, since=args.since, commands=cmds, recheck_gate=args.recheck,
+                        save=not args.no_save, only=args.only.split(",") if args.only else None)
+        print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else rv.format_text(res, args.limit))
+        sys.exit(1 if res["verdict"] == "block" else 0)
     if args.cmd == "gate":
         from . import gate
         res = gate.recheck(args.project, args.dataset)
