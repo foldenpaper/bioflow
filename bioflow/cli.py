@@ -169,6 +169,17 @@ def main(argv=None):
     a.add_argument("--dataset", default=None)
     a.add_argument("--json", action="store_true")
 
+    a = sub.add_parser("review", help="one review: gate, figures, report, citations, paper, reflection, decisions, "
+                                      "plus reconciliation of an agent answer against the record")
+    a.add_argument("project")
+    a.add_argument("--claims", default=None, help="file with the agent's answer to reconcile ('-' = stdin)")
+    a.add_argument("--since", default=None, help="only work since this time (epoch seconds or ISO): new figures, runs")
+    a.add_argument("--commands", default=None, help="file with the commands the agent ran, one per line")
+    a.add_argument("--recheck", action="store_true", help="re-run the result gate from files first")
+    a.add_argument("--no-save", action="store_true", help="do not write results/review/latest.json")
+    a.add_argument("--json", action="store_true")
+    a.add_argument("--limit", type=int, default=None, help="print at most this many items")
+
     a = sub.add_parser("edits", help="what the user changed in the notebook page since you last read (改前/改后)")
     a.add_argument("project", nargs="?", help="big project or <program>/<slug>; omit for every project")
     a.add_argument("--all", action="store_true", help="the whole log, not only unread entries")
@@ -812,6 +823,22 @@ def main(argv=None):
             if not args.peek:
                 ed.mark_read(t, args.agent)
         return
+    if args.cmd == "review":
+        from pathlib import Path
+        from . import review as rv
+        from .project import default_base, resolve_topic
+        proj = Path(args.project)
+        proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
+        claims = None
+        if args.claims == "-":
+            claims = sys.stdin.read()
+        elif args.claims:
+            claims = Path(args.claims).read_text(encoding="utf-8")
+        cmds = Path(args.commands).read_text(encoding="utf-8").splitlines() if args.commands else None
+        res = rv.review(proj, claims=claims, since=args.since, commands=cmds, recheck_gate=args.recheck,
+                        save=not args.no_save)
+        print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else rv.format_text(res, args.limit))
+        sys.exit(1 if res["verdict"] == "block" else 0)
     if args.cmd == "gate":
         from . import gate
         res = gate.recheck(args.project, args.dataset)

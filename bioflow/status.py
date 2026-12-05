@@ -234,6 +234,7 @@ def overview(base=None, *, live_colab: bool = False) -> dict:
                 "pending_asks": pending_asks,
                 "n_figures": n_figs,
                 "n_scripts": n_scripts,
+                "review": _review(proj),
             })
     return {
         "env": _local_env(eff_base, live_colab=live_colab),
@@ -304,6 +305,19 @@ def _scan_figures(proj: Path) -> tuple[list[dict], str]:
         })
     next_hint = f"Figure{max_num + 1:02d}"
     return figs, next_hint
+
+
+def _review(proj: Path) -> dict | None:
+    """Verdict of the latest `bioflow review` (results/review/latest.json), without its items."""
+    f = proj / "results" / "review" / "latest.json"
+    if not f.is_file():
+        return None
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return {"verdict": d.get("verdict"), "time": d.get("time"), "counts": d.get("counts"),
+            "reconciled": d.get("reconciled")}
 
 
 def _latest_run(proj: Path) -> dict | None:
@@ -436,6 +450,7 @@ def project_status(target, base=None, *, live_colab: bool = False) -> dict:
         "scripts": scripts,
         "palette_lock": palette_keys,
         "latest_run": _latest_run(proj),
+        "review": _review(proj),
         "env": _local_env(eff_base, live_colab=live_colab),
     }
 
@@ -474,6 +489,9 @@ def format_overview(data: dict) -> str:
             flags.append(f"todo={p['todo_open']}")
         if p["pending_asks"]:
             flags.append(f"ask={p['pending_asks']}")
+        rv = p.get("review") or {}
+        if rv.get("verdict") in ("block", "warn"):
+            flags.append(f"review={rv['verdict']}")
         flag_s = ("  [" + ", ".join(flags) + "]") if flags else ""
         lines.append(
             f"  {p['id']:<38} {p['pct']:>3}% ({p['steps_done']}/{p['steps_total']}) "
@@ -525,6 +543,12 @@ def format_project(data: dict) -> str:
                     f"    * {c['comparison']} ({c['n_treated']} vs {c['n_reference']}, {c['design']}) "
                     f"tested={c['genes_tested']} padj<0.05={c['n_padj_lt_005']}"
                 )
+
+    rv = data.get("review")
+    if rv:
+        c = rv.get("counts") or {}
+        lines.append(f"\nReview: {rv.get('verdict')} (block={c.get('block', 0)} warn={c.get('warn', 0)}) "
+                     f"at {rv.get('time')} — `bioflow review {data['id']}` for details")
 
     figs = data["figures"]
     lines.append(f"\nFigures ({len(figs)}, next={data['next_figure_hint']}):")
