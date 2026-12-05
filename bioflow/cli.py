@@ -179,6 +179,8 @@ def main(argv=None):
     a.add_argument("--no-save", action="store_true", help="do not write results/review/latest.json")
     a.add_argument("--json", action="store_true")
     a.add_argument("--limit", type=int, default=None, help="print at most this many items")
+    a.add_argument("--only", default=None, help="comma list of sections: claims,gate,figures,report,citations,paper,"
+                                                "reflect,decisions (default all)")
 
     a = sub.add_parser("edits", help="what the user changed in the notebook page since you last read (改前/改后)")
     a.add_argument("project", nargs="?", help="big project or <program>/<slug>; omit for every project")
@@ -836,7 +838,7 @@ def main(argv=None):
             claims = Path(args.claims).read_text(encoding="utf-8")
         cmds = Path(args.commands).read_text(encoding="utf-8").splitlines() if args.commands else None
         res = rv.review(proj, claims=claims, since=args.since, commands=cmds, recheck_gate=args.recheck,
-                        save=not args.no_save)
+                        save=not args.no_save, only=args.only.split(",") if args.only else None)
         print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else rv.format_text(res, args.limit))
         sys.exit(1 if res["verdict"] == "block" else 0)
     if args.cmd == "gate":

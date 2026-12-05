@@ -262,18 +262,23 @@ def check_claims(project, claims: str, since: float | None = None, commands: lis
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / "answer.md"
             f.write_text(text, encoding="utf-8")
-            for v in report.check_contextual_facts(project, f):
+            # each check reads every table (slow on Google Drive): run it only when the answer says that kind of thing
+            facts = report.check_contextual_facts(project, f) if re.search(r"[=＝%]", text) else []
+            for v in facts:
                 out.append(_item("claims", "block", f"回答说 {v['metric']} = {v['value']}，表格里对不上：{v['sentence'][:120]}",
                                  "改成表格里的数，或删掉这句"))
-            for x in report.check_directions(project, f):
+            dirs = report.check_directions(project, f) if re.search(report.UP_WORDS + "|" + report.DOWN_WORDS, text, re.I) else []
+            for x in dirs:
                 m = re.search(r"(\S+) described as (up|down) but log2FoldChange is (\w+) in (.+)$", x)
                 msg = (f"回答说 {m.group(1)} {'上调' if m.group(2) == 'up' else '下调'}，但差异表里 log2FoldChange 是"
                        f"{'负' if m.group(3) == 'negative' else '正'}的（{m.group(4).replace('all significant tables', '所有显著的表')}）"
                        if m else f"回答里的上调/下调和差异表相反（{x}）")
                 out.append(_item("claims", "block", msg, "按 log2FoldChange 的正负改"))
-            for x in report.check_units(project, f):
+            units = report.check_units(project, f) if re.search(r"\bn\s*=|显著|significan|\bp\s*[<=≤]|padj|FDR", text, re.I) else []
+            for x in units:
                 out.append(_item("claims", "block", f"回答里的统计单位有问题（{x}）", "用生物学重复数，或说明只是描述"))
-            for x in report.check_numbers(project, f)[:8]:
+            nums = report.check_numbers(project, f) if re.search(r"\d{2,}|\d\.\d", text) else []
+            for x in nums[:8]:
                 out.append(_item("claims", "warn", f"回答里的数字在结果表里找不到（{x}）", "核对来源；不是结果数字可忽略"))
 
     # 2. "I ran it" with nothing on record
@@ -336,8 +341,10 @@ def verdict(items: list[dict]) -> str:
 
 
 def review(project, claims: str | None = None, since=None, commands: list[str] | None = None,
-           recheck_gate: bool = False, save: bool = True) -> dict:
+           recheck_gate: bool = False, save: bool = True, only=None) -> dict:
+    """`only`: section ids to run (default all); the plugin skips report/paper when they did not change."""
     project = Path(project)
+    want = set(only or SECTIONS)
     t = parse_since(since)
     items: list[dict] = []
     errors: list[str] = []
@@ -350,23 +357,31 @@ def review(project, claims: str | None = None, since=None, commands: list[str] |
             return []
         return res
 
+    def run_if(name, fn, _empty=None):
+        return run(name, fn) if name in want else []
+
     if recheck_gate:
         from . import gate
         run("gate", lambda: gate.recheck(project))
-    items += run("gate", lambda: check_gate(project))
-    items += run("figures", lambda: check_figures(project, t))
-    rep, cites = run("report", lambda: check_report(project)) or ([], [])
+    items += run_if("gate", lambda: check_gate(project), [])
+    items += run_if("figures", lambda: check_figures(project, t), [])
+    rep, cites = (run("report", lambda: check_report(project)) or ([], [])) if want & {"report", "citations"} else ([], [])
     items += rep + cites
-    items += run("paper", lambda: check_paper(project))
-    items += run("reflect", lambda: check_reflect(project))
-    items += run("decisions", lambda: check_decisions(project))
-    if claims:
+    items += run_if("paper", lambda: check_paper(project), [])
+    items += run_if("reflect", lambda: check_reflect(project), [])
+    items += run_if("decisions", lambda: check_decisions(project), [])
+    skipped = [x for x in SECTIONS if x not in want and x != "claims"]
+    if skipped:  # keep what the last full review found for the sections not run now
+        prev = latest(project) or {}
+        items += [{**i, "carried": True} for i in prev.get("items") or [] if i.get("section") in skipped]
+    if claims and "claims" in want:
         items = run("claims", lambda: check_claims(project, claims, t, commands, items)) + items
     order = {s: i for i, s in enumerate(SECTIONS)}
     items.sort(key=lambda i: (order.get(i["section"], 99), LEVELS.index(i["level"])))
     res = {"project": _topic_id(project), "time": _now(), "verdict": verdict(items),
            "counts": {lv: sum(1 for i in items if i["level"] == lv) for lv in LEVELS},
-           "since": t, "reconciled": bool(claims), "items": items, "errors": errors,
+           "since": t, "reconciled": bool(claims) and "claims" in want, "items": items,
+           "skipped": [x for x in SECTIONS if x not in want], "errors": errors,
            "sections": {s: SECTIONS[s] for s in SECTIONS}}
     if save:
         write(project, res)

@@ -113,3 +113,15 @@ def test_repo_docs_named_in_answer_are_not_project_files(tmp_path):
     p = project(tmp_path)
     res = rv.review(p, claims="按 skills/figures.md 和 methods/qc/card.yaml 做的。")
     assert levels(res, "claims") == []
+
+
+def test_only_runs_some_sections_and_keeps_the_rest(tmp_path):
+    p = project(tmp_path)
+    dc.record(p, "D:x", "ask", "要你选", options=[{"id": "a", "label": "A"}], recommended="a")
+    rv.review(p)
+    dc.resolve(p, "D:x", "a")
+    res = rv.review(p, claims="Alb 下调。", only=["claims", "figures"])
+    assert res["reconciled"] and "decisions" in res["skipped"]
+    carried = [i for i in res["items"] if i["section"] == "decisions"]
+    assert carried and carried[0]["carried"]            # last full review's item kept, not re-checked
+    assert levels(res, "claims") == []
