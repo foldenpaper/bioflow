@@ -15,7 +15,6 @@ concurrency:
 env:
   PYTHONUTF8: '1'
   NO_PROXY: '127.0.0.1,localhost'
-  no_proxy: '127.0.0.1,localhost'
 jobs:
   test:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
