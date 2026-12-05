@@ -7,7 +7,7 @@ Antigravity's 24,000-byte rule-file limit; agents read this page when they need 
 | --- | --- |
 | `LESSONS.md` | User-confirmed lessons, read first |
 | `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `paper.md`, `learn.md`; `colab.md` for running on Colab via the CLI; `baidu.md` for Baidu Netdisk -> Drive cloud sync; `import.md` for adopting irregular legacy projects |
-| `methods/<id>/` | `card.yaml` (metadata, status, requires, benchmark) + `scores.json` (latest benchmark result, `bioflow bench`) + `run.py` (`run(adata, project=None, **params)`); `run.R` reserved for R methods, runner not implemented yet; `_template.yaml` for new cards |
+| `methods/<id>/` | `card.yaml` (metadata, status, requires, benchmark) + `scores.json` (latest benchmark result, `bioflow bench`) + `run.py` (`run(adata, project=None, **params)`); `run.R` for R methods (`language: r`, run through `bioflow/r_runner.R` with Rscript: matrix, obs, var, params in; tables, obs columns, uns out); `_template.yaml` for new cards |
 | `learn/` | Literature watch and memory review: `watch.yaml` (topics, priorities, search asks), `seen.json` (every screened paper), `state.json` (last runs), `inbox/` (proposals waiting for review), `digests/`, `dreams/` (weekly memory review reports), `retired_lessons.md` (pruned or replaced lessons, kept for audit), `review_log.jsonl` |
 | `style.json` | Fonts, sizes, palettes, export settings |
 | `docs/baseline.md` | Which standard workflows (plugin skills, scverse) each step follows, and what BioFlow adds |

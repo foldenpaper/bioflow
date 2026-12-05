@@ -58,4 +58,4 @@ python -m bioflow doctor          # 工具和环境有没有问题：依赖、�
 - **百度网盘直拉到 Drive**（实验功能，还没用真实大文件跑通）：`python -m bioflow baidu`，见 `skills/baidu.md`。
 - **测试**：`pip install -e ".[dev,sc,paper,multiomics]"` 后 `python -m pytest -q`；Linux 需要 `fonts-liberation` 字体。
 
-R 方法预留了 `run.R`，运行器还没实现。
+R 方法：方法卡写 `language: r` 和 `run.R`（`run(X, obs, var, params)` 返回结果表、新的 obs 列），`bioflow.methods.run` 用 Rscript 跑它；需要装 R 和 Matrix、jsonlite 两个包。
