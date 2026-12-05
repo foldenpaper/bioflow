@@ -359,13 +359,15 @@ def main(argv=None):
     b.add_argument("--keep", action="store_true")
     b.add_argument("--log", default=None)
 
-    a = sub.add_parser("trace", help="where a figure or table came from: plot data, step, parameters, inputs, run")
+    a = sub.add_parser("trace", help="same as `origin --chain` (kept for old scripts): the derivation chain only")
     a.add_argument("project"); a.add_argument("file", help="path inside the project, e.g. results/figures/Figure_X.png")
     a.add_argument("--json", action="store_true")
 
     a = sub.add_parser("origin", help="出处 of a figure or table: run, code (kept script), steps, inputs, environment, review")
     a.add_argument("project"); a.add_argument("file", help="path inside the project, or absolute")
     a.add_argument("--json", action="store_true")
+    a.add_argument("--chain", action="store_true",
+                   help="only the derivation chain: figure -> plot data -> step, card, parameters -> inputs -> run")
 
     a = sub.add_parser("memory", help="rebuildable FTS5 memory index over bioflow files and stale lesson pruning")
     msub = a.add_subparsers(dest="mcmd", required=True)
@@ -485,6 +487,11 @@ def main(argv=None):
         _fig_cmd(args)
         return
     if args.cmd == "trace":
+        from . import provenance as pv
+        node = pv.trace(args.project, args.file)
+        print(json.dumps(node, indent=2, ensure_ascii=False, default=str) if args.json else pv.trace_text(node))
+        return
+    if args.cmd == "origin" and args.chain:
         from . import provenance as pv
         node = pv.trace(args.project, args.file)
         print(json.dumps(node, indent=2, ensure_ascii=False, default=str) if args.json else pv.trace_text(node))

@@ -10,10 +10,20 @@ with figures, key findings, candidate targets, next experiments and references.
 
 ## Before anything
 
-Read `LESSONS.md`. Lessons there override defaults in method cards. Run `python -m bioflow status [project]` for a fast 1-second read-only snapshot of projects, unread edits, open todos, existing DE tables, figures, scripts, `_library` and `rclone` status before exploring files manually.
+1. **Snapshot.** In Antigravity the BioFlow plugin puts a 【BioFlow 开工快照】 at the top of the conversation: that
+   is `python -m bioflow status` already (projects, unread notebook edits, pending `ask` decisions, open `!` todos,
+   existing tables and figures). Do not run it again. Elsewhere run `python -m bioflow status [project]` (1 s).
+   Handle unread edits, pending asks and `!` todos before anything else.
+2. **Lessons.** Read `LESSONS.md`; lessons there override defaults in method cards.
+3. **Only for a new topic, a `plan.yaml` change, a method-card edit or a cross-project review:** also run
+   `python -m bioflow memory brief "<topic, step or card>"` (`--project <name>` to scope it, `--repo-only` to skip
+   the Drive scan) and follow the matching `skills/*.md`. A lesson you relied on that it did not return:
+   `memory cite-lesson <id>`.
 
-- **Incremental analysis fast-track**: When a project already has `results/tables/` or `data/processed/` and the request only runs downstream GSEA/ORA, adds/redraws figures from existing tables or `plot_data/`, or inspects specific genes (without editing method cards or `style.json`), startup is just 2 calls: read `LESSONS.md` + run `python -m bioflow status <project>` (if `status` reports `unread_edits`, open `!` todos, or pending `ask` decisions, read/handle them before running). Query gene sets offline via `bioflow.enrich.search_msigdb()` / `load_msigdb()` (`_library/_msigdb_cache/`) and follow the newest script in `scripts/` instead of re-reading BioFlow source internals or full clinical tables.
-- **Full workflow** (new topics, `plan.yaml` changes, method-card edits, or cross-project reviews): also run `python -m bioflow memory brief "<topic, step or card>"` (use `--project <name>` to scope to one project + repo rules, or `--repo-only` when no Drive scan is needed) and follow the corresponding `skills/*.md` procedure. A lesson you relied on that the search did not return: `memory cite-lesson <id>`.
+Downstream work on an existing project (GSEA/ORA from existing DE tables, redrawing figures from `plot_data/`,
+looking at genes) needs nothing more: query gene sets offline with `bioflow.enrich.search_msigdb()` /
+`load_msigdb()` (`_library/_msigdb_cache/`) and follow the newest script in the project's `scripts/` instead of
+re-reading BioFlow internals or whole clinical tables.
 
 ## Memory (where things are remembered)
 
@@ -133,13 +143,13 @@ and figure (checksum, the step that wrote it, the plot data a figure read). `bio
 script calls `provenance.start_run(project, seed=…)` first so its run has a seed. One folder per run, so
 Colab and local runs never overwrite each other on `note sync`.
 
-- `python -m bioflow trace <project> <file>`: figure → plot data → step, card version, changed parameters
-  → earlier steps → raw inputs → run environment. A file edited after its run is flagged.
 - `python -m bioflow repro runs|show|env|compare|rerun <project> …`: list runs, compare the environment
   now with a run's, check that two runs gave the same results (checksums, then numbers; figures by their
   plot data), or rerun a recorded plan with its seed and settings and compare.
 - `python -m bioflow origin <project> <file>`: the 出处 of one output in one view (run, the script as it ran,
   steps, inputs, environment, review); the Antigravity file viewer shows it as tabs with the agent conversation.
+  `--chain` prints only the derivation chain (figure → plot data → step, card version, changed parameters →
+  earlier steps → raw inputs → run environment; a file edited after its run is flagged). `trace` = `origin --chain`.
 - The notebook shows the runs on each topic page, a run page (environment, comparison with the previous
   run, inputs, steps, outputs) and a 溯源 link on every figure and on each step's outputs.
 
