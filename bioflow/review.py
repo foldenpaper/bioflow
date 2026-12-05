@@ -266,7 +266,11 @@ def check_claims(project, claims: str, since: float | None = None, commands: lis
                 out.append(_item("claims", "block", f"回答说 {v['metric']} = {v['value']}，表格里对不上：{v['sentence'][:120]}",
                                  "改成表格里的数，或删掉这句"))
             for x in report.check_directions(project, f):
-                out.append(_item("claims", "block", f"回答里的上调/下调和差异表相反（{x}）", "按 log2FoldChange 的正负改"))
+                m = re.search(r"(\S+) described as (up|down) but log2FoldChange is (\w+) in (.+)$", x)
+                msg = (f"回答说 {m.group(1)} {'上调' if m.group(2) == 'up' else '下调'}，但差异表里 log2FoldChange 是"
+                       f"{'负' if m.group(3) == 'negative' else '正'}的（{m.group(4).replace('all significant tables', '所有显著的表')}）"
+                       if m else f"回答里的上调/下调和差异表相反（{x}）")
+                out.append(_item("claims", "block", msg, "按 log2FoldChange 的正负改"))
             for x in report.check_units(project, f):
                 out.append(_item("claims", "block", f"回答里的统计单位有问题（{x}）", "用生物学重复数，或说明只是描述"))
             for x in report.check_numbers(project, f)[:8]:
