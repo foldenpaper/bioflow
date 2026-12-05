@@ -179,7 +179,7 @@ def main(argv=None):
     a.add_argument("--no-save", action="store_true", help="do not write results/review/latest.json")
     a.add_argument("--json", action="store_true")
     a.add_argument("--limit", type=int, default=None, help="print at most this many items")
-    a.add_argument("--only", default=None, help="comma list of sections: claims,gate,figures,report,citations,paper,"
+    a.add_argument("--only", default=None, help="comma list of sections: claims,gate,conclusions,figures,report,citations,paper,"
                                                 "reflect,decisions (default all)")
 
     a = sub.add_parser("edits", help="what the user changed in the notebook page since you last read (改前/改后)")
@@ -363,6 +363,13 @@ def main(argv=None):
     a.add_argument("project"); a.add_argument("file", help="path inside the project, e.g. results/figures/Figure_X.png")
     a.add_argument("--json", action="store_true")
 
+    a = sub.add_parser("conclude", help="结论卡: score each claim in conclusions.yaml against the DE tables")
+    a.add_argument("project")
+    a.add_argument("--add", metavar="CLAIM", help="append a claim (with --genes and --direction)")
+    a.add_argument("--genes", nargs="+", default=[]); a.add_argument("--direction", choices=["up", "down"])
+    a.add_argument("--tables", nargs="+", default=None, help="only tables whose dataset or contrast contains these")
+    a.add_argument("--alpha", type=float, default=0.05); a.add_argument("--json", action="store_true")
+
     a = sub.add_parser("origin", help="出处 of a figure or table: run, code (kept script), steps, inputs, environment, review")
     a.add_argument("project"); a.add_argument("file", help="path inside the project, or absolute")
     a.add_argument("--json", action="store_true")
@@ -490,6 +497,19 @@ def main(argv=None):
         from . import provenance as pv
         node = pv.trace(args.project, args.file)
         print(json.dumps(node, indent=2, ensure_ascii=False, default=str) if args.json else pv.trace_text(node))
+        return
+    if args.cmd == "conclude":
+        from pathlib import Path
+        from . import conclusions as cc
+        from .project import default_base, resolve_topic
+        proj = Path(args.project)
+        proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
+        if args.add:
+            if not args.direction:
+                raise SystemExit("--add needs --direction up|down and --genes")
+            print("added", cc.add(proj, args.add, args.genes, args.direction, args.tables)["id"])
+        res = cc.check(proj, args.alpha)
+        print(json.dumps(res, indent=2, ensure_ascii=False, default=str) if args.json else cc.text(res))
         return
     if args.cmd == "origin" and args.chain:
         from . import provenance as pv

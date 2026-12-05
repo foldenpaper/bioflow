@@ -32,6 +32,7 @@ DIR = "review"
 SECTIONS = {
     "claims": "对账：说的 vs 做的",
     "gate": "结果把关",
+    "conclusions": "结论证据",
     "figures": "图检查",
     "report": "报告检查",
     "citations": "引用核对",
@@ -64,7 +65,9 @@ def _item(section, level, msg, fix="", where="", kind=""):
 
 KIND_LABEL = {"fig_no_check": "图没有检查结果（.check.json）", "fig_fails": "图的作图检查没过",
               "fig_stale": "图比它的检查结果新，检查过期了", "decision": "等你决定的事", "reflect": "运行复盘记下的问题",
-              "gate_warn": "结果把关的提醒（要写进图注和报告局限性）"}
+              "gate_warn": "结果把关的提醒（要写进图注和报告局限性）",
+              "conclusion_contradicted": "结论被结果表推翻", "conclusion_mixed": "结论在数据集之间方向不一致",
+              "conclusion_untested": "结论的基因不在任何差异表里", "conclusion_weak": "结论只有不显著的趋势"}
 
 
 def _now() -> str:
@@ -207,6 +210,20 @@ def check_reflect(project) -> list[dict]:
         lvl = "warn" if e.get("outcome") in ("escalated_ask", "flagged") else "note"
         out.append(_item("reflect", lvl, f"{e.get('dataset', '')}: {e.get('issue', '')}", e.get("action", ""), where, "reflect"))
     return out
+
+
+def check_conclusions(project) -> list[dict]:
+    """结论卡: a claim the tables contradict blocks; a mixed or untested one is a warning."""
+    from . import conclusions as cc
+    res = cc.check(project)
+    where = "results/conclusions/conclusions.md"
+    lvl = {"contradicted": "block", "mixed": "warn", "untested": "warn", "weak": "note"}
+    fix = {"contradicted": "结果表显著相反：改写或删掉这条结论，不要写进报告",
+           "mixed": "数据集之间方向不一致：报告里写清楚哪个支持、哪个相反",
+           "untested": "基因不在任何差异表里：先分析，或从结论里去掉",
+           "weak": "只有不显著的趋势：报告里只能写成趋势"}
+    return [_item("conclusions", lvl[c["level"]], f"{c['id']} {c['claim']}：{c['label']}", fix[c["level"]], where,
+                  f"conclusion_{c['level']}") for c in res["cards"] if c["level"] in lvl]
 
 
 def check_decisions(project) -> list[dict]:
@@ -395,6 +412,7 @@ def review(project, claims: str | None = None, since=None, commands: list[str] |
         from . import gate
         run("gate", lambda: gate.recheck(project))
     items += run_if("gate", lambda: check_gate(project), [])
+    items += run_if("conclusions", lambda: check_conclusions(project), [])
     items += run_if("figures", lambda: check_figures(project, t), [])
     rep, cites = (run("report", lambda: check_report(project)) or ([], [])) if want & {"report", "citations"} else ([], [])
     items += rep + cites

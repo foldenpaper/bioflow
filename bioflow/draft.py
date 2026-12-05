@@ -555,11 +555,21 @@ def draft_report(project, title: str | None = None) -> Path:
                   f"*Figure {d['id']}.* " + (cap.read_text(encoding="utf-8").strip() if cap.exists() else "")]
         L.append("")
         _numbers_table(project, d["id"], nums)
-    L += ["## 5. Key findings and candidate targets", "",
-          "| Rank | Gene / pathway / cell state | Evidence across datasets | Strength | Druggable / docking ready |",
-          "|---|---|---|---|---|",
-          "<!-- AGENT: rank from the DE tables above; check druggability with ChEMBL / Open Targets. -->", "",
-          "## 6. Limitations", ""]
+    L += ["## 5. Key findings and candidate targets", ""]
+    from . import conclusions as cc
+    cres = cc.check(project) if cc.load(project) else None
+    if cres and cres["cards"]:
+        L += ["Each finding scored against every DE table (`bioflow conclude`, conclusion cards):", "",
+              cc.markdown(cres).rstrip(), "",
+              "<!-- AGENT: write strong and moderate findings as results, weak ones as trends only; explain mixed ones; "
+              "drop contradicted ones. Then rank candidate targets and check druggability with ChEMBL / Open Targets. -->",
+              ""]
+    else:
+        L += ["| Rank | Gene / pathway / cell state | Evidence across datasets | Strength | Druggable / docking ready |",
+              "|---|---|---|---|---|",
+              "<!-- AGENT: write each finding into conclusions.yaml and run `bioflow conclude`; rank from the DE tables "
+              "above; check druggability with ChEMBL / Open Targets. -->", ""]
+    L += ["## 6. Limitations", ""]
     for d in blocks:
         s = sums[d["id"]]
         reps = s.get("replicates") or s.get("sections") or {}
