@@ -1,0 +1,58 @@
+{
+ "card": "harmony_integration",
+ "latest": {
+  "sc_harmony_planted_batch": {
+   "case": "sc_harmony_planted_batch",
+   "tier": "toy",
+   "why": "cells of one type must mix across sequencing runs while cell types stay apart",
+   "metrics": {
+    "mixing": {
+     "value": 0.6757,
+     "rule": ">= 0.6",
+     "ok": true
+    },
+    "type_purity": {
+     "value": 1.0,
+     "rule": ">= 0.9",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 8.8,
+   "error": "",
+   "skipped": "",
+   "info": {
+    "mixing_before": 0.2352
+   },
+   "date": "2026-12-05T14:18:24+00:00"
+  },
+  "sc_harmony_no_batch": {
+   "case": "sc_harmony_no_batch",
+   "tier": "trap",
+   "why": "with no batch effect Harmony must not blur cell types (over-correction)",
+   "metrics": {
+    "type_purity": {
+     "value": 1.0,
+     "rule": ">= 0.9",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 2.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-05T14:18:24+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-05T14:18:24+00:00",
+   "bioflow": "0.46.0",
+   "commit": "2790f95b95e03cc3cfbdf7ff281aee527c9e27bc",
+   "cases": {
+    "sc_harmony_planted_batch": "pass",
+    "sc_harmony_no_batch": "pass"
+   }
+  }
+ ]
+}

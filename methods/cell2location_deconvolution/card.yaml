@@ -4,7 +4,7 @@ slot: 07_spatial_deconvolution
 modalities:
 - spatial
 status: contract
-default: true
+default: false
 language: python
 when_to_use: Visium or other multi-cell spot data with a matched single-cell reference of the same tissue
   and species; GPU runtime.
@@ -25,6 +25,8 @@ pitfalls:
 - N_cells_per_location should come from histology (cell density varies widely across tissues, from large
   parenchymal cells to dense immune infiltrates).
 - Check training loss convergence.
+- Not benchmarked yet, because it needs a GPU and a cell2location / pyro pair that installs together (2026-12-05 the latest
+  cell2location failed to import with the latest pyro). Not a default until a planted-fraction case passes on Colab.
 source:
   citation: Kleshchevnikov et al., Nature Biotechnology, 2022
   doi: 10.1038/s41587-021-01139-4

@@ -39,7 +39,7 @@ A panel that does not support the claim goes to the supplement.
 | Is the change consistent across animals? | `sample_expression` (one dot per sample) | pseudobulk_deseq2 (`pseudobulk_<ct>`) |
 | Where is it in tissue? | `spatial` | squidpy_spatial_stats (`spatial_clusters`) |
 | Which clusters neighbour each other? | `heatmap(center=0)` | squidpy_spatial_stats (`nhood_enrichment_z`) |
-| Do multiple signature scores differ across regions/groups? | `faceted_group_boxplot` | `faceted_group_boxplot` card (`<prefix>_scores`, `<prefix>_stats`) |
+| Do multiple signature scores differ across regions/groups? | `faceted_group_boxplot` | `plots.faceted_boxplot(adata, project, group_key=…, score_cols=[…])` (`<prefix>_scores`, `<prefix>_stats`) |
 
 Condition effects are always shown at the replicate level (`sample_expression`), never as
 cell-level violins with P values.

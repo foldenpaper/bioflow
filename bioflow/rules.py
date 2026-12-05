@@ -46,7 +46,7 @@ def choose(f: dict, recipe: str) -> list[dict]:
         steps.append(_step("qc", "qc_mad_filtering",
                            "per-sample MAD on counts, genes, top-20 share; mt cap "
                            + ("5 % (nuclei)" if sn else "from the data (median + 3 MAD, 10–50 %)")))
-        steps.append(_step("doublets", "doublet_scrublet", "droplet data: Scrublet per sample",
+        steps.append(_step("doublets", "doublet_scrublet", "droplet data: Scrublet per sample (benchmark: flags about 1 in 5 doublets, so removal is partial)",
                            [(None, "skip (plate-based or already filtered)")]))
         steps.append(_step("normalize", "normalize_hvg_pca", "log-normalize, seurat_v3 HVGs per sample, PCA"))
         if f["n_batches"] <= 1:
@@ -187,3 +187,39 @@ def card_for(steps: list[dict], step: str, default=None):
         if s["step"] == step:
             return s["card"]
     return default
+
+
+LAYER_RECIPES = ("bulk_condition", "omics_condition")
+
+
+def joint_steps(datasets: list[dict]) -> list[dict]:
+    """Steps across datasets (plan.yaml `joint`), for two or more bulk / protein / metabolite layers with
+    a DE test each. Empty when the plan has fewer: one layer has nothing to compare with."""
+    layers = [d for d in datasets if d.get("recipe") in LAYER_RECIPES and card_for(d.get("steps"), "de")]
+    pairs = [(a["id"], b["id"]) for i, a in enumerate(layers) for b in layers[i + 1:]
+             if a["modality"] != b["modality"]
+             and (a.get("organism") == b.get("organism") or not a.get("organism") or not b.get("organism"))]
+    if not pairs:
+        return []
+    names = {d["id"]: {str(s.get("sample")) for s in d.get("samples") or [] if not s.get("excluded")}
+             for d in layers}
+    matched = [(a, b) for a, b in pairs if len(names[a] & names[b]) >= 3]
+    steps = [_step("concordance", "multiomics_concordance",
+                   f"{len(pairs)} pair(s) of layers ({', '.join(a + ' vs ' + b for a, b in pairs)}): "
+                   "do fold changes agree in direction across layers for the same contrast",
+                   [(None, "skip")])]
+    if matched:
+        steps.append(_step("joint_pca", "multiomics_joint_pca",
+                           f"{len(matched)} pair(s) share >= 3 sample names: block-balanced joint PCA with an "
+                           "RV permutation test", [(None, "skip")]))
+    else:
+        steps.append(_step("joint_pca", None, "the layers share fewer than 3 sample names",
+                           [("multiomics_joint_pca", "when the layers come from the same animals: give "
+                                                     "joint.params.joint_pca.sample_map")]))
+    steps.append(_step("targets", "target_prioritization",
+                       "candidate targets ranked by the DE of the RNA (or first) layer plus agreement in the "
+                       "other layers; hypotheses for follow-up, not validated targets", [(None, "skip")]))
+    steps.append(_step("docking", None, "needs prepared receptor and ligand structures and a pocket box",
+                       [("vina_structure_docking", "after adding joint.params.docking: receptor, ligand "
+                                                   "(.pdbqt), center and box (angstroms)")]))
+    return steps

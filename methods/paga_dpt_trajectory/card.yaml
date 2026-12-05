@@ -4,7 +4,7 @@ slot: 08_trajectory
 modalities:
 - scRNA-seq
 - snRNA-seq
-status: contract
+status: verified
 default: true
 language: python
 when_to_use: Continuous processes within one lineage (e.g. differentiation, activation, or spatial/metabolic
@@ -28,6 +28,20 @@ source:
   pmid: ''
   repo: https://github.com/scverse/scanpy
 receipts:
-  test: ''
-  verified_on: ''
+  test: tests/test_bench.py::test_new_default_card_benchmarks
+  verified_on: '2026-12-05: one-lineage toy with known time: Spearman(pseudotime, time) 0.98 from the early root,
+    -0.96 from the late root; refuses to run without root_group.'
   versions: {}
+benchmark:
+  - case: trajectory_planted_order
+    tier: toy
+    why: pseudotime from the earliest stage must follow the true time
+    pass: {spearman: '>= 0.9'}
+  - case: trajectory_root_flip
+    tier: trap
+    why: the root decides the direction; a late root must reverse the order, not be silently ignored
+    pass: {spearman: '<= -0.9'}
+  - case: trajectory_requires_root
+    tier: trap
+    why: no root, no pseudotime (never pick one silently)
+    pass: {refused: '== 1'}

@@ -716,6 +716,14 @@ def _wrap_header(text: str, width: int = 14) -> str:
     return " ".join(words[:best_i]) + "\n" + " ".join(words[best_i:])
 
 
+def faceted_boxplot(adata, project=None, **params):
+    """Group statistics + plot data + figure for signature scores in adata.obs (see bioflow.plots_faceted).
+
+    Needs group_key and score_cols (or method_scores); row_key stacks one row per section or cohort."""
+    from . import plots_faceted
+    return plots_faceted.run(adata, project=project, **params)
+
+
 def faceted_group_boxplot(
     project=None,
     scores_data: pd.DataFrame | str = "faceted_boxplot_scores",

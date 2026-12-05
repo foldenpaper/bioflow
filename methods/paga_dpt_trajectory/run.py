@@ -1,4 +1,4 @@
-"""PAGA + diffusion pseudotime within one lineage (status: contract).
+"""PAGA + diffusion pseudotime within one lineage.
 root_group: the cluster label (in groups_key) that holds the biologically defined start."""
 from __future__ import annotations
 

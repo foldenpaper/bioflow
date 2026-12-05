@@ -5,7 +5,7 @@ modalities:
 - scRNA-seq
 - snRNA-seq
 status: contract
-default: true
+default: false
 language: python
 when_to_use: 'Default cell-cell communication: aggregates several methods (CellPhoneDB, CellChat-like,
   NATMI, etc.) into one robust ranking.'
@@ -24,6 +24,9 @@ outputs:
 pitfalls:
 - Interaction scores are hypotheses, not evidence of signaling; support with spatial proximity or perturbation
   data.
+- specificity_rank is a rank aggregate, not a p-value. In the benchmark with no cell-type-specific ligand
+  or receptor, 1 in 3 interactions still had specificity_rank <= 0.05 (2026-12-05). Do not filter on it as if
+  it were a p-value; use the permutation p-values (cellphone_pvals) and the expression of both partners.
 - Pass resource_name or organism explicitly ('consensus' for human, 'mouseconsensus' for mouse; no implicit
   human default).
 source:
@@ -35,3 +38,16 @@ receipts:
   test: ''
   verified_on: ''
   versions: {}
+benchmark:
+  - case: ccc_planted_pair
+    tier: toy
+    why: a ligand only in Sender and its receptor only in Receiver must rank first, in that direction only
+    pass: {planted_rank: '== 1', reverse_reported: '== 0'}
+  - case: ccc_no_specific_pair
+    tier: trap
+    why: with no specific ligand or receptor, few interactions may look specific
+    pass: {specific_share: '<= 0.05'}
+  - case: ccc_requires_resource
+    tier: trap
+    why: no resource and no organism must be refused, never assumed human
+    pass: {refused: '== 1'}

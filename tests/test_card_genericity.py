@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from bioflow import plots
 from bioflow import enrich, library, methods, plan, rules
 
 
@@ -246,7 +247,7 @@ def test_enrichmap_spatial_scoring_requires_explicit_gene_sets(tmp_path, monkeyp
 
 
 def test_faceted_group_boxplot_requires_explicit_inputs():
-    mod = _load_card_mod("faceted_group_boxplot")
+    from bioflow import plots_faceted as mod
     assert mod.DEFAULTS["group_key"] is None
     assert mod.DEFAULTS["score_cols"] is None
     assert mod.DEFAULTS["method_scores"] is None
@@ -258,17 +259,17 @@ def test_faceted_group_boxplot_requires_explicit_inputs():
     adata = _DummyAnnData(np.zeros((4, 2), dtype=float), obs)
 
     with pytest.raises(ValueError, match="group_key is required"):
-        methods.run("faceted_group_boxplot", adata, score_cols=["sig1"])
+        plots.faceted_boxplot(adata, score_cols=["sig1"])
     with pytest.raises(ValueError, match="score_cols or method_scores"):
-        methods.run("faceted_group_boxplot", adata, group_key="region")
+        plots.faceted_boxplot(adata, group_key="region")
     with pytest.raises(ValueError, match="not found in adata.obs"):
-        methods.run("faceted_group_boxplot", adata, group_key="region", score_cols=["missing_col"])
+        plots.faceted_boxplot(adata, group_key="region", score_cols=["missing_col"])
 
     obs_one = obs.copy()
     obs_one["region"] = "OnlyOne"
     one_grp = _DummyAnnData(np.zeros((4, 2), dtype=float), obs_one)
     with pytest.raises(ValueError, match="at least 2 groups"):
-        methods.run("faceted_group_boxplot", one_grp, group_key="region", score_cols=["sig1"])
+        plots.faceted_boxplot(one_grp, group_key="region", score_cols=["sig1"])
 
 
 def test_faceted_group_boxplot_end_to_end(tmp_path):
@@ -277,14 +278,14 @@ def test_faceted_group_boxplot_end_to_end(tmp_path):
     from bioflow import bench_cases
     from bioflow.project import init_project
 
-    planted = bench_cases.REGISTRY["faceted_boxplot_planted_contrast"]["fn"]({}, tmp_path / "planted", {})
+    planted = bench_cases.faceted_boxplot_planted_contrast({}, tmp_path / "planted", {})
     assert planted["up_auroc"] >= 0.95
     assert planted["down_auroc"] <= 0.05
     assert planted["null_min_pvalue"] >= 0.05
     assert planted["figure_check_ok"] == 1.0
     assert planted["outputs_written"] == 1.0
 
-    trap = bench_cases.REGISTRY["faceted_boxplot_null_and_trap"]["fn"]({}, tmp_path / "trap", {})
+    trap = bench_cases.faceted_boxplot_null_and_trap({}, tmp_path / "trap", {})
     assert trap["false_positive_fdr05_rate"] <= 0.05
     assert trap["single_group_refused"] == 1.0
 
@@ -306,8 +307,7 @@ def test_faceted_group_boxplot_end_to_end(tmp_path):
     obs = pd.DataFrame(rows).set_index("id")
     obj = SimpleNamespace(obs=obs, obs_names=obs.index, uns={}, n_obs=len(obs), n_vars=0)
     proj = init_project("toy_multi_box", tmp_path / "multi")
-    out = methods.run(
-        "faceted_group_boxplot",
+    out = plots.faceted_boxplot(
         obj,
         proj,
         group_key="region",

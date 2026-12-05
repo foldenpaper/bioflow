@@ -153,3 +153,14 @@ def test_only_explicit_public_tier_runs_public_fixture(fake_card, monkeypatch):
     (result,) = bench.run([fake_card["id"]], tiers=["public"], write=False)
     assert result["tier"] == "public" and result["case"] == "t_low"
     assert not result["ok"] and not result["error"]
+
+
+def test_new_default_card_benchmarks():
+    """Harmony and PAGA/DPT pass their planted-truth cases; Scrublet and LIANA failed theirs and are not defaults."""
+    sc = pytest.importorskip("scanpy")
+    if not hasattr(sc.pp, "harmony_integrate"):
+        pytest.importorskip("harmonypy")
+    res = bench.run(["harmony_integration", "paga_dpt_trajectory"], write=False, log=lambda *_: None)
+    assert len(res) == 5 and all(r["ok"] for r in res), [bench.line(r) for r in res if not r["ok"]]
+    for card in ("doublet_scrublet", "liana_consensus_ccc", "cell2location_deconvolution"):
+        assert not methods.get(card).get("default"), card

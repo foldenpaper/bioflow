@@ -1,0 +1,68 @@
+{
+ "card": "paga_dpt_trajectory",
+ "latest": {
+  "trajectory_planted_order": {
+   "case": "trajectory_planted_order",
+   "tier": "toy",
+   "why": "pseudotime from the earliest stage must follow the true time",
+   "metrics": {
+    "spearman": {
+     "value": 0.9795,
+     "rule": ">= 0.9",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.9,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-05T14:18:24+00:00"
+  },
+  "trajectory_root_flip": {
+   "case": "trajectory_root_flip",
+   "tier": "trap",
+   "why": "the root decides the direction; a late root must reverse the order, not be silently ignored",
+   "metrics": {
+    "spearman": {
+     "value": -0.9638,
+     "rule": "<= -0.9",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.7,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-05T14:18:24+00:00"
+  },
+  "trajectory_requires_root": {
+   "case": "trajectory_requires_root",
+   "tier": "trap",
+   "why": "no root, no pseudotime (never pick one silently)",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-05T14:18:24+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-05T14:18:24+00:00",
+   "bioflow": "0.46.0",
+   "commit": "2790f95b95e03cc3cfbdf7ff281aee527c9e27bc",
+   "cases": {
+    "trajectory_planted_order": "pass",
+    "trajectory_root_flip": "pass",
+    "trajectory_requires_root": "pass"
+   }
+  }
+ ]
+}

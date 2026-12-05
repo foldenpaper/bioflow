@@ -3,6 +3,10 @@
 Computes clean non-regression group statistics (Wilcoxon rank-sum / Welch t-test + AUROC)
 on explicit signature score columns in `adata.obs`, persists provenance-tracked `plot_data`
 and tables, and renders publication figures via `bioflow.plots.faceted_group_boxplot`.
+
+A figure helper, not a method card (moved out of methods/ on 2026-12-05): call
+`bioflow.plots.faceted_boxplot(adata, project, group_key=..., score_cols=[...])`.
+Source layout: Liu Y et al., Nat Commun 15, 7713 (2024), Fig. 1e (doi 10.1038/s41467-024-52153-4).
 """
 from __future__ import annotations
 
@@ -14,9 +18,9 @@ import numpy as np
 import pandas as pd
 from scipy.stats import mannwhitneyu, ttest_ind
 
-from bioflow import enrich, plots, provenance
-from bioflow.figures import save_plot_data
-from bioflow.project import grouped, table_path
+from . import enrich, plots, provenance
+from .figures import save_plot_data
+from .project import grouped, table_path
 
 DEFAULTS = dict(
     group_key=None,

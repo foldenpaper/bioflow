@@ -1,4 +1,4 @@
-"""Scrublet doublet detection per sample (status: contract, not yet run in tests)."""
+"""Scrublet doublet detection per sample (status: contract; benchmark in card.yaml)."""
 from __future__ import annotations
 
 import scanpy as sc

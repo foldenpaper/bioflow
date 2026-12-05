@@ -9,8 +9,11 @@ modalities:
 status: verified
 default: true
 language: python
-when_to_use: After condition-level DE, to summarise thousands of genes into the activity change of
-  transcription factors (CollecTRI regulons) and signalling pathways (PROGENy footprints), with signs.
+when_to_use: 'The default after condition-level DE, for any dataset size: summarise thousands of genes
+  into the activity change of transcription factors (CollecTRI regulons) and signalling pathways (PROGENy
+  footprints), with signs. It uses the DE statistic only, so it works from 3 vs 3 and needs no network.
+  Choose netbid2_driver_activity instead only for a cohort of about 20+ samples per group with a
+  context-matched interactome, when you want per-sample activity or drivers whose own level is flat.'
 when_not_to_use: 'Proteomics or metabolomics tables (regulons and footprints are transcriptional);
   organisms without human/mouse orthologs; DE from cell-level tests.'
 requires:

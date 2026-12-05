@@ -5,7 +5,7 @@ modalities:
 - scRNA-seq
 - snRNA-seq
 status: contract
-default: true
+default: false
 language: python
 when_to_use: Droplet data, after QC, run per sample (batch_key) before integration.
 when_not_to_use: Plate-based data with one cell per well; already demultiplexed hashtag data where genetic
@@ -22,6 +22,9 @@ inputs:
 outputs:
 - obs['doublet_score'], obs['predicted_doublet']
 pitfalls:
+- In the 2026-12-05 benchmark the score ranks planted heterotypic doublets well with 1,500 cells per sample
+  (AUROC 0.94) but not with 300 (0.82), and the automatic threshold flags only about 1 in 5 planted doublets
+  at either size, while losing < 1 % of singlets at 1,500 cells. Treat predicted_doublet as a lower bound.
 - Inspect doublet score histograms per sample; the automatic threshold can fail on small samples.
 source:
   citation: Wolock et al., Cell Systems, 2019
@@ -33,6 +36,14 @@ receipts:
   verified_on: ''
   versions: {}
 benchmark:
+  - case: sc_doublet_planted
+    tier: toy
+    why: 8 % planted heterotypic doublets per sample must score high and mostly be flagged; singlets stay
+    pass: {auroc: '>= 0.9', recall: '>= 0.5', singlets_flagged: '<= 0.05'}
+  - case: sc_doublet_none
+    tier: trap
+    why: with no doublets the automatic threshold must not discard a real share of cells
+    pass: {singlets_flagged: '<= 0.05'}
   - case: public_pbmc3k_doublet_sanity
     tier: public
     why: Scrublet flags a plausible minority of PBMC3k droplets without discarding healthy cells

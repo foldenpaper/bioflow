@@ -1,0 +1,73 @@
+{
+ "card": "liana_consensus_ccc",
+ "latest": {
+  "ccc_planted_pair": {
+   "case": "ccc_planted_pair",
+   "tier": "toy",
+   "why": "a ligand only in Sender and its receptor only in Receiver must rank first, in that direction only",
+   "metrics": {
+    "planted_rank": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "reverse_reported": {
+     "value": 0.0,
+     "rule": "== 0",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 2.4,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-05T14:18:24+00:00"
+  },
+  "ccc_no_specific_pair": {
+   "case": "ccc_no_specific_pair",
+   "tier": "trap",
+   "why": "with no specific ligand or receptor, few interactions may look specific",
+   "metrics": {
+    "specific_share": {
+     "value": 0.3333,
+     "rule": "<= 0.05",
+     "ok": false
+    }
+   },
+   "ok": false,
+   "seconds": 0.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-05T14:18:24+00:00"
+  },
+  "ccc_requires_resource": {
+   "case": "ccc_requires_resource",
+   "tier": "trap",
+   "why": "no resource and no organism must be refused, never assumed human",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-05T14:18:24+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-05T14:18:24+00:00",
+   "bioflow": "0.46.0",
+   "commit": "2790f95b95e03cc3cfbdf7ff281aee527c9e27bc",
+   "cases": {
+    "ccc_planted_pair": "pass",
+    "ccc_no_specific_pair": "fail",
+    "ccc_requires_resource": "pass"
+   }
+  }
+ ]
+}
