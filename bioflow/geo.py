@@ -269,6 +269,93 @@ def summarize_group(df: pd.DataFrame, organism: str | None = None) -> dict:
             "_df": df}
 
 
+_TIME_KEY_RE = re.compile(r"\b(time|hours?|days?|weeks?|months?|stage|timepoint|dpi|hpi|post)\b", re.I)
+_TIME_TOK_RE = re.compile(r"\b(\d+\s*(?:h|hr|hrs|hour|hours|d|day|days|wk|wks|week|weeks|mo|month|months|dpi|hpi))\b"
+                          r"|\b(?:day|hour|week)\s*\d+\b", re.I)
+_TIME_PROSE_RE = re.compile(r"\b(time[- ]?course|longitudinal|time[- ]?points?|serial\s+sampling)\b", re.I)
+_PERTURB_RE = re.compile(
+    r"\b(knockout|knockdown|ko|cko|crispr|perturb\w*|sirna|shrna|inhibitor|antagonist|agonist|"
+    r"rescue|overexpress\w*|blockade|depletion|ablation|transgenic|mutant)\b",
+    re.I,
+)
+_SPATIAL_RE = re.compile(r"\b(visium|xenium|merfish|cosmx|spatial|zonation|cortical\s+layer|crypt[- ]villus)\b", re.I)
+_CLINICAL_RE = re.compile(
+    r"\b(non-?responders?|responders?|resistant|resistance|sensitive|metasta\w*|relapse|"
+    r"recurrence|survival|severity|grade)\b",
+    re.I,
+)
+
+
+def scientific_leverage(
+    df: pd.DataFrame,
+    *,
+    title: str = "",
+    summary: str = "",
+    design: str = "",
+    modality: str = "",
+    all_modalities: list[str] | None = None,
+    readiness_score: int = 0,
+) -> dict:
+    """Estimate scientific leverage tags/score (0-100) orthogonal to technical readiness."""
+    _, _, varying = find_factors(df)
+    chars_list = df["characteristics"].tolist() if "characteristics" in df.columns else []
+    val_parts = [str(v) for ch in chars_list for v in ch.values()]
+    if "condition" in df.columns:
+        val_parts.extend(str(v) for v in df["condition"].dropna().tolist())
+    title_parts = [str(v) for v in df["title"].dropna().tolist()] if "title" in df.columns else []
+    study_text = " ".join(p for p in (title, summary, design) if p)
+    sample_text = " ".join([*val_parts, *title_parts])
+    factor_keys_text = " ".join(varying.keys())
+
+    score, tags, why = 0, [], []
+    time_factor = any(_TIME_KEY_RE.search(k) and len(levels) >= 3 for k, levels in varying.items())
+    time_tokens = {re.sub(r"\s+", "", m.group(0).lower()) for m in _TIME_TOK_RE.finditer(study_text + " " + sample_text)}
+    if time_factor or _TIME_PROSE_RE.search(study_text) or len(time_tokens) >= 3:
+        score += 25
+        tags.append("timecourse")
+        why.append("longitudinal/timecourse structure (+25)")
+
+    if _PERTURB_RE.search(sample_text) or _PERTURB_RE.search(study_text):
+        score += 25
+        tags.append("perturbation")
+        why.append("explicit causal perturbation/genetic or pharmacologic intervention (+25)")
+
+    distinct_mods = {str(m) for m in (all_modalities or ([modality] if modality else [])) if m}
+    if len(distinct_mods) >= 2:
+        score += 20
+        tags.append("multimodal_paired")
+        why.append(f"multi-modality pairing ({len(distinct_mods)} modalities, +20)")
+
+    if modality == "spatial" or _SPATIAL_RE.search(study_text + " " + factor_keys_text + " " + sample_text):
+        score += 15
+        tags.append("spatial_structure")
+        why.append("spatial/anatomical geometry cues (+15)")
+
+    if _CLINICAL_RE.search(study_text + " " + factor_keys_text + " " + sample_text):
+        score += 15
+        tags.append("clinical_extreme")
+        why.append("clinical outcome/response/extreme-phenotype stratification (+15)")
+
+    score = min(100, score)
+    high_ready = readiness_score >= 70
+    high_lev = score >= 35
+    if high_ready and high_lev:
+        quadrant = "primary_high_leverage"
+    elif high_lev:
+        quadrant = "high_leverage_needs_prep"
+    elif high_ready:
+        quadrant = "validation_clean"
+    else:
+        quadrant = "low_priority"
+
+    return {
+        "leverage_score": int(score),
+        "leverage_tags": tags,
+        "leverage_why": why,
+        "quadrant": quadrant,
+    }
+
+
 def bulk_counts(gse: str, sub: pd.DataFrame, series_files: list, ncbi="auto") -> tuple[dict, str]:
     """Where a bulk series keeps its raw counts -> ({source, url, annotation}, reader for every sample).
 
@@ -336,9 +423,23 @@ def profile(gse: str, organism: str | None = None, cache=None, text: str | None 
             if g["readiness"] != "partial":
                 g["readiness"] = "series_only"
         groups[mod] = g
-    return Profile(gse=gse, title=" ".join(series.get("Series_title", [""])),
-                   summary=" ".join(series.get("Series_summary", [])),
-                   design=" ".join(series.get("Series_overall_design", [])),
+    series_title = " ".join(series.get("Series_title", [""]))
+    series_summary = " ".join(series.get("Series_summary", []))
+    series_design = " ".join(series.get("Series_overall_design", []))
+    all_mods = list(groups.keys())
+    for mod, g in groups.items():
+        g.update(scientific_leverage(
+            g["_df"],
+            title=series_title,
+            summary=series_summary,
+            design=series_design,
+            modality=mod,
+            all_modalities=all_mods,
+            readiness_score=g["score"],
+        ))
+    return Profile(gse=gse, title=series_title,
+                   summary=series_summary,
+                   design=series_design,
                    organism=";".join(sorted(set(df["organism"]))) if len(df) else "",
                    pubmed_ids=series.get("Series_pubmed_id", []), series_files=series_files,
                    samples=df, groups=groups)
@@ -360,15 +461,22 @@ def report(prof: Profile) -> str:
     """Markdown summary for plan.md / the user."""
     lines = [f"### {prof.gse}: {prof.title}", "", f"Organism: {prof.organism}. "
              f"PubMed: {', '.join(prof.pubmed_ids) or 'none'}.", ""]
-    lines.append("| modality | samples | condition (key) | replicates with files | batch | files | score |")
-    lines.append("|---|---|---|---|---|---|---|")
+    lines.append("| modality | samples | condition (key) | replicates with files | batch | files | score | leverage |")
+    lines.append("|---|---|---|---|---|---|---|---|")
     for mod, g in prof.groups.items():
         reps = ", ".join(f"{k} {v}" for k, v in g["replicates"].items()) or "none"
+        if "leverage_score" in g:
+            ltags = ", ".join(g.get("leverage_tags") or []) or "-"
+            lev = f"{g['leverage_score']} ({ltags}; {g.get('quadrant', '-')})"
+        else:
+            lev = "-"
         lines.append(f"| {mod} | {g['n_samples']} | {g['condition_key'] or 'from names'} | {reps} | "
                      f"{g['batch_key'] or '-'} | {g['readiness']} ({', '.join(g['readers']) or '-'}) | "
-                     f"{g['score']} |")
+                     f"{g['score']} | {lev} |")
     for mod, g in prof.groups.items():
         lines.append(f"- {mod}: " + "; ".join(g["why"]))
+        if g.get("leverage_why"):
+            lines.append(f"  - leverage ({g.get('quadrant', '-')}): " + "; ".join(g["leverage_why"]))
     return "\n".join(lines) + "\n"
 
 

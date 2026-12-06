@@ -981,6 +981,9 @@ def main(argv=None):
             print(pl.summary(p))
             bad = pl.check(p, args.project)
             print("OK" if not bad else "\n".join("- " + b for b in bad))
+            adv = pl.advisories(p)
+            if adv:
+                print("advisories:\n" + "\n".join("- " + a for a in adv))
             sys.exit(1 if bad else 0)
         out = pl.draft(args.project, args.gse, organism=args.organism, topic=args.topic)
         print(out)

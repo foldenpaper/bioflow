@@ -55,6 +55,18 @@ OMICS_DEFAULTS = {
     "de": {"covariates": []},
     "enrichment": {},  # proteomics: {gene_sets: hallmark}; metabolomics: {sets: {pathway: [metabolites]}}
 }
+OBJECTIVE_TIERS = ("tier_a", "tier_b", "tier_c")
+COGNITIVE_DIMS = (
+    "control",
+    "causality",
+    "tail_extreme",
+    "lagrangian_time",
+    "competing_threshold",
+    "designed_system",
+    "spatial_geometry",
+    "cross_domain_iso",
+    "ai_paradigm",
+)
 COUNTS_NOTE = {"ncbi": "raw counts: GEO NCBI-generated (HISAT2 + featureCounts, one pipeline for all series)",
                "series": "raw counts: the authors' series-level table (check it holds raw counts)",
                "per_sample": "raw counts: one counts file per sample"}
@@ -129,6 +141,8 @@ def _dataset_block(prof, modality: str, gpu: bool = False) -> dict:
         "organism": prof.organism,
         "score": g["score"],
         "why": g["why"],
+        **({"leverage_score": g["leverage_score"], "leverage_tags": list(g.get("leverage_tags") or []),
+            "quadrant": g.get("quadrant", "")} if "leverage_score" in g else {}),
         "contrast": {"key": "condition", "reference": short.get(ref) if ref else "TODO",
                      "treated": short[treated[0]] if len(treated) == 1 else "TODO"},
         "samples": [{"gsm": r.gsm, "sample": r.sample, "condition": short[r.condition],
@@ -187,6 +201,8 @@ def draft(project, gses, organism: str | None = None, topic: str | None = None,
             "seed": old.get("seed", 0), "status": "draft",
             "hypothesis": old.get("hypothesis", []),  # e.g. [{cell_type: Neutrophil, measure: fraction, direction: up}]
             "datasets": datasets, "skipped": notes}
+    if old.get("design"):
+        plan["design"] = old["design"]
     joint = old.get("joint") or ({"steps": rules.joint_steps(datasets), "params": {}}
                                  if rules.joint_steps(datasets) else None)
     if joint:  # steps across datasets (bioflow.recipes_joint), only with two or more omics layers
@@ -389,6 +405,34 @@ def check(plan: dict, project=None) -> list[str]:
                     else:
                         out.extend(f"{i}: {e}" for e in adhoc.check_guardrails(
                             sname, eff_slot, rf.read_text(encoding="utf-8"), require_slot=True))
+    return out
+
+
+def advisories(plan: dict) -> list[str]:
+    """Non-blocking scientific-design advisories from optional `plan['design']` metadata."""
+    design = plan.get("design")
+    if not isinstance(design, dict) or not design:
+        return []
+    out: list[str] = []
+    tier = design.get("objective_tier")
+    if tier is not None and tier not in OBJECTIVE_TIERS:
+        out.append(f"design.objective_tier {tier!r} should be one of {OBJECTIVE_TIERS}")
+    dims = list(design.get("cognitive_dims") or [])
+    unknown = [d for d in dims if d not in COGNITIVE_DIMS]
+    if unknown:
+        out.append(f"unknown design.cognitive_dims: {', '.join(map(str, unknown))}")
+    if tier == "tier_a":
+        has_lev = any(bool(d.get("leverage_tags")) for d in plan.get("datasets") or [])
+        if not dims and not has_lev:
+            out.append(
+                "mechanical_scan_risk: tier_a objective has zero cognitive_dims and no dataset leverage_tags; "
+                "re-check whether at least one cognitive-gap switch applies"
+            )
+        if not design.get("ideal_to_feasible"):
+            out.append("design.ideal_to_feasible is empty; state the infinite-resource ideal vs public-data downgrade")
+    genesis = design.get("genesis_papers")
+    if isinstance(genesis, list) and len(genesis) > 5:
+        out.append(f"design.genesis_papers has {len(genesis)} entries (> 5); keep mainline Genesis papers <= 5")
     return out
 
 
