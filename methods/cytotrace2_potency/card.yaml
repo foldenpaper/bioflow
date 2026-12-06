@@ -1,0 +1,78 @@
+id: cytotrace2_potency
+title: Single-cell developmental potential and potency estimation (CytoTRACE 2 / GCS)
+slot: 08_trajectory
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: verified
+default: false
+language: python
+when_to_use: >
+  Predicting per-cell developmental potency scores (0 = terminally differentiated to 1 = totipotent)
+  and potency categories without prior root specification using either the CytoTRACE 2 pretrained
+  gene-set ensemble (human/mouse full-transcriptome scRNA-seq) or Gene Counts Signature (GCS)
+  diffusion smoothing, helping identify the root progenitor cluster for downstream trajectory inference.
+when_not_to_use: >
+  Z-scored or negative normalized matrices (requires non-negative counts, CPM/TPM, or log2+1);
+  mismatched species symbols or small targeted gene panels (< min_gene_overlap) when using CytoTRACE 2.
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - sklearn
+  - anndata
+inputs:
+- Non-negative scRNA-seq AnnData (.X or layers['counts']), with species ('human' or 'mouse') and optional group_key
+outputs:
+- obs['cytotrace_score'] (0-1 potency) and obs['cytotrace_potency'] category
+- uns['cytotrace_potency'] (backend, species, n_matched_genes, is_flat_population, cluster_summary, recommended_root_cluster)
+- results/tables/cytotrace_potency.csv, cytotrace_cluster_summary.csv, and plot_data/cytotrace_potency.csv (when project is provided)
+pitfalls:
+- The CytoTRACE 2 backend needs the optional packages cytotrace2_py and torch; without them backend='auto' falls back to GCS. Read uns['cytotrace_potency']['backend'] and name the backend actually used in the report.
+- CytoTRACE 2 pretrained weights map human/mouse transcriptomes to a 14,271-gene mouse model space; always pass accurate species='human' or 'mouse' and ensure broad transcriptome coverage (>= 5,000+ genes recommended for full accuracy).
+- Homogeneous mature populations yield narrow raw potency spread (is_flat_population=True); never over-interpret tiny within-cluster score noise as a developmental hierarchy.
+source:
+  citation: Kang et al., Nature Methods, 2025; Gulati et al., Science, 2020
+  doi: 10.1038/s41592-025-02857-2
+  pmid: '41145665'
+  repo: https://github.com/digitalcytometry/cytotrace2
+receipts:
+  test: tests/test_wechat_batch2.py::test_cytotrace2_potency
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    scikit-learn: '1.6.1'
+    anndata: '0.14.0'
+    scanpy: '1.12.6'
+    torch: '2.14.1+cpu'
+    cytotrace2_py: '1.1.0'
+benchmark:
+- case: sc_potency_planted_hierarchy
+  tier: toy
+  why: Planted differentiation hierarchy (Progenitor -> Intermediate -> Terminal) with decreasing expressed gene diversity must recover potency correlation >= 0.90 and rank Progenitor highest
+  params: {}
+  pass:
+    potency_spearman: '>= 0.90'
+    root_cluster_top_potency: '== 1'
+- case: sc_potency_species_and_flat_trap
+  tier: trap
+  why: Species mismatch or missing orthologs under cytotrace2 backend and negative z-scored matrices must be refused, while a uniform non-developmental population must set is_flat_population=True
+  params: {}
+  pass:
+    species_mismatch_refused: '== 1'
+    negative_matrix_refused: '== 1'
+    flat_population_detected: '== 1'
+- case: public_pancreas_cytotrace2
+  tier: public
+  why: Full-transcriptome E15.5 murine pancreas endocrinogenesis scRNA-seq (Bastidas-Ponce 2019, CytoTRACE 2 official Vignette 1) must score ductal/endocrine progenitors substantially above mature Alpha/Beta/Delta/Epsilon cells
+  params: {}
+  pass:
+    progenitor_vs_mature_auroc: '>= 0.80'
+    progenitor_higher_mean: '== 1'

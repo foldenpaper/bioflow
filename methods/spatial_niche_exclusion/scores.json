@@ -1,0 +1,103 @@
+{
+ "card": "spatial_niche_exclusion",
+ "latest": {
+  "spatial_niche_planted_gradient_exclusion": {
+   "case": "spatial_niche_planted_gradient_exclusion",
+   "tier": "toy",
+   "why": "Planted boundary gradient features and spatially excluded cell-type pair must be recovered with accurate direction and significance",
+   "metrics": {
+    "gradient_recall": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "gradient_sign_match": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "exclusion_detected": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "coloc_detected": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "interface_zones_valid": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "spatial_niche_null_and_section_trap": {
+   "case": "spatial_niche_null_and_section_trap",
+   "tier": "trap",
+   "why": "Random spatial abundances must stay calibrated (false exclusion <= 5%), overlapping sections must stay strictly isolated, and missing spatial coords must be refused",
+   "metrics": {
+    "null_false_exclusion": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    },
+    "cross_section_leakage": {
+     "value": 0.0,
+     "rule": "== 0",
+     "ok": true
+    },
+    "missing_spatial_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.4,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "public_visium_niche_interface": {
+   "case": "public_visium_niche_interface",
+   "tier": "public",
+   "why": "Real 10x Visium mouse brain section (Squidpy visium_hne_adata) clustered domains must yield valid interface zones and non-trivial spatial distance gradients",
+   "metrics": {
+    "n_significant_gradients": {
+     "value": 9.0,
+     "rule": ">= 1",
+     "ok": true
+    },
+    "interface_zones_valid": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.7,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T11:44:52+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "spatial_niche_planted_gradient_exclusion": "pass",
+    "spatial_niche_null_and_section_trap": "pass",
+    "public_visium_niche_interface": "pass"
+   }
+  }
+ ]
+}

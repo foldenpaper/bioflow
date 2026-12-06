@@ -1,0 +1,98 @@
+{
+ "card": "cnv_malignancy_inference",
+ "latest": {
+  "sc_cnv_planted_arm_aneuploidy": {
+   "case": "sc_cnv_planted_arm_aneuploidy",
+   "tier": "toy",
+   "why": "Planted chr7 amplification and chr10 loss in malignant epithelial cells must be separated from diploid normal epithelial and immune reference cells (AUROC >= 0.95) with accurate arm-level direction",
+   "metrics": {
+    "malignant_auroc": {
+     "value": 1.0,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "chr7_gain_detected": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "chr10_loss_detected": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "normal_epi_fp": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "sc_cnv_diploid_null_and_coords_trap": {
+   "case": "sc_cnv_diploid_null_and_coords_trap",
+   "tier": "trap",
+   "why": "Healthy all-diploid cohort must keep false malignant calls <= 5%, and missing genomic coordinates or missing diploid reference must be refused",
+   "metrics": {
+    "healthy_diploid_fp": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    },
+    "missing_coords_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "missing_ref_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "public_pbmc3k_cnv_diploid_and_spike": {
+   "case": "public_pbmc3k_cnv_diploid_and_spike",
+   "tier": "public",
+   "why": "Healthy human 10x PBMC3k cells (chromosome-annotated) must stay predominantly diploid (<= 5% false malignant) while planted chr7-aneuploidy cells are accurately separated (AUROC >= 0.95)",
+   "metrics": {
+    "diploid_false_malignant_rate": {
+     "value": 0.0433,
+     "rule": "<= 0.05",
+     "ok": true
+    },
+    "spiked_malignant_auroc": {
+     "value": 1.0,
+     "rule": ">= 0.95",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T12:24:44+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "sc_cnv_planted_arm_aneuploidy": "pass",
+    "sc_cnv_diploid_null_and_coords_trap": "pass",
+    "public_pbmc3k_cnv_diploid_and_spike": "pass"
+   }
+  }
+ ]
+}

@@ -1,0 +1,88 @@
+{
+ "card": "bayesprism_deconv",
+ "latest": {
+  "bulk_bayesprism_planted_and_bias": {
+   "case": "bulk_bayesprism_planted_and_bias",
+   "tier": "toy",
+   "why": "Planted bulk mixtures with simulated platform gene-scaling bias must recover true cell-type fractions (r >= 0.95, MAE <= 0.04) and deconvolved cell-type expression (r >= 0.90)",
+   "metrics": {
+    "fraction_correlation": {
+     "value": 0.9929,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "fraction_mae": {
+     "value": 0.0141,
+     "rule": "<= 0.04",
+     "ok": true
+    },
+    "deconv_expr_corr": {
+     "value": 0.9947,
+     "rule": ">= 0.90",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "bulk_bayesprism_input_trap": {
+   "case": "bulk_bayesprism_input_trap",
+   "tier": "trap",
+   "why": "Log-normalized expression matrices and insufficient gene overlap between bulk and reference must be refused",
+   "metrics": {
+    "log_input_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "low_overlap_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.4,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "public_pbmc3k_bayesprism": {
+   "case": "public_pbmc3k_bayesprism",
+   "tier": "public",
+   "why": "Split-half 10x PBMC3k single-cell reference and independent planted lineage pseudobulk mixtures must recover true lineage shares accurately",
+   "metrics": {
+    "fraction_correlation": {
+     "value": 0.9716,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "fraction_mae": {
+     "value": 0.0258,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T12:24:44+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "bulk_bayesprism_planted_and_bias": "pass",
+    "bulk_bayesprism_input_trap": "pass",
+    "public_pbmc3k_bayesprism": "pass"
+   }
+  }
+ ]
+}

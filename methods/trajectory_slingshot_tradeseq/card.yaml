@@ -1,0 +1,82 @@
+id: trajectory_slingshot_tradeseq
+title: Multi-lineage Slingshot pseudotime curves and tradeSeq B-spline dynamic DE tests
+slot: 08_trajectory
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: verified
+default: false
+language: python
+when_to_use: >
+  Reconstructing branching multi-lineage differentiation trajectories (Slingshot MST + simultaneous
+  principal curves) from an explicit start_cluster root and testing trajectory-associated and
+  between-lineage divergent gene expression dynamics (tradeSeq B-spline GAM Wald associationTest
+  and patternTest).
+when_not_to_use: >
+  Disconnected cell populations lacking a continuum; running without specifying an explicit
+  biologically defensible start_cluster root; testing condition effects without sample replicates.
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - statsmodels
+  - sklearn
+  - anndata
+inputs:
+- AnnData with expression matrix, cluster labels in obs[cluster_key], explicit start_cluster, and embedding in obsm[use_rep] (or PCA computed automatically)
+outputs:
+- obsm['slingshot_pseudotime'] and obsm['slingshot_weights'] (cells x lineages)
+- obs['slingshot_pseudotime_mean']
+- uns['slingshot_tradeseq'] (lineages, association_test, pattern_test DataFrames)
+- results/tables/tradeseq_association.csv, tradeseq_pattern.csv, and plot_data/tradeseq_association.csv (when project is provided)
+pitfalls:
+- Never pick a trajectory root silently; reversing start_cluster must reverse inferred pseudotime order.
+- When testing lineage divergence (patternTest), distinguish pseudotime-driven branch divergence from static cluster mean offsets without dynamic shape differences.
+source:
+  citation: Street et al., BMC Genomics, 2018; Van den Berge et al., Nature Communications, 2020
+  doi: 10.1038/s41467-020-14766-3
+  pmid: '32139671'
+  repo: https://github.com/statOmics/tradeSeq
+receipts:
+  test: tests/test_wechat_batch2.py::test_trajectory_slingshot_tradeseq
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    statsmodels: '0.15.0'
+    patsy: '1.0.3'
+    scikit-learn: '1.6.1'
+    anndata: '0.14.0'
+    scanpy: '1.12.6'
+benchmark:
+- case: sc_slingshot_bifurcation_planted
+  tier: toy
+  why: Planted stem -> Branch_A / Branch_B bifurcation must recover 2 lineages, pseudotime Spearman >= 0.90 per branch, trajectory-associated genes, and branch-divergent genes via patternTest
+  params: {}
+  pass:
+    n_lineages_is_2: '== 1'
+    min_branch_spearman: '>= 0.90'
+    assoc_recall: '>= 0.95'
+    pattern_branch_recall: '>= 0.90'
+    background_fp: '<= 0.05'
+- case: sc_slingshot_root_and_null_trap
+  tier: trap
+  why: Missing start_cluster must be refused, choosing an end cluster as start_cluster must invert pseudotime (r <= -0.85), and pure noise genes must keep association FDR <= 5%
+  params: {}
+  pass:
+    missing_start_refused: '== 1'
+    root_flip_spearman: '<= -0.85'
+    null_assoc_fp: '<= 0.05'
+- case: public_paul15_slingshot_tradeseq
+  tier: public
+  why: Real Paul et al. murine myeloid/erythroid progenitor scRNA-seq (scanpy.datasets.paul15) rooted at 7MEP must yield >= 2 lineages separating erythroid (Klf1/Gata1) vs myeloid (Elane/Mpo) dynamics
+  params: {}
+  pass:
+    n_lineages_ge_2: '== 1'
+    erythroid_myeloid_markers_divergent: '>= 0.75'

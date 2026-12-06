@@ -1,0 +1,103 @@
+{
+ "card": "sc_geneset_scoring",
+ "latest": {
+  "sc_geneset_ucell_planted": {
+   "case": "sc_geneset_ucell_planted",
+   "tier": "toy",
+   "why": "Planted cell-type and directional +/- gene signatures must separate target cells cleanly by UCell and AUCell",
+   "metrics": {
+    "ucell_auroc": {
+     "value": 1.0,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "aucell_auroc": {
+     "value": 1.0,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "signed_separation": {
+     "value": 0.5315,
+     "rule": ">= 0.40",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.7,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "sc_geneset_composition_invariance_trap": {
+   "case": "sc_geneset_composition_invariance_trap",
+   "tier": "trap",
+   "why": "Removing 50% of background cells must leave target-cell scores invariant (r >= 0.99), gene order shuffling must be invariant, and empty/low-coverage sets must be refused",
+   "metrics": {
+    "subset_pearson_r": {
+     "value": 1.0,
+     "rule": ">= 0.999",
+     "ok": true
+    },
+    "max_subset_drift": {
+     "value": 0.0,
+     "rule": "<= 1e-6",
+     "ok": true
+    },
+    "gene_order_invariant": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "invalid_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.9,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "public_pbmc3k_geneset_scoring": {
+   "case": "public_pbmc3k_geneset_scoring",
+   "tier": "public",
+   "why": "Standard 10x PBMC3k dataset scored with canonical T-cell (CD3D/CD3E/CD2) and B-cell (MS4A1/CD79A/CD79B) signatures must separate T and B lineages cleanly",
+   "metrics": {
+    "t_vs_b_ucell_auroc": {
+     "value": 0.994,
+     "rule": ">= 0.90",
+     "ok": true
+    },
+    "b_vs_t_ucell_auroc": {
+     "value": 0.9998,
+     "rule": ">= 0.90",
+     "ok": true
+    },
+    "subset_pearson_r": {
+     "value": 1.0,
+     "rule": ">= 0.999",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 5.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T11:44:52+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "sc_geneset_ucell_planted": "pass",
+    "sc_geneset_composition_invariance_trap": "pass",
+    "public_pbmc3k_geneset_scoring": "pass"
+   }
+  }
+ ]
+}

@@ -1,0 +1,86 @@
+id: geneset_camera_fry
+title: Inter-gene correlation-adjusted gene set tests (CAMERA and fry)
+slot: 11_enrichment
+modalities:
+- bulk
+- bulk RNA-seq
+- proteomics
+- metabolomics
+status: verified
+default: false
+language: python
+when_to_use: >
+  Testing whether pre-defined gene sets are differentially regulated between two conditions
+  while explicitly accounting for inter-gene correlation among co-expressed genes (CAMERA
+  competitive test with variance inflation factor VIF, and fry fast rotation self-contained test).
+when_not_to_use: >
+  Unreplicated comparisons (<2 replicates per group); single-sample scoring without a condition
+  contrast (use sample_gsva_ssgsea or sc_geneset_scoring instead).
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 2
+  gpu: false
+  packages:
+  - scipy
+  - statsmodels
+  - anndata
+inputs:
+- Sample-level AnnData (genes in var_names, samples in obs) with condition_key, treated, reference, and gene_sets dict
+outputs:
+- uns['camera_results'] and/or uns['fry_results'] DataFrames with NGenes, VIF/Correlation, Direction, PValue, FDR
+- results/tables/camera_genesets.csv and plot_data/camera_genesets.csv (when project is provided)
+pitfalls:
+- Standard ORA and gene-permutation GSEA assume gene independence and severely inflate false positives when genes in a pathway are co-expressed; CAMERA estimates the variance inflation factor (VIF = 1 + (m - 1) * rho) from residual correlations.
+- Always run at the biological-replicate (sample/donor) level, never on individual single cells as replicates.
+source:
+  citation: Wu & Smyth, Nucleic Acids Res, 2012; Wu et al., Bioinformatics, 2010
+  doi: 10.1093/nar/gks461
+  pmid: '22638577'
+  repo: https://bioconductor.org/packages/limma
+receipts:
+  test: tests/test_wechat_batch1.py::test_geneset_camera_fry
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    statsmodels: '0.15.0'
+    anndata: '0.14.0'
+    scanpy: '1.13.0'
+benchmark:
+- case: geneset_camera_planted
+  tier: toy
+  why: Planted differentially expressed gene set must be recovered with matching direction and controlled background FDR
+  params:
+    method: both
+    condition_key: condition
+    treated: IR
+    reference: Sham
+  pass:
+    camera_planted_recall: '== 1'
+    fry_planted_recall: '== 1'
+    direction_match: '== 1'
+    background_fp_share: '<= 0.05'
+- case: geneset_camera_correlated_null_trap
+  tier: trap
+  why: Null gene sets with strong inter-gene co-expression correlation (rho=0.6) and zero true condition effect must stay calibrated (no false positive explosion) and missing contrasts must be refused
+  params:
+    method: both
+    condition_key: condition
+    treated: IR
+    reference: Sham
+  pass:
+    camera_correlated_null_fp: '<= 0.05'
+    fry_correlated_null_fp: '<= 0.05'
+    missing_contrast_refused: '== 1'
+- case: public_camera_pbmc3k_lineage
+  tier: public
+  why: Pseudobulk replicates of 10x PBMC3k T vs B/Myeloid lineages must identify T-cell and B-cell signature directions accurately
+  params:
+    method: both
+  pass:
+    t_set_up_fdr_ok: '== 1'
+    b_set_down_fdr_ok: '== 1'

@@ -2703,6 +2703,1467 @@ def edger_qlf_requires_contrast(params, workdir, cache):
     return {"refused": 0.0}
 
 
+# ---------------------------------------------------------------- WeChat batch 1 verified cards
+def _pbmc3k_annotated(cache):
+    """Load and cache 10x PBMC3k raw counts + canonical lineage labels (T, B, Myeloid, NK)."""
+    if "pbmc3k_annot" in cache:
+        return cache["pbmc3k_annot"].copy()
+    import scanpy as sc
+    from scipy import sparse
+
+    adata = sc.datasets.pbmc3k()
+    adata.var_names_make_unique()
+    raw_X = adata.X.copy()
+    a_norm = adata.copy()
+    sc.pp.filter_cells(a_norm, min_genes=200)
+    sc.pp.filter_genes(a_norm, min_cells=3)
+    sc.pp.normalize_total(a_norm, target_sum=1e4)
+    sc.pp.log1p(a_norm)
+
+    # Assign high-confidence canonical PBMC lineages via clear marker dominance
+    markers = {
+        "T": ["CD3D", "CD3E", "CD2", "IL7R"],
+        "B": ["MS4A1", "CD79A", "CD79B"],
+        "Myeloid": ["LYZ", "S100A8", "S100A9", "CST3"],
+        "NK": ["GNLY", "NKG7", "PRF1"],
+    }
+    raw_sub = adata[a_norm.obs_names, a_norm.var_names].copy()
+    raw_sub.layers["counts"] = raw_X[adata.obs_names.get_indexer(a_norm.obs_names), :][:, adata.var_names.get_indexer(a_norm.var_names)].copy()
+    raw_sub.layers["log1p"] = a_norm.X.copy()
+
+    score_mat = {}
+    for ct, gs in markers.items():
+        present = [g for g in gs if g in a_norm.var_names]
+        sub = a_norm[:, present].X
+        arr = sub.toarray() if sparse.issparse(sub) else np.asarray(sub)
+        score_mat[ct] = arr.mean(axis=1)
+    sdf = pd.DataFrame(score_mat, index=a_norm.obs_names)
+    top = sdf.idxmax(axis=1)
+    top_val = sdf.max(axis=1)
+    second_val = np.partition(sdf.to_numpy(), -2, axis=1)[:, -2]
+    confident = (top_val >= 0.8) & ((top_val - second_val) >= 0.4)
+    raw_sub = raw_sub[confident].copy()
+    raw_sub.obs["lineage"] = pd.Categorical(top[confident].to_numpy())
+    cache["pbmc3k_annot"] = raw_sub
+    return raw_sub.copy()
+
+
+def _pbmc3k_pseudobulk(cache, reps_per_lineage: int = 4):
+    """Create deterministic pseudobulk replicates per PBMC3k lineage."""
+    import anndata as ad
+
+    key = f"pbmc3k_pb_{reps_per_lineage}"
+    if key in cache:
+        return cache[key].copy()
+    sc_a = _pbmc3k_annotated(cache)
+    rng = np.random.default_rng(42)
+    X_raw = sc_a.layers["counts"]
+    rows, obs_rows = [], []
+    for lin in ["T", "B", "Myeloid", "NK"]:
+        idx = np.where(sc_a.obs["lineage"].astype(str).to_numpy() == lin)[0]
+        perm = rng.permutation(idx)
+        splits = np.array_split(perm, reps_per_lineage)
+        for r_i, sp in enumerate(splits):
+            summed = np.asarray(X_raw[sp].sum(axis=0)).ravel().astype(float)
+            lib = max(summed.sum(), 1.0)
+            norm = np.log1p(summed / lib * 1e4)
+            rows.append(norm)
+            obs_rows.append({"sample": f"{lin}_rep{r_i+1}", "lineage": lin})
+    pb = ad.AnnData(
+        X=np.asarray(rows, dtype=np.float32),
+        obs=pd.DataFrame(obs_rows, index=[r["sample"] for r in obs_rows]),
+        var=sc_a.var.copy(),
+    )
+    # Keep top 2000 most variable genes across pseudobulks + canonical markers
+    must_keep = {"CD3D", "CD3E", "CD2", "IL7R", "MS4A1", "CD79A", "CD79B", "LYZ", "S100A8", "S100A9", "CST3", "GNLY", "NKG7", "PRF1"}
+    v = np.var(pb.X, axis=0)
+    top_idx = set(np.argsort(-v)[:2000].tolist())
+    for g in must_keep:
+        if g in pb.var_names:
+            top_idx.add(pb.var_names.get_loc(g))
+    keep_mask = sorted(top_idx)
+    pb = pb[:, keep_mask].copy()
+    cache[key] = pb
+    return pb.copy()
+
+
+def _visium_brain(cache):
+    """Load and cache Squidpy standard 10x Visium mouse brain section (with Leiden domains)."""
+    if "visium_brain" in cache:
+        return cache["visium_brain"].copy()
+    import scanpy as sc
+    import squidpy as sq
+
+    a = sq.datasets.visium_hne_adata()
+    a.var_names_make_unique()
+    # Subset top 1500 HVGs + any already-computed layers for fast clean execution
+    if "log1p" not in a.uns:
+        sc.pp.normalize_total(a, target_sum=1e4)
+        sc.pp.log1p(a)
+    sc.pp.highly_variable_genes(a, n_top_genes=1200)
+    a = a[:, a.var["highly_variable"]].copy()
+    if "cluster" not in a.obs.columns:
+        sc.pp.pca(a, n_comps=20)
+        sc.pp.neighbors(a, n_neighbors=15)
+        sc.tl.leiden(a, resolution=0.4, key_added="cluster", random_state=0)
+    a.obs["sample"] = "MouseBrain_Visium"
+    cache["visium_brain"] = a
+    return a.copy()
+
+
+# ================================================================ 1. sc_geneset_scoring
+@case("sc_geneset_ucell_planted", packages=("scipy", "anndata", "sklearn"))
+def sc_geneset_ucell_planted(params, workdir, cache):
+    from sklearn.metrics import roc_auc_score
+    raw = toydata.make_sc(cells_per_sample=120, n_background=350, seed=10)
+    gene_sets = {
+        "Kupffer_sig": toydata.CELL_TYPES["Kupffer"],
+        "Hep_signed": toydata.CELL_TYPES["Hepatocyte"] + [f"{g}-" for g in toydata.CELL_TYPES["Kupffer"][:3]],
+    }
+    out = _run("sc_geneset_scoring", raw, workdir, **{"gene_sets": gene_sets, **params})
+    is_kup = (out.obs["true_cell_type"].astype(str) == "Kupffer").astype(int)
+    is_hep = (out.obs["true_cell_type"].astype(str) == "Hepatocyte").astype(int)
+    u_auc = float(roc_auc_score(is_kup, out.obs["Kupffer_sig_ucell"]))
+    a_auc = float(roc_auc_score(is_kup, out.obs["Kupffer_sig_aucell"]))
+    hep_scores = out.obs.loc[is_hep == 1, "Hep_signed_ucell"].mean()
+    kup_scores = out.obs.loc[is_kup == 1, "Hep_signed_ucell"].mean()
+    return {"ucell_auroc": u_auc, "aucell_auroc": a_auc, "signed_separation": float(hep_scores - kup_scores)}
+
+
+@case("sc_geneset_composition_invariance_trap", packages=("scipy", "anndata"))
+def sc_geneset_composition_invariance_trap(params, workdir, cache):
+    raw = toydata.make_sc(cells_per_sample=120, n_background=350, seed=11)
+    gs = {"Kupffer_sig": toydata.CELL_TYPES["Kupffer"]}
+    out_full = _run("sc_geneset_scoring", raw, workdir, **{"gene_sets": gs, **params})
+
+    # Remove 50% of non-Kupffer background cells -> UCell scores of remaining cells must NOT shift!
+    rng = np.random.default_rng(5)
+    is_kup = raw.obs["true_cell_type"].astype(str).to_numpy() == "Kupffer"
+    other_idx = np.where(~is_kup)[0]
+    drop = set(rng.choice(other_idx, size=len(other_idx) // 2, replace=False).tolist())
+    keep_mask = np.array([i not in drop for i in range(raw.n_obs)])
+    sub = raw[keep_mask].copy()
+    out_sub = _run("sc_geneset_scoring", sub, workdir, **{"gene_sets": gs, **params})
+
+    s_full = out_full.obs.loc[out_sub.obs_names, "Kupffer_sig_ucell"].to_numpy(dtype=float)
+    s_sub = out_sub.obs["Kupffer_sig_ucell"].to_numpy(dtype=float)
+    r = float(np.corrcoef(s_full, s_sub)[0, 1])
+    drift = float(np.max(np.abs(s_full - s_sub)))
+
+    # Gene-order shuffle invariance
+    perm_cols = rng.permutation(raw.n_vars)
+    out_perm = _run("sc_geneset_scoring", raw[:, perm_cols].copy(), workdir, **{"gene_sets": gs, **params})
+    s_perm = out_perm.obs["Kupffer_sig_ucell"].to_numpy(dtype=float)
+    order_inv = float(np.max(np.abs(out_full.obs["Kupffer_sig_ucell"].to_numpy(dtype=float) - s_perm)) < 1e-6)
+
+    refused = 0.0
+    try:
+        _run("sc_geneset_scoring", raw, workdir, gene_sets={"bad": ["NO_SUCH_GENE_1", "NO_SUCH_GENE_2"]})
+    except ValueError:
+        refused = 1.0
+    return {"subset_pearson_r": r, "max_subset_drift": drift, "gene_order_invariant": order_inv, "invalid_refused": refused}
+
+
+@case("public_pbmc3k_geneset_scoring", packages=("scanpy", "scipy", "anndata", "sklearn"))
+def public_pbmc3k_geneset_scoring(params, workdir, cache):
+    from sklearn.metrics import roc_auc_score
+    pbmc = _pbmc3k_annotated(cache)
+    pbmc.X = pbmc.layers["log1p"].copy()
+    gs = {"T_sig": ["CD3D", "CD3E", "CD2"], "B_sig": ["MS4A1", "CD79A", "CD79B"]}
+    out = _run("sc_geneset_scoring", pbmc, workdir, **{"gene_sets": gs, "group_key": "lineage", **params})
+    tb_mask = out.obs["lineage"].isin(["T", "B"])
+    sub_obs = out.obs.loc[tb_mask]
+    y_t = (sub_obs["lineage"] == "T").astype(int)
+    y_b = (sub_obs["lineage"] == "B").astype(int)
+    t_auc = float(roc_auc_score(y_t, sub_obs["T_sig_ucell"]))
+    b_auc = float(roc_auc_score(y_b, sub_obs["B_sig_ucell"]))
+
+    # Subset Myeloid/NK removal invariance on PBMC3k
+    tb_only = pbmc[tb_mask].copy()
+    out_tb = _run("sc_geneset_scoring", tb_only, workdir, **{"gene_sets": gs, **params})
+    r = float(np.corrcoef(sub_obs["T_sig_ucell"], out_tb.obs["T_sig_ucell"])[0, 1])
+    return {"t_vs_b_ucell_auroc": t_auc, "b_vs_t_ucell_auroc": b_auc, "subset_pearson_r": r}
+
+
+# ================================================================ 2. sample_gsva_ssgsea
+@case("bulk_gsva_planted_pathway", packages=("scipy", "statsmodels", "anndata", "sklearn"))
+def bulk_gsva_planted_pathway(params, workdir, cache):
+    from sklearn.metrics import roc_auc_score
+    a = toydata.make_bulk(n_per_group=8, n_background=400, seed=21)
+    # Log-normalize counts for GSVA
+    X = np.log1p(a.X / np.maximum(a.X.sum(axis=1, keepdims=True), 1.0) * 1e4)
+    a.X = X.astype(np.float32)
+    gs = {
+        "UP_SET": toydata.BULK_UP,
+        "DOWN_SET": toydata.BULK_DOWN,
+        "BG_SET": [f"Gene{i:04d}" for i in range(150, 180)],
+    }
+    out = _run("sample_gsva_ssgsea", a, workdir, **{"gene_sets": gs, **params})
+    sc_df = out.uns["sample_gsva_ssgsea"]["scores"]
+    y = (out.obs["condition"].astype(str) == "IR").astype(int)
+    up_auc = float(roc_auc_score(y, sc_df["UP_SET"]))
+    down_auc = float(roc_auc_score(1 - y, sc_df["DOWN_SET"]))
+    de = out.uns["sample_gsva_ssgsea"]["de"].set_index("pathway")
+    sign_ok = float(de.loc["UP_SET", "diff"] > 0 and de.loc["DOWN_SET", "diff"] < 0)
+    return {"planted_up_auroc": up_auc, "planted_down_auroc": down_auc, "sign_match": sign_ok}
+
+
+@case("bulk_gsva_null_and_sparse_trap", packages=("scipy", "statsmodels", "anndata"))
+def bulk_gsva_null_and_sparse_trap(params, workdir, cache):
+    import anndata as ad
+
+    a = toydata.make_bulk(n_per_group=8, n_background=400, lfc=0.0, same_composition=True, seed=22)
+    a.X = np.log1p(a.X / np.maximum(a.X.sum(axis=1, keepdims=True), 1.0) * 1e4).astype(np.float32)
+    rng = np.random.default_rng(22)
+    genes = list(a.var_names)
+    null_sets = {f"Null_{i}": rng.choice(genes, size=20, replace=False).tolist() for i in range(25)}
+    out = _run("sample_gsva_ssgsea", a, workdir, gene_sets=null_sets, condition_key="condition", treated="IR", reference="Sham")
+    de = out.uns["sample_gsva_ssgsea"]["de"]
+    fp = float((de["padj"] < 0.05).mean())
+
+    # Sparse single-cell trap (>85% zeros, >100 cells)
+    sparse_X = np.zeros((150, 200), dtype=np.float32)
+    sparse_X[:, :5] = 1.0
+    sc_bad = ad.AnnData(sparse_X, var=pd.DataFrame(index=[f"G{i}" for i in range(200)]))
+    sparse_refused = 0.0
+    try:
+        _run("sample_gsva_ssgsea", sc_bad, workdir, gene_sets={"S1": ["G0", "G1", "G2", "G3"]})
+    except ValueError:
+        sparse_refused = 1.0
+
+    # <3 samples GSVA refusal
+    tiny = a[:2].copy()
+    tiny_refused = 0.0
+    try:
+        _run("sample_gsva_ssgsea", tiny, workdir, gene_sets={"S1": genes[:10]}, method="gsva")
+    except ValueError:
+        tiny_refused = 1.0
+
+    return {"null_false_positive_share": fp, "sparse_sc_refused": sparse_refused, "too_few_samples_refused": tiny_refused}
+
+
+@case("public_pbmc3k_pseudobulk_gsva", packages=("scanpy", "scipy", "statsmodels", "anndata", "sklearn"))
+def public_pbmc3k_pseudobulk_gsva(params, workdir, cache):
+    from sklearn.metrics import roc_auc_score
+    pb = _pbmc3k_pseudobulk(cache, reps_per_lineage=4)
+    gs = {
+        "T_sig": ["CD3D", "CD3E", "CD2", "IL7R"],
+        "B_sig": ["MS4A1", "CD79A", "CD79B"],
+        "Myeloid_sig": ["LYZ", "S100A8", "S100A9", "CST3"],
+    }
+    out_g = _run("sample_gsva_ssgsea", pb, workdir, gene_sets=gs, method="gsva")
+    out_s = _run("sample_gsva_ssgsea", pb, workdir, gene_sets=gs, method="ssgsea")
+    y_t = (pb.obs["lineage"] == "T").astype(int)
+    auc_g = float(roc_auc_score(y_t, out_g.uns["sample_gsva_ssgsea"]["scores"]["T_sig"]))
+    auc_s = float(roc_auc_score(y_t, out_s.uns["sample_gsva_ssgsea"]["scores"]["T_sig"]))
+    return {"lineage_auroc": auc_g, "ssgsea_lineage_auroc": auc_s}
+
+
+# ================================================================ 3. geneset_camera_fry
+@case("geneset_camera_planted", packages=("scipy", "statsmodels", "anndata"))
+def geneset_camera_planted(params, workdir, cache):
+    a = toydata.make_bulk(n_per_group=5, n_background=400, seed=31)
+    a.X = np.log2(a.X / np.maximum(a.X.sum(axis=1, keepdims=True), 1.0) * 1e4 + 1.0).astype(np.float32)
+    gs = {"IR_UP": toydata.BULK_UP, "IR_DOWN": toydata.BULK_DOWN}
+    for i in range(10):
+        start = 100 + i * 20
+        gs[f"BG_{i}"] = [f"Gene{j:04d}" for j in range(start, start + 15)]
+    out = _run("geneset_camera_fry", a, workdir, **{"gene_sets": gs, **params})
+    cam = out.uns["camera_results"].set_index("pathway")
+    fry = out.uns["fry_results"].set_index("pathway")
+    cam_rec = float((cam.loc[["IR_UP", "IR_DOWN"], "FDR"] < 0.05).mean())
+    fry_rec = float((fry.loc[["IR_UP", "IR_DOWN"], "FDR"] < 0.05).mean())
+    dir_ok = float(cam.loc["IR_UP", "Direction"] == "Up" and cam.loc["IR_DOWN", "Direction"] == "Down")
+    bg_keys = [k for k in cam.index if k.startswith("BG_")]
+    bg_fp = float((cam.loc[bg_keys, "FDR"] < 0.05).mean())
+    return {"camera_planted_recall": cam_rec, "fry_planted_recall": fry_rec, "direction_match": dir_ok, "background_fp_share": bg_fp}
+
+
+@case("geneset_camera_correlated_null_trap", packages=("scipy", "statsmodels", "anndata"))
+def geneset_camera_correlated_null_trap(params, workdir, cache):
+    import anndata as ad
+
+    # Plant strong inter-gene correlation rho = 0.6 inside 20 null gene sets with ZERO condition effect!
+    rng = np.random.default_rng(32)
+    n_samples, n_genes = 12, 400
+    X = rng.normal(8.0, 0.5, size=(n_samples, n_genes))
+    genes = [f"G{i:04d}" for i in range(n_genes)]
+    gs = {}
+    for s_i in range(20):
+        idx = list(range(s_i * 15, s_i * 15 + 15))
+        shared_latent = rng.normal(0.0, 1.0, size=(n_samples, 1))
+        X[:, idx] = 8.0 + np.sqrt(0.6) * shared_latent + np.sqrt(0.4) * rng.normal(0.0, 1.0, size=(n_samples, len(idx)))
+        gs[f"CorrNull_{s_i}"] = [genes[j] for j in idx]
+    obs = pd.DataFrame({"condition": ["Sham"] * 6 + ["IR"] * 6}, index=[f"S{i}" for i in range(n_samples)])
+    a = ad.AnnData(X=X.astype(np.float32), obs=obs, var=pd.DataFrame(index=genes))
+    out = _run("geneset_camera_fry", a, workdir, **{"gene_sets": gs, **params})
+    cam_fp = float((out.uns["camera_results"]["FDR"] < 0.05).mean())
+    fry_fp = float((out.uns["fry_results"]["FDR"] < 0.05).mean())
+
+    refused = 0.0
+    try:
+        _run("geneset_camera_fry", a, workdir, gene_sets=gs, condition_key="condition")
+    except ValueError:
+        refused = 1.0
+    return {"camera_correlated_null_fp": cam_fp, "fry_correlated_null_fp": fry_fp, "missing_contrast_refused": refused}
+
+
+@case("public_camera_pbmc3k_lineage", packages=("scanpy", "scipy", "statsmodels", "anndata"))
+def public_camera_pbmc3k_lineage(params, workdir, cache):
+    pb = _pbmc3k_pseudobulk(cache, reps_per_lineage=4)
+    pb_tb = pb[pb.obs["lineage"].isin(["T", "B"])].copy()
+    gs = {"T_sig": ["CD3D", "CD3E", "CD2", "IL7R"], "B_sig": ["MS4A1", "CD79A", "CD79B"]}
+    out = _run("geneset_camera_fry", pb_tb, workdir, gene_sets=gs, condition_key="lineage", treated="T", reference="B", method="both")
+    cam = out.uns["camera_results"].set_index("pathway")
+    t_ok = float(cam.loc["T_sig", "Direction"] == "Up" and cam.loc["T_sig", "FDR"] < 0.05)
+    b_ok = float(cam.loc["B_sig", "Direction"] == "Down" and cam.loc["B_sig", "FDR"] < 0.05)
+    return {"t_set_up_fdr_ok": t_ok, "b_set_down_fdr_ok": b_ok}
+
+
+# ================================================================ 4. spatial_svg_sparkx
+@case("spatial_sparkx_planted_svg", packages=("scipy", "statsmodels", "anndata"))
+def spatial_sparkx_planted_svg(params, workdir, cache):
+    import anndata as ad
+
+    rng = np.random.default_rng(41)
+    n_side = 24
+    coords = np.array([(c, r) for r in range(n_side) for c in range(n_side)], dtype=float)
+    n_spots = len(coords)
+    # 4 true SVGs (x-gradient, y-gradient, center island, periodic stripe),
+    # 20 high-variance spatially random HVG decoys, 100 low-variance background genes
+    X_bg = rng.poisson(2.0, size=(n_spots, 124)).astype(float)
+    x_norm = (coords[:, 0] - coords[:, 0].mean()) / coords[:, 0].std()
+    y_norm = (coords[:, 1] - coords[:, 1].mean()) / coords[:, 1].std()
+    r2 = x_norm ** 2 + y_norm ** 2
+    X_bg[:, 0] = rng.poisson(np.exp(1.5 + 1.1 * x_norm))
+    X_bg[:, 1] = rng.poisson(np.exp(1.5 + 1.1 * y_norm))
+    X_bg[:, 2] = rng.poisson(np.where(r2 < 0.7, 25.0, 2.0))
+    X_bg[:, 3] = rng.poisson(np.exp(1.5 + 1.0 * np.cos(2.0 * np.pi * x_norm / 1.5)))
+    # High-variance spatially random HVGs (negative binomial-like bursts shuffled in space)
+    for j in range(4, 24):
+        vals = rng.negative_binomial(1, 0.08, size=n_spots).astype(float)
+        X_bg[:, j] = rng.permutation(vals)
+
+    genes = [f"SVG_{i}" for i in range(4)] + [f"RandHVG_{i}" for i in range(20)] + [f"BG_{i}" for i in range(100)]
+    a = ad.AnnData(X=np.log1p(X_bg).astype(np.float32), var=pd.DataFrame(index=genes))
+    a.obsm["spatial"] = coords
+    out = _run("spatial_svg_sparkx", a, workdir, **params)
+    res = out.uns["sparkx_svg"].set_index("gene")
+    recall = float(res.loc[[f"SVG_{i}" for i in range(4)], "is_svg"].mean())
+    hvg_fp = float(res.loc[[f"RandHVG_{i}" for i in range(20)], "is_svg"].mean())
+    bg_fp = float(res.loc[[f"BG_{i}" for i in range(100)], "is_svg"].mean())
+    return {"planted_svg_recall": recall, "random_hvg_decoy_fp": hvg_fp, "background_fp": bg_fp}
+
+
+@case("spatial_sparkx_null_and_section_trap", packages=("scipy", "statsmodels", "anndata"))
+def spatial_sparkx_null_and_section_trap(params, workdir, cache):
+    import anndata as ad
+
+    rng = np.random.default_rng(42)
+    coords = np.array([(c, r) for r in range(20) for c in range(20)], dtype=float)
+    X_null = np.log1p(rng.poisson(3.0, size=(len(coords), 120))).astype(np.float32)
+    a_null = ad.AnnData(X=X_null, var=pd.DataFrame(index=[f"G{i}" for i in range(120)]))
+    a_null.obsm["spatial"] = rng.permutation(coords)
+    out_null = _run("spatial_svg_sparkx", a_null, workdir, **params)
+    null_fp = float(out_null.var["sparkx_is_svg"].mean())
+
+    # Multi-section trap: two sections with IDENTICAL overlapping (x, y) coordinates and a global constant mean shift in Sec2
+    a_s1 = ad.AnnData(np.log1p(rng.poisson(2.0, size=(100, 30))).astype(np.float32),
+                      obs=pd.DataFrame({"sample": ["Sec1"] * 100}, index=[f"s1_{i}" for i in range(100)]),
+                      var=pd.DataFrame(index=[f"G{i}" for i in range(30)]))
+    c_grid = np.array([(c, r) for r in range(10) for c in range(10)], dtype=float)
+    a_s1.obsm["spatial"] = c_grid
+    a_s2 = ad.AnnData(np.log1p(rng.poisson(10.0, size=(100, 30))).astype(np.float32),
+                      obs=pd.DataFrame({"sample": ["Sec2"] * 100}, index=[f"s2_{i}" for i in range(100)]),
+                      var=pd.DataFrame(index=[f"G{i}" for i in range(30)]))
+    a_s2.obsm["spatial"] = c_grid
+    a_multi = ad.concat([a_s1, a_s2])
+    out_multi = _run("spatial_svg_sparkx", a_multi, workdir, **params)
+    cross_artifact = float(out_multi.var["sparkx_is_svg"].mean() > 0.05)
+
+    refused = 0.0
+    a_nosp = a_null.copy()
+    del a_nosp.obsm["spatial"]
+    try:
+        _run("spatial_svg_sparkx", a_nosp, workdir)
+    except ValueError:
+        refused = 1.0
+    return {"permuted_null_fp": null_fp, "cross_section_artifact": cross_artifact, "missing_spatial_refused": refused}
+
+
+@case("public_visium_sparkx_svg", packages=("squidpy", "scanpy", "scipy", "statsmodels", "anndata"))
+def public_visium_sparkx_svg(params, workdir, cache):
+    a = _visium_brain(cache)
+    out = _run("spatial_svg_sparkx", a, workdir, **params)
+    n_svgs = int(out.var["sparkx_is_svg"].sum())
+
+    # Permuted coordinates on real Visium must keep false positives <= 5%
+    a_perm = a.copy()
+    rng = np.random.default_rng(7)
+    a_perm.obsm["spatial"] = rng.permutation(a_perm.obsm["spatial"])
+    out_perm = _run("spatial_svg_sparkx", a_perm, workdir, **params)
+    perm_fp = float(out_perm.var["sparkx_is_svg"].mean())
+    return {"n_svgs_detected": float(n_svgs), "permuted_null_fp": perm_fp}
+
+
+# ================================================================ 5. spatial_niche_exclusion
+@case("spatial_niche_planted_gradient_exclusion", packages=("scipy", "statsmodels", "anndata"))
+def spatial_niche_planted_gradient_exclusion(params, workdir, cache):
+    a = toydata.make_spatial(n_rows=20, n_cols=20, n_background=30, seed=51)
+    coords = a.obsm["spatial"]
+    # Reference tumor core on left (x < 6)
+    dom = np.where(coords[:, 0] < 6.0, "TumorCore", "Stroma")
+    a.obs["domain"] = pd.Categorical(dom)
+    dist_x = np.maximum(coords[:, 0] - 6.0, 0.0)
+    # Near_interface gene decays with distance; Distal gene rises with distance
+    rng = np.random.default_rng(51)
+    a.obs["ECM_score"] = np.exp(-0.25 * dist_x) + rng.normal(0, 0.05, a.n_obs)
+    a.obs["Distal_score"] = 1.0 - np.exp(-0.25 * dist_x) + rng.normal(0, 0.05, a.n_obs)
+    # Planted exclusion: CAF barrier high near interface, CD8_T excluded near barrier; Myeloid co-localized with CAF
+    caf = np.exp(-0.3 * dist_x) + rng.normal(0, 0.04, a.n_obs)
+    cd8 = 1.0 - caf + rng.normal(0, 0.04, a.n_obs)
+    myel = caf + rng.normal(0, 0.04, a.n_obs)
+    a.obs["CAF"] = caf
+    a.obs["CD8_T"] = cd8
+    a.obs["Myeloid"] = myel
+
+    out = _run(
+        "spatial_niche_exclusion",
+        a,
+        workdir,
+        domain_key="domain",
+        ref_domain="TumorCore",
+        features=["ECM_score", "Distal_score"],
+        abundance_cols=["CAF", "CD8_T", "Myeloid"],
+        n_perm=200,
+    )
+    grad = out.uns["spatial_niche_exclusion"]["distance_gradients"].set_index("feature")
+    coloc = out.uns["spatial_niche_exclusion"]["coloc_exclusion"]
+    pair_excl = coloc[((coloc["cell_a"] == "CAF") & (coloc["cell_b"] == "CD8_T")) | ((coloc["cell_a"] == "CD8_T") & (coloc["cell_b"] == "CAF"))].iloc[0]
+    pair_coloc = coloc[((coloc["cell_a"] == "CAF") & (coloc["cell_b"] == "Myeloid")) | ((coloc["cell_a"] == "Myeloid") & (coloc["cell_b"] == "CAF"))].iloc[0]
+    zones_ok = float({"core", "interface_in", "interface_out", "distal"}.issubset(set(out.obs["spatial_zone"].astype(str))))
+    return {
+        "gradient_recall": float((grad["padj"] < 0.05).mean()),
+        "gradient_sign_match": float(grad.loc["ECM_score", "spearman_r"] < -0.5 and grad.loc["Distal_score", "spearman_r"] > 0.5),
+        "exclusion_detected": float(pair_excl["relation"] == "excluded"),
+        "coloc_detected": float(pair_coloc["relation"] == "co-localized"),
+        "interface_zones_valid": zones_ok,
+    }
+
+
+@case("spatial_niche_null_and_section_trap", packages=("scipy", "statsmodels", "anndata"))
+def spatial_niche_null_and_section_trap(params, workdir, cache):
+    import anndata as ad
+
+    rng = np.random.default_rng(52)
+    a1 = toydata.make_spatial(n_rows=10, n_cols=10, n_background=20, seed=52)
+    a1.obs_names = [f"s1_{i}" for i in range(a1.n_obs)]
+    a1.obs["sample"] = "Sec1"
+    a1.obs["domain"] = pd.Categorical(["Ref" if i < 20 else "Other" for i in range(a1.n_obs)])
+    for i in range(6):
+        a1.obs[f"Rand_{i}"] = rng.normal(0, 1, a1.n_obs)
+
+    # Second section with identical coordinates and NO "Ref" domain -> dist_to_ref must be NaN (not leaking Sec1 Ref!)
+    a2 = toydata.make_spatial(n_rows=10, n_cols=10, n_background=20, seed=53)
+    a2.obs_names = [f"s2_{i}" for i in range(a2.n_obs)]
+    a2.obs["sample"] = "Sec2"
+    a2.obs["domain"] = pd.Categorical(["Other"] * a2.n_obs)
+    for i in range(6):
+        a2.obs[f"Rand_{i}"] = rng.normal(0, 1, a2.n_obs)
+    a = ad.concat([a1, a2])
+
+    out = _run(
+        "spatial_niche_exclusion",
+        a,
+        workdir,
+        domain_key="domain",
+        ref_domain="Ref",
+        abundance_cols=[f"Rand_{i}" for i in range(6)],
+        n_perm=100,
+    )
+    coloc = out.uns["spatial_niche_exclusion"]["coloc_exclusion"]
+    false_excl = float((coloc["relation"] == "excluded").mean())
+    sec2_dists = out.obs.loc[out.obs["sample"] == "Sec2", "dist_to_ref"]
+    leak = float(np.any(np.isfinite(sec2_dists)))
+
+    refused = 0.0
+    a_nosp = a1.copy()
+    del a_nosp.obsm["spatial"]
+    try:
+        _run("spatial_niche_exclusion", a_nosp, workdir)
+    except ValueError:
+        refused = 1.0
+    return {"null_false_exclusion": false_excl, "cross_section_leakage": leak, "missing_spatial_refused": refused}
+
+
+@case("public_visium_niche_interface", packages=("squidpy", "scanpy", "scipy", "statsmodels", "anndata"))
+def public_visium_niche_interface(params, workdir, cache):
+    a = _visium_brain(cache)
+    largest_dom = str(a.obs["cluster"].value_counts().idxmax())
+    feats = list(a.var_names[:20])
+    out = _run("spatial_niche_exclusion", a, workdir, domain_key="cluster", ref_domain=largest_dom, features=feats)
+    grad = out.uns["spatial_niche_exclusion"]["distance_gradients"]
+    n_sig = int((grad["padj"] < 0.05).sum()) if not grad.empty else 0
+    zones = set(out.obs["spatial_zone"].astype(str))
+    return {"n_significant_gradients": float(n_sig), "interface_zones_valid": float({"core", "interface_in", "interface_out"}.issubset(zones))}
+
+
+# ================================================================ 6. cluster_purity_rogue
+def _make_rogue_umi_sc(n_genes: int = 1500, n_per_type: int = 90, n_markers: int = 30, seed: int = 61):
+    """Generate whole-transcriptome-scale synthetic UMI counts (4 pure cell types) for ROGUE."""
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    types = ["T_cell", "B_cell", "Myeloid", "NK"]
+    hk_mu = np.clip(np.exp(rng.normal(-1.5, 1.35, n_genes)), 0.01, 45.0)
+    marker_blocks = {t: np.arange(i * n_markers, (i + 1) * n_markers) for i, t in enumerate(types)}
+    rows, labels = [], []
+    for t in types:
+        for _ in range(n_per_type):
+            mu = hk_mu.copy()
+            for ot, idx in marker_blocks.items():
+                mu[idx] = 12.0 if ot == t else 0.05
+            depth = rng.lognormal(0.0, 0.25)
+            rows.append(rng.poisson(mu * depth))
+            labels.append(t)
+    X = np.asarray(rows, dtype=np.float32)
+    obs = pd.DataFrame(
+        {"true_cell_type": pd.Categorical(labels)},
+        index=[f"Cell_{seed}_{i:04d}" for i in range(len(labels))],
+    )
+    return ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=[f"G{i:04d}" for i in range(n_genes)]))
+
+
+@case("sc_rogue_purity_ordering", packages=("scipy", "statsmodels", "anndata"))
+def sc_rogue_purity_ordering(params, workdir, cache):
+    raw = _make_rogue_umi_sc(n_genes=1500, n_per_type=90, n_markers=30, seed=61)
+    cl = raw.obs["true_cell_type"].astype(str).to_numpy()
+    # Intentionally merge T_cell + B_cell into one heterogeneous cluster while keeping Myeloid & NK pure
+    cl_merged = np.where(np.isin(cl, ["T_cell", "B_cell"]), "Mixed_T_B", cl)
+    raw.obs["cluster"] = pd.Categorical(cl_merged)
+    out = _run("cluster_purity_rogue", raw, workdir, cluster_key="cluster")
+    summ = out.uns["rogue_purity"]["summary"].set_index("cluster")
+    pure_vals = summ.drop("Mixed_T_B")["rogue"].to_numpy(dtype=float)
+    mixed_val = float(summ.loc["Mixed_T_B", "rogue"])
+    pure_med = float(np.median(pure_vals))
+    return {
+        "pure_median_rogue": pure_med,
+        "merged_rogue_lower": float(mixed_val < pure_med),
+        "purity_gap": float(pure_med - mixed_val),
+    }
+
+
+@case("sc_rogue_oversplit_and_input_trap", packages=("scipy", "statsmodels", "anndata"))
+def sc_rogue_oversplit_and_input_trap(params, workdir, cache):
+    from scipy import sparse
+    raw = _make_rogue_umi_sc(n_genes=1500, n_per_type=120, n_markers=30, seed=62)
+    t_only = raw[raw.obs["true_cell_type"] == "T_cell"].copy()
+    # Artificially split single homogeneous cluster in half
+    n_half = t_only.n_obs // 2
+    t_only.obs["cluster"] = pd.Categorical(["T_A"] * n_half + ["T_B"] * (t_only.n_obs - n_half))
+    out = _run("cluster_purity_rogue", t_only, workdir, cluster_key="cluster")
+    summ = out.uns["rogue_purity"]["summary"]
+    oversplit_pure = float((summ["rogue"] >= 0.88).all() and (~summ["recommend_split"]).all())
+
+    # Normalized float matrix must be refused
+    norm_bad = t_only.copy()
+    norm_bad.X = np.log1p(norm_bad.X.toarray() if sparse.issparse(norm_bad.X) else norm_bad.X)
+    refused = 0.0
+    try:
+        _run("cluster_purity_rogue", norm_bad, workdir, cluster_key="cluster")
+    except ValueError:
+        refused = 1.0
+    return {"oversplit_pure_flag": oversplit_pure, "non_integer_refused": refused}
+
+
+@case("public_pbmc3k_rogue_purity", packages=("scanpy", "scipy", "statsmodels", "anndata"))
+def public_pbmc3k_rogue_purity(params, workdir, cache):
+    pbmc = _pbmc3k_annotated(cache)
+    pbmc.X = pbmc.layers["counts"].copy()
+    out_sep = _run("cluster_purity_rogue", pbmc, workdir, cluster_key="lineage")
+    sep_med = float(out_sep.uns["rogue_purity"]["median_rogue"])
+
+    pbmc_merged = pbmc.copy()
+    pbmc_merged.obs["merged"] = pd.Categorical(["All_PBMC"] * pbmc_merged.n_obs)
+    out_merged = _run("cluster_purity_rogue", pbmc_merged, workdir, cluster_key="merged")
+    merged_val = float(out_merged.uns["rogue_purity"]["median_rogue"])
+    return {"separated_median_rogue": sep_med, "merged_vs_separated_drop": float(sep_med - merged_val)}
+
+
+# ================================================================ 7. subtype_consensus_ntp
+def _make_subtype_cohort(n_per_subtype: int = 15, n_genes: int = 300, seed: int = 71, shift: float = 0.0, scale: float = 1.0, planted: bool = True):
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    n_obs = 3 * n_per_subtype
+    X = rng.normal(6.0, 0.8, size=(n_obs, n_genes))
+    true_labels = np.repeat(["S1", "S2", "S3"], n_per_subtype)
+    if planted:
+        for k, st in enumerate(["S1", "S2", "S3"]):
+            m = true_labels == st
+            X[m, k * 25 : (k + 1) * 25] += 2.2
+    X = scale * X + shift
+    obs = pd.DataFrame({"true_subtype": pd.Categorical(true_labels)}, index=[f"Sample_{seed}_{i}" for i in range(n_obs)])
+    return ad.AnnData(X=X.astype(np.float32), obs=obs, var=pd.DataFrame(index=[f"G{i:04d}" for i in range(n_genes)]))
+
+
+@case("subtype_consensus_ntp_planted", packages=("scipy", "sklearn", "statsmodels", "anndata"))
+def subtype_consensus_ntp_planted(params, workdir, cache):
+    from sklearn.metrics import adjusted_rand_score
+    disc = _make_subtype_cohort(n_per_subtype=14, n_genes=300, seed=71, planted=True)
+    out_disc = _run("subtype_consensus_ntp", disc, workdir, mode="both", k_range=(2, 3, 4), n_reps=40)
+    best_k = int(out_disc.uns["subtype_consensus_ntp"]["best_k"])
+    ari = float(adjusted_rand_score(disc.obs["true_subtype"], out_disc.obs["discovered_subtype"]))
+
+    # Map discovered subtype names to true S1/S2/S3 by majority overlap
+    templates = out_disc.uns["subtype_consensus_ntp"]["templates"]
+    ctab = pd.crosstab(out_disc.obs["discovered_subtype"], disc.obs["true_subtype"])
+    sub_to_true = ctab.idxmax(axis=1).to_dict()
+
+    # Platform-shifted independent validation cohort (scaled 3x + shifted +10)
+    val = _make_subtype_cohort(n_per_subtype=12, n_genes=300, seed=72, shift=10.0, scale=3.0, planted=True)
+    out_val = _run("subtype_consensus_ntp", val, workdir, mode="predict", templates=templates, n_perm=400)
+    pred_mapped = out_val.obs["molecular_subtype"].astype(str).map(lambda s: sub_to_true.get(s, s))
+    acc = float((pred_mapped.to_numpy() == val.obs["true_subtype"].astype(str).to_numpy()).mean())
+    return {"discovery_ari": ari, "best_k_is_3": float(best_k == 3), "ntp_transfer_accuracy": acc}
+
+
+@case("subtype_null_and_unassigned_trap", packages=("scipy", "sklearn", "statsmodels", "anndata"))
+def subtype_null_and_unassigned_trap(params, workdir, cache):
+    import anndata as ad
+
+    disc_true = _make_subtype_cohort(n_per_subtype=12, n_genes=240, seed=73, planted=True)
+    out_true = _run("subtype_consensus_ntp", disc_true, workdir, mode="discover", k_range=(2, 3, 4), n_reps=30)
+    templates = out_true.uns["subtype_consensus_ntp"]["templates"]
+
+    # Pure unstructured noise cohort -> must set null_structure_flag=True
+    noise = _make_subtype_cohort(n_per_subtype=12, n_genes=240, seed=74, planted=False)
+    out_noise = _run("subtype_consensus_ntp", noise, workdir, mode="discover", k_range=(2, 3, 4), n_reps=30)
+    null_flagged = float(bool(out_noise.uns["subtype_consensus_ntp"]["null_structure_flag"]))
+
+    # Out-of-distribution pure random samples -> NTP must assign 'unassigned' (FDR >= 0.05)
+    ood_rng = np.random.default_rng(75)
+    ood = ad.AnnData(
+        ood_rng.normal(0, 1, size=(20, 240)).astype(np.float32),
+        var=disc_true.var.copy(),
+    )
+    out_ood = _run("subtype_consensus_ntp", ood, workdir, mode="predict", templates=templates, n_perm=500)
+    unassigned_share = float((out_ood.obs["molecular_subtype"].astype(str) == "unassigned").mean())
+
+    refused = 0.0
+    try:
+        _run("subtype_consensus_ntp", disc_true[:5].copy(), workdir, mode="discover")
+    except ValueError:
+        refused = 1.0
+    return {"null_structure_flagged": null_flagged, "ood_unassigned_share": unassigned_share, "invalid_refused": refused}
+
+
+@case("public_pbmc3k_pseudobulk_ntp", packages=("scanpy", "scipy", "sklearn", "statsmodels", "anndata"))
+def public_pbmc3k_pseudobulk_ntp(params, workdir, cache):
+    from sklearn.metrics import adjusted_rand_score
+    pb = _pbmc3k_pseudobulk(cache, reps_per_lineage=6)
+    pb_3 = pb[pb.obs["lineage"].isin(["T", "B", "Myeloid"])].copy()
+    is_disc = pb_3.obs["sample"].str.endswith(("rep1", "rep2", "rep3", "rep4")).to_numpy()
+    disc = pb_3[is_disc].copy()
+    val = pb_3[~is_disc].copy()
+    # Simulate cross-platform affine shift on validation set
+    val.X = (val.X * 2.5 + 5.0).astype(np.float32)
+
+    out_disc = _run("subtype_consensus_ntp", disc, workdir, mode="discover", k_range=(2, 3, 4), n_reps=40)
+    ari = float(adjusted_rand_score(disc.obs["lineage"], out_disc.obs["discovered_subtype"]))
+    ctab = pd.crosstab(out_disc.obs["discovered_subtype"], disc.obs["lineage"])
+    sub_to_true = ctab.idxmax(axis=1).to_dict()
+    templates = out_disc.uns["subtype_consensus_ntp"]["templates"]
+
+    out_val = _run("subtype_consensus_ntp", val, workdir, mode="predict", templates=templates, n_perm=400)
+    pred = out_val.obs["molecular_subtype"].astype(str).map(lambda s: sub_to_true.get(s, s))
+    acc = float((pred.to_numpy() == val.obs["lineage"].astype(str).to_numpy()).mean())
+    return {"discovery_ari": ari, "ntp_transfer_accuracy": acc}
+
+
+# ---------------------------------------------------------------- WeChat batch 2 verified cards
+# ================================================================ 1. cytotrace2_potency
+@case("sc_potency_planted_hierarchy", packages=("scipy", "sklearn", "anndata"))
+def sc_potency_planted_hierarchy(params, workdir, cache):
+    import anndata as ad
+    from scipy.stats import spearmanr
+
+    rng = np.random.default_rng(101)
+    n_genes = 500
+    n_cells = 180
+    # Continuous differentiation axis z in [0, 1]: 0=Progenitor (broadly open chromatin/high diversity), 1=Terminal (restricted)
+    z = np.linspace(0.0, 1.0, n_cells)
+    stages = np.where(z < 0.33, "Progenitor", np.where(z < 0.67, "Intermediate", "Terminal"))
+    X = np.zeros((n_cells, n_genes), dtype=np.float32)
+    # 120 potency-associated genes active in progenitors that silence progressively as cells mature
+    for i in range(n_cells):
+        p_open = 0.72 * (1.0 - 0.80 * z[i])
+        n_active = max(20, int(180 * (1.0 - 0.72 * z[i])))
+        active_cols = rng.choice(260, size=n_active, replace=False)
+        X[i, active_cols] = rng.poisson(6.0 + 4.0 * (1.0 - z[i]), size=n_active)
+        # Terminal markers rise at the end without matching progenitor diversity
+        if z[i] > 0.67:
+            X[i, 440:470] = rng.poisson(8.0, size=30)
+        # Housekeeping genes present across all stages
+        X[i, 470:500] = rng.poisson(5.0, size=30)
+        _ = p_open
+
+    obs = pd.DataFrame(
+        {"stage": pd.Categorical(stages), "true_potency": 1.0 - z},
+        index=[f"P_{i:04d}" for i in range(n_cells)],
+    )
+    a = ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=[f"Gene_{g:04d}" for g in range(n_genes)]))
+    out = _run("cytotrace2_potency", a, workdir, backend="gcs", group_key="stage")
+    sp_r = float(spearmanr(out.obs["cytotrace_score"], a.obs["true_potency"]).statistic)
+    root_top = float(out.uns["cytotrace_potency"]["recommended_root_cluster"] == "Progenitor")
+    return {"potency_spearman": sp_r, "root_cluster_top_potency": root_top}
+
+
+@case("sc_potency_species_and_flat_trap", packages=("scipy", "sklearn", "anndata"))
+def sc_potency_species_and_flat_trap(params, workdir, cache):
+    import anndata as ad
+
+    rng = np.random.default_rng(102)
+    # 1. Non-ortholog fake gene IDs under backend="cytotrace2" -> must refuse
+    X_pos = rng.poisson(3.0, size=(80, 200)).astype(np.float32)
+    a_fake = ad.AnnData(X=X_pos, var=pd.DataFrame(index=[f"FAKE_{i}" for i in range(200)]))
+    sp_refused = 0.0
+    try:
+        _run("cytotrace2_potency", a_fake, workdir, backend="cytotrace2", species="human", min_gene_overlap=100)
+    except ValueError:
+        sp_refused = 1.0
+
+    # 2. Negative z-scored matrix -> must refuse
+    a_neg = ad.AnnData(X=rng.normal(0.0, 1.0, size=(80, 200)).astype(np.float32), var=pd.DataFrame(index=[f"G{i}" for i in range(200)]))
+    neg_refused = 0.0
+    try:
+        _run("cytotrace2_potency", a_neg, workdir, backend="gcs")
+    except ValueError:
+        neg_refused = 1.0
+
+    # 3. Uniform homogeneous mature population -> is_flat_population must be True
+    X_flat = rng.poisson(4.0, size=(120, 400)).astype(np.float32)
+    a_flat = ad.AnnData(X=X_flat, var=pd.DataFrame(index=[f"G{i}" for i in range(400)]))
+    out_flat = _run("cytotrace2_potency", a_flat, workdir, backend="gcs")
+    flat_ok = float(bool(out_flat.uns["cytotrace_potency"]["is_flat_population"]))
+    return {"species_mismatch_refused": sp_refused, "negative_matrix_refused": neg_refused, "flat_population_detected": flat_ok}
+
+
+@case("public_pancreas_cytotrace2", packages=("scanpy", "torch", "cytotrace2_py", "scipy", "sklearn", "anndata"))
+def public_pancreas_cytotrace2(params, workdir, cache):
+    import os
+    import urllib.request
+    import scanpy as sc
+    from sklearn.metrics import roc_auc_score
+
+    h5 = "/content/data/pancreas_e15.h5ad"
+    if not os.path.exists(h5):
+        os.makedirs("/content/data", exist_ok=True)
+        urllib.request.urlretrieve("https://github.com/theislab/scvelo_notebooks/raw/master/data/Pancreas/endocrinogenesis_day15.h5ad", h5)
+    pan = sc.read_h5ad(h5)
+    # Deterministic balanced subsample of 600 cells spanning progenitors & mature endocrine lineages
+    rng = np.random.default_rng(103)
+    pick = rng.choice(pan.n_obs, size=min(600, pan.n_obs), replace=False)
+    sub = pan[pick].copy()
+    out = _run("cytotrace2_potency", sub, workdir, species="mouse", backend="cytotrace2", group_key="clusters")
+    prog = sub.obs["clusters"].isin(["Ductal", "Ngn3 low EP", "Ngn3 high EP"])
+    mat = sub.obs["clusters"].isin(["Alpha", "Beta", "Delta", "Epsilon"])
+    m = (prog | mat).to_numpy()
+    auc = float(roc_auc_score(prog.to_numpy()[m].astype(int), out.obs["cytotrace_score"].to_numpy()[m]))
+    higher = float(out.obs.loc[prog, "cytotrace_score"].mean() > out.obs.loc[mat, "cytotrace_score"].mean())
+    return {"progenitor_vs_mature_auroc": auc, "progenitor_higher_mean": higher}
+
+
+# ================================================================ 2. trajectory_slingshot_tradeseq
+def _make_bifurcation_sc(n_cells: int = 240, n_bg: int = 120, seed: int = 201):
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    # 4 clusters: Root (t in [0, 0.35]), Mid (t in [0.35, 0.55]), BranchA (t in [0.55, 1.0]), BranchB (t in [0.55, 1.0])
+    n_root = n_cells // 4
+    n_mid = n_cells // 4
+    n_a = n_cells // 4
+    n_b = n_cells - n_root - n_mid - n_a
+
+    t_root = rng.uniform(0.0, 0.35, n_root)
+    t_mid = rng.uniform(0.35, 0.55, n_mid)
+    t_a = rng.uniform(0.55, 1.0, n_a)
+    t_b = rng.uniform(0.55, 1.0, n_b)
+
+    t_true = np.concatenate([t_root, t_mid, t_a, t_b])
+    br = np.array(["Shared"] * (n_root + n_mid) + ["BranchA"] * n_a + ["BranchB"] * n_b)
+    cl = np.array(["Root"] * n_root + ["Mid"] * n_mid + ["TermA"] * n_a + ["TermB"] * n_b)
+
+    # Smooth 2D+PCA embedding forming clean Y-shaped bifurcation
+    z1 = t_true * 6.0 + rng.normal(0.0, 0.12, len(t_true))
+    branch_offset = np.where(br == "BranchA", np.maximum(t_true - 0.50, 0.0) * 5.0,
+                             np.where(br == "BranchB", -np.maximum(t_true - 0.50, 0.0) * 5.0, 0.0))
+    z2 = branch_offset + rng.normal(0.0, 0.12, len(t_true))
+    Z = np.column_stack([z1, z2, rng.normal(0, 0.1, size=(len(t_true), 4))])
+
+    # Planted genes: 5 shared global trajectory up, 5 BranchA-specific up, 5 BranchB-specific up, n_bg noise
+    X_list = []
+    for g in range(5):
+        X_list.append(2.5 * t_true + rng.normal(0, 0.25, len(t_true)))
+    for g in range(5):
+        val = np.where(br == "BranchA", 4.0 * np.maximum(t_true - 0.45, 0.0), 0.1 * t_true) + rng.normal(0, 0.2, len(t_true))
+        X_list.append(val)
+    for g in range(5):
+        val = np.where(br == "BranchB", 4.0 * np.maximum(t_true - 0.45, 0.0), 0.1 * t_true) + rng.normal(0, 0.2, len(t_true))
+        X_list.append(val)
+    for g in range(n_bg):
+        X_list.append(rng.normal(1.5, 0.5, len(t_true)))
+
+    X = np.column_stack(X_list).astype(np.float32)
+    genes = [f"SharedDyn_{i}" for i in range(5)] + [f"BranchA_{i}" for i in range(5)] + [f"BranchB_{i}" for i in range(5)] + [f"BG_{i}" for i in range(n_bg)]
+    obs = pd.DataFrame(
+        {"leiden": pd.Categorical(cl), "true_time": t_true, "true_branch": br},
+        index=[f"C_{seed}_{i:04d}" for i in range(len(t_true))],
+    )
+    a = ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=genes))
+    a.obsm["X_pca"] = Z
+    return a
+
+
+@case("sc_slingshot_bifurcation_planted", packages=("scipy", "statsmodels", "sklearn", "patsy", "anndata"))
+def sc_slingshot_bifurcation_planted(params, workdir, cache):
+    from scipy.stats import spearmanr
+
+    a = _make_bifurcation_sc(n_cells=240, n_bg=100, seed=201)
+    out = _run("trajectory_slingshot_tradeseq", a, workdir, cluster_key="leiden", start_cluster="Root", max_genes=115, genes=list(a.var_names))
+    pt = out.obsm["slingshot_pseudotime"]
+    lineages = out.uns["slingshot_tradeseq"]["lineages"]
+    n_lin_ok = float(len(lineages) == 2)
+
+    # Compute Spearman on cells belonging to TermA path and TermB path
+    min_sp = -1.0
+    if len(lineages) >= 2:
+        sp_list = []
+        for col in pt.columns:
+            vals = pt[col].to_numpy(dtype=float)
+            m = np.isfinite(vals)
+            if m.sum() >= 30:
+                sp_list.append(float(spearmanr(vals[m], a.obs["true_time"].to_numpy()[m]).statistic))
+        min_sp = min(sp_list) if sp_list else -1.0
+
+    assoc = out.uns["slingshot_tradeseq"]["association_test"].set_index("gene")
+    pat = out.uns["slingshot_tradeseq"]["pattern_test"].set_index("gene")
+    dyn_genes = [f"SharedDyn_{i}" for i in range(5)] + [f"BranchA_{i}" for i in range(5)] + [f"BranchB_{i}" for i in range(5)]
+    br_genes = [f"BranchA_{i}" for i in range(5)] + [f"BranchB_{i}" for i in range(5)]
+    bg_genes = [f"BG_{i}" for i in range(100)]
+
+    assoc_rec = float((assoc.loc[dyn_genes, "padj"] < 0.05).mean())
+    pat_rec = float((pat.loc[br_genes, "padj"] < 0.05).mean()) if not pat.empty else 0.0
+    bg_fp = float((assoc.loc[bg_genes, "padj"] < 0.05).mean())
+    return {
+        "n_lineages_is_2": n_lin_ok,
+        "min_branch_spearman": min_sp,
+        "assoc_recall": assoc_rec,
+        "pattern_branch_recall": pat_rec,
+        "background_fp": bg_fp,
+    }
+
+
+@case("sc_slingshot_root_and_null_trap", packages=("scipy", "statsmodels", "sklearn", "patsy", "anndata"))
+def sc_slingshot_root_and_null_trap(params, workdir, cache):
+    import anndata as ad
+    from scipy.stats import spearmanr
+
+    a = _make_bifurcation_sc(n_cells=200, n_bg=80, seed=202)
+    # 1. Missing start_cluster must raise ValueError
+    refused = 0.0
+    try:
+        _run("trajectory_slingshot_tradeseq", a, workdir, cluster_key="leiden")
+    except ValueError:
+        refused = 1.0
+
+    # 2. Choosing TermA (mature endpoint) as start_cluster on the single Root->Mid->TermA chain must invert pseudotime
+    sub = a[a.obs["leiden"].isin(["Root", "Mid", "TermA"])].copy()
+    out_rev = _run("trajectory_slingshot_tradeseq", sub, workdir, cluster_key="leiden", start_cluster="TermA", genes=list(sub.var_names[:20]))
+    pt_rev = out_rev.obs["slingshot_pseudotime_mean"].to_numpy(dtype=float)
+    r_flip = float(spearmanr(pt_rev, sub.obs["true_time"].to_numpy()).statistic)
+
+    # 3. Pure noise genes along real trajectory must control association FDR <= 5%
+    rng = np.random.default_rng(203)
+    noise = ad.AnnData(
+        rng.normal(2.0, 0.5, size=(sub.n_obs, 120)).astype(np.float32),
+        obs=sub.obs.copy(),
+        var=pd.DataFrame(index=[f"Noise_{i}" for i in range(120)]),
+    )
+    noise.obsm["X_pca"] = sub.obsm["X_pca"].copy()
+    out_null = _run("trajectory_slingshot_tradeseq", noise, workdir, cluster_key="leiden", start_cluster="Root", genes=list(noise.var_names))
+    null_fp = float((out_null.uns["slingshot_tradeseq"]["association_test"]["padj"] < 0.05).mean())
+    return {"missing_start_refused": refused, "root_flip_spearman": r_flip, "null_assoc_fp": null_fp}
+
+
+@case("public_paul15_slingshot_tradeseq", packages=("scanpy", "scipy", "statsmodels", "sklearn", "patsy", "anndata"))
+def public_paul15_slingshot_tradeseq(params, workdir, cache):
+    import scanpy as sc
+
+    p15 = sc.datasets.paul15()
+    # Focus on classical MEP -> Erythroid vs GMP -> Monocyte/Neutrophil bifurcation
+    keep_cl = ["7MEP", "6Ery", "4Ery", "2Ery", "1Ery", "9GMP", "10GMP", "14Mo", "16Neu"]
+    sub = p15[p15.obs["paul15_clusters"].isin(keep_cl)].copy()
+    sc.pp.normalize_total(sub, target_sum=1e4)
+    sc.pp.log1p(sub)
+    sc.pp.pca(sub, n_comps=10)
+    cand_markers = [g for g in ["Klf1", "Car2", "Gata1", "Hba-a2", "Elane", "Mpo", "Cebpe", "Prtn3"] if g in sub.var_names]
+    out = _run(
+        "trajectory_slingshot_tradeseq",
+        sub,
+        workdir,
+        cluster_key="paul15_clusters",
+        start_cluster="7MEP",
+        genes=cand_markers,
+        max_iter=12,
+    )
+    n_lin_ok = float(len(out.uns["slingshot_tradeseq"]["lineages"]) >= 2)
+    pat = out.uns["slingshot_tradeseq"]["pattern_test"]
+    div_share = float((pat["padj"] < 0.05).mean()) if not pat.empty else 0.0
+    return {"n_lineages_ge_2": n_lin_ok, "erythroid_myeloid_markers_divergent": div_share}
+
+
+# ================================================================ 3. scissor_phenotype_cells
+@case("sc_scissor_planted_phenotype", packages=("scipy", "sklearn", "anndata"))
+def sc_scissor_planted_phenotype(params, workdir, cache):
+    from scipy import sparse
+    raw = toydata.make_sc(cells_per_sample=90, n_background=200, seed=301)
+    sc_a = raw[~raw.obs["is_planted_low_quality"]].copy()
+    sc_X = sc_a.X.toarray() if sparse.issparse(sc_a.X) else np.asarray(sc_a.X, dtype=float)
+    sc_a.X = np.log1p(sc_X / np.maximum(sc_X.sum(axis=1, keepdims=True), 1.0) * 1e4).astype(np.float32)
+
+    # Construct bulk cohort of 20 samples: 10 Hepatocyte-enriched (phenotype=1) vs 10 Kupffer-enriched (phenotype=0)
+    rng = np.random.default_rng(301)
+    hep_prof = sc_X[sc_a.obs["true_cell_type"] == "Hepatocyte"].mean(axis=0)
+    kup_prof = sc_X[sc_a.obs["true_cell_type"] == "Kupffer"].mean(axis=0)
+    neu_prof = sc_X[sc_a.obs["true_cell_type"] == "Neutrophil"].mean(axis=0)
+
+    b_rows, phen = [], []
+    for i in range(10):
+        w = rng.dirichlet([8.0, 1.0, 2.0])
+        mix = np.log1p(rng.poisson((w[0] * hep_prof + w[1] * kup_prof + w[2] * neu_prof) * 20))
+        b_rows.append(mix)
+        phen.append(1)
+    for i in range(10):
+        w = rng.dirichlet([1.0, 8.0, 2.0])
+        mix = np.log1p(rng.poisson((w[0] * hep_prof + w[1] * kup_prof + w[2] * neu_prof) * 20))
+        b_rows.append(mix)
+        phen.append(0)
+    bulk_df = pd.DataFrame(np.asarray(b_rows), index=[f"Bulk_{i}" for i in range(20)], columns=list(sc_a.var_names))
+
+    out = _run("scissor_phenotype_cells", sc_a, workdir, bulk=bulk_df, phenotype=phen, family="binomial", cutoff=0.25, n_perm=49)
+    pos = out.obs["scissor_status"] == "Scissor+"
+    neg = out.obs["scissor_status"] == "Scissor-"
+    pos_prec = float((out.obs.loc[pos, "true_cell_type"] == "Hepatocyte").mean()) if pos.any() else 0.0
+    neg_prec = float((out.obs.loc[neg, "true_cell_type"] == "Kupffer").mean()) if neg.any() else 0.0
+    rel_sig = float(out.uns["scissor"]["is_reliable"])
+    return {"scissor_pos_precision": pos_prec, "scissor_neg_precision": neg_prec, "reliability_sig": rel_sig}
+
+
+@case("sc_scissor_null_permutation_trap", packages=("scipy", "sklearn", "anndata"))
+def sc_scissor_null_permutation_trap(params, workdir, cache):
+    from scipy import sparse
+    raw = toydata.make_sc(cells_per_sample=70, n_background=150, seed=302)
+    sc_a = raw[~raw.obs["is_planted_low_quality"]].copy()
+    sc_X = sc_a.X.toarray() if sparse.issparse(sc_a.X) else np.asarray(sc_a.X, dtype=float)
+    sc_a.X = np.log1p(sc_X / np.maximum(sc_X.sum(axis=1, keepdims=True), 1.0) * 1e4).astype(np.float32)
+
+    rng = np.random.default_rng(302)
+    # Random unlinked bulk cohort with no real signal matching phenotype
+    bulk_null = pd.DataFrame(
+        rng.normal(2.0, 0.8, size=(20, sc_a.n_vars)),
+        index=[f"B_{i}" for i in range(20)],
+        columns=list(sc_a.var_names),
+    )
+    phen_null = [1] * 10 + [0] * 10
+    out_null = _run("scissor_phenotype_cells", sc_a, workdir, bulk=bulk_null, phenotype=phen_null, family="binomial", n_perm=49, seed=302)
+    null_unrel = float(not out_null.uns["scissor"]["is_reliable"])
+
+    refused = 0.0
+    try:
+        _run("scissor_phenotype_cells", sc_a, workdir, bulk=bulk_null.iloc[:2], phenotype=[1, 0])
+    except ValueError:
+        refused = 1.0
+    return {"null_marked_unreliable": null_unrel, "invalid_input_refused": refused}
+
+
+@case("public_pbmc3k_scissor_lineage", packages=("scanpy", "scipy", "sklearn", "anndata"))
+def public_pbmc3k_scissor_lineage(params, workdir, cache):
+    from scipy import sparse
+
+    pbmc = _pbmc3k_annotated(cache)
+    pbmc.X = pbmc.layers["log1p"].copy()
+    # Keep top 800 most variable genes across PBMC3k for crisp speed
+    Xv = pbmc.X.toarray() if sparse.issparse(pbmc.X) else np.asarray(pbmc.X)
+    top_g = np.argsort(-np.var(Xv, axis=0))[:800]
+    pbmc = pbmc[:, top_g].copy()
+
+    # Hold out 30% of T & Myeloid cells to synthesize independent bulk samples!
+    rng = np.random.default_rng(303)
+    t_idx = np.where(pbmc.obs["lineage"] == "T")[0]
+    m_idx = np.where(pbmc.obs["lineage"] == "Myeloid")[0]
+    t_hold = set(rng.choice(t_idx, size=min(120, len(t_idx) // 3), replace=False).tolist())
+    m_hold = set(rng.choice(m_idx, size=min(100, len(m_idx) // 3), replace=False).tolist())
+    hold_mask = np.array([i in t_hold or i in m_hold for i in range(pbmc.n_obs)])
+
+    raw_counts = pbmc.layers["counts"].toarray() if sparse.issparse(pbmc.layers["counts"]) else np.asarray(pbmc.layers["counts"])
+    sc_test = pbmc[~hold_mask].copy()
+
+    bulk_rows, phen = [], []
+    t_pool = list(t_hold)
+    m_pool = list(m_hold)
+    for _ in range(10):
+        c_t = rng.choice(t_pool, size=40, replace=True)
+        c_m = rng.choice(m_pool, size=10, replace=True)
+        s_vec = raw_counts[c_t].sum(axis=0) + raw_counts[c_m].sum(axis=0)
+        bulk_rows.append(np.log1p(s_vec / max(s_vec.sum(), 1.0) * 1e4))
+        phen.append(1)
+    for _ in range(10):
+        c_t = rng.choice(t_pool, size=10, replace=True)
+        c_m = rng.choice(m_pool, size=40, replace=True)
+        s_vec = raw_counts[c_t].sum(axis=0) + raw_counts[c_m].sum(axis=0)
+        bulk_rows.append(np.log1p(s_vec / max(s_vec.sum(), 1.0) * 1e4))
+        phen.append(0)
+    bulk_df = pd.DataFrame(np.asarray(bulk_rows), index=[f"PB_Bulk_{i}" for i in range(20)], columns=list(pbmc.var_names))
+
+    out = _run("scissor_phenotype_cells", sc_test, workdir, bulk=bulk_df, phenotype=phen, family="binomial", cutoff=0.18, n_perm=49)
+    pos = out.obs["scissor_status"] == "Scissor+"
+    neg = out.obs["scissor_status"] == "Scissor-"
+    pos_pur = float((out.obs.loc[pos, "lineage"] == "T").mean()) if pos.any() else 0.0
+    neg_pur = float((out.obs.loc[neg, "lineage"] == "Myeloid").mean()) if neg.any() else 0.0
+    rel = float(out.uns["scissor"]["is_reliable"])
+    return {"pos_t_purity": pos_pur, "neg_myeloid_purity": neg_pur, "reliability_sig": rel}
+
+
+# ================================================================ 4. bayesprism_deconv
+@case("bulk_bayesprism_planted_and_bias", packages=("scipy", "anndata"))
+def bulk_bayesprism_planted_and_bias(params, workdir, cache):
+    # Note: toydata.cell_type_profiles defaults to seed=0; match sc_ref seed=0 so reference and bulk share tissue baseline
+    sc_ref = toydata.make_sc(cells_per_sample=100, n_background=250, seed=0)
+    sc_ref = sc_ref[~sc_ref.obs["is_planted_low_quality"]].copy()
+    sc_ref.obs["cell_type"] = sc_ref.obs["true_cell_type"]
+
+    # Null bulk contrast (lfc=0) so planted mixtures represent pure additive cell-type profiles
+    bulk = toydata.make_bulk(n_per_group=6, n_background=250, depth=4e5, lfc=0.0, seed=402)
+    cts = list(toydata.CELL_TYPES.keys())
+    true_fracs = bulk.obs[[f"frac_{c}" for c in cts]].to_numpy(dtype=float)
+
+    out = _run("bayesprism_deconv", bulk, workdir, reference=sc_ref, cell_type_key="cell_type", gibbs_burnin=35, gibbs_samples=50)
+    est_df = out.obsm["bayesprism_theta"][cts]
+    est_fracs = est_df.to_numpy(dtype=float)
+    corr = float(np.corrcoef(true_fracs.ravel(), est_fracs.ravel())[0, 1])
+    mae = float(np.mean(np.abs(true_fracs - est_fracs)))
+
+    # Check correlation between true Hepatocyte expression and BayesPrism Z[:, hep_idx, :] using BayesPrism's cell_types index
+    Z = out.uns["bayesprism"]["Z"]
+    common_g = out.uns["bayesprism"]["genes"]
+    bp_cts = out.uns["bayesprism"]["cell_types"]
+    hep_idx = bp_cts.index("Hepatocyte")
+    hep_est = Z[:, hep_idx, :].mean(axis=0)
+    shared_mask = np.array([not (g.startswith("Gene00") and int(g[4:]) < 60) for g in common_g])
+    prof_hep = toydata.cell_type_profiles(250, seed=0).loc[common_g, "Hepatocyte"].to_numpy(dtype=float)
+    p_sub = prof_hep[shared_mask]
+    e_sub = hep_est[shared_mask]
+    p_cpm = p_sub / max(float(p_sub.sum()), 1.0) * 1e4
+    e_cpm = e_sub / max(float(e_sub.sum()), 1.0) * 1e4
+    expr_r = float(np.corrcoef(np.log1p(p_cpm), np.log1p(e_cpm))[0, 1])
+    return {"fraction_correlation": corr, "fraction_mae": mae, "deconv_expr_corr": expr_r}
+
+
+@case("bulk_bayesprism_input_trap", packages=("scipy", "anndata"))
+def bulk_bayesprism_input_trap(params, workdir, cache):
+    sc_ref = toydata.make_sc(cells_per_sample=40, n_background=80, seed=403)
+    sc_ref = sc_ref[~sc_ref.obs["is_planted_low_quality"]].copy()
+    sc_ref.obs["cell_type"] = sc_ref.obs["true_cell_type"]
+    bulk = toydata.make_bulk(n_per_group=3, n_background=80, seed=404)
+
+    log_bad = bulk.copy()
+    log_bad.X = np.log1p(log_bad.X / np.maximum(log_bad.X.sum(axis=1, keepdims=True), 1.0) * 1e4).astype(np.float32)
+    log_refused = 0.0
+    try:
+        _run("bayesprism_deconv", log_bad, workdir, reference=sc_ref)
+    except ValueError:
+        log_refused = 1.0
+
+    # Disjoint gene names trap
+    sc_disjoint = sc_ref.copy()
+    sc_disjoint.var_names = [f"FAKE_{i}" for i in range(sc_disjoint.n_vars)]
+    low_refused = 0.0
+    try:
+        _run("bayesprism_deconv", bulk, workdir, reference=sc_disjoint)
+    except ValueError:
+        low_refused = 1.0
+    return {"log_input_refused": log_refused, "low_overlap_refused": low_refused}
+
+
+@case("public_pbmc3k_bayesprism", packages=("scanpy", "scipy", "anndata"))
+def public_pbmc3k_bayesprism(params, workdir, cache):
+    from scipy import sparse
+    import anndata as ad
+
+    pbmc = _pbmc3k_annotated(cache)
+    pbmc.X = pbmc.layers["counts"].copy()
+    # Select top 800 variable genes for fast public deconvolution test
+    X_arr = pbmc.X.toarray() if sparse.issparse(pbmc.X) else np.asarray(pbmc.X, dtype=float)
+    top_g = np.argsort(-np.var(np.log1p(X_arr), axis=0))[:800]
+    pbmc = pbmc[:, top_g].copy()
+    X_arr = pbmc.X.toarray() if sparse.issparse(pbmc.X) else np.asarray(pbmc.X, dtype=float)
+
+    # Split PBMC3k cells 50/50 into disjoint sc reference and mixture generator
+    rng = np.random.default_rng(405)
+    perm = rng.permutation(pbmc.n_obs)
+    half = pbmc.n_obs // 2
+    ref_sc = pbmc[perm[:half]].copy()
+    ref_sc.obs["cell_type"] = ref_sc.obs["lineage"]
+    hold_sc = pbmc[perm[half:]].copy()
+    hold_X = hold_sc.X.toarray() if sparse.issparse(hold_sc.X) else np.asarray(hold_sc.X, dtype=float)
+
+    cts = ["T", "B", "Myeloid", "NK"]
+    # Normalize each held-out cell to equal total mRNA molecules so sampled cell counts match true mRNA fractions!
+    pool = {}
+    for c in cts:
+        Xc = hold_X[hold_sc.obs["lineage"] == c]
+        lib_c = np.maximum(Xc.sum(axis=1, keepdims=True), 1.0)
+        pool[c] = np.rint(Xc / lib_c * 2000.0).astype(int)
+
+    rows, truth = [], []
+    for i in range(12):
+        w = rng.dirichlet([2.0, 2.0, 2.0, 2.0])
+        n_tot = 160
+        cnts = np.maximum(rng.multinomial(n_tot, w), 1)
+        w_true = cnts / cnts.sum()
+        mix = np.zeros(hold_sc.n_vars, dtype=float)
+        for k, c in enumerate(cts):
+            pick = rng.choice(len(pool[c]), size=int(cnts[k]), replace=True)
+            mix += pool[c][pick].sum(axis=0)
+        rows.append(mix)
+        truth.append(w_true)
+
+    bulk = ad.AnnData(
+        X=np.asarray(rows, dtype=np.float32),
+        obs=pd.DataFrame(index=[f"Mix_{i}" for i in range(len(rows))]),
+        var=pbmc.var.copy(),
+    )
+    out = _run("bayesprism_deconv", bulk, workdir, reference=ref_sc, cell_type_key="cell_type", gibbs_burnin=35, gibbs_samples=50)
+    est = out.obsm["bayesprism_theta"][cts].to_numpy(dtype=float)
+    t_mat = np.asarray(truth, dtype=float)
+    return {
+        "fraction_correlation": float(np.corrcoef(t_mat.ravel(), est.ravel())[0, 1]),
+        "fraction_mae": float(np.mean(np.abs(t_mat - est))),
+    }
+
+
+# ================================================================ 5. cnv_malignancy_inference
+def _make_cnv_sc(n_genes: int = 360, seed: int = 501, planted: bool = True):
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    chroms = np.repeat([f"chr{c}" for c in range(1, 13)], n_genes // 12)
+    starts = np.tile(np.arange(1, (n_genes // 12) + 1) * 100000, 12)
+    n_g = len(chroms)
+
+    n_imm, n_norm, n_mal = 60, 50, 60
+    X = rng.normal(2.5, 0.35, size=(n_imm + n_norm + n_mal, n_g))
+    types = ["Immune"] * n_imm + ["NormalEpi"] * n_norm + ["Epithelial"] * n_mal
+    if planted:
+        # chr7 gain (+1.35 log units), chr10 loss (-1.35 log units) ONLY in Epithelial malignant cells
+        mal_mask = np.array(types) == "Epithelial"
+        X[np.ix_(mal_mask, np.where(chroms == "chr7")[0])] += 1.35
+        X[np.ix_(mal_mask, np.where(chroms == "chr10")[0])] -= 1.35
+
+    var = pd.DataFrame({"chromosome": chroms, "start": starts}, index=[f"G{i:04d}" for i in range(n_g)])
+    obs = pd.DataFrame({"cell_type": pd.Categorical(types)}, index=[f"Cell_{seed}_{i:04d}" for i in range(len(types))])
+    return ad.AnnData(X=X.astype(np.float32), obs=obs, var=var)
+
+
+@case("sc_cnv_planted_arm_aneuploidy", packages=("scipy", "sklearn", "anndata"))
+def sc_cnv_planted_arm_aneuploidy(params, workdir, cache):
+    from sklearn.metrics import roc_auc_score
+
+    a = _make_cnv_sc(seed=501, planted=True)
+    out = _run("cnv_malignancy_inference", a, workdir, reference_key="cell_type", reference_cat="Immune", window_size=19, step=2)
+    y_mal = (out.obs["cell_type"] == "Epithelial").astype(int)
+    auc = float(roc_auc_score(y_mal, out.obs["cnv_score"]))
+    norm_fp = float((out.obs.loc[out.obs["cell_type"] == "NormalEpi", "cnv_status"] == "malignant").mean())
+    arms = out.uns["cnv_malignancy"]["arm_summary"].set_index("chromosome")
+    chr7_gain = float(arms.loc["chr7", "call"] == "gain")
+    chr10_loss = float(arms.loc["chr10", "call"] == "loss")
+    return {"malignant_auroc": auc, "chr7_gain_detected": chr7_gain, "chr10_loss_detected": chr10_loss, "normal_epi_fp": norm_fp}
+
+
+@case("sc_cnv_diploid_null_and_coords_trap", packages=("scipy", "sklearn", "anndata"))
+def sc_cnv_diploid_null_and_coords_trap(params, workdir, cache):
+    a_null = _make_cnv_sc(seed=502, planted=False)
+    out_null = _run("cnv_malignancy_inference", a_null, workdir, reference_key="cell_type", reference_cat="Immune", window_size=19, step=2)
+    diploid_fp = float((out_null.obs["cnv_status"] == "malignant").mean())
+
+    bad_coords = a_null.copy()
+    del bad_coords.var["chromosome"]
+    coords_refused = 0.0
+    try:
+        _run("cnv_malignancy_inference", bad_coords, workdir, reference_cat="Immune")
+    except ValueError:
+        coords_refused = 1.0
+
+    ref_refused = 0.0
+    try:
+        _run("cnv_malignancy_inference", a_null, workdir)
+    except ValueError:
+        ref_refused = 1.0
+    return {"healthy_diploid_fp": diploid_fp, "missing_coords_refused": coords_refused, "missing_ref_refused": ref_refused}
+
+
+@case("public_pbmc3k_cnv_diploid_and_spike", packages=("scanpy", "scipy", "sklearn", "anndata"))
+def public_pbmc3k_cnv_diploid_and_spike(params, workdir, cache):
+    from scipy import sparse
+    from sklearn.metrics import roc_auc_score
+
+    pbmc = _pbmc3k_annotated(cache)
+    pbmc.X = pbmc.layers["log1p"].copy()
+    # Filter to >= 600 informative expressed genes and assign balanced synthetic chromosome blocks for deterministic genome ordering
+    X_arr = pbmc.X.toarray() if sparse.issparse(pbmc.X) else np.asarray(pbmc.X, dtype=float)
+    top_g = np.argsort(-np.var(X_arr, axis=0))[:600]
+    # Randomly distribute selected informative genes across chr1..chr10 so variance-sorted cell-type markers never cluster by chromosome
+    rng_g = np.random.default_rng(503)
+    top_g = rng_g.permutation(top_g)
+    sub = pbmc[pbmc.obs["lineage"].isin(["T", "B", "Myeloid"])][:, top_g].copy()
+    sub = sub[:300].copy()
+    n_g = sub.n_vars
+    sub.var["chromosome"] = [f"chr{(i // 60) + 1}" for i in range(n_g)]
+    sub.var["start"] = [(i % 60) * 100000 for i in range(n_g)]
+    # Designate half of T and half of Myeloid cells as diploid immune references; keep remaining T, Myeloid, and all B cells as Query
+    lin_arr = sub.obs["lineage"].astype(str).to_numpy()
+    t_pos = np.where(lin_arr == "T")[0]
+    m_pos = np.where(lin_arr == "Myeloid")[0]
+    ref_grp = np.array(["Query"] * sub.n_obs, dtype=object)
+    ref_grp[t_pos[: len(t_pos) // 2]] = "T_ref"
+    ref_grp[m_pos[: len(m_pos) // 2]] = "Myeloid_ref"
+    sub.obs["ref_grp"] = ref_grp
+
+    # 1. Pure healthy PBMC3k check (diploid)
+    out_pure = _run("cnv_malignancy_inference", sub.copy(), workdir, reference_key="ref_grp", reference_cat=["T_ref", "Myeloid_ref"], window_size=25, step=3)
+    dip_fp = float((out_pure.obs["cnv_status"] == "malignant").mean())
+
+    # 2. Spike planted chr7 amplification into 50 query cells
+    spiked = sub.copy()
+    Xs = spiked.X.toarray() if sparse.issparse(spiked.X) else np.asarray(spiked.X, dtype=float)
+    q_idx = np.where(spiked.obs["ref_grp"] == "Query")[0][:50]
+    chr7_idx = np.where(spiked.var["chromosome"] == "chr7")[0]
+    Xs[np.ix_(q_idx, chr7_idx)] += 1.8
+    spiked.X = Xs.astype(np.float32)
+    is_spiked = np.zeros(spiked.n_obs, dtype=int)
+    is_spiked[q_idx] = 1
+
+    out_sp = _run("cnv_malignancy_inference", spiked, workdir, reference_key="ref_grp", reference_cat=["T_ref", "Myeloid_ref"], window_size=25, step=3)
+    auc = float(roc_auc_score(is_spiked, out_sp.obs["cnv_score"]))
+    return {"diploid_false_malignant_rate": dip_fp, "spiked_malignant_auroc": auc}
+
+
+# ================================================================ 6. spatial_ccc_commot
+@case("spatial_commot_planted_distance_constraint", packages=("scipy", "statsmodels", "anndata"))
+def spatial_commot_planted_distance_constraint(params, workdir, cache):
+    import anndata as ad
+
+    rng = np.random.default_rng(601)
+    coords = np.array([(float(c), float(r)) for r in range(14) for c in range(14)])
+    n_spots = len(coords)
+    genes = ["LigA", "RecA", "LigDist", "RecDist", "LigNull", "RecNull"]
+    X = np.zeros((n_spots, len(genes)), dtype=float)
+
+    # Proximal niche at x in [3, 6], y in [4, 7] (sender left edge x in [3, 4], receiver adjacent x in [5, 6])
+    in_y = (coords[:, 1] >= 4) & (coords[:, 1] <= 8)
+    X[(coords[:, 0] >= 3) & (coords[:, 0] <= 4) & in_y, 0] = 5.0   # LigA
+    X[(coords[:, 0] >= 5) & (coords[:, 0] <= 6) & in_y, 1] = 5.0   # RecA
+
+    # Distant decoy: sender at x <= 1, receiver at x >= 11 (distance >= 10 >> dis_thr=3.0!)
+    X[coords[:, 0] <= 1, 2] = 6.0                                  # LigDist
+    X[coords[:, 0] >= 11, 3] = 6.0                                 # RecDist
+
+    # Null scattered random sparse signal
+    X[:, 4] = rng.permutation(np.array([4.0] * 25 + [0.0] * (n_spots - 25)))
+    X[:, 5] = rng.permutation(np.array([4.0] * 25 + [0.0] * (n_spots - 25)))
+
+    a = ad.AnnData(X=X.astype(np.float32), var=pd.DataFrame(index=genes))
+    a.obsm["spatial"] = coords
+    out = _run(
+        "spatial_ccc_commot",
+        a,
+        workdir,
+        lr_pairs=[("LigA", "RecA", "Proximal"), ("LigDist", "RecDist", "Distant"), ("LigNull", "RecNull", "Null")],
+        dis_thr=3.0,
+        n_perm=49,
+    )
+    summ = out.uns["spatial_ccc_commot"]["lr_summary"].set_index("lr_pair")
+    prox_ok = float(bool(summ.loc["LigA-RecA", "significant"]) and summ.loc["LigA-RecA", "total_flow"] > 1.0)
+    dist_zero = float(summ.loc["LigDist-RecDist", "total_flow"] == 0.0)
+    null_ns = float(not bool(summ.loc["LigNull-RecNull", "significant"]))
+    return {"proximal_detected": prox_ok, "distant_decoy_zero_flow": dist_zero, "null_not_sig": null_ns}
+
+
+@case("spatial_commot_section_and_input_trap", packages=("scipy", "statsmodels", "anndata"))
+def spatial_commot_section_and_input_trap(params, workdir, cache):
+    import anndata as ad
+
+    c_grid = np.array([(float(c), float(r)) for r in range(8) for c in range(8)])
+    # Section 1 expresses ONLY ligand, Section 2 (overlapping coords) expresses ONLY receptor -> flow MUST be 0!
+    X1 = np.column_stack([np.full(len(c_grid), 5.0), np.zeros(len(c_grid))])
+    X2 = np.column_stack([np.zeros(len(c_grid)), np.full(len(c_grid), 5.0)])
+    a1 = ad.AnnData(X1.astype(np.float32), obs=pd.DataFrame({"sample": ["S1"] * len(c_grid)}, index=[f"s1_{i}" for i in range(len(c_grid))]), var=pd.DataFrame(index=["L1", "R1"]))
+    a1.obsm["spatial"] = c_grid
+    a2 = ad.AnnData(X2.astype(np.float32), obs=pd.DataFrame({"sample": ["S2"] * len(c_grid)}, index=[f"s2_{i}" for i in range(len(c_grid))]), var=pd.DataFrame(index=["L1", "R1"]))
+    a2.obsm["spatial"] = c_grid
+    a_multi = ad.concat([a1, a2])
+
+    out = _run("spatial_ccc_commot", a_multi, workdir, lr_pairs=[("L1", "R1")], dis_thr=3.0, n_perm=19)
+    cross_zero = float(out.uns["spatial_ccc_commot"]["lr_summary"]["total_flow"].iloc[0] == 0.0)
+
+    a_nosp = a1.copy()
+    del a_nosp.obsm["spatial"]
+    no_sp_ref = 0.0
+    try:
+        _run("spatial_ccc_commot", a_nosp, workdir, lr_pairs=[("L1", "R1")])
+    except ValueError:
+        no_sp_ref = 1.0
+
+    no_lr_ref = 0.0
+    try:
+        _run("spatial_ccc_commot", a1, workdir, lr_pairs=[])
+    except ValueError:
+        no_lr_ref = 1.0
+    return {"cross_section_zero_flow": cross_zero, "missing_spatial_refused": no_sp_ref, "empty_lr_refused": no_lr_ref}
+
+
+@case("public_visium_commot_brain", packages=("squidpy", "scanpy", "scipy", "statsmodels", "anndata"))
+def public_visium_commot_brain(params, workdir, cache):
+    import squidpy as sq
+    import scanpy as sc
+
+    vb = sq.datasets.visium_hne_adata()
+    vb.var_names_make_unique()
+    if "log1p" not in vb.uns:
+        sc.pp.normalize_total(vb, target_sum=1e4)
+        sc.pp.log1p(vb)
+    lr_brain = [
+        ("App", "Cd74", "APP"),
+        ("Apoe", "Lrp1", "APOE"),
+        ("Ptn", "Ptprz1", "PTN"),
+        ("Psap", "Gpr37l1", "PSAP"),
+        ("Bdnf", "Ntrk2", "BDNF"),
+        ("Cck", "Cckbr", "CCK"),
+        ("Sst", "Sstr2", "SST"),
+        ("Npy", "Npy1r", "NPY"),
+    ]
+    out = _run("spatial_ccc_commot", vb, workdir, lr_pairs=lr_brain, n_perm=29, max_perm_spots=400)
+    n_sig = int(out.uns["spatial_ccc_commot"]["lr_summary"]["significant"].sum())
+
+    out_zero = _run("spatial_ccc_commot", vb, workdir, lr_pairs=[("Apoe", "Lrp1")], dis_thr=0.0, n_perm=0)
+    zero_blocked = float(out_zero.uns["spatial_ccc_commot"]["lr_summary"]["total_flow"].iloc[0] == 0.0)
+    return {"n_sig_lr_pairs": float(n_sig), "zero_radius_blocks_paracrine": zero_blocked}
+
+
+# ================================================================ 7. admet_pains_filter
+@case("docking_admet_pains_planted", packages=("rdkit", "anndata"))
+def docking_admet_pains_planted(params, workdir, cache):
+    import anndata as ad
+
+    clean_drugs = [
+        ("Aspirin", "CC(=O)Oc1ccccc1C(=O)O"),
+        ("Ibuprofen", "CC(C)Cc1ccc(cc1)C(C)C(=O)O"),
+        ("Acetaminophen", "CC(=O)Nc1ccc(O)cc1"),
+        ("Metformin", "CN(C)C(=N)NC(=N)N"),
+        ("Caffeine", "Cn1cnc2c1c(=O)n(C)c(=O)n2C"),
+        ("Naproxen", "COc1ccc2cc([C@@H](C)C(=O)O)ccc2c1"),
+    ]
+    pains_hitters = [
+        ("PAINS_rhodanine", "O=C1NC(=S)S/C1=C\\c1ccccc1"),
+        ("PAINS_ene_rhodanine", "O=C1NC(=S)S/C1=C\\c1ccc(O)cc1"),
+        ("PAINS_quinone", "O=C1C=CC(=O)C=C1"),
+        ("PAINS_catechol", "Oc1ccccc1O"),
+        ("PAINS_mannich_phenol", "CN(C)Cc1c(O)cccc1C"),
+    ]
+    macrocycles = [
+        ("Erythromycin", "CC[C@H]1OC(=O)[C@H](C)[C@@H](O[C@H]2C[C@@](C)(OC)[C@@H](O)[C@H](C)O2)[C@H](C)[C@@H](O[C@@H]2O[C@H](C)C[C@@H]([C@H]2O)N(C)C)[C@](C)(O)C[C@@H](C)C(=O)[C@H](C)[C@@H](O)[C@]1(C)O"),
+        ("Azithromycin", "CC[C@H]1OC(=O)[C@H](C)[C@@H](O[C@H]2C[C@@](C)(OC)[C@@H](O)[C@H](C)O2)[C@H](C)[C@@H](O[C@@H]2O[C@H](C)C[C@@H]([C@H]2O)N(C)C)[C@](C)(O)C[C@@H](C)CN(C)[C@H](C)[C@@H](O)[C@]1(C)O"),
+    ]
+    rows = (
+        [(n, s, "clean") for n, s in clean_drugs]
+        + [(n, s, "pains") for n, s in pains_hitters]
+        + [(n, s, "macro") for n, s in macrocycles]
+    )
+    obs = pd.DataFrame({"compound_id": [r[0] for r in rows], "smiles": [r[1] for r in rows], "grp": [r[2] for r in rows]}, index=[r[0] for r in rows])
+    a = ad.AnnData(np.zeros((len(rows), 2), dtype=np.float32), obs=obs)
+    out = _run("admet_pains_filter", a, workdir, smiles_key="smiles", id_key="compound_id")
+    tbl = out.uns["admet_pains"]["table"].set_index("compound_id")
+    clean_pass = float(tbl.loc[[r[0] for r in clean_drugs], "pass_filter"].mean())
+    pains_rec = float(tbl.loc[[r[0] for r in pains_hitters], "pains_alert"].mean())
+    lip_rec = float((tbl.loc[[r[0] for r in macrocycles], "lipinski_violations"] > 1).mean())
+    return {"clean_drug_pass_rate": clean_pass, "pains_recall": pains_rec, "lipinski_fail_recall": lip_rec}
+
+
+@case("docking_admet_invalid_smiles_trap", packages=("rdkit", "anndata"))
+def docking_admet_invalid_smiles_trap(params, workdir, cache):
+    import anndata as ad
+
+    # Two equivalent non-canonical Aspirin SMILES + invalid garbage SMILES + empty row
+    obs = pd.DataFrame(
+        {
+            "smiles": ["CC(=O)Oc1ccccc1C(=O)O", "O=C(O)c1ccccc1OC(C)=O", "NOT_A_SMILES!!!", ""],
+        },
+        index=["Asp1", "Asp2", "Bad1", "Bad2"],
+    )
+    a = ad.AnnData(np.zeros((4, 2), dtype=np.float32), obs=obs)
+    out = _run("admet_pains_filter", a, workdir, smiles_key="smiles", strict_smiles=False)
+    tbl = out.uns["admet_pains"]["table"].set_index("compound_id")
+    bad_rej = float((~tbl.loc[["Bad1", "Bad2"], "valid_smiles"]).all() and (~tbl.loc[["Bad1", "Bad2"], "pass_filter"]).all())
+    equiv = float(tbl.loc["Asp1", "canonical_smiles"] == tbl.loc["Asp2", "canonical_smiles"] and abs(tbl.loc["Asp1", "qed"] - tbl.loc["Asp2", "qed"]) < 1e-6)
+
+    missing_ref = 0.0
+    a_nosm = ad.AnnData(np.zeros((2, 2), dtype=np.float32))
+    try:
+        _run("admet_pains_filter", a_nosm, workdir)
+    except ValueError:
+        missing_ref = 1.0
+    return {"invalid_smiles_rejected": bad_rej, "missing_smiles_refused": missing_ref, "noncanonical_equiv": equiv}
+
+
+@case("public_fda_and_baell_pains_panel", packages=("rdkit", "anndata"))
+def public_fda_and_baell_pains_panel(params, workdir, cache):
+    import anndata as ad
+
+    fda_panel = [
+        ("Aspirin", "CC(=O)Oc1ccccc1C(=O)O"),
+        ("Ibuprofen", "CC(C)Cc1ccc(cc1)C(C)C(=O)O"),
+        ("Naproxen", "COc1ccc2cc([C@@H](C)C(=O)O)ccc2c1"),
+        ("Acetaminophen", "CC(=O)Nc1ccc(O)cc1"),
+        ("Caffeine", "Cn1cnc2c1c(=O)n(C)c(=O)n2C"),
+        ("Metformin", "CN(C)C(=N)NC(=N)N"),
+        ("Warfarin", "CC(=O)CC(c1ccccc1)c1c(O)c2ccccc2oc1=O"),
+        ("Diazepam", "CN1C(=O)CN=C(c2ccccc2)c2cc(Cl)ccc21"),
+        ("Fluoxetine", "CNCCC(Oc1ccc(C(F)(F)F)cc1)c1ccccc1"),
+        ("Celecoxib", "Cc1ccc(-c2cc(C(F)(F)F)nn2-c2ccc(S(N)(=O)=O)cc2)cc1"),
+        ("Sitagliptin", "N[C@@H](CC(=O)N1CCn2c(nnc2C(F)(F)F)C1)Cc1cc(F)c(F)cc1F"),
+        ("Erlotinib", "COCCOc1cc2ncnc(Nc3cccc(C#C)c3)c2cc1OCCOC"),
+        ("Gefitinib", "COc1cc2ncnc(Nc3ccc(F)c(Cl)c3)c2cc1OCCCN1CCOCC1"),
+        ("Losartan", "CCCCc1nc(Cl)c(CO)n1Cc1ccc(-c2ccccc2-c2nnn[nH]2)cc1"),
+        ("Omeprazole", "COc1ccc2[nH]c(S(=O)Cc3ncc(C)c(OC)c3C)nc2c1"),
+    ]
+    baell_pains = [
+        ("Rhodanine_ene", "O=C1NC(=S)S/C1=C\\c1ccc(O)cc1"),
+        ("Quinone_para", "O=C1C=CC(=O)C=C1"),
+        ("Catechol", "Oc1ccccc1O"),
+        ("Mannich_phenol", "CN(C)Cc1c(O)cccc1C"),
+        ("Alkylidene_barbiturate", "O=C1NC(=O)NC(=O)/C1=C\\c1ccccc1"),
+        ("Acyl_pyrazolone", "CC1=NN(c2ccccc2)C(=O)C1=O"),
+    ]
+    rows = [(n, s) for n, s in fda_panel + baell_pains]
+    a = ad.AnnData(np.zeros((len(rows), 2), dtype=np.float32), obs=pd.DataFrame({"compound_id": [r[0] for r in rows], "smiles": [r[1] for r in rows]}))
+    out = _run("admet_pains_filter", a, workdir, smiles_key="smiles", id_key="compound_id")
+    tbl = out.uns["admet_pains"]["table"].set_index("compound_id")
+    fda_pass = float(tbl.loc[[r[0] for r in fda_panel], "pass_filter"].mean())
+    pains_rec = float(tbl.loc[[r[0] for r in baell_pains], "pains_alert"].mean())
+    return {"fda_clean_pass_rate": fda_pass, "baell_pains_recall": pains_rec}
+
+
 # ---------------------------------------------------------------- reviewed extra cases (bioflow.checks)
 EXTRA = Path(__file__).with_name("bench_extra")
 

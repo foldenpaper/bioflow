@@ -1,0 +1,79 @@
+id: subtype_consensus_ntp
+title: Consensus clustering molecular subtyping and Nearest Template Prediction (NTP)
+slot: 13_targets
+modalities:
+- bulk
+- bulk RNA-seq
+- proteomics
+- multiomics
+status: verified
+default: false
+language: python
+when_to_use: >
+  Discovering robust molecular subtypes via bootstrap consensus clustering with PAC k-selection
+  (Wilkerson & Hayes 2010) and predicting subtype labels in independent cross-cohort or
+  cross-platform samples via permutation-calibrated Nearest Template Prediction (Hoshida 2010).
+when_not_to_use: >
+  Cohorts with fewer than 12 samples for unsupervised discovery; forcing unassigned external samples
+  into subtypes when NTP FDR >= 0.05 (must remain unassigned).
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - sklearn
+  - statsmodels
+  - anndata
+inputs:
+- Sample-level AnnData (and optional templates dict mapping subtype -> gene list for predict mode)
+outputs:
+- obs['molecular_subtype'], obs['ntp_fdr'], obs['ntp_distance']
+- uns['subtype_consensus_ntp'] (consensus k metrics, null_structure_flag, extracted templates, NTP results)
+- results/tables/subtype_assignments.csv, consensus_k_metrics.csv, subtype_templates.csv, plot_data/subtype_assignments.csv
+pitfalls:
+- Consensus clustering will always partition pure noise if forced; always check PAC and silhouette (null_structure_flag=True) before claiming novel subtypes.
+- Never drop the NTP permutation FDR threshold to assign low-confidence samples; report them as unassigned.
+source:
+  citation: Wilkerson & Hayes, Bioinformatics, 2010; Hoshida, PLoS ONE, 2010; Eide et al., Sci Rep, 2017
+  doi: 10.1093/bioinformatics/btq170
+  pmid: '20427518'
+  repo: https://github.com/peterawe/CMScaller
+receipts:
+  test: tests/test_wechat_batch1.py::test_subtype_consensus_ntp
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    scikit-learn: '1.6.1'
+    statsmodels: '0.15.0'
+    anndata: '0.14.0'
+    scanpy: '1.13.0'
+benchmark:
+- case: subtype_consensus_ntp_planted
+  tier: toy
+  why: Planted 3 molecular subtypes must be discovered at K=3 (ARI >= 0.90) and accurately transferred to a platform-shifted independent validation cohort via NTP
+  params: {}
+  pass:
+    discovery_ari: '>= 0.90'
+    best_k_is_3: '== 1'
+    ntp_transfer_accuracy: '>= 0.95'
+- case: subtype_null_and_unassigned_trap
+  tier: trap
+  why: Unstructured noise cohorts must raise null_structure_flag=True, unrelated out-of-distribution samples must be marked unassigned by NTP (FDR >= 0.05), and tiny/empty inputs must be refused
+  params: {}
+  pass:
+    null_structure_flagged: '== 1'
+    ood_unassigned_share: '>= 0.90'
+    invalid_refused: '== 1'
+- case: public_pbmc3k_pseudobulk_ntp
+  tier: public
+  why: Real 10x PBMC3k lineage pseudobulk replicates split into discovery and platform-shifted validation sets must recover lineages and transfer accurately via NTP
+  params: {}
+  pass:
+    discovery_ari: '>= 0.85'
+    ntp_transfer_accuracy: '>= 0.90'

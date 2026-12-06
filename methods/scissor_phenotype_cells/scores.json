@@ -1,0 +1,93 @@
+{
+ "card": "scissor_phenotype_cells",
+ "latest": {
+  "sc_scissor_planted_phenotype": {
+   "case": "sc_scissor_planted_phenotype",
+   "tier": "toy",
+   "why": "Planted binary bulk phenotype (driven by Hepatocyte vs Kupffer shift) must select Hepatocyte/Kupffer cells accurately as Scissor+/Scissor- and pass reliability permutation testing",
+   "metrics": {
+    "scissor_pos_precision": {
+     "value": 1.0,
+     "rule": ">= 0.85",
+     "ok": true
+    },
+    "scissor_neg_precision": {
+     "value": 1.0,
+     "rule": ">= 0.85",
+     "ok": true
+    },
+    "reliability_sig": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 2.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "sc_scissor_null_permutation_trap": {
+   "case": "sc_scissor_null_permutation_trap",
+   "tier": "trap",
+   "why": "Random unlinked bulk phenotype labels must fail the Scissor reliability significance test (is_reliable=False), and empty/mismatched bulk inputs must be refused",
+   "metrics": {
+    "null_marked_unreliable": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "invalid_input_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 2.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "public_pbmc3k_scissor_lineage": {
+   "case": "public_pbmc3k_scissor_lineage",
+   "tier": "public",
+   "why": "10x PBMC3k single cells linked to disjoint held-out T-cell vs Myeloid pseudobulk phenotype must selectively recover T cells (Scissor+) and Myeloid cells (Scissor-) with reliable p < 0.05",
+   "metrics": {
+    "pos_t_purity": {
+     "value": 0.996,
+     "rule": ">= 0.85",
+     "ok": true
+    },
+    "neg_myeloid_purity": {
+     "value": 1.0,
+     "rule": ">= 0.85",
+     "ok": true
+    },
+    "reliability_sig": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 10.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T12:24:44+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "sc_scissor_planted_phenotype": "pass",
+    "sc_scissor_null_permutation_trap": "pass",
+    "public_pbmc3k_scissor_lineage": "pass"
+   }
+  }
+ ]
+}

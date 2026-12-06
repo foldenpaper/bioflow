@@ -1,0 +1,78 @@
+id: cnv_malignancy_inference
+title: Single-cell chromosomal CNV inference and diploid-calibrated malignancy calling
+slot: 03_annotation
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: verified
+default: false
+language: python
+when_to_use: >
+  Inferring large-scale chromosomal copy-number gains and losses across scRNA-seq cells relative
+  to diploid non-malignant reference populations (using chromosome-ordered moving-window gene
+  expression residuals, infercnvpy backend when installed, and diploid-calibrated z-scoring).
+when_not_to_use: >
+  Gene matrices lacking genomic coordinates (chromosome and start in adata.var); datasets without
+  a diploid reference cell population (reference_cat); near-diploid leukemias/tumors without CNV.
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - sklearn
+  - anndata
+inputs:
+- Log-normalized AnnData with genomic coordinates ('chromosome', 'start' in adata.var) and obs[reference_key] containing diploid reference_cat populations
+outputs:
+- obsm['X_cnv'] smoothed genomic CNV matrix
+- obs['cnv_score'], obs['cnv_z'], obs['cnv_status'] ('malignant' vs 'diploid')
+- uns['cnv_malignancy'] (arm_summary, summary, backend, diploid reference stats)
+- results/tables/cnv_malignancy_cells.csv, cnv_arm_summary.csv, and plot_data/cnv_malignancy_cells.csv (when project is provided)
+pitfalls:
+- Genomic coordinates ('chromosome' and 'start') in adata.var are strictly mandatory; never infer CNV profiles over arbitrary unsorted gene indices.
+- Always calibrate CNV malignancy thresholds against the empirical diploid reference distribution (z-score + minimum CNV magnitude guard) to avoid false malignant calls in normal diploid tissues.
+source:
+  citation: Gao et al., Nature Biotechnology, 2021; De Falco et al., Nature Communications, 2023; CNV Benchmark, Nature Communications, 2025
+  doi: 10.1038/s41467-025-62359-9
+  pmid: '41038850'
+  repo: https://github.com/scverse/infercnvpy
+receipts:
+  test: tests/test_wechat_batch2.py::test_cnv_malignancy_inference
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    scikit-learn: '1.6.1'
+    anndata: '0.14.0'
+    scanpy: '1.12.6'
+    infercnvpy: '0.7.0'
+benchmark:
+- case: sc_cnv_planted_arm_aneuploidy
+  tier: toy
+  why: Planted chr7 amplification and chr10 loss in malignant epithelial cells must be separated from diploid normal epithelial and immune reference cells (AUROC >= 0.95) with accurate arm-level direction
+  params: {}
+  pass:
+    malignant_auroc: '>= 0.95'
+    chr7_gain_detected: '== 1'
+    chr10_loss_detected: '== 1'
+    normal_epi_fp: '<= 0.05'
+- case: sc_cnv_diploid_null_and_coords_trap
+  tier: trap
+  why: Healthy all-diploid cohort must keep false malignant calls <= 5%, and missing genomic coordinates or missing diploid reference must be refused
+  params: {}
+  pass:
+    healthy_diploid_fp: '<= 0.05'
+    missing_coords_refused: '== 1'
+    missing_ref_refused: '== 1'
+- case: public_pbmc3k_cnv_diploid_and_spike
+  tier: public
+  why: Healthy human 10x PBMC3k cells (chromosome-annotated) must stay predominantly diploid (<= 5% false malignant) while planted chr7-aneuploidy cells are accurately separated (AUROC >= 0.95)
+  params: {}
+  pass:
+    diploid_false_malignant_rate: '<= 0.05'
+    spiked_malignant_auroc: '>= 0.95'

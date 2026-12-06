@@ -1,0 +1,73 @@
+id: bayesprism_deconv
+title: Bayesian cell-type fraction and expression deconvolution (BayesPrism)
+slot: 12_composition
+modalities:
+- bulk
+- bulk RNA-seq
+- scRNA-seq
+status: verified
+default: false
+language: python
+when_to_use: >
+  Deconvolving bulk RNA-seq raw or linear counts against a single-cell reference using a two-stage
+  Bayesian multinomial-Dirichlet Gibbs sampler (initial cell-type inference followed by empirical Bayes
+  cohort reference update to correct platform scaling differences and infer cell-type-specific expression).
+when_not_to_use: >
+  Log-transformed bulk or reference expression matrices (BayesPrism models linear counts/rates);
+  single-cell references from an unrelated tissue/species with tiny gene overlap.
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - anndata
+inputs:
+- Bulk AnnData with non-negative linear counts/expression in .X (or layers['counts']) and reference scRNA-seq AnnData (or genes x cell_types DataFrame)
+outputs:
+- obsm['bayesprism_theta_initial'], obsm['bayesprism_theta'], obsm['bayesprism_theta_cv']
+- uns['bayesprism'] (cell_types, fractions_df, Z_deconvolved, updated_psi)
+- results/tables/bayesprism_fractions.csv and plot_data/bayesprism_fractions.csv (when project is provided)
+pitfalls:
+- Never pass log-normalized bulk or reference matrices to BayesPrism; the multinomial observation likelihood strictly assumes additive linear mRNA proportions.
+- Reference cell types must cover all major populations in the bulk tissue; inspect bayesprism_theta_cv for posterior uncertainty.
+source:
+  citation: Chu et al., Nature Cancer, 2022
+  doi: 10.1038/s43018-022-00356-3
+  pmid: '35469013'
+  repo: https://github.com/Danko-Lab/BayesPrism
+receipts:
+  test: tests/test_wechat_batch2.py::test_bayesprism_deconv
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    anndata: '0.14.0'
+    scanpy: '1.12.6'
+benchmark:
+- case: bulk_bayesprism_planted_and_bias
+  tier: toy
+  why: Planted bulk mixtures with simulated platform gene-scaling bias must recover true cell-type fractions (r >= 0.95, MAE <= 0.04) and deconvolved cell-type expression (r >= 0.90)
+  params: {}
+  pass:
+    fraction_correlation: '>= 0.95'
+    fraction_mae: '<= 0.04'
+    deconv_expr_corr: '>= 0.90'
+- case: bulk_bayesprism_input_trap
+  tier: trap
+  why: Log-normalized expression matrices and insufficient gene overlap between bulk and reference must be refused
+  params: {}
+  pass:
+    log_input_refused: '== 1'
+    low_overlap_refused: '== 1'
+- case: public_pbmc3k_bayesprism
+  tier: public
+  why: Split-half 10x PBMC3k single-cell reference and independent planted lineage pseudobulk mixtures must recover true lineage shares accurately
+  params: {}
+  pass:
+    fraction_correlation: '>= 0.95'
+    fraction_mae: '<= 0.05'

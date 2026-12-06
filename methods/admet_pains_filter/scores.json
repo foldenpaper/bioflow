@@ -1,0 +1,93 @@
+{
+ "card": "admet_pains_filter",
+ "latest": {
+  "docking_admet_pains_planted": {
+   "case": "docking_admet_pains_planted",
+   "tier": "toy",
+   "why": "Clean oral FDA drugs must pass all filters while planted Baell PAINS hitters and high-MW Lipinski-violating macrocycles must be flagged accurately",
+   "metrics": {
+    "clean_drug_pass_rate": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "pains_recall": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "lipinski_fail_recall": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "docking_admet_invalid_smiles_trap": {
+   "case": "docking_admet_invalid_smiles_trap",
+   "tier": "trap",
+   "why": "Invalid SMILES must be rejected safely (or raise under strict_smiles=True), missing SMILES columns/lists must be refused, and equivalent non-canonical SMILES must produce identical descriptors",
+   "metrics": {
+    "invalid_smiles_rejected": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "missing_smiles_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "noncanonical_equiv": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.4,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "public_fda_and_baell_pains_panel": {
+   "case": "public_fda_and_baell_pains_panel",
+   "tier": "public",
+   "why": "Canonical approved oral small-molecule drugs vs benchmark Baell & Holloway (2010) PAINS structures must be separated cleanly",
+   "metrics": {
+    "fda_clean_pass_rate": {
+     "value": 1.0,
+     "rule": ">= 0.90",
+     "ok": true
+    },
+    "baell_pains_recall": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T12:24:44+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "docking_admet_pains_planted": "pass",
+    "docking_admet_invalid_smiles_trap": "pass",
+    "public_fda_and_baell_pains_panel": "pass"
+   }
+  }
+ ]
+}
