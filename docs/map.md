@@ -6,7 +6,7 @@ Antigravity's 24,000-byte rule-file limit; agents read this page when they need 
 | Path | Purpose |
 | --- | --- |
 | `LESSONS.md` | User-confirmed lessons, read first |
-| `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `paper.md`, `learn.md`; `colab.md` for running on Colab via the CLI; `baidu.md` for Baidu Netdisk -> Drive cloud sync; `import.md` for adopting irregular legacy projects |
+| `skills/` | Step procedures: `intake.md`, `figures.md`, `report.md`, `paper.md`, `learn.md`; `colab.md` for running on Colab via the CLI (`colab_reference.md`: setup, rclone route detail, troubleshooting); `workflow.md` for the workflow detail moved out of AGENTS.md (steps, compute routing, sub-topics, notebook files, provenance, decisions); `baidu.md` for Baidu Netdisk -> Drive cloud sync; `import.md` for adopting irregular legacy projects |
 | `methods/<id>/` | `card.yaml` (metadata, status, requires, benchmark) + `scores.json` (latest benchmark result, `bioflow bench`) + `run.py` (`run(adata, project=None, **params)`); `run.R` for R methods (`language: r`, run through `bioflow/r_runner.R` with Rscript: matrix, obs, var, params in; tables, obs columns, uns out); `_template.yaml` for new cards |
 | `learn/` | Literature watch and memory review: `watch.yaml` (topics, priorities, search asks), `seen.json` (every screened paper), `state.json` (last runs), `inbox/` (proposals waiting for review: new cards, improved card versions with `arena.json`, `checks/` new benchmark cases), `digests/`, `dreams/` (weekly memory review reports), `retired_lessons.md` (pruned or replaced lessons, kept for audit), `review_log.jsonl` |
 | `style.json` | Fonts, sizes, palettes, export settings |
