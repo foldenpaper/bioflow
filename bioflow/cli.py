@@ -188,6 +188,7 @@ def main(argv=None):
     a.add_argument("--propose", action="store_true", help="propose recurring causes (>=2 projects) to learn/inbox/")
     a.add_argument("--base", default=None, help="projects base folder for --propose")
     a.add_argument("--reviewer", default="bioflow.reflect")
+    a.add_argument("--audit", action="store_true", help="print dialectical pro/con audit and 8 hidden-variable diagnostics")
     a.add_argument("--json", action="store_true")
 
     a = sub.add_parser("decisions", help="list, answer or acknowledge a project's decisions")
@@ -1024,6 +1025,14 @@ def main(argv=None):
             print(f"reflect {res['project']} ({res['run_id']}): {len(res['entries'])} finding(s)")
             for e in res["entries"]:
                 print(f"  [{e['category']}] {e['dataset']} · {e['cause_key']} ({e['outcome']}): {e['issue']}")
+            audits = res.get("dialectical_audits") or {}
+            if args.audit:
+                for audit in audits.values():
+                    print("\n" + rf.format_dialectical_md(audit))
+            elif audits:
+                for ds_id, audit in audits.items():
+                    flagged = ", ".join(audit.get("flagged_hidden_variables") or []) or "none"
+                    print(f"  [dialectical audit] {ds_id}: flagged hidden variables = {flagged} (run with --audit for details)")
         return
     if args.cmd == "notebook":
         from . import notebook_server
