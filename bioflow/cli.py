@@ -252,6 +252,13 @@ def main(argv=None):
     b.add_argument("--after", default="", help="cite right after this text; it finds the paragraph")
     b.add_argument("--para", type=int, help="paragraph index (needed only without --after); cites at its end")
     b.add_argument("--by", default="agent")
+    b = psub.add_parser("taste", help="journal criteria, hype stripping, and Bayesian taste audit")
+    b.add_argument("project")
+    b.add_argument("--prior", type=float, default=0.10)
+    b.add_argument("--score", action="append", default=[], metavar="DIM=1..5",
+                   help="dimension score (e.g. problem_significance=4), repeatable")
+    b.add_argument("--save", action="store_true", help="write results/review/taste_audit.{json,md}")
+    b.add_argument("--json", action="store_true")
     a = sub.add_parser("fig", aliases=["figures"], help="figure visual review: list, comments, versions, redraw")
     fsub = a.add_subparsers(dest="fcmd", required=True)
     b = fsub.add_parser("list", help="list figures with version, check, and comment counts")
@@ -827,6 +834,16 @@ def main(argv=None):
         elif args.pcmd == "cite":
             v = paper.cite(proj, args.para, args.ids, args.after, by=args.by)
             print(f"saved v{v['v']:03d}: {v['note']}")
+        elif args.pcmd == "taste":
+            from . import taste
+            parsed_scores: dict[str, int] = {}
+            for item in args.score or []:
+                if "=" not in item:
+                    raise SystemExit(f"bad --score {item!r}; expected DIM=1..5")
+                k, v = item.split("=", 1)
+                parsed_scores[k.strip()] = int(v.strip())
+            res = taste.blind_abstract_audit(proj, scores=parsed_scores or None, prior=args.prior, save=args.save)
+            print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else taste.format_text(res))
         return
     if args.cmd == "refs":
         import json as _json
