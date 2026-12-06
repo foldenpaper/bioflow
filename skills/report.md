@@ -14,11 +14,9 @@ description: Write the final standardized report for a topic from results tables
 3. Writing style: plain, specific, past tense for what was done, present tense for
    what the data show. No hype words ("groundbreaking", "novel insights", "comprehensive").
    Every claim has a number, a figure panel or a citation.
-4. Key findings: write each one as a conclusion card first
-   (`python -m bioflow report conclude <project> --add "<claim>" --genes A B --direction up`, or edit
-   `conclusions.yaml`), then `python -m bioflow report conclude <project>` scores it against every DE table. Report strong and
-   moderate cards as results, weak ones only as trends, explain mixed ones, never report a contradicted one.
-   `draft` puts the scored table into section 5 when conclusions.yaml exists.
+4. Key findings: write each one as a conclusion card first (`kind`: `de` | `composition` | `pathway` | `multiomics`; optional `design_type: timecourse|spatial|perturbation` or `evidence_tier: T1..T4`) using `python -m bioflow report conclude <project> --add "<claim>" --genes A B --direction up` or editing `conclusions.yaml`. Then `python -m bioflow report conclude <project>` scores every card against DE, `composition_test.csv`, GSEA/pathway/TF activity, or multi-omics concordance tables and assigns causal tier `T1` (single-cohort observational) through `T4` (perturbation/causal).
+   Report strong and moderate cards as results, weak ones only as trends, explain mixed ones, never report a contradicted one. Keep `T1`–`T2` observational findings hedged ("correlates with", "may", "suggests") rather than using unhedged causal verbs ("drives", "causes"), or `report check` will warn on `overclaiming_causality`.
+   `draft` puts the scored table into section 5 when `conclusions.yaml` exists.
    Candidate targets table: rank by consistency across datasets, not by fold change alone.
    Mark a target "docking ready" only if a structure exists (PDB or AlphaFold) and
    the binding site is known.
