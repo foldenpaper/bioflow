@@ -1,0 +1,78 @@
+id: spatial_niche_exclusion
+title: Spatial interface detection, distance gradient and immune exclusion analysis
+slot: 06_spatial_domain
+modalities:
+- spatial
+status: verified
+default: false
+language: python
+when_to_use: >
+  Testing spatial tissue interfaces (core vs boundary vs distal), distance-dependent expression or
+  pathway gradients from a reference domain, first-ring neighborhood composition, and permutation-calibrated
+  spatial co-localization or mutual exclusion between cell types (e.g., CAF/TAM barrier vs CD8+ T cells).
+when_not_to_use: >
+  Dissociated scRNA-seq without spatial coordinates; inferring physical molecular binding from spot
+  co-localization alone without ligand-receptor evidence.
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm:
+  - spatial
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - statsmodels
+  - anndata
+inputs:
+- Spatial AnnData with obsm['spatial'], domain_key / ref_domain (for interface and distance gradients), features, and/or abundance_cols (in obs or obsm)
+outputs:
+- obs['spatial_zone'] (core, interface_in, interface_out, distal) and obs['dist_to_ref']
+- uns['spatial_niche_exclusion'] (distance_gradients, coloc_exclusion, neighbor_composition)
+- results/tables/spatial_distance_gradients.csv, spatial_coloc_exclusion.csv, spatial_neighbor_composition.csv, and plot_data
+pitfalls:
+- Multi-section datasets must isolate kNN graphs, boundary distances, and spatial permutations per tissue section so overlapping slide coordinates never leak across slides.
+- Spatial co-localization or exclusion in spot-resolution data indicates regional association, not causal exclusion or physical cell contact; report potential/association language.
+source:
+  citation: Carstens et al., Nature Communications, 2017; Palla et al., Nature Methods, 2022
+  doi: 10.1038/s41592-021-01358-2
+  pmid: '35102346'
+  repo: https://github.com/scverse/squidpy
+receipts:
+  test: tests/test_wechat_batch1.py::test_spatial_niche_exclusion
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    statsmodels: '0.15.0'
+    anndata: '0.14.0'
+    scanpy: '1.13.0'
+    squidpy: '1.8.4'
+benchmark:
+- case: spatial_niche_planted_gradient_exclusion
+  tier: toy
+  why: Planted boundary gradient features and spatially excluded cell-type pair must be recovered with accurate direction and significance
+  params: {}
+  pass:
+    gradient_recall: '== 1'
+    gradient_sign_match: '== 1'
+    exclusion_detected: '== 1'
+    coloc_detected: '== 1'
+    interface_zones_valid: '== 1'
+- case: spatial_niche_null_and_section_trap
+  tier: trap
+  why: Random spatial abundances must stay calibrated (false exclusion <= 5%), overlapping sections must stay strictly isolated, and missing spatial coords must be refused
+  params: {}
+  pass:
+    null_false_exclusion: '<= 0.05'
+    cross_section_leakage: '== 0'
+    missing_spatial_refused: '== 1'
+- case: public_visium_niche_interface
+  tier: public
+  why: Real 10x Visium mouse brain section (Squidpy visium_hne_adata) clustered domains must yield valid interface zones and non-trivial spatial distance gradients
+  params: {}
+  pass:
+    n_significant_gradients: '>= 1'
+    interface_zones_valid: '== 1'

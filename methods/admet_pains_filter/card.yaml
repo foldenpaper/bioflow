@@ -1,0 +1,73 @@
+id: admet_pains_filter
+title: Pre-docking ADMET physicochemical profiling and PAINS/Brenk structural alert filter
+slot: 24_docking
+modalities:
+- bulk RNA-seq
+- proteomics
+- metabolomics
+- multiomics
+status: verified
+default: false
+language: python
+when_to_use: >
+  Pre-screening small-molecule candidates from SMILES before molecular docking or experimental
+  validation: strips salts, canonicalizes SMILES, computes Lipinski Rule-of-5, Veber, QED,
+  and CNS MPO desirability scores, and flags frequent hitters via RDKit PAINS and Brenk filters.
+when_not_to_use: >
+  Macrocyclic peptides or covalent binders where Rule-of-5 violations are expected (relax
+  max_lipinski_violations or treat Lipinski as informational only); invalid/missing SMILES inputs.
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - rdkit
+inputs:
+- AnnData with obs[smiles_key] or compounds DataFrame/list with SMILES strings
+outputs:
+- obs columns (valid_smiles, mw, clogp, qed, lipinski_violations, pains_alert, pass_filter) when row counts match
+- uns['admet_pains'] summary dict and filtered table
+- results/tables/admet_pains_filter.csv and plot_data/admet_pains_filter.csv (when project is provided)
+pitfalls:
+- PAINS and Brenk alerts indicate assay interference or reactive structural liabilities across biochemical assays; confirm mechanisms orthogonally rather than treating alerts as proof of toxicity.
+- Lipinski Rule-of-5 applies to oral small-molecule space; natural-product macrocycles or PROTACs often exceed MW > 500 without precluding target engagement.
+source:
+  citation: Baell & Holloway, J Med Chem, 2010; Lipinski et al., Adv Drug Deliv Rev, 2001; Bickerton et al., Nat Chem, 2012
+  doi: 10.1021/jm901137j
+  pmid: '20131845'
+  repo: https://github.com/rdkit/rdkit
+receipts:
+  test: tests/test_wechat_batch2.py::test_admet_pains_filter
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    anndata: '0.14.0'
+    rdkit: '2026.9.3'
+benchmark:
+- case: docking_admet_pains_planted
+  tier: toy
+  why: Clean oral FDA drugs must pass all filters while planted Baell PAINS hitters and high-MW Lipinski-violating macrocycles must be flagged accurately
+  params: {}
+  pass:
+    clean_drug_pass_rate: '== 1'
+    pains_recall: '== 1'
+    lipinski_fail_recall: '== 1'
+- case: docking_admet_invalid_smiles_trap
+  tier: trap
+  why: Invalid SMILES must be rejected safely (or raise under strict_smiles=True), missing SMILES columns/lists must be refused, and equivalent non-canonical SMILES must produce identical descriptors
+  params: {}
+  pass:
+    invalid_smiles_rejected: '== 1'
+    missing_smiles_refused: '== 1'
+    noncanonical_equiv: '== 1'
+- case: public_fda_and_baell_pains_panel
+  tier: public
+  why: Canonical approved oral small-molecule drugs vs benchmark Baell & Holloway (2010) PAINS structures must be separated cleanly
+  params: {}
+  pass:
+    fda_clean_pass_rate: '>= 0.90'
+    baell_pains_recall: '== 1'

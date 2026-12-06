@@ -1,0 +1,83 @@
+id: sample_gsva_ssgsea
+title: Sample-level gene set variation and single-sample GSEA (GSVA / ssGSEA)
+slot: 11_enrichment
+modalities:
+- bulk
+- bulk RNA-seq
+- proteomics
+- metabolomics
+- multiomics
+status: verified
+default: false
+language: python
+when_to_use: >
+  Bulk RNA-seq, pseudobulk, proteomics, or metabolomics sample matrices where per-sample pathway
+  activity scores are needed for condition comparisons, survival modeling, or molecular subtyping.
+when_not_to_use: >
+  Raw sparse droplet scRNA-seq matrices with >85% zeros (use sc_geneset_scoring UCell/AUCell instead);
+  fewer than 3 samples when using GSVA kernel density estimation across samples.
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - statsmodels
+  - anndata
+inputs:
+- Sample-level AnnData (bulk or pseudobulk) and gene_sets dict (name -> gene list)
+outputs:
+- obsm['X_pathway'] (samples x gene sets)
+- uns['sample_gsva_ssgsea'] (scores DataFrame and optional condition DE table)
+- results/tables/sample_pathway_scores.csv, sample_pathway_de.csv, plot_data/sample_pathway_scores.csv
+pitfalls:
+- GSVA estimates a gene-wise Gaussian kernel ECDF across samples, so scores depend on cohort composition and require >= 3 samples; single-sample scoring without a reference cohort should use ssGSEA or NTP.
+- Do not run GSVA directly on raw sparse single-cell UMI matrices (zero inflation distorts kernel ECDF and is slow).
+source:
+  citation: Hanzelmann et al., BMC Bioinformatics, 2013; Barbie et al., Nature, 2009
+  doi: 10.1186/1471-2105-14-7
+  pmid: '23323831'
+  repo: https://github.com/rcastelo/GSVA
+receipts:
+  test: tests/test_wechat_batch1.py::test_sample_gsva_ssgsea
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    statsmodels: '0.15.0'
+    anndata: '0.14.0'
+    scanpy: '1.13.0'
+benchmark:
+- case: bulk_gsva_planted_pathway
+  tier: toy
+  why: Planted up- and down-regulated pathways in bulk samples must separate treated vs reference samples accurately
+  params:
+    method: gsva
+    condition_key: condition
+    treated: IR
+    reference: Sham
+  pass:
+    planted_up_auroc: '>= 0.95'
+    planted_down_auroc: '>= 0.95'
+    sign_match: '== 1'
+- case: bulk_gsva_null_and_sparse_trap
+  tier: trap
+  why: Null random gene sets must keep false positives <= 5%, and ultra-sparse single-cell input or <3 samples must be refused
+  params:
+    method: gsva
+  pass:
+    null_false_positive_share: '<= 0.05'
+    sparse_sc_refused: '== 1'
+    too_few_samples_refused: '== 1'
+- case: public_pbmc3k_pseudobulk_gsva
+  tier: public
+  why: Pseudobulk replicates of 10x PBMC3k T vs B/Myeloid lineages must recover lineage pathway activity accurately
+  params:
+    method: gsva
+  pass:
+    lineage_auroc: '>= 0.95'
+    ssgsea_lineage_auroc: '>= 0.95'

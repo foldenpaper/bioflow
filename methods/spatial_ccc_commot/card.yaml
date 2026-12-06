@@ -1,0 +1,77 @@
+id: spatial_ccc_commot
+title: Distance-constrained spatial cell-cell communication via optimal transport (COMMOT)
+slot: 05_cell_communication
+modalities:
+- spatial
+status: verified
+default: false
+language: python
+when_to_use: >
+  Inferring spatially constrained paracrine ligand-receptor signaling flows across Visium,
+  Xenium, or Stereo-seq spots/cells using unbalanced Sinkhorn optimal transport within an
+  explicit diffusion distance threshold (dis_thr), isolating separate tissue sections.
+when_not_to_use: >
+  Dissociated scRNA-seq without spatial coordinates in obsm['spatial']; spot-level co-expression
+  over distances exceeding tissue diffusion range (set explicit dis_thr in spot coordinate units).
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm:
+  - spatial
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - statsmodels
+  - anndata
+inputs:
+- Spatial AnnData with obsm['spatial'], expression in .X (or layers['log1p']), and explicit lr_pairs (list of (ligand, receptor[, pathway]) or DataFrame)
+outputs:
+- obsm['commot_sender'] and obsm['commot_receiver'] (spots x LR pairs signaling flows)
+- uns['spatial_ccc_commot'] (lr_summary with total_flow, mean_dist, pvalue, padj; cluster_flow; dis_thr)
+- results/tables/spatial_ccc_commot.csv, spatial_ccc_cluster_flow.csv, and plot_data/spatial_ccc_commot.csv (when project is provided)
+pitfalls:
+- Multi-section spatial slides must be isolated per section_key ('library_id' or 'sample') so overlapping coordinate frames never transport ligand to receptors on another slide.
+- Setting dis_thr too large allows biologically implausible long-range signaling; keep dis_thr finite and calibrated to tissue scale (dis_thr=0 strictly blocks paracrine transport).
+source:
+  citation: Cang et al., Nature Methods, 2023
+  doi: 10.1038/s41592-022-01728-4
+  pmid: '36690742'
+  repo: https://github.com/zcang/COMMOT
+receipts:
+  test: tests/test_wechat_batch2.py::test_spatial_ccc_commot
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    statsmodels: '0.15.0'
+    anndata: '0.14.0'
+    scanpy: '1.12.6'
+    squidpy: '1.8.4'
+    POT: '0.9.7.post1'
+benchmark:
+- case: spatial_commot_planted_distance_constraint
+  tier: toy
+  why: Adjacent ligand-receptor pair within dis_thr must show significant OT flow while distant decoy (> dis_thr) must have zero transport and random spatial expression stays non-significant
+  params: {}
+  pass:
+    proximal_detected: '== 1'
+    distant_decoy_zero_flow: '== 1'
+    null_not_sig: '== 1'
+- case: spatial_commot_section_and_input_trap
+  tier: trap
+  why: Ligand on Section_1 and receptor only on Section_2 at overlapping coordinates must yield zero cross-section flow, and missing spatial coords or empty LR pairs must be refused
+  params: {}
+  pass:
+    cross_section_zero_flow: '== 1'
+    missing_spatial_refused: '== 1'
+    empty_lr_refused: '== 1'
+- case: public_visium_commot_brain
+  tier: public
+  why: Real 10x Visium mouse brain section with neural/glial LR pairs must detect multiple significant spatially constrained LR flows and block paracrine flow at dis_thr=0
+  params: {}
+  pass:
+    n_sig_lr_pairs: '>= 3'
+    zero_radius_blocks_paracrine: '== 1'

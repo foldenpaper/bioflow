@@ -1,0 +1,98 @@
+{
+ "card": "geneset_camera_fry",
+ "latest": {
+  "geneset_camera_planted": {
+   "case": "geneset_camera_planted",
+   "tier": "toy",
+   "why": "Planted differentially expressed gene set must be recovered with matching direction and controlled background FDR",
+   "metrics": {
+    "camera_planted_recall": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "fry_planted_recall": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "direction_match": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "background_fp_share": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "geneset_camera_correlated_null_trap": {
+   "case": "geneset_camera_correlated_null_trap",
+   "tier": "trap",
+   "why": "Null gene sets with strong inter-gene co-expression correlation (rho=0.6) and zero true condition effect must stay calibrated (no false positive explosion) and missing contrasts must be refused",
+   "metrics": {
+    "camera_correlated_null_fp": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    },
+    "fry_correlated_null_fp": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    },
+    "missing_contrast_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "public_camera_pbmc3k_lineage": {
+   "case": "public_camera_pbmc3k_lineage",
+   "tier": "public",
+   "why": "Pseudobulk replicates of 10x PBMC3k T vs B/Myeloid lineages must identify T-cell and B-cell signature directions accurately",
+   "metrics": {
+    "t_set_up_fdr_ok": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "b_set_down_fdr_ok": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T11:44:52+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "geneset_camera_planted": "pass",
+    "geneset_camera_correlated_null_trap": "pass",
+    "public_camera_pbmc3k_lineage": "pass"
+   }
+  }
+ ]
+}

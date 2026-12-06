@@ -1,0 +1,78 @@
+id: scissor_phenotype_cells
+title: Bulk phenotype-to-single-cell subpopulation mapping (Scissor)
+slot: 12_composition
+modalities:
+- scRNA-seq
+- snRNA-seq
+- bulk
+- bulk RNA-seq
+status: verified
+default: false
+language: python
+when_to_use: >
+  Identifying phenotype-associated single-cell subpopulations (Scissor+ and Scissor- cells) by
+  integrating single-cell transcriptomes with bulk RNA-seq clinical phenotypes (binary response,
+  continuous trait, or Cox survival) via network-regularized sparse regression and permutation
+  reliability testing.
+when_not_to_use: >
+  Bulk-to-single-cell comparisons with fewer than 50 shared genes or mismatched species/IDs without
+  ortholog mapping; trusting Scissor calls when the permutation reliability test fails (p >= 0.05).
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - sklearn
+  - anndata
+inputs:
+- Single-cell AnnData, bulk expression matrix (AnnData or samples x genes DataFrame), and phenotype vector/Surv array
+outputs:
+- obs['scissor_status'] ('Scissor+', 'Scissor-', 'Background') and obs['scissor_beta']
+- uns['scissor'] (summary, alpha, lam, reliability_stat, reliability_p, is_reliable)
+- results/tables/scissor_cells.csv, scissor_summary.csv, and plot_data/scissor_cells.csv (when project is provided)
+pitfalls:
+- Always check uns['scissor']['is_reliable'] (permutation reliability p < 0.05) before biological interpretation; mismatched or null bulk phenotypes fail reliability testing.
+- Use cutoff (default 0.20) to bound the selected cell share so L1 sparsity and graph Laplacian smoothing remain balanced.
+source:
+  citation: Sun et al., Nature Biotechnology, 2022
+  doi: 10.1038/s41587-021-01091-3
+  pmid: '34764492'
+  repo: https://github.com/sunduanchen/Scissor
+receipts:
+  test: tests/test_wechat_batch2.py::test_scissor_phenotype_cells
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    scikit-learn: '1.6.1'
+    anndata: '0.14.0'
+    scanpy: '1.12.6'
+benchmark:
+- case: sc_scissor_planted_phenotype
+  tier: toy
+  why: Planted binary bulk phenotype (driven by Hepatocyte vs Kupffer shift) must select Hepatocyte/Kupffer cells accurately as Scissor+/Scissor- and pass reliability permutation testing
+  params: {}
+  pass:
+    scissor_pos_precision: '>= 0.85'
+    scissor_neg_precision: '>= 0.85'
+    reliability_sig: '== 1'
+- case: sc_scissor_null_permutation_trap
+  tier: trap
+  why: Random unlinked bulk phenotype labels must fail the Scissor reliability significance test (is_reliable=False), and empty/mismatched bulk inputs must be refused
+  params: {}
+  pass:
+    null_marked_unreliable: '== 1'
+    invalid_input_refused: '== 1'
+- case: public_pbmc3k_scissor_lineage
+  tier: public
+  why: 10x PBMC3k single cells linked to disjoint held-out T-cell vs Myeloid pseudobulk phenotype must selectively recover T cells (Scissor+) and Myeloid cells (Scissor-) with reliable p < 0.05
+  params: {}
+  pass:
+    pos_t_purity: '>= 0.85'
+    neg_myeloid_purity: '>= 0.85'
+    reliability_sig: '== 1'

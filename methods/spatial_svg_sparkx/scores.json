@@ -1,0 +1,93 @@
+{
+ "card": "spatial_svg_sparkx",
+ "latest": {
+  "spatial_sparkx_planted_svg": {
+   "case": "spatial_sparkx_planted_svg",
+   "tier": "toy",
+   "why": "Planted spatial gradient and localized island SVGs must be recalled while spatially shuffled high-variance HVG decoys stay below 5% false positives",
+   "metrics": {
+    "planted_svg_recall": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "random_hvg_decoy_fp": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    },
+    "background_fp": {
+     "value": 0.01,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "spatial_sparkx_null_and_section_trap": {
+   "case": "spatial_sparkx_null_and_section_trap",
+   "tier": "trap",
+   "why": "Permuted spatial coordinates must calibrate false positives <= 5%, multi-section overlapping coordinates must not leak across sections, and missing spatial coords must be refused",
+   "metrics": {
+    "permuted_null_fp": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    },
+    "cross_section_artifact": {
+     "value": 0.0,
+     "rule": "== 0",
+     "ok": true
+    },
+    "missing_spatial_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.5,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "public_visium_sparkx_svg": {
+   "case": "public_visium_sparkx_svg",
+   "tier": "public",
+   "why": "Real 10x Visium mouse brain section (Squidpy visium_hne_adata) must detect canonical brain spatial markers and stay calibrated under coordinate permutation",
+   "metrics": {
+    "n_svgs_detected": {
+     "value": 906.0,
+     "rule": ">= 50",
+     "ok": true
+    },
+    "permuted_null_fp": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 5.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T11:44:52+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "spatial_sparkx_planted_svg": "pass",
+    "spatial_sparkx_null_and_section_trap": "pass",
+    "public_visium_sparkx_svg": "pass"
+   }
+  }
+ ]
+}

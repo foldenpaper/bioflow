@@ -1,0 +1,75 @@
+id: spatial_svg_sparkx
+title: Non-parametric spatially variable gene detection (SPARK-X)
+slot: 06_spatial_domain
+modalities:
+- spatial
+status: verified
+default: false
+language: python
+when_to_use: >
+  Identifying true spatially variable genes (SVGs) across Visium, Visium HD, Xenium, CosMx, or
+  Stereo-seq slides with O(N) scalability, distinguishing spatial patterns from high-variance
+  spatially random HVGs and optionally controlling for spatial domains or library size covariates.
+when_not_to_use: >
+  Dissociated scRNA-seq without spatial coordinates in obsm['spatial'].
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm:
+  - spatial
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - statsmodels
+  - anndata
+inputs:
+- Spatial AnnData with obsm['spatial'] (and optional obs['library_id'] / obs['sample'] for multi-section isolation and covariates)
+outputs:
+- var['sparkx_pval'], var['sparkx_padj'], var['sparkx_is_svg']
+- uns['sparkx_svg'] DataFrame ranked by adjusted p-value
+- results/tables/sparkx_svg.csv and plot_data/sparkx_svg.csv (when project is provided)
+pitfalls:
+- Ordinary HVGs can have large expression variance while being spatially randomly scattered; SPARK-X tests non-random spatial covariance across linear, Gaussian, and cosine kernels combined via ACAT.
+- Multi-section spatial datasets must isolate sections before running spatial projection tests so overlapping slide coordinates never leak or create cross-section mean artifacts.
+source:
+  citation: Zhu et al., Genome Biology, 2021
+  doi: 10.1186/s13059-021-02404-0
+  pmid: '34154649'
+  repo: https://github.com/xzhoulab/SPARK
+receipts:
+  test: tests/test_wechat_batch1.py::test_spatial_svg_sparkx
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    statsmodels: '0.15.0'
+    anndata: '0.14.0'
+    scanpy: '1.13.0'
+    squidpy: '1.8.4'
+benchmark:
+- case: spatial_sparkx_planted_svg
+  tier: toy
+  why: Planted spatial gradient and localized island SVGs must be recalled while spatially shuffled high-variance HVG decoys stay below 5% false positives
+  params: {}
+  pass:
+    planted_svg_recall: '== 1'
+    random_hvg_decoy_fp: '<= 0.05'
+    background_fp: '<= 0.05'
+- case: spatial_sparkx_null_and_section_trap
+  tier: trap
+  why: Permuted spatial coordinates must calibrate false positives <= 5%, multi-section overlapping coordinates must not leak across sections, and missing spatial coords must be refused
+  params: {}
+  pass:
+    permuted_null_fp: '<= 0.05'
+    cross_section_artifact: '== 0'
+    missing_spatial_refused: '== 1'
+- case: public_visium_sparkx_svg
+  tier: public
+  why: Real 10x Visium mouse brain section (Squidpy visium_hne_adata) must detect canonical brain spatial markers and stay calibrated under coordinate permutation
+  params: {}
+  pass:
+    n_svgs_detected: '>= 50'
+    permuted_null_fp: '<= 0.05'

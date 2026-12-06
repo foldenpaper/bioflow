@@ -1,0 +1,103 @@
+{
+ "card": "trajectory_slingshot_tradeseq",
+ "latest": {
+  "sc_slingshot_bifurcation_planted": {
+   "case": "sc_slingshot_bifurcation_planted",
+   "tier": "toy",
+   "why": "Planted stem -> Branch_A / Branch_B bifurcation must recover 2 lineages, pseudotime Spearman >= 0.90 per branch, trajectory-associated genes, and branch-divergent genes via patternTest",
+   "metrics": {
+    "n_lineages_is_2": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "min_branch_spearman": {
+     "value": 0.9958,
+     "rule": ">= 0.90",
+     "ok": true
+    },
+    "assoc_recall": {
+     "value": 1.0,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "pattern_branch_recall": {
+     "value": 1.0,
+     "rule": ">= 0.90",
+     "ok": true
+    },
+    "background_fp": {
+     "value": 0.05,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.8,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "sc_slingshot_root_and_null_trap": {
+   "case": "sc_slingshot_root_and_null_trap",
+   "tier": "trap",
+   "why": "Missing start_cluster must be refused, choosing an end cluster as start_cluster must invert pseudotime (r <= -0.85), and pure noise genes must keep association FDR <= 5%",
+   "metrics": {
+    "missing_start_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "root_flip_spearman": {
+     "value": -0.9952,
+     "rule": "<= -0.85",
+     "ok": true
+    },
+    "null_assoc_fp": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.8,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "public_paul15_slingshot_tradeseq": {
+   "case": "public_paul15_slingshot_tradeseq",
+   "tier": "public",
+   "why": "Real Paul et al. murine myeloid/erythroid progenitor scRNA-seq (scanpy.datasets.paul15) rooted at 7MEP must yield >= 2 lineages separating erythroid (Klf1/Gata1) vs myeloid (Elane/Mpo) dynamics",
+   "metrics": {
+    "n_lineages_ge_2": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "erythroid_myeloid_markers_divergent": {
+     "value": 1.0,
+     "rule": ">= 0.75",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 25.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T12:24:44+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "sc_slingshot_bifurcation_planted": "pass",
+    "sc_slingshot_root_and_null_trap": "pass",
+    "public_paul15_slingshot_tradeseq": "pass"
+   }
+  }
+ ]
+}

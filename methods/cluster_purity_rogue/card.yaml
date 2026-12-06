@@ -1,0 +1,78 @@
+id: cluster_purity_rogue
+title: Entropy-based single-cell cluster purity and over-clustering test (ROGUE)
+slot: 03_annotation
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: verified
+default: false
+language: python
+when_to_use: >
+  Quantifying single-cell cluster homogeneity (0-1 purity score) to justify clustering resolution
+  and detect over-clustering (ROGUE >= 0.90 indicates a pure cluster that should not be split
+  further) vs mixed clusters needing finer subclustering.
+when_not_to_use: >
+  Already log-normalized or scaled expression matrices (raw integer UMI/read counts are strictly
+  required for the S-E entropy baseline); tiny clusters with fewer than 15 cells.
+requires:
+  raw_counts: true
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - statsmodels
+  - anndata
+inputs:
+- AnnData with raw integer counts in .X (or layers['counts'] / layers['raw_counts']) and obs[cluster_key]
+outputs:
+- obs['cluster_rogue'] per-cell cluster purity score
+- uns['rogue_purity'] DataFrame (cluster, n_cells, n_sig_genes, rogue, pure_flag, recommend_split) and median_rogue
+- results/tables/cluster_purity_rogue.csv and plot_data/cluster_purity_rogue.csv (when project is provided)
+pitfalls:
+- Never pass log-normalized floats to ROGUE; the S-E (entropy vs log-mean) expectation assumes raw count distributions.
+- Set platform='UMI' (K=45) for 10x/droplet datasets and platform='full-length' (K=500) for Smart-seq2.
+- Default K=45 ('UMI') and K=500 ('full-length') are calibrated for whole-transcriptome scRNA-seq (>= 1,000 expressed genes spanning housekeeping baseline); small targeted gene panels should pass a panel-calibrated k_const.
+source:
+  citation: Liu et al., Nature Communications, 2020
+  doi: 10.1038/s41467-020-16904-3
+  pmid: '32572028'
+  repo: https://github.com/PaulingLiu/ROGUE
+receipts:
+  test: tests/test_wechat_batch1.py::test_cluster_purity_rogue
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    statsmodels: '0.15.0'
+    anndata: '0.14.0'
+    scanpy: '1.13.0'
+benchmark:
+- case: sc_rogue_purity_ordering
+  tier: toy
+  why: Pure cell-type clusters must score high ROGUE (>= 0.88) while an intentionally merged heterogeneous cluster must score strictly lower
+  params:
+    cluster_key: cluster
+  pass:
+    pure_median_rogue: '>= 0.88'
+    merged_rogue_lower: '== 1'
+    purity_gap: '>= 0.10'
+- case: sc_rogue_oversplit_and_input_trap
+  tier: trap
+  why: Over-splitting a homogeneous cluster must still yield pure ROGUE >= 0.88 (flagging recommend_split=False), and log-normalized float input must be refused
+  params:
+    cluster_key: cluster
+  pass:
+    oversplit_pure_flag: '== 1'
+    non_integer_refused: '== 1'
+- case: public_pbmc3k_rogue_purity
+  tier: public
+  why: On real 10x PBMC3k raw counts, merged PBMCs must have substantially lower ROGUE purity than separated T/B/Monocyte/NK lineages
+  params:
+    cluster_key: lineage
+  pass:
+    separated_median_rogue: '>= 0.82'
+    merged_vs_separated_drop: '>= 0.05'

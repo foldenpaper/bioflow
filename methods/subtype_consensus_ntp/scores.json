@@ -1,0 +1,93 @@
+{
+ "card": "subtype_consensus_ntp",
+ "latest": {
+  "subtype_consensus_ntp_planted": {
+   "case": "subtype_consensus_ntp_planted",
+   "tier": "toy",
+   "why": "Planted 3 molecular subtypes must be discovered at K=3 (ARI >= 0.90) and accurately transferred to a platform-shifted independent validation cohort via NTP",
+   "metrics": {
+    "discovery_ari": {
+     "value": 1.0,
+     "rule": ">= 0.90",
+     "ok": true
+    },
+    "best_k_is_3": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "ntp_transfer_accuracy": {
+     "value": 1.0,
+     "rule": ">= 0.95",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "subtype_null_and_unassigned_trap": {
+   "case": "subtype_null_and_unassigned_trap",
+   "tier": "trap",
+   "why": "Unstructured noise cohorts must raise null_structure_flag=True, unrelated out-of-distribution samples must be marked unassigned by NTP (FDR >= 0.05), and tiny/empty inputs must be refused",
+   "metrics": {
+    "null_structure_flagged": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "ood_unassigned_share": {
+     "value": 0.95,
+     "rule": ">= 0.90",
+     "ok": true
+    },
+    "invalid_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.4,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "public_pbmc3k_pseudobulk_ntp": {
+   "case": "public_pbmc3k_pseudobulk_ntp",
+   "tier": "public",
+   "why": "Real 10x PBMC3k lineage pseudobulk replicates split into discovery and platform-shifted validation sets must recover lineages and transfer accurately via NTP",
+   "metrics": {
+    "discovery_ari": {
+     "value": 1.0,
+     "rule": ">= 0.85",
+     "ok": true
+    },
+    "ntp_transfer_accuracy": {
+     "value": 1.0,
+     "rule": ">= 0.90",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.9,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T11:44:52+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "subtype_consensus_ntp_planted": "pass",
+    "subtype_null_and_unassigned_trap": "pass",
+    "public_pbmc3k_pseudobulk_ntp": "pass"
+   }
+  }
+ ]
+}

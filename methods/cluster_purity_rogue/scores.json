@@ -1,0 +1,88 @@
+{
+ "card": "cluster_purity_rogue",
+ "latest": {
+  "sc_rogue_purity_ordering": {
+   "case": "sc_rogue_purity_ordering",
+   "tier": "toy",
+   "why": "Pure cell-type clusters must score high ROGUE (>= 0.88) while an intentionally merged heterogeneous cluster must score strictly lower",
+   "metrics": {
+    "pure_median_rogue": {
+     "value": 0.9996,
+     "rule": ">= 0.88",
+     "ok": true
+    },
+    "merged_rogue_lower": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "purity_gap": {
+     "value": 0.4338,
+     "rule": ">= 0.10",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "sc_rogue_oversplit_and_input_trap": {
+   "case": "sc_rogue_oversplit_and_input_trap",
+   "tier": "trap",
+   "why": "Over-splitting a homogeneous cluster must still yield pure ROGUE >= 0.88 (flagging recommend_split=False), and log-normalized float input must be refused",
+   "metrics": {
+    "oversplit_pure_flag": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "non_integer_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  },
+  "public_pbmc3k_rogue_purity": {
+   "case": "public_pbmc3k_rogue_purity",
+   "tier": "public",
+   "why": "On real 10x PBMC3k raw counts, merged PBMCs must have substantially lower ROGUE purity than separated T/B/Monocyte/NK lineages",
+   "metrics": {
+    "separated_median_rogue": {
+     "value": 0.867,
+     "rule": ">= 0.82",
+     "ok": true
+    },
+    "merged_vs_separated_drop": {
+     "value": 0.1381,
+     "rule": ">= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 3.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T11:44:52+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T11:44:52+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "sc_rogue_purity_ordering": "pass",
+    "sc_rogue_oversplit_and_input_trap": "pass",
+    "public_pbmc3k_rogue_purity": "pass"
+   }
+  }
+ ]
+}

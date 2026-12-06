@@ -1,0 +1,88 @@
+{
+ "card": "cytotrace2_potency",
+ "latest": {
+  "sc_potency_planted_hierarchy": {
+   "case": "sc_potency_planted_hierarchy",
+   "tier": "toy",
+   "why": "Planted differentiation hierarchy (Progenitor -> Intermediate -> Terminal) with decreasing expressed gene diversity must recover potency correlation >= 0.90 and rank Progenitor highest",
+   "metrics": {
+    "potency_spearman": {
+     "value": 0.9926,
+     "rule": ">= 0.90",
+     "ok": true
+    },
+    "root_cluster_top_potency": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 2.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "sc_potency_species_and_flat_trap": {
+   "case": "sc_potency_species_and_flat_trap",
+   "tier": "trap",
+   "why": "Species mismatch or missing orthologs under cytotrace2 backend and negative z-scored matrices must be refused, while a uniform non-developmental population must set is_flat_population=True",
+   "metrics": {
+    "species_mismatch_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "negative_matrix_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "flat_population_detected": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 11.9,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "public_pancreas_cytotrace2": {
+   "case": "public_pancreas_cytotrace2",
+   "tier": "public",
+   "why": "Full-transcriptome E15.5 murine pancreas endocrinogenesis scRNA-seq (Bastidas-Ponce 2019, CytoTRACE 2 official Vignette 1) must score ductal/endocrine progenitors substantially above mature Alpha/Beta/Delta/Epsilon cells",
+   "metrics": {
+    "progenitor_vs_mature_auroc": {
+     "value": 0.8688,
+     "rule": ">= 0.80",
+     "ok": true
+    },
+    "progenitor_higher_mean": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 17.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T12:24:44+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "sc_potency_planted_hierarchy": "pass",
+    "sc_potency_species_and_flat_trap": "pass",
+    "public_pancreas_cytotrace2": "pass"
+   }
+  }
+ ]
+}

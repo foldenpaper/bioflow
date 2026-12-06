@@ -1,0 +1,82 @@
+id: sc_geneset_scoring
+title: Single-cell rank-based gene signature scoring (UCell and AUCell)
+slot: 11_enrichment
+modalities:
+- scRNA-seq
+- snRNA-seq
+- spatial
+status: verified
+default: false
+language: python
+when_to_use: >
+  Scoring functional gene signatures, cell-state programs, or metabolic gene sets per cell or spot
+  independently of dataset cell composition (UCell Mann-Whitney U rank statistic or AUCell top-rank
+  recovery AUC). Preferred over Seurat AddModuleScore when comparing across subsets or conditions.
+when_not_to_use: >
+  Bulk RNA-seq cohorts with only a few samples (use sample_gsva_ssgsea instead); ultra-sparse panels
+  where fewer than 2 signature genes are detected in the variable list.
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scipy
+  - anndata
+inputs:
+- AnnData with expression matrix in .X (or layers['counts']) and gene_sets dict (name -> gene list, supporting optional '+' / '-' direction suffixes for UCell)
+outputs:
+- obs['<name>_ucell'] and/or obs['<name>_aucell']
+- uns['sc_geneset_scoring'] summary DataFrame and coverage metadata
+- results/tables/sc_geneset_scores_summary.csv and plot_data/sc_geneset_scores.csv (when project is provided)
+pitfalls:
+- Unlike AddModuleScore (which bins genes across the cohort background pool), UCell and AUCell rank genes strictly within each cell so removing other clusters never shifts a cell's score.
+- Keep output-type signatures (ligands, secreted enzymes such as CD274/IDO1/CCL18) separate from cell-intrinsic state signatures (such as PDCD1/TOX in T cells); never score T-cell exhaustion markers on DCs or macrophages.
+- When fewer than min_coverage (default 0.3) of a signature's genes are present in var_names, reject or skip that signature rather than reporting misleading near-zero scores.
+source:
+  citation: Andreatta & Carmona, Comput Struct Biotechnol J, 2021; Aibar et al., Nature Methods, 2017
+  doi: 10.1016/j.csbj.2021.06.043
+  pmid: '34285779'
+  repo: https://github.com/carmonalab/pyucell
+receipts:
+  test: tests/test_wechat_batch1.py::test_sc_geneset_scoring
+  verified_on: '2026-12-06'
+  versions: 
+    numpy: '2.4.6'
+    pandas: '3.1.2'
+    scipy: '1.16.3'
+    anndata: '0.14.0'
+    scanpy: '1.13.0'
+benchmark:
+- case: sc_geneset_ucell_planted
+  tier: toy
+  why: Planted cell-type and directional +/- gene signatures must separate target cells cleanly by UCell and AUCell
+  params:
+    method: both
+    max_rank: 400
+  pass:
+    ucell_auroc: '>= 0.95'
+    aucell_auroc: '>= 0.95'
+    signed_separation: '>= 0.40'
+- case: sc_geneset_composition_invariance_trap
+  tier: trap
+  why: Removing 50% of background cells must leave target-cell scores invariant (r >= 0.99), gene order shuffling must be invariant, and empty/low-coverage sets must be refused
+  params:
+    method: ucell
+    max_rank: 400
+  pass:
+    subset_pearson_r: '>= 0.999'
+    max_subset_drift: '<= 1e-6'
+    gene_order_invariant: '== 1'
+    invalid_refused: '== 1'
+- case: public_pbmc3k_geneset_scoring
+  tier: public
+  why: Standard 10x PBMC3k dataset scored with canonical T-cell (CD3D/CD3E/CD2) and B-cell (MS4A1/CD79A/CD79B) signatures must separate T and B lineages cleanly
+  params:
+    method: both
+  pass:
+    t_vs_b_ucell_auroc: '>= 0.90'
+    b_vs_t_ucell_auroc: '>= 0.90'
+    subset_pearson_r: '>= 0.999'

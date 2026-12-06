@@ -1,0 +1,93 @@
+{
+ "card": "spatial_ccc_commot",
+ "latest": {
+  "spatial_commot_planted_distance_constraint": {
+   "case": "spatial_commot_planted_distance_constraint",
+   "tier": "toy",
+   "why": "Adjacent ligand-receptor pair within dis_thr must show significant OT flow while distant decoy (> dis_thr) must have zero transport and random spatial expression stays non-significant",
+   "metrics": {
+    "proximal_detected": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "distant_decoy_zero_flow": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "null_not_sig": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "spatial_commot_section_and_input_trap": {
+   "case": "spatial_commot_section_and_input_trap",
+   "tier": "trap",
+   "why": "Ligand on Section_1 and receptor only on Section_2 at overlapping coordinates must yield zero cross-section flow, and missing spatial coords or empty LR pairs must be refused",
+   "metrics": {
+    "cross_section_zero_flow": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "missing_spatial_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "empty_lr_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  },
+  "public_visium_commot_brain": {
+   "case": "public_visium_commot_brain",
+   "tier": "public",
+   "why": "Real 10x Visium mouse brain section with neural/glial LR pairs must detect multiple significant spatially constrained LR flows and block paracrine flow at dis_thr=0",
+   "metrics": {
+    "n_sig_lr_pairs": {
+     "value": 8.0,
+     "rule": ">= 3",
+     "ok": true
+    },
+    "zero_radius_blocks_paracrine": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 4.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T12:24:44+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T12:24:44+00:00",
+   "bioflow": "0.50.0",
+   "commit": "2cda752f615f9b9c9d5a5e6df6241f03627da4b9",
+   "cases": {
+    "spatial_commot_planted_distance_constraint": "pass",
+    "spatial_commot_section_and_input_trap": "pass",
+    "public_visium_commot_brain": "pass"
+   }
+  }
+ ]
+}
