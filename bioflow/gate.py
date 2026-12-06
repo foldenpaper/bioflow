@@ -30,7 +30,7 @@ from . import decisions, rules
 from .decisions import DecisionPending
 
 LEVELS = ("block", "warn", "info")
-SAMPLE_LEVEL_DE = {"pseudobulk_deseq2", "bulk_deseq2", "bulk_wilcoxon", "limma_moderated_t"}
+SAMPLE_LEVEL_DE = {"pseudobulk_deseq2", "bulk_deseq2", "bulk_edger_qlf", "bulk_wilcoxon", "limma_moderated_t"}
 SC_MODALITIES = ("scRNA-seq", "snRNA-seq", "spatial")
 UNIT_FIELDS = ("donor", "animal", "subject", "individual", "patient", "mouse")
 TOO_MANY_DE = 0.5       # share of tested genes with padj < 0.05 that suggests a technical effect
@@ -278,8 +278,11 @@ def check_pseudoreplication(d, de) -> list[dict]:
     return out
 
 
-def check_de_sanity(de) -> list[dict]:
+def check_de_sanity(de, d: dict | None = None, summary: dict | None = None) -> list[dict]:
     out = []
+    modality = (d or {}).get("modality", "")
+    transcriptome = modality in ("bulk", "bulk RNA-seq", "scRNA-seq", "snRNA-seq")
+    planned_genes = int((summary or {}).get("n_genes") or 0)
     for name, t in de.items():
         if "padj" not in t:
             continue
@@ -291,6 +294,39 @@ def check_de_sanity(de) -> list[dict]:
                               "to a technical difference (depth, batch, normalization).",
                               f"{name}：{sig / tested:.0%} 的基因显著，通常提示技术差异（测序深度、批次、标准化）而不是生物学效应。",
                               "看 PCA 和样本相关热图，确认不是批次或文库差异。", detail=name))
+        if transcriptome and 0 < tested < 50 and (planned_genes == 0 or planned_genes >= 200):
+            out.append(_issue("de_subset_tested", "warn",
+                              f"{name}: only {tested} genes were tested; testing a hand-picked subset invalidates "
+                              "genome-wide FDR correction.",
+                              f"{name}：只检验了 {tested} 个基因；只挑候选基因做检验会破坏全转录组多重校正分母。",
+                              "在全量通过表达过滤的基因上计算差异和 BH 校正，再从中提取目标基因。", detail=name))
+        elif transcriptome and planned_genes >= 500 and 0 < tested < 0.05 * planned_genes:
+            out.append(_issue("de_subset_tested", "warn",
+                              f"{name}: only {tested} of {planned_genes} dataset genes ({tested / planned_genes:.1%}) "
+                              "were tested; verify expression filtering was not replaced by candidate pre-selection.",
+                              f"{name}：{planned_genes} 个基因里只检验了 {tested} 个（{tested / planned_genes:.1%}），请确认未只挑候选基因。",
+                              "确认过滤步骤为表达量过滤而非人为挑选候选集。", detail=name))
+    return out
+
+
+def check_ora_background(enr, d: dict | None = None) -> list[dict]:
+    out = []
+    transcriptome = (d or {}).get("modality", "") in ("bulk", "bulk RNA-seq", "scRNA-seq", "snRNA-seq")
+    for name, t in enr.items():
+        if not name.startswith("ora") or t.empty or "n_background" not in t.columns:
+            continue
+        bg = pd.to_numeric(t["n_background"], errors="coerce").dropna()
+        if bg.empty:
+            continue
+        n_bg = int(bg.max())
+        hits = pd.to_numeric(t["n_hits"], errors="coerce").dropna() if "n_hits" in t.columns else pd.Series(dtype=float)
+        max_hits = int(hits.max()) if len(hits) else 0
+        if (n_bg > 0 and max_hits >= 0.85 * n_bg and max_hits >= 10) or (transcriptome and 0 < n_bg < 100):
+            out.append(_issue("ora_biased_background", "warn",
+                              f"{name}: ORA background has only {n_bg} features (hits={max_hits}); using hits or a "
+                              "tiny subset instead of all measured features inflates false positives.",
+                              f"{name}：ORA 背景集只有 {n_bg} 个特征（显著集 {max_hits} 个），背景过小或误用显著集会导致大量假阳性。",
+                              "把全部进入差异分析的已检出基因/代谢物作为 ORA 背景集。", detail=name))
     return out
 
 
@@ -316,7 +352,8 @@ def check(project, d: dict, summary: dict) -> list[dict]:
     ds = d["id"]
     de, enr = de_tables(project, ds), enrichment_tables(project, ds)
     issues = (check_pseudoreplication(d, de) + check_multiple_testing(de, enr) + check_replicates(d, summary, de)
-              + check_confounding(project, d, summary, de) + check_de_sanity(de) + check_modality(d, summary))
+              + check_confounding(project, d, summary, de) + check_de_sanity(de, d, summary)
+              + check_ora_background(enr, d) + check_modality(d, summary))
     composition = _tables(project, ds) / "composition_test.csv"
     if composition.exists():
         frame = pd.read_csv(composition)

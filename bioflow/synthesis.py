@@ -85,11 +85,14 @@ def pool(frame: pd.DataFrame) -> dict:
 
 
 def synthesize(project, orthologs=None) -> Path:
+    from . import genes as G
+    from .project import program_of
     project = Path(project)
     doc = plan.load(project)
     frames = []
     mapping = None
-    if orthologs:
+    auto_orthologs = isinstance(orthologs, str) and orthologs.strip().lower() == "auto"
+    if orthologs and not auto_orthologs:
         cross = pd.read_csv(orthologs)
         if not {"mouse", "human"} <= set(cross.columns):
             raise ValueError("ortholog map must contain 'mouse' and 'human' columns")
@@ -99,8 +102,9 @@ def synthesize(project, orthologs=None) -> Path:
         mapping = dict(zip(cross["mouse"].astype(str), cross["human"].astype(str), strict=True))
     provenance.start_run(project, kind="synthesis", plan=doc)
     try:
-        if orthologs:
+        if orthologs and not auto_orthologs:
             provenance.note_input(orthologs, project=project)
+        base_dir = program_of(project).parent
         for d in plan.contrast_blocks(doc):
             ds = d["id"]
             if Path(ds).name != ds or ds in (".", ".."):
@@ -130,12 +134,15 @@ def synthesize(project, orthologs=None) -> Path:
                         raise ValueError(f"{path}: insufficient biological replicates")
                 species = _canonical_species(str(org))
                 table = table.copy()
-                if mapping and species == "mus musculus":
-                    table["gene"] = table["gene"].astype(str).map(mapping)
+                if species == "mus musculus" and (mapping is not None or auto_orthologs):
+                    eff_map = mapping if mapping is not None else G.mouse_to_human_map(table["gene"], base=base_dir)
+                    table["gene"] = table["gene"].astype(str).map(eff_map)
                     species = "homo sapiens"
                 table = table.dropna(subset=["gene", "log2FoldChange"])
                 table["gene"] = table["gene"].astype(str)
-                if table["gene"].duplicated().any():
+                if auto_orthologs and table["gene"].duplicated().any():
+                    table = table[~table["gene"].duplicated(keep=False)]
+                elif table["gene"].duplicated().any():
                     raise ValueError(f"duplicate genes in {path}")
                 provenance.note_input(path, project=project, dataset_id=ds)
                 frames.append(

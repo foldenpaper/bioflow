@@ -316,11 +316,50 @@ def normalize_metabolite_names(values, mapping=None) -> list[str]:
 
 
 def match_case(net: pd.DataFrame, genes) -> pd.DataFrame:
-    """Map net targets onto the data's gene names case-insensitively (human sets on mouse symbols)."""
-    upper = {str(g).upper(): g for g in genes}
+    """Map net targets onto the data's gene names via HGNC aliases, 1:1 orthologs, and case-insensitive matching."""
+    from . import genes as G
+    lookup = G.build_data_lookup(genes)
     net = net.copy()
-    net["target"] = net["target"].map(lambda g: upper.get(str(g).upper(), g))
+    net["target"] = [G.resolve_symbol(g, lookup) or g for g in net["target"].astype(str)]
     return net.drop_duplicates(["source", "target"])
+
+
+def deduplicate_sets_jaccard(
+    df: pd.DataFrame,
+    members_by_set: dict[str, set[str]],
+    threshold: float = 0.7,
+    *,
+    set_col: str = "set",
+) -> pd.DataFrame:
+    """Collapse redundant pathways (already sorted best-first) whose member Jaccard >= threshold."""
+    if df.empty or threshold is None:
+        return df
+    thr = float(threshold)
+    if not (0.0 < thr <= 1.0):
+        raise ValueError("deduplicate_jaccard must be in (0, 1]")
+    kept_idx: list[int] = []
+    kept_sets: list[tuple[str, set[str], list[str]]] = []
+    has_dir = "direction" in df.columns
+    for idx, row in df.iterrows():
+        sname = str(row[set_col])
+        sdir = str(row["direction"]) if has_dir else ""
+        mem = members_by_set.get(sname) or set()
+        merged_into = None
+        if mem:
+            for k_i, (k_dir, k_mem, k_subs) in enumerate(kept_sets):
+                if has_dir and k_dir != sdir:
+                    continue
+                union = len(mem | k_mem)
+                if union > 0 and (len(mem & k_mem) / union) >= thr:
+                    k_subs.append(sname)
+                    merged_into = k_i
+                    break
+        if merged_into is None:
+            kept_idx.append(idx)
+            kept_sets.append((sdir, mem, []))
+    out = df.loc[kept_idx].copy().reset_index(drop=True)
+    out["collapsed_sets"] = [";".join(subs) for _, _, subs in kept_sets]
+    return out
 
 
 def stat_frame(de: pd.DataFrame, stat: str = "stat", name: str = "contrast") -> pd.DataFrame:
