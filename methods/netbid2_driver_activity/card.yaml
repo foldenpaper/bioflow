@@ -8,6 +8,9 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: reimplementation
+  package: R NetBID2
 when_to_use: >
   Bulk RNA-seq, proteomics, or matched multi-omics cohorts when you want sample-level regulatory
   activity scores and replicate-level Differential Activity (DA) for both transcription factors (TF)

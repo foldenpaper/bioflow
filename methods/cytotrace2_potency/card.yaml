@@ -7,6 +7,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: official
+  package: cytotrace2_py weights (backend cytotrace2); GCS backend is a BioFlow reimplementation
+origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Predicting per-cell developmental potency scores (0 = terminally differentiated to 1 = totipotent)
   and potency categories without prior root specification using either the CytoTRACE 2 pretrained

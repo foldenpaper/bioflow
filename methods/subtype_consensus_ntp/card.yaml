@@ -1,6 +1,6 @@
 id: subtype_consensus_ntp
 title: Consensus clustering molecular subtyping and Nearest Template Prediction (NTP)
-slot: 13_targets
+slot: 16_subtyping
 modalities:
 - bulk
 - bulk RNA-seq
@@ -9,6 +9,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: reimplementation
+  package: R ConsensusClusterPlus, CMScaller ntp
+origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
   Discovering robust molecular subtypes via bootstrap consensus clustering with PAC k-selection
   (Wilkerson & Hayes 2010) and predicting subtype labels in independent cross-cohort or

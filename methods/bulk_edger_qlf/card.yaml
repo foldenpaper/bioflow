@@ -7,6 +7,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: port
+  package: InMoose (Python port of edgeR)
 when_to_use: >
   Bulk RNA-seq raw count cohorts (>= 3 biological replicates per group) when cross-checking PyDESeq2
   against edgeR quasi-likelihood F-tests in pure Python (InMoose) or modelling overdispersed counts

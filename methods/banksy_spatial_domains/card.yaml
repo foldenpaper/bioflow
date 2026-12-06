@@ -6,6 +6,9 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: reimplementation
+  package: R Banksy / Python banksy_py
 when_to_use: >
   Visium, Visium HD, Xenium, CosMx, or Stereo-seq spatial transcriptomics where tissue domains or
   cellular niches depend on both a spot/cell's own transcriptome and its local spatial microenvironment

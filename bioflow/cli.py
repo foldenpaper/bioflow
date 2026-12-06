@@ -74,6 +74,7 @@ def main(argv=None):
     a.add_argument("--keyword")
     a.add_argument("--status", choices=["draft", "contract", "verified"])
     a.add_argument("--check", action="store_true", help="validate all cards")
+    a.add_argument("--index", action="store_true", help="rewrite methods/INDEX.md (one line per card)")
 
     a = sub.add_parser("adhoc", help="temporary ad-hoc code (<topic>/adhoc/<step>/run.py) and card promotion")
     asub = a.add_subparsers(dest="acmd", required=True)
@@ -1067,6 +1068,11 @@ def main(argv=None):
             problems = methods.check_all()
             print(json.dumps(problems or {"ok": len(methods.load_cards())}, indent=2))
             sys.exit(1 if problems else 0)
+        if args.index:
+            out = methods.CARDS / "INDEX.md"
+            out.write_text(methods.index_markdown(), encoding="utf-8")
+            print(f"wrote {out}")
+            return
         for c in methods.search(args.modality, args.slot, args.keyword, args.status):
             star = "*" if c.get("default") else " "
             print(f"{c['slot']}\t{star} {c['id']}\t{c['status']}\t{c['title']}")

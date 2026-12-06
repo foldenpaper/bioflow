@@ -8,6 +8,8 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: generic
 when_to_use: "Metabolomics (pathway sets of measured metabolites), or any omics where only a list of hits is
   meaningful; up and down hits are tested separately against the measured features as background."
 when_not_to_use: "When a full ranking exists and features number in the thousands (gsea_prerank uses more

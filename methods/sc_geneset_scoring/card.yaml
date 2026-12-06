@@ -8,6 +8,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: reimplementation
+  package: R UCell, AUCell
+origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
   Scoring functional gene signatures, cell-state programs, or metabolic gene sets per cell or spot
   independently of dataset cell composition (UCell Mann-Whitney U rank statistic or AUCell top-rank

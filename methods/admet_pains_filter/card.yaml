@@ -9,6 +9,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: official
+  package: RDKit
+origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Pre-screening small-molecule candidates from SMILES before molecular docking or experimental
   validation: strips salts, canonicalizes SMILES, computes Lipinski Rule-of-5, Veber, QED,

@@ -547,6 +547,8 @@ def promote(project, step: str, card_id: str | None = None, why: str = "", citat
         "status": "draft",  # AGENTS.md hard rule: verified requires a toy-data test in tests/
         "default": False,
         "language": "python",
+        # project code; set kind/package before review (official/wrapper if it calls the method's own package)
+        "implementation": meta.get("implementation") or {"kind": "generic"},
         "when_to_use": meta.get("when_to_use") or f"Use for {step}.",
         "when_not_to_use": meta.get("when_not_to_use") or "Do not use outside tested conditions.",
         "requires": reqs,

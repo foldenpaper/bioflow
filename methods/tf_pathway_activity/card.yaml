@@ -9,6 +9,9 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: official
+  package: decoupler
 when_to_use: 'The default after condition-level DE, for any dataset size: summarise thousands of genes
   into the activity change of transcription factors (CollecTRI regulons) and signalling pathways (PROGENy
   footprints), with signs. It uses the DE statistic only, so it works from 3 vs 3 and needs no network.

@@ -1,6 +1,6 @@
 id: scissor_phenotype_cells
 title: Bulk phenotype-to-single-cell subpopulation mapping (Scissor)
-slot: 12_composition
+slot: 17_phenotype_link
 modalities:
 - scRNA-seq
 - snRNA-seq
@@ -9,6 +9,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: reimplementation
+  package: R Scissor
+origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Identifying phenotype-associated single-cell subpopulations (Scissor+ and Scissor- cells) by
   integrating single-cell transcriptomes with bulk RNA-seq clinical phenotypes (binary response,

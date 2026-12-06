@@ -7,6 +7,9 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: official
+  package: scanpy harmony_integrate (harmonypy)
 when_to_use: Several samples or batches of the same tissue with moderate batch effects; fast first choice.
 when_not_to_use: 'Strong technology differences (sc vs sn, different chemistries) or atlas-scale data:
   prefer scvi_integration. Never use corrected embeddings as DE input.'

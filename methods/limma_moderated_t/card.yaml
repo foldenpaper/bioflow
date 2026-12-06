@@ -7,6 +7,9 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: reimplementation
+  package: R limma
 when_to_use: "Continuous log-scale abundances (proteomics log2 intensities, metabolomics log2 peak areas,
   microarray log2 expression) with >= 2 biological replicates per group; borrows variance across features,
   which matters most at n = 3-5."

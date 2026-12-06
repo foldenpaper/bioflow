@@ -6,6 +6,9 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: official
+  package: enrichmap
 when_to_use: >
   Spatially resolved transcriptomics (Visium, Visium HD, Xenium, MERFISH) where pathways or
   gene signatures form spatially contiguous domains or niches; models local spatial continuity

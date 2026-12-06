@@ -7,6 +7,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R decontX
 when_to_use: >
   Droplet scRNA-seq or snRNA-seq libraries with lysed-cell ambient RNA soup (e.g., damaged or
   ischemic parenchymal tissue releasing Alb/Saa1/S100a8/Hba into immune droplets, or high-UMI

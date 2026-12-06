@@ -7,6 +7,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: official
+  package: celltypist
 when_to_use: Human immune or tissue data with a matching CellTypist model; use as a second opinion next
   to markers.
 when_not_to_use: Mouse data without a mouse model; tissues absent from the model's training data.

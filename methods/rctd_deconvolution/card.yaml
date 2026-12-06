@@ -6,6 +6,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R spacexr (RCTD); linear_wls_nnls backend is a BioFlow reimplementation
 when_to_use: >
   Multi-cell spatial transcriptomics spots (10x Visium, Slide-seq, Stereo-seq bins) paired
   with an annotated same-species, same-tissue scRNA-seq or snRNA-seq reference. Accounts for

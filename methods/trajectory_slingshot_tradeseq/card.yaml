@@ -7,6 +7,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: reimplementation
+  package: R slingshot, tradeSeq
+origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Reconstructing branching multi-lineage differentiation trajectories (Slingshot MST + simultaneous
   principal curves) from an explicit start_cluster root and testing trajectory-associated and

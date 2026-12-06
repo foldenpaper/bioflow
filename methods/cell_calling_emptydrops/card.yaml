@@ -7,6 +7,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R DropletUtils
 when_to_use: >
   Unfiltered raw droplet count matrices (e.g., 10x Cell Ranger raw_feature_bc_matrix or
   DNBelab C4 raw barcode matrices) before QC filtering, especially in tissues containing

@@ -6,6 +6,9 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: reimplementation
+  package: R KSEAapp
 when_to_use: Replicated phosphoproteomics differential abundance tables with localized single-site identifiers (GENE_S123) and a curated kinase-substrate network (e.g. PhosphoSitePlus / NetworKIN).
 when_not_to_use: Unlocalized peptide tables, multi-site ambiguous phosphopeptides, protein-level abundance tables, or single-replicate experiments.
 requires:

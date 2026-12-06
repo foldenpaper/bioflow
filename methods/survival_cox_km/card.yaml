@@ -10,6 +10,9 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: generic
+  package: statsmodels
 when_to_use: >
   Clinical cohorts (e.g., TCGA, immunotherapy trials, longitudinal follow-up) with right-censored
   time-to-event outcomes (overall survival, progression-free survival) comparing categorical groups

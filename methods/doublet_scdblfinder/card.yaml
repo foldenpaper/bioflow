@@ -7,6 +7,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R scDblFinder
 when_to_use: >
   Droplet scRNA-seq or snRNA-seq datasets (10x Chromium, DNBelab C4, Drop-seq) after cell
   calling, run strictly per sample (capture lane) on raw integer counts before integration.

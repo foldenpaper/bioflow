@@ -9,6 +9,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: reimplementation
+  package: R limma camera/fry
+origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
   Testing whether pre-defined gene sets are differentially regulated between two conditions
   while explicitly accounting for inter-gene correlation among co-expressed genes (CAMERA

@@ -8,6 +8,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: reimplementation
+  package: R BayesPrism
+origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Deconvolving bulk RNA-seq raw or linear counts against a single-cell reference using a two-stage
   Bayesian multinomial-Dirichlet Gibbs sampler (initial cell-type inference followed by empirical Bayes

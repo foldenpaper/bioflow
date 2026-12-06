@@ -7,6 +7,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: official
+  package: scvi-tools
 when_to_use: Combining sc and sn data, multiple studies, or strong batch effects; needs a GPU runtime
   on Colab.
 when_not_to_use: Very small datasets (<2,000 cells) where the model underfits; quick exploratory runs

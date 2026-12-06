@@ -6,6 +6,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: reimplementation
+  package: Python commot
+origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Inferring spatially constrained paracrine ligand-receptor signaling flows across Visium,
   Xenium, or Stereo-seq spots/cells using unbalanced Sinkhorn optimal transport within an

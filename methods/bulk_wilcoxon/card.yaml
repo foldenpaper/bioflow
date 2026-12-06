@@ -8,6 +8,8 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: generic
 when_to_use: Population-scale human cohorts with at least 8 samples per group, where parametric count models
   (DESeq2, edgeR) inflate false positives because samples are far more heterogeneous than lab animals.
 when_not_to_use: 'Fewer than 8 samples per group (the test has no power and its smallest P value is bounded);

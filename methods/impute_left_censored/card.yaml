@@ -7,6 +7,8 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: generic
 when_to_use: "After the valid-value filter, when missing values are mostly below the detection limit (missing
   more often in the low-abundance range), the usual case for label-free proteomics and LC-MS metabolomics."
 when_not_to_use: "Missing values at random across the intensity range (use kNN or skip imputation and test

@@ -7,6 +7,9 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: official
+  package: scanpy
 when_to_use: Default first step for any droplet sc/snRNA dataset. Thresholds adapt per sample using median
   absolute deviations instead of fixed cutoffs.
 when_not_to_use: Do not apply one global threshold across samples with very different depth; run per sample.

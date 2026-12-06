@@ -6,6 +6,9 @@ modalities: [scRNA-seq]            # scRNA-seq, snRNA-seq, spatial, bulk, proteo
 status: draft                      # draft: idea only | contract: run.py written against the real API, not run | verified: passes a toy-data test
 default: false                     # true if this is the default choice for its slot
 language: python                   # python | r (run.R via bioflow/r_runner.R: run(X, obs, var, params) -> list(tables, obs, uns); needs Rscript + Matrix, jsonlite; requires.r_packages)
+implementation:
+  kind: official                   # official | wrapper (R package via Rscript) | port | reimplementation (our own code from the paper) | generic
+  package: name of the package that does the work (not needed for generic)
 when_to_use: >
   Situations where this method is the right choice.
 when_not_to_use: >

@@ -6,6 +6,8 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: generic
 when_to_use: Every bulk RNA-seq count matrix (samples x genes, raw integer counts) before differential
   expression. Flags samples with low depth or poor correlation to the rest and drops genes too low to test.
 when_not_to_use: 'Normalized values only (FPKM, TPM, log values): DESeq2 needs raw counts; find the raw

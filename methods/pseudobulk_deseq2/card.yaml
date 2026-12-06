@@ -8,6 +8,9 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: official
+  package: pydeseq2 + decoupler
 when_to_use: Any two-group condition comparison (treated vs reference) within a cell type, with at least 2 (better 3+) biological
   replicates per group.
 when_not_to_use: 'One sample per condition: no valid inference; report descriptive fold changes only.
