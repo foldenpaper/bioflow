@@ -21,10 +21,12 @@ inputs:
 - QC-filtered AnnData with counts
 outputs:
 - obs['doublet_score'], obs['predicted_doublet']
+- 'uns[''doublet_scrublet'']: the settings used'
 pitfalls:
-- In the 2026-12-05 benchmark the score ranks planted heterotypic doublets well with 1,500 cells per sample
-  (AUROC 0.94) but not with 300 (0.82), and the automatic threshold flags only about 1 in 5 planted doublets
-  at either size, while losing < 1 % of singlets at 1,500 cells. Treat predicted_doublet as a lower bound.
+- 'v2 (arena 2026-12-06): with ~300 cells per sample, 10 principal components and 5x simulated doublets
+  raise AUROC from 0.82 to about 0.95 on planted heterotypic doublets and recall from 0.20 to about 0.5;
+  recall still varies between 0.40 and 0.65 across seeds, so predicted_doublet remains a lower bound.'
+- From 1,000 cells per sample up the Scrublet defaults (30 PCs, 2x simulated doublets) are used unchanged.
 - Inspect doublet score histograms per sample; the automatic threshold can fail on small samples.
 source:
   citation: Wolock et al., Cell Systems, 2019
@@ -36,17 +38,59 @@ receipts:
   verified_on: ''
   versions: {}
 benchmark:
-  - case: sc_doublet_planted
-    tier: toy
-    why: 8 % planted heterotypic doublets per sample must score high and mostly be flagged; singlets stay
-    pass: {auroc: '>= 0.9', recall: '>= 0.5', singlets_flagged: '<= 0.05'}
-  - case: sc_doublet_none
-    tier: trap
-    why: with no doublets the automatic threshold must not discard a real share of cells
-    pass: {singlets_flagged: '<= 0.05'}
-  - case: public_pbmc3k_doublet_sanity
-    tier: public
-    why: Scrublet flags a plausible minority of PBMC3k droplets without discarding healthy cells
-    pass:
-      flagged: '>= 0.01'
-      retained: '>= 0.90'
+- case: sc_doublet_planted
+  tier: toy
+  why: 8 % planted heterotypic doublets per sample must score high and mostly be flagged; singlets stay
+  pass:
+    auroc: '>= 0.9'
+    recall: '>= 0.5'
+    singlets_flagged: <= 0.05
+- case: sc_doublet_none
+  tier: trap
+  why: with no doublets the automatic threshold must not discard a real share of cells
+  pass:
+    singlets_flagged: <= 0.05
+- case: public_pbmc3k_doublet_sanity
+  tier: public
+  why: Scrublet flags a plausible minority of PBMC3k droplets without discarding healthy cells
+  pass:
+    flagged: '>= 0.01'
+    retained: '>= 0.90'
+- case: sc_doublet_planted_seeds
+  tier: toy
+  why: sc_doublet_planted draws its doublets once (seed 21), so a card can pass or fail it by luck. In
+    the 2026-12-06 arena for doublet_scrublet v2, recall on the same design ranged from 0.40 to 0.65 across
+    three doublet draws and two random states. This case applies the existing pass rules (AUROC >= 0.9,
+    recall >= 0.5, singlets flagged <= 0.05) to the worst of three draws.
+  pass:
+    worst_auroc: '>= 0.9'
+    worst_recall: '>= 0.5'
+    worst_singlets_flagged: <= 0.05
+version: 2
+review:
+  state: accepted
+  proposed: '2026-12-06'
+  proposed_by: agent
+  found_by: bioflow.arena
+  evidence:
+  - methods/doublet_scrublet/scores.json
+  why_new: 'sc_doublet_planted fails (AUROC 0.82, recall 0.20 with ~300 cells per sample): Scrublet''s
+    30 principal components and 2x simulated doublets are tuned for thousands of cells, so small samples
+    get noisy neighbourhoods. v2 scales both to the sample size and keeps the defaults from 1,000 cells
+    per sample up.'
+  kind: update
+  updates: doublet_scrublet
+  champion_version: 1
+  champion_status: contract
+  arena: win (2026-12-06)
+  reviewed: '2026-12-06'
+  reviewed_by: user
+changelog:
+- version: 2
+  date: '2026-12-06'
+  change: 'sc_doublet_planted fails (AUROC 0.82, recall 0.20 with ~300 cells per sample): Scrublet''s
+    30 principal components and 2x simulated doublets are tuned for thousands of cells, so small samples
+    get noisy neighbourhoods. v2 scales both to the sample size and keeps the defaults from 1,000 cells
+    per sample up.'
+  arena: 'win: improved: sc_doublet_planted, sc_doublet_none'
+  previous: methods/doublet_scrublet/history/v1/
