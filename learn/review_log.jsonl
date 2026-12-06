@@ -1,3 +1,5 @@
 {"at": "2026-12-03T01:40:52Z", "action": "accept", "kind": "lesson", "id": "colab_rclone_direct_drive_only", "by": "user", "note": ""}
 {"at": "2026-12-03T01:40:52Z", "action": "accept", "kind": "lesson", "id": "colab_never_auto_stop_runtime", "by": "user", "note": ""}
 {"at": "2026-12-03T01:40:52Z", "action": "accept", "kind": "lesson", "id": "colab_prefer_v5e1_tpu_first", "by": "user", "note": ""}
+{"at": "2026-12-06T03:15:07Z", "action": "accept", "kind": "card", "id": "doublet_scrublet", "by": "user", "note": "", "version": 2, "arena": "win"}
+{"at": "2026-12-06T03:22:51Z", "action": "accept", "kind": "check", "id": "sc_doublet_planted_seeds", "by": "user", "note": "", "written": ["bioflow/bench_extra/sc_doublet_planted_seeds.py", "methods/doublet_scrublet/card.yaml"]}

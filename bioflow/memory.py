@@ -68,12 +68,39 @@ def _fts_tokens(text: str) -> str:
     return " ".join(tokens)
 
 
+_FTS_BOOL_STOP = frozenset({"and", "or", "not"})
+_SYNONYM_CLUSTERS: tuple[tuple[str, ...], ...] = (
+    ("scrna", "scrna-seq", "single-cell", "单细胞"),
+    ("snrna", "snrna-seq", "single-nucleus", "nuclei", "单核"),
+    ("spatial", "visium", "xenium", "cosmx", "空间转录组", "空间组学"),
+    ("hepatic", "liver", "hepatocyte", "kupffer", "肝脏"),
+    ("renal", "kidney", "肾脏"),
+    ("pulmonary", "lung", "肺"),
+    ("cardiac", "heart", "myocardial", "心脏"),
+    ("mt", "mitochondrial", "mitochondria", "线粒体"),
+    ("deg", "deseq2", "pydeseq2", "differential", "差异表达"),
+    ("ora", "hypergeometric", "overrepresentation", "富集"),
+    ("gsea", "prerank", "hallmark", "msigdb"),
+    ("ccc", "liana", "ligand", "receptor", "细胞通讯"),
+    ("doublet", "doublets", "scrublet", "scdblfinder", "双细胞"),
+    ("tpu", "v5e1", "torch_xla"),
+    ("survival", "cox", "kaplan", "hazard", "生存分析"),
+    ("ortholog", "orthologs", "homolog", "同源"),
+)
+_SYNONYM_MAP: dict[str, tuple[str, ...]] = {
+    term: cluster for cluster in _SYNONYM_CLUSTERS for term in cluster
+}
+
+
 def _query_terms(query: str) -> list[str]:
+    raw_ascii = [m.group(0).lower().strip(".:/-") for m in _ASCII_TOK.finditer(query or "")]
+    drop_bool = sum(1 for w in raw_ascii if w and w not in _FTS_BOOL_STOP) >= 1
     terms: list[str] = []
     seen = set()
-    for m in _ASCII_TOK.finditer(query or ""):
-        w = m.group(0).lower().strip(".:/-")
-        if w and w not in seen:
+    for w in raw_ascii:
+        if not w or (drop_bool and w in _FTS_BOOL_STOP):
+            continue
+        if w not in seen:
             seen.add(w)
             terms.append(w)
     for m in _CJK_RUN.finditer(query or ""):
@@ -91,12 +118,34 @@ def _query_terms(query: str) -> list[str]:
     return terms
 
 
-def _fts_query(query: str, join_op: str = "AND") -> str:
+def _term_fts_expr(term: str, *, expand: bool = True) -> str:
+    def _q(tok: str) -> str:
+        return '"' + tok.replace('"', '""') + '"'
+
+    alts = [ _q(term) ]
+    if expand:
+        # Check direct cluster or CJK bigram membership
+        cluster = _SYNONYM_MAP.get(term)
+        if cluster:
+            for syn in cluster:
+                if syn == term:
+                    continue
+                if _CJK_RUN.fullmatch(syn) and len(syn) >= 2:
+                    bg_expr = " AND ".join(_q(syn[i:i + 2]) for i in range(len(syn) - 1))
+                    alts.append(f"({bg_expr})")
+                else:
+                    alts.append(_q(syn))
+    if len(alts) == 1:
+        return alts[0]
+    return "(" + " OR ".join(dict.fromkeys(alts)) + ")"
+
+
+def _fts_query(query: str, join_op: str = "AND", *, expand: bool = True) -> str:
     terms = _query_terms(query)
     if not terms:
         return ""
-    quoted = ['"' + t.replace('"', '""') + '"' for t in terms]
-    return f" {join_op} ".join(quoted)
+    exprs = [_term_fts_expr(t, expand=expand) for t in terms]
+    return f" {join_op} ".join(exprs)
 
 
 def _find_line(lines: list[str], needle: str, start: int = 0) -> int:
@@ -1393,10 +1442,18 @@ def search(query: str, *, kind: str | None = None, project: str | None = None, l
     extra_sql = (" AND " + " AND ".join(where)) if where else ""
 
     rows = []
+    seen_ids: set[int] = set()
     with contextlib.closing(sqlite3.connect(str(db))) as conn:
         conn.row_factory = sqlite3.Row
-        for op in ("AND", "OR"):
-            fts_q = _fts_query(q_str, join_op=op)
+        stages = [
+            ("AND", False),  # 1. Exact all-term match
+            ("AND", True),   # 2. Synonym-expanded all-concept match
+            ("OR", True),    # 3. BM25 partial/synonym fallback when strict stages find nothing
+        ]
+        for op, exp in stages:
+            if op == "OR" and rows:
+                break
+            fts_q = _fts_query(q_str, join_op=op, expand=exp)
             if not fts_q:
                 break
             sql = (
@@ -1406,10 +1463,17 @@ def search(query: str, *, kind: str | None = None, project: str | None = None, l
                 "ORDER BY rank ASC LIMIT ?"
             )
             try:
-                rows = conn.execute(sql, [fts_q, *extra_params, int(limit)]).fetchall()
+                cand = conn.execute(sql, [fts_q, *extra_params, int(limit)]).fetchall()
             except sqlite3.OperationalError:
-                rows = []
-            if rows:
+                cand = []
+            for r in cand:
+                cid = int(r["id"])
+                if cid not in seen_ids:
+                    seen_ids.add(cid)
+                    rows.append(r)
+                    if len(rows) >= int(limit):
+                        break
+            if len(rows) >= int(limit):
                 break
 
         if not rows:

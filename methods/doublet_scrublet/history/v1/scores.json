@@ -1,0 +1,90 @@
+{
+ "card": "doublet_scrublet",
+ "latest": {
+  "public_pbmc3k_doublet_sanity": {
+   "case": "public_pbmc3k_doublet_sanity",
+   "tier": "public",
+   "why": "Scrublet flags a plausible minority of PBMC3k droplets without discarding healthy cells",
+   "metrics": {
+    "flagged": {
+     "value": 0.0119,
+     "rule": ">= 0.01",
+     "ok": true
+    },
+    "retained": {
+     "value": 0.9881,
+     "rule": ">= 0.90",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-02T15:46:41+08:00"
+  },
+  "sc_doublet_planted": {
+   "case": "sc_doublet_planted",
+   "tier": "toy",
+   "why": "8 % planted heterotypic doublets per sample must score high and mostly be flagged; singlets stay",
+   "metrics": {
+    "auroc": {
+     "value": 0.8191,
+     "rule": ">= 0.9",
+     "ok": false
+    },
+    "recall": {
+     "value": 0.1985,
+     "rule": ">= 0.5",
+     "ok": false
+    },
+    "singlets_flagged": {
+     "value": 0.0303,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": false,
+   "seconds": 4.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-05T14:18:24+00:00"
+  },
+  "sc_doublet_none": {
+   "case": "sc_doublet_none",
+   "tier": "trap",
+   "why": "with no doublets the automatic threshold must not discard a real share of cells",
+   "metrics": {
+    "singlets_flagged": {
+     "value": 0.0398,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.8,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-05T14:18:24+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-05T14:18:24+00:00",
+   "bioflow": "0.46.0",
+   "commit": "2790f95b95e03cc3cfbdf7ff281aee527c9e27bc",
+   "cases": {
+    "sc_doublet_planted": "fail",
+    "sc_doublet_none": "pass"
+   }
+  },
+  {
+   "date": "2026-12-02T15:46:41+08:00",
+   "bioflow": "0.32.0",
+   "commit": "1af69a7f57965adccfaadfc705f66d2cf625bd73",
+   "cases": {
+    "public_pbmc3k_doublet_sanity": "pass"
+   }
+  }
+ ]
+}

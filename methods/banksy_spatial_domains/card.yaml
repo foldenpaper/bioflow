@@ -1,0 +1,62 @@
+id: banksy_spatial_domains
+title: BANKSY spatially informed domain and niche segmentation
+slot: 06_spatial_domain
+modalities:
+- spatial
+status: verified
+default: false
+language: python
+when_to_use: >
+  Visium, Visium HD, Xenium, CosMx, or Stereo-seq spatial transcriptomics where tissue domains or
+  cellular niches depend on both a spot/cell's own transcriptome and its local spatial microenvironment
+  (use lambda_param=0.8 for tissue domain segmentation, 0.2 for spatially informed cell typing).
+when_not_to_use: >
+  Dissociated scRNA-seq/snRNA-seq without spatial coordinates; when clusters strongly follow condition
+  across sections without anatomical alignment (compare within anatomical gradients instead).
+requires:
+  raw_counts: false
+  normalized: log1p_1e4
+  layers: []
+  obs: []
+  obsm:
+  - spatial
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - scanpy
+  - scikit-learn
+inputs:
+- log-normalized spatial AnnData with obsm['spatial'] (and obs['sample'] or obs['library_id'] for multi-section datasets)
+outputs:
+- obsm['X_banksy_pca'], obsm['X_umap'], obs['leiden'], obs[key] ('cell_type' or 'domain'); tables cluster_markers.csv, cluster_annotation.csv; plot_data umap.csv, marker_dotplot.csv, spatial_domains.csv
+pitfalls:
+- Multi-section datasets must isolate spatial neighbor graphs per section (sample / library_id) so overlapping slide coordinates never share edges.
+- Niche segmentation reflects local microenvironment composition; condition-level DE claims still require sections/donors as biological replicates.
+source:
+  citation: Singhal et al., Nature Genetics, 2024
+  doi: 10.1038/s41588-024-01664-3
+  pmid: '38413712'
+  repo: https://github.com/prabhakarlab/Banksy_py
+receipts:
+  test: tests/test_optimizations_v048.py::test_banksy_spatial_domains_niche_and_section_isolation
+  verified_on: '2026-12-05'
+  versions:
+    scanpy: 1.12.6
+    scikit-learn: 1.9.1
+benchmark:
+- case: banksy_planted_niche
+  tier: toy
+  why: mixed-cell-type tissue domains defined by local neighborhood composition must be recovered accurately
+  params:
+    lambda_param: 0.8
+    resolution: 0.3
+  pass:
+    ari: '>= 0.85'
+    label_accuracy: '>= 0.90'
+- case: banksy_section_isolation_trap
+  tier: trap
+  why: identical (x, y) coordinates on different tissue sections must never leak spatial neighborhood signal across sections, and missing markers must be refused unless allow_unlabelled=True
+  params: {}
+  pass:
+    cross_section_leakage: '== 0'
+    refused_missing_markers: '== 1'

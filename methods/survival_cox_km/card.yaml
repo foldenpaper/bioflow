@@ -1,0 +1,69 @@
+id: survival_cox_km
+title: Kaplan-Meier, log-rank and multivariable Cox proportional-hazards survival analysis
+slot: 14_survival
+modalities:
+- bulk
+- bulk RNA-seq
+- proteomics
+- metabolomics
+- multiomics
+status: verified
+default: true
+language: python
+when_to_use: >
+  Clinical cohorts (e.g., TCGA, immunotherapy trials, longitudinal follow-up) with right-censored
+  time-to-event outcomes (overall survival, progression-free survival) comparing categorical groups
+  or screening continuous gene/signature predictors adjusted for clinical covariates.
+when_not_to_use: >
+  Cohorts with fewer than 5 observed events, unverified follow-up times, or cell-level single-cell
+  observations without aggregating to one row per patient/donor first (pseudoreplication).
+requires:
+  raw_counts: false
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages:
+  - statsmodels
+inputs:
+- sample/patient-level AnnData with explicit time_col (non-negative follow-up time) and event_col (0=censored, 1=event) in obs
+outputs:
+- uns['survival_cox'], uns['survival_km']; tables survival_cox.csv, survival_km.csv; plot_data survival_km.csv, survival_hr.csv
+pitfalls:
+- Continuous predictors are modelled on a standardized 1-SD continuous scale with BH correction; never scan cutpoints to minimize P values (Altman et al., JNCI 1994).
+- Check proportional-hazards assumption (ph_pvalue < 0.05 indicates time-varying hazard or crossing curves).
+- Ensure time origin matches sample collection to avoid immortal-time bias.
+source:
+  citation: Cox, Journal of the Royal Statistical Society Series B, 1972
+  doi: 10.1111/j.2517-6161.1972.tb00899.x
+  pmid: ''
+  repo: https://www.statsmodels.org
+receipts:
+  test: tests/test_optimizations_v048.py::test_survival_cox_km_planted_and_traps
+  verified_on: '2026-12-05'
+  versions:
+    statsmodels: 0.15.0
+benchmark:
+- case: survival_planted_hazard
+  tier: toy
+  why: planted hazardous and protective genes adjusted for clinical age must be recovered with matching HR direction and controlled FDR
+  params:
+    time_col: time
+    event_col: event
+    covariates:
+    - age
+  pass:
+    planted_recall: '== 1'
+    sign_match: '== 1'
+    background_false_positive_share: '<= 0.05'
+- case: survival_null_and_trap
+  tier: trap
+  why: null predictors must keep false positives low, crossing-hazard PH violations must be flagged, and missing/underpowered inputs must be refused
+  params:
+    time_col: time
+    event_col: event
+  pass:
+    false_positive_share: '<= 0.05'
+    ph_violation_detected: '== 1'
+    invalid_refused: '== 1'

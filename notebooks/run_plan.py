@@ -14,17 +14,28 @@ import sys
 import time
 from pathlib import Path
 
-if "google.colab" in sys.modules and not os.environ.get("BIOFLOW_SKIP_INSTALL"):
-    repo = next(p for p in ("/content/bioflow", "/content/drive/MyDrive/bioflow") if Path(p).exists())
-    subprocess.run("pip freeze | grep -iE '^(pandas|numpy)==' > /tmp/colab_pins.txt; "
-                   f"pip -q install -e '{repo}[sc,spatial,extras]' -c /tmp/colab_pins.txt", shell=True, check=True)
+base = Path(os.environ.get("BIOFLOW_PROJECTS", "/content/bioflow_projects"))
+name = os.environ.get("BIOFLOW_PROJECT")
+
+if "google.colab" in sys.modules:
+    repo = next(p for p in ("/content/bioflow_src", "/content/bioflow", "/content/drive/MyDrive/bioflow") if Path(p).exists())
     sys.path.insert(0, repo)
+    if not os.environ.get("BIOFLOW_SKIP_INSTALL"):
+        import yaml
+        from bioflow import methods as _m
+        plan_doc = None
+        if name:
+            cand = base / name / "plan.yaml"
+            if not cand.exists() and "/" in name:
+                prog, slug = name.split("/", 1)
+                cand = base / prog / "topics" / slug / "plan.yaml"
+            if cand.exists():
+                plan_doc = yaml.safe_load(cand.read_text(encoding="utf-8"))
+        subprocess.run(_m.colab_install_command(repo, plan_doc), shell=True, check=True)
 
 from bioflow import draft, plan, recipes  # noqa: E402
 from bioflow.project import resolve_topic  # noqa: E402
 
-base = Path(os.environ.get("BIOFLOW_PROJECTS", "/content/bioflow_projects"))
-name = os.environ.get("BIOFLOW_PROJECT")
 if not name:
     found = sorted([p.parent.name for p in base.glob("*/plan.yaml")]
                    + [f"{p.parents[2].name}/{p.parent.name}" for p in base.glob("*/topics/*/plan.yaml")])

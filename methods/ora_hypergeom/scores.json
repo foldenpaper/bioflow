@@ -18,13 +18,21 @@
     }
    },
    "ok": true,
-   "seconds": 0.2,
+   "seconds": 4.3,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:36:49+08:00"
+   "date": "2026-12-06T02:47:17+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T02:47:17+00:00",
+   "bioflow": "0.47.0",
+   "commit": "9c145f8c642b500f1c329879394dd50c52d57f4a",
+   "cases": {
+    "ora_planted_pathway": "pass"
+   }
+  },
   {
    "date": "2026-12-02T18:36:49+08:00",
    "bioflow": "0.38.0",

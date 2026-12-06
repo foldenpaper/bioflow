@@ -93,15 +93,22 @@ def _wanted(filters, ds: str, contrast: str) -> bool:
 
 
 def score(claim: dict, tables, alpha: float = ALPHA) -> dict:
+    from . import genes as G
     sign = _sign(claim.get("direction", "up"))
     genes = [str(g) for g in claim.get("genes") or []]
     obs = []
     for ds, contrast, df in tables:
         if not _wanted(claim.get("tables"), ds, contrast):
             continue
-        idx = {g.lower(): i for i, g in enumerate(df["gene"].astype(str))}
+        col_strs = df["gene"].astype(str).tolist()
+        idx = {g.lower(): i for i, g in enumerate(col_strs)}
+        lookup = G.build_data_lookup(col_strs)
         for g in genes:
             i = idx.get(g.lower())
+            if i is None:
+                resolved = G.resolve_symbol(g, lookup)
+                if resolved is not None:
+                    i = idx.get(resolved.lower())
             if i is None:
                 continue
             row = df.iloc[i]
