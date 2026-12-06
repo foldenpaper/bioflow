@@ -25,7 +25,8 @@ def _assert_card_toy_trap(card_id: str, *extra_mods: str) -> None:
 
 
 def test_cytotrace2_potency():
-    _assert_card_toy_trap("cytotrace2_potency", "sklearn")
+    # the trap case runs the CytoTRACE 2 backend, which needs the optional cytotrace2_py package (and torch)
+    _assert_card_toy_trap("cytotrace2_potency", "sklearn", "torch", "cytotrace2_py")
 
 
 def test_trajectory_slingshot_tradeseq():

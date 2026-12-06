@@ -33,6 +33,7 @@ outputs:
 - uns['cytotrace_potency'] (backend, species, n_matched_genes, is_flat_population, cluster_summary, recommended_root_cluster)
 - results/tables/cytotrace_potency.csv, cytotrace_cluster_summary.csv, and plot_data/cytotrace_potency.csv (when project is provided)
 pitfalls:
+- The CytoTRACE 2 backend needs the optional packages cytotrace2_py and torch; without them backend='auto' falls back to GCS. Read uns['cytotrace_potency']['backend'] and name the backend actually used in the report.
 - CytoTRACE 2 pretrained weights map human/mouse transcriptomes to a 14,271-gene mouse model space; always pass accurate species='human' or 'mouse' and ensure broad transcriptome coverage (>= 5,000+ genes recommended for full accuracy).
 - Homogeneous mature populations yield narrow raw potency spread (is_flat_population=True); never over-interpret tiny within-cluster score noise as a developmental hierarchy.
 source:
