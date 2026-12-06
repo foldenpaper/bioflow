@@ -93,10 +93,10 @@ def test_memory_brief_dream_and_propose_lesson_cli(tmp_path, monkeypatch, capsys
     monkeypatch.setattr(learn, "propose_lesson", lambda *a, **kw: orig_prop(*a, root=root, **kw))
     monkeypatch.setattr(memory, "brief", lambda q, **kw: orig_brief(q, root=root, **kw))
 
-    cli.main(["memory", "brief", "Kupffer", "--base", str(base)])
+    cli.main(["learn", "brief", "Kupffer", "--base", str(base)])
     assert "LESSONS.md:" in capsys.readouterr().out
 
-    cli.main(["memory", "dream", "--base", str(base), "--private", str(tmp_path / "none"), "--no-propose"])
+    cli.main(["learn", "dream", "--base", str(base), "--private", str(tmp_path / "none"), "--no-propose"])
     out = capsys.readouterr().out
     assert out.startswith("# Memory review") and "Lesson health" in out
     assert (root / "learn" / "dreams").is_dir()

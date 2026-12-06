@@ -163,7 +163,7 @@ function timeline(p){
   const P = p.paper;
   h += `<section class="card sec tlc"><div class="hd"><h2>报告与论文</h2></div><ol class="tl2">
     <li class="ev s-${p.has_report?"done":"todo"}"><a class="evh" href="${rp}/report"><b>分析报告</b><span class="est">${p.has_report?"已生成":"未生成"}</span></a>
-      <div class="sub xs">${p.has_report?"在线阅读、核验数字和统计单位、导出 DOCX":"进入报告页一键起草，或运行 <code>bioflow draft</code>"}</div></li>
+      <div class="sub xs">${p.has_report?"在线阅读、核验数字和统计单位、导出 DOCX":"进入报告页一键起草，或运行 <code>bioflow report draft</code>"}</div></li>
     <li class="ev s-${P?"done":"todo"}"><a class="evh" href="${rp}/paper"><b>论文</b><span class="est">${P?V3(P.current)+" · 共 "+P.n_versions+" 版":"未起草"}</span></a>
       <div class="sub xs">${P?`${esc(P.title)}${P.open?` · <span class="c-acc">${P.open} 条批注待处理</span>`:""}`:"报告完成后由报告起草"}</div></li></ol></section>`;
   h += archiveSection(p);
@@ -535,7 +535,7 @@ function reportCard(p){
   const ex = (p.report_exports||[]).map(x=>`<span class="chip" style="margin-left:6px">${esc(x.toUpperCase())}</span>`).join("");
   return `<section class="card sec mini"><div class="hd"><h2>分析报告 <small>report/report.md</small></h2>
       <div class="hact"><a class="btn sm" href="#/p/${encodeURIComponent(p.name)}/report">${p.has_report?"打开报告":"进入报告页"}</a></div></div>
-    <div class="sub">${p.has_report?`已生成，可在线阅读、核验数字和统计单位、导出文件。${ex}`:"还没有报告，可进入报告页一键起草或运行 <code>bioflow draft</code>。"}</div></section>`;
+    <div class="sub">${p.has_report?`已生成，可在线阅读、核验数字和统计单位、导出文件。${ex}`:"还没有报告，可进入报告页一键起草或运行 <code>bioflow report draft</code>。"}</div></section>`;
 }
 async function reportFetch(p){
   try{
@@ -612,7 +612,7 @@ async function reportPage(p){
   if (!REPORT.exists){
     const ro = S && S.readonly;
     $("#app").innerHTML = `<section class="phead"><div>${back}<h1 style="margin-top:12px">分析报告</h1></div></section>
-      <section class="card sec"><p>还没有生成 <code>report/report.md</code>。完成分析后可运行 <code>python -m bioflow draft ${esc(p.name)}</code>，或直接在此生成初稿。</p>
+      <section class="card sec"><p>还没有生成 <code>report/report.md</code>。完成分析后可运行 <code>python -m bioflow report draft ${esc(p.name)}</code>，或直接在此生成初稿。</p>
       ${REPORT.has_draft_alt?`<p class="sub">检测到 <code>report/report.draft.md</code>，但主报告 <code>report/report.md</code> 不存在。</p>`:""}
       ${ro?`<div class="sub">当前为只读模式，不能新建草稿。</div>`:`<button class="btn" style="height:36px" data-report="draft">生成报告草稿</button>`}</section>`;
     return;
@@ -651,7 +651,7 @@ async function reportPage(p){
         <section class="card sec rcheck"><div class="hd"><h2>报告核验 <small>bioflow report --check</small></h2></div>${renderReportCheck()}</section>
         <section class="card sec"><div class="hd"><h2>文件与导出</h2></div>
           <div class="sub" style="font-size:12.5px;line-height:1.7">主文件：<code>report/report.md</code><br>已导出：${(REPORT.exports||[]).length?(REPORT.exports.map(x=>`<code>report.${esc(x)}</code>`).join(" · ")):"暂无"}
-          ${REPORT.pandoc?"":`<br>未检测到 <code>pandoc</code>，如需导出 DOCX/PDF 请先安装 pandoc（或在 Colab 跑 <code>bioflow export --to docx</code>）。`}</div>
+          ${REPORT.pandoc?"":`<br>未检测到 <code>pandoc</code>，如需导出 DOCX/PDF 请先安装 pandoc（或在 Colab 跑 <code>bioflow report export --to docx</code>）。`}</div>
         </section>
       </aside>
     </div>`;
@@ -913,7 +913,7 @@ async function stepPage(p, ds, step){
   if (row.step === "10_report"){
     h += `<section class="card sec"><div class="hd"><h2>分析报告 <small>report/report.md</small></h2></div>
       <div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:10px">
-        <span class="sub">${p.has_report?"已生成完整分析报告，支持在线图文阅读、数值/方向/单位核验与文件下载。":"还没有生成 report/report.md，可在报告页起草或运行 <code>bioflow draft</code>。"}</span>
+        <span class="sub">${p.has_report?"已生成完整分析报告，支持在线图文阅读、数值/方向/单位核验与文件下载。":"还没有生成 report/report.md，可在报告页起草或运行 <code>bioflow report draft</code>。"}</span>
         <a class="btn sm" href="#/p/${encodeURIComponent(p.name)}/report">${p.has_report?"查看分析报告":"前往报告页起草"}</a>
       </div></section>`;
   }

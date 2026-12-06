@@ -16,9 +16,9 @@ with figures, key findings, candidate targets, next experiments and references.
    Handle unread edits, pending asks and `!` todos before anything else.
 2. **Lessons.** Read `LESSONS.md`; lessons there override defaults in method cards.
 3. **Only for a new topic, a `plan.yaml` change, a method-card edit or a cross-project review:** also run
-   `python -m bioflow memory brief "<topic, step or card>"` (`--project <name>` to scope it, `--repo-only` to skip
+   `python -m bioflow learn brief "<topic, step or card>"` (`--project <name>` to scope it, `--repo-only` to skip
    the Drive scan) and follow the matching `skills/*.md`. A lesson you relied on that it did not return:
-   `memory cite-lesson <id>`.
+   `learn cite-lesson <id>`.
 
 Downstream work on an existing project (GSEA/ORA from existing DE tables, redrawing figures from `plot_data/`,
 looking at genes) needs nothing more: query gene sets offline with `bioflow.enrich.search_msigdb()` /
@@ -28,13 +28,13 @@ re-reading BioFlow internals or whole clinical tables.
 ## Memory (where things are remembered)
 
 Files in this repository and in the project folders are the only memory every agent shares; the SQLite
-index (`bioflow memory`) is a rebuildable cache. Your own private memory (Claude Code auto memory,
+index (`bioflow learn index`) is a rebuildable cache. Your own private memory (Claude Code auto memory,
 claude.ai project memory, Antigravity knowledge) keeps only how to work with the user (language, tone,
 Colab habits). Anything that can change a result (thresholds, method choices, data quirks, pitfalls)
 goes into the repository through `learn/inbox/` (`learn propose-lesson … --source <run id|file:line|DOI>`;
 `--supersedes <lesson id>` when it replaces one). A replaced or pruned lesson moves to
 `learn/retired_lessons.md`, never deleted. Weekly, with the literature watch, Antigravity runs the memory
-review `python -m bioflow memory dream` (`skills/learn.md`): it queues proposals and writes
+review `python -m bioflow learn dream` (`skills/learn.md`): it queues proposals and writes
 `learn/dreams/<date>.md`; the user accepts them in the notebook.
 
 ## Compute routing & Running on Colab
@@ -82,10 +82,10 @@ Every agent and machine works in its own clone; nobody passes zips or replaces f
 | 2 Methods | `plan` picks one card per step by the rules in `bioflow/rules.py` (replicates, batches, GPU, cell count) and writes card, why and alternatives into `plan.yaml`. Change a step only to an offered alternative (`bioflow method`, or the notebook select). New cards: `when_to_use` fits, `when_not_to_use` does not, prefer `verified` over `contract`. Each step shows its card's benchmark score (`bioflow.bench`): after changing a card's code or its package versions run `bench <card>`; a default card whose benchmark fails does not pass `methods --check`. New code for a benchmarked card goes through the arena: `learn challenge <card>`, edit the copy in `learn/inbox/`, `bench --arena <card>`; only a `win` (nothing breaks, traps pass, something improves) can be accepted. A flaw found in review becomes a benchmark case: `learn propose-check` (`skills/learn.md`). | `methods/<id>/card.yaml`, `methods/<id>/scores.json` | `python -m bioflow methods --modality <m>`, `method <project> <dataset> <step> <card>`, `bench [card …] [--tier toy,trap,public]`, `bench --list`, `bench --arena <card>` |
 | 3 Analysis | Approved `plan.yaml`: `python -m bioflow run <project> --report` runs every dataset through its recipe (cards, figures, report draft) plus bounded reflection/retry (`bioflow.reflect`: <= 2 error retries from plan alternatives, <= 1 legal quality retry, 0 retries for scientific contradictions; `results/runs/<id>/reflection.json`). Outside the recipes, run cards with `bioflow.methods.run(id, adata, project, **params)`; it checks `requires` first. When no card covers a non-DE step (`card: adhoc`), write `<topic>/adhoc/<step>/run.py` via `bioflow adhoc init`, smoke-test on toy data, run under `provenance`/`gate` (tagged `notify` + unverified), and promote passing benchmarked scripts via `bioflow adhoc promote` into `learn/inbox/` (`status: draft`). Compute writes `results/tables/` and the exact figure data to `results/figures/plot_data/`. | `methods/<id>/run.py` | `python -m bioflow reflect <project> [--propose]` · `python -m bioflow adhoc init|test|promote` |
 | 4 Figures | Result checks run first (`bioflow.gate`: replicates, batch vs condition, multiple-testing correction, pseudoreplication); a block pauses the dataset as an `ask` decision, a warning goes into the caption and report. Then plan the story, draw only from plot_data (`bioflow.plots`), compose with `layout()`, fix every issue in `<fig>.check.json`, then look at the PNG. User visual box annotations and versioned redraws use `bioflow fig comments|save`. | `skills/figures.md`, `style.json` | `python -m bioflow gate <project>` · `python -m bioflow fig list|comments|save|redraw <project>` |
-| 5 Report | Write each key finding as a conclusion card in `<topic>/conclusions.yaml` (claim, genes, up/down); `conclude` scores it against every DE table (strong, moderate, weak, mixed, contradicted, untested). `draft` fills data, methods, results, captions and the findings table from the run; you finish every `<!-- AGENT -->` item; numbers, up/down directions and statistical units must all pass. Never report a contradicted card; weak ones only as trends. | `skills/report.md` | `python -m bioflow conclude`, `draft`, `report <project> --check`, `export --to docx` |
+| 5 Report | Write each key finding as a conclusion card in `<topic>/conclusions.yaml` (claim, genes, up/down); `report conclude` scores it against every DE table (strong, moderate, weak, mixed, contradicted, untested). `report draft` fills data, methods, results, captions and the findings table from the run; you finish every `<!-- AGENT -->` item; numbers, up/down directions and statistical units must all pass. Never report a contradicted card; weak ones only as trends. | `skills/report.md` | `python -m bioflow report draft <project>`, `report conclude`, `report check`, `report export --to docx` |
 | 5b Paper | After the report, `paper draft` builds v001 of a manuscript in `<topic>/paper/`; you fill its AGENT items. The user comments in the notebook (selected text or a paragraph) and asks for a revision; any agent then revises: read `paper comments`, save a new version that closes and answers each comment. Versions are never overwritten. | `skills/paper.md` | `python -m bioflow paper draft`, `comments`, `save`, `check`, `export` |
 | 5c Citations | Every citation is a `[@key]` from the big project's `literature/library.json`, added only by a PMID/DOI that PubMed or Crossref resolves; `refs check` must be clean and each citing sentence judged against the abstract (`refs support`, `refs judge`). BibTeX/RIS export, optional Zotero sync. | `skills/paper.md` (Citations) | `python -m bioflow refs add`, `check`, `support`, `judge`, `export`; `paper cite` |
-| 6 Learn | Weekly literature watch and memory review `memory dream` (Antigravity searches; `learn ingest` drops repeats and cross-checks for misses), write proposals to `learn/inbox/` (draft cards, lessons); the user accepts or rejects them in the notebook. Never edit `methods/`, `LESSONS.md` or `rules.py` from a watch. After a project, propose lessons; append only those the user confirms. | `skills/learn.md` | `python -m bioflow learn window`, `learn seen`, `learn ingest`, `learn check`, `methods --check` |
+| 6 Learn | Weekly literature watch and memory review `learn dream` (Antigravity searches; `learn ingest` drops repeats and cross-checks for misses), write proposals to `learn/inbox/` (draft cards, lessons); the user accepts or rejects them in the notebook. Never edit `methods/`, `LESSONS.md` or `rules.py` from a watch. After a project, propose lessons; append only those the user confirms. | `skills/learn.md` | `python -m bioflow learn window`, `learn seen`, `learn ingest`, `learn check`, `methods --check` |
 
 ## Big projects and sub-topics
 

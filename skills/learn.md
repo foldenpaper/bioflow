@@ -51,7 +51,7 @@ Without a web-search agent, `python -m bioflow learn watch` runs the script sear
 BioFlow's version of "dreaming": look back over the week's work and turn what repeats into lessons the
 user reviews. No Claude quota; Antigravity runs it right after the watch, before the pull request.
 
-1. `python -m bioflow memory dream` (default: last 7 days; on the Mac it also scans Claude Code's auto
+1. `python -m bioflow learn dream` (default: last 7 days; on the Mac it also scans Claude Code's auto
    memory for this clone; add other private memory folders with `--private <dir> …`). It queues, in
    `learn/inbox/lessons.yaml`: run problems that recur across topics (`reflect`), lessons unused for
    90 days (prune), and recommendations the user overrode the same way in two or more topics. It writes
@@ -60,7 +60,7 @@ user reviews. No Claude quota; Antigravity runs it right after the watch, before
 2. Read the report. For a failure or edit pattern it lists, or a private note about analysis, queue
    a lesson: `python -m bioflow learn propose-lesson "<lesson>" --why "<evidence>" --applies-to "<card or
    step>" --source "<run id | file:line | DOI>" --found-by "Antigravity memory review"`. When new evidence
-   contradicts a lesson, add `--supersedes <lesson id>` (ids: `python -m bioflow memory lessons`).
+   contradicts a lesson, add `--supersedes <lesson id>` (ids: `python -m bioflow learn lessons`).
    For possible duplicates, propose one merged lesson that supersedes one of them and prune the other.
 3. Never edit `LESSONS.md`, `methods/` or `rules.py` here. A lesson the user keeps overriding in
    `rules.py` becomes a pull request to change the default only after the user accepts the lesson.

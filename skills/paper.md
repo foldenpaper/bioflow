@@ -11,7 +11,7 @@ place and never delete one; each revision is a new version.
 
 ## First draft
 
-1. The topic's analysis is done and `report/report.md` exists (`python -m bioflow draft <topic>`).
+1. The topic's analysis is done and `report/report.md` exists (`python -m bioflow report draft <topic>`).
 2. `python -m bioflow paper draft <topic>` writes v001 from the report: Abstract, Introduction,
    Results, Discussion (candidate targets, limitations), Methods, Data availability, Figure legends,
    References. Prose the data cannot write is marked `<!-- AGENT: ... -->`.

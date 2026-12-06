@@ -9,7 +9,32 @@ from . import methods, report, search
 from .project import run_intake
 
 
+MEMORY_CMDS = ("index", "ask", "search", "brief", "dream", "card", "lessons", "cite-lesson", "status")
+REPORT_CMDS = ("draft", "check", "conclude", "export", "new")
+# old command -> new one; the old form still works for one version and says so on stderr
+MOVED = {"draft": ["report", "draft"], "export": ["report", "export"], "conclude": ["report", "conclude"],
+         "memory": ["learn"], "archive": ["fig", "archive"]}
+
+
+def _legacy(argv: list[str]) -> list[str]:
+    """Rewrite commands that moved in 0.50.0 (report draft, learn brief, fig archive ...)."""
+    if not argv:
+        return argv
+    head, rest = argv[0], argv[1:]
+    new = None
+    if head in MOVED:
+        new = MOVED[head] + rest
+    elif head == "report" and rest and rest[0] not in REPORT_CMDS and rest[0] not in ("-h", "--help"):
+        new = ["report", "check" if "--check" in rest else "new"] + [x for x in rest if x != "--check"]
+    if new is None:
+        return argv
+    print(f"[bioflow] `bioflow {' '.join(argv[:2])}` is now `bioflow {' '.join(new[:3])}` "
+          "(the old form goes away in the next version)", file=sys.stderr)
+    return new
+
+
 def main(argv=None):
+    argv = _legacy(list(sys.argv[1:] if argv is None else argv))
     ap = argparse.ArgumentParser(prog="bioflow")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -74,10 +99,24 @@ def main(argv=None):
     a.add_argument("--arena", action="store_true",
                    help="compare each named card with its challenger in learn/inbox/<id>/ (writes arena.json)")
 
-    a = sub.add_parser("report", help="create report.md or check its numbers")
-    a.add_argument("project")
-    a.add_argument("--title")
-    a.add_argument("--check", action="store_true")
+    a = sub.add_parser("report", help="the report: draft | check | conclude | export | new")
+    rpsub = a.add_subparsers(dest="rpcmd", required=True)
+    b = rpsub.add_parser("draft", help="draft report.md from a finished run (fills data, methods, results)")
+    b.add_argument("project"); b.add_argument("--title")
+    b = rpsub.add_parser("check", help="numbers, up/down directions and units in report.md against the tables")
+    b.add_argument("project")
+    b = rpsub.add_parser("conclude", help="结论卡: score each claim in conclusions.yaml against the DE tables")
+    b.add_argument("project")
+    b.add_argument("--add", metavar="CLAIM", help="append a claim (with --genes and --direction)")
+    b.add_argument("--genes", nargs="+", default=[]); b.add_argument("--direction", choices=["up", "down"])
+    b.add_argument("--tables", nargs="+", default=None, help="only tables whose dataset or contrast contains these")
+    b.add_argument("--alpha", type=float, default=0.05); b.add_argument("--json", action="store_true")
+    b = rpsub.add_parser("export", help="report.md -> docx/pdf/html (pandoc)")
+    b.add_argument("project")
+    b.add_argument("--style", choices=["vancouver", "nature", "cell", "apa"], default="vancouver")
+    b.add_argument("--to", default="docx", choices=["docx", "pdf", "html"])
+    b = rpsub.add_parser("new", help="empty report.md from the template (no run needed)")
+    b.add_argument("project"); b.add_argument("--title")
 
     a = sub.add_parser("notebook", help="open the project notebook web view (localhost or Tailscale)")
     a.add_argument("--base", default=None, help="projects folder (default: $BIOFLOW_PROJECTS, Drive, ~/bioflow_projects)")
@@ -150,15 +189,6 @@ def main(argv=None):
     a.add_argument("--base", default=None, help="projects base folder for --propose")
     a.add_argument("--reviewer", default="bioflow.reflect")
     a.add_argument("--json", action="store_true")
-
-    a = sub.add_parser("draft", help="draft report.md from a finished run")
-    a.add_argument("project")
-    a.add_argument("--title")
-
-    a = sub.add_parser("export", help="report.md -> docx/pdf/html (pandoc)")
-    a.add_argument("project")
-    a.add_argument("--style", choices=["vancouver", "nature", "cell", "apa"], default="vancouver")
-    a.add_argument("--to", default="docx", choices=["docx", "pdf", "html"])
 
     a = sub.add_parser("decisions", help="list, answer or acknowledge a project's decisions")
     a.add_argument("project")
@@ -243,7 +273,7 @@ def main(argv=None):
     b.add_argument("project"); b.add_argument("figure")
     b = fsub.add_parser("redraw", help="redraw project figures from plot_data using style.json")
     b.add_argument("project"); b.add_argument("--dataset", default=None); b.add_argument("--style", default=None)
-    a = sub.add_parser("archive", help="archive superseded figures/tables out of main view (reversible)")
+    a = fsub.add_parser("archive", help="move superseded figures/tables out of the main view and back (list, put, restore)")
     arsub = a.add_subparsers(dest="arcmd", required=True)
     b = arsub.add_parser("list", help="list archived bundles and items in results/_archive/")
     b.add_argument("project"); b.add_argument("--json", action="store_true")
@@ -293,7 +323,8 @@ def main(argv=None):
     a = sub.add_parser("method", help="switch a plan step to another card: method <project> <dataset> <step> <card|none>")
     a.add_argument("project"); a.add_argument("dataset"); a.add_argument("step"); a.add_argument("card")
 
-    a = sub.add_parser("learn", help="literature watch: screen new papers, review proposed cards and lessons")
+    a = sub.add_parser("learn", help="how BioFlow improves: literature watch, weekly review (dream), memory recall "
+                                     "(brief), card arena (challenge), flaws become checks; all wait in the inbox")
     lsub = a.add_subparsers(dest="what")
     b = lsub.add_parser("watch", help="screen PubMed + bioRxiv -> learn/digests/<date>.md")
     b.add_argument("--days", type=int); b.add_argument("--top", type=int, default=25)
@@ -315,7 +346,7 @@ def main(argv=None):
     b.add_argument("--source", required=True, help="run id, file:line, DOI or PMID the lesson rests on")
     b.add_argument("--found-by", required=True); b.add_argument("--id", dest="lid", default=None)
     b.add_argument("--origin", default="agent"); b.add_argument("--supersedes", default=None,
-                   help="lesson id (bioflow memory lessons) or exact LESSONS.md line this one replaces")
+                   help="lesson id (bioflow learn lessons) or exact LESSONS.md line this one replaces")
     lsub.add_parser("check", help="validate the inbox")
     lsub.add_parser("window", help="date window the next search must cover (since last run, 3-day overlap)")
     b = lsub.add_parser("seen", help="which DOIs / PMIDs / titles were already screened")
@@ -323,6 +354,39 @@ def main(argv=None):
     b = lsub.add_parser("ingest", help="record an agent's search results (JSON list), dedupe, cross-check for misses")
     b.add_argument("file"); b.add_argument("--found-by", required=True, help="e.g. 'Antigravity (Gemini + Google Search)'")
     b.add_argument("--no-crosscheck", action="store_true")
+    # memory index, recall and weekly review (bioflow.memory, bioflow.dream), formerly `bioflow memory`
+    msub = lsub
+    b = msub.add_parser("index", help="build or rebuild the SQLite FTS5 index from files on disk")
+    b.add_argument("--base", default=None); b.add_argument("--db", default=None)
+    b.add_argument("--force", action="store_true", help="force full rebuild instead of incremental scope sync")
+    b.add_argument("--json", action="store_true")
+    for name in ("ask", "search"):
+        b = msub.add_parser(name, help="full-text search with source_file:line provenance")
+        b.add_argument("query")
+        b.add_argument("--kind", default=None); b.add_argument("--project", default=None)
+        b.add_argument("-n", "--limit", type=int, default=8)
+        b.add_argument("--base", default=None); b.add_argument("--db", default=None)
+        b.add_argument("--no-log", action="store_true"); b.add_argument("--json", action="store_true")
+    b = msub.add_parser("brief", help="start-of-task recall: top lessons, rules, cards and past runs for a query")
+    b.add_argument("query"); b.add_argument("-n", "--limit", type=int, default=6)
+    b.add_argument("--project", default=None, help="limit project scan/hits to one project plus repo rules/lessons")
+    b.add_argument("--repo-only", action="store_true", help="search only repo rules, LESSONS.md, skills and method cards (skips Drive scan)")
+    b.add_argument("--base", default=None); b.add_argument("--db", default=None)
+    b = msub.add_parser("dream", help="weekly memory review: queue lesson proposals, write learn/dreams/<date>.md")
+    b.add_argument("--days", type=int, default=7); b.add_argument("--stale-days", type=int, default=90)
+    b.add_argument("--private", nargs="*", default=None,
+                   help="agent-private memory folders to scan (default: ~/.claude/projects/*bioflow*/memory)")
+    b.add_argument("--no-propose", action="store_true", help="report only, queue nothing")
+    b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
+    b = msub.add_parser("card", help="cross-project usage, failures and reflections for one method card")
+    b.add_argument("card_id"); b.add_argument("--base", default=None); b.add_argument("--db", default=None); b.add_argument("--json", action="store_true")
+    b = msub.add_parser("lessons", help="check LESSONS.md usage and propose pruning long-unused entries")
+    b.add_argument("--days", type=int, default=90); b.add_argument("--stale", action="store_true")
+    b.add_argument("--propose-prune", action="store_true"); b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
+    b = msub.add_parser("cite-lesson", help="record a hit/citation for a LESSONS.md entry")
+    b.add_argument("lesson_id"); b.add_argument("--project", default=""); b.add_argument("--note", default="")
+    b = msub.add_parser("status", help="show memory index status")
+    b.add_argument("--db", default=None); b.add_argument("--json", action="store_true")
 
     a = sub.add_parser("topic", help="sub-topics of a big project: topic new <program> <question> | topic list <program>")
     tsub = a.add_subparsers(dest="what", required=True)
@@ -372,52 +436,12 @@ def main(argv=None):
     a.add_argument("project"); a.add_argument("file", help="path inside the project, e.g. results/figures/Figure_X.png")
     a.add_argument("--json", action="store_true")
 
-    a = sub.add_parser("conclude", help="结论卡: score each claim in conclusions.yaml against the DE tables")
-    a.add_argument("project")
-    a.add_argument("--add", metavar="CLAIM", help="append a claim (with --genes and --direction)")
-    a.add_argument("--genes", nargs="+", default=[]); a.add_argument("--direction", choices=["up", "down"])
-    a.add_argument("--tables", nargs="+", default=None, help="only tables whose dataset or contrast contains these")
-    a.add_argument("--alpha", type=float, default=0.05); a.add_argument("--json", action="store_true")
-
     a = sub.add_parser("origin", help="出处 of a figure or table: run, code (kept script), steps, inputs, environment, review")
     a.add_argument("project"); a.add_argument("file", help="path inside the project, or absolute")
     a.add_argument("--json", action="store_true")
     a.add_argument("--chain", action="store_true",
                    help="only the derivation chain: figure -> plot data -> step, card, parameters -> inputs -> run")
 
-    a = sub.add_parser("memory", help="rebuildable FTS5 memory index over bioflow files and stale lesson pruning")
-    msub = a.add_subparsers(dest="mcmd", required=True)
-    b = msub.add_parser("index", help="build or rebuild the SQLite FTS5 index from files on disk")
-    b.add_argument("--base", default=None); b.add_argument("--db", default=None)
-    b.add_argument("--force", action="store_true", help="force full rebuild instead of incremental scope sync")
-    b.add_argument("--json", action="store_true")
-    for name in ("ask", "search"):
-        b = msub.add_parser(name, help="full-text search with source_file:line provenance")
-        b.add_argument("query")
-        b.add_argument("--kind", default=None); b.add_argument("--project", default=None)
-        b.add_argument("-n", "--limit", type=int, default=8)
-        b.add_argument("--base", default=None); b.add_argument("--db", default=None)
-        b.add_argument("--no-log", action="store_true"); b.add_argument("--json", action="store_true")
-    b = msub.add_parser("brief", help="start-of-task recall: top lessons, rules, cards and past runs for a query")
-    b.add_argument("query"); b.add_argument("-n", "--limit", type=int, default=6)
-    b.add_argument("--project", default=None, help="limit project scan/hits to one project plus repo rules/lessons")
-    b.add_argument("--repo-only", action="store_true", help="search only repo rules, LESSONS.md, skills and method cards (skips Drive scan)")
-    b.add_argument("--base", default=None); b.add_argument("--db", default=None)
-    b = msub.add_parser("dream", help="weekly memory review: queue lesson proposals, write learn/dreams/<date>.md")
-    b.add_argument("--days", type=int, default=7); b.add_argument("--stale-days", type=int, default=90)
-    b.add_argument("--private", nargs="*", default=None,
-                   help="agent-private memory folders to scan (default: ~/.claude/projects/*bioflow*/memory)")
-    b.add_argument("--no-propose", action="store_true", help="report only, queue nothing")
-    b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
-    b = msub.add_parser("card", help="cross-project usage, failures and reflections for one method card")
-    b.add_argument("card_id"); b.add_argument("--base", default=None); b.add_argument("--db", default=None); b.add_argument("--json", action="store_true")
-    b = msub.add_parser("lessons", help="check LESSONS.md usage and propose pruning long-unused entries")
-    b.add_argument("--days", type=int, default=90); b.add_argument("--stale", action="store_true")
-    b.add_argument("--propose-prune", action="store_true"); b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
-    b = msub.add_parser("cite-lesson", help="record a hit/citation for a LESSONS.md entry")
-    b.add_argument("lesson_id"); b.add_argument("--project", default=""); b.add_argument("--note", default="")
-    b = msub.add_parser("status", help="show memory index status")
-    b.add_argument("--db", default=None); b.add_argument("--json", action="store_true")
     a = sub.add_parser("repro", help="reproducibility: runs, environment check, compare two runs, rerun")
     rsub = a.add_subparsers(dest="rcmd", required=True)
     b = rsub.add_parser("runs", help="recorded runs, newest first"); b.add_argument("project")
@@ -499,6 +523,8 @@ def main(argv=None):
     if args.cmd == "library" or args.cmd == "lib":
         _library_cmd(args)
         return
+    if args.cmd in ("fig", "figures") and args.fcmd == "archive":
+        return _archive_cmd(args)
     if args.cmd in ("fig", "figures"):
         _fig_cmd(args)
         return
@@ -507,7 +533,7 @@ def main(argv=None):
         node = pv.trace(args.project, args.file)
         print(json.dumps(node, indent=2, ensure_ascii=False, default=str) if args.json else pv.trace_text(node))
         return
-    if args.cmd == "conclude":
+    if args.cmd == "report" and args.rpcmd == "conclude":
         from pathlib import Path
         from . import conclusions as cc
         from .project import default_base, resolve_topic
@@ -534,7 +560,8 @@ def main(argv=None):
         o = og.origin(proj, args.file)
         print(json.dumps(o, indent=2, ensure_ascii=False, default=str) if args.json else og.text(o))
         return
-    if args.cmd == "memory":
+    if args.cmd == "learn" and args.what in MEMORY_CMDS:
+        args.mcmd = args.what
         from . import memory
         from .project import default_base
         base = args.base if getattr(args, "base", None) else default_base()
@@ -598,8 +625,6 @@ def main(argv=None):
         return
     if args.cmd == "repro":
         return _repro(args)
-    if args.cmd == "archive":
-        return _archive_cmd(args)
     if args.cmd == "adhoc":
         from . import adhoc
         if args.acmd == "init":
@@ -923,9 +948,9 @@ def main(argv=None):
         from . import plan as pl
         print(pl.set_step_card(args.project, args.dataset, args.step, None if args.card == "none" else args.card))
         return
-    if args.cmd in ("draft", "export"):
+    if args.cmd == "report" and args.rpcmd in ("draft", "export"):
         from . import draft
-        if args.cmd == "draft":
+        if args.rpcmd == "draft":
             out = draft.draft_report(args.project, args.title)
             print(out)
             print("open AGENT items:", len(draft.todo_markers(out)))
@@ -1078,7 +1103,7 @@ def main(argv=None):
               + ("" if args.dry else "; scores in methods/<id>/scores.json"))
         sys.exit(1 if failed else 0)
     elif args.cmd == "report":
-        if args.check:
+        if args.rpcmd == "check":
             res = report.check_all(args.project)
             for kind, bad in res.items():
                 print(f"[{kind}] " + ("OK" if not bad else f"{len(bad)} issue(s)"))

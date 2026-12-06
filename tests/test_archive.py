@@ -138,7 +138,7 @@ def test_archive_cli_and_notebook_api(tmp_path):
     # CLI put + list + restore
     cp = subprocess.run(
         [
-            sys.executable, "-m", "bioflow", "archive", "put", str(proj),
+            sys.executable, "-m", "bioflow", "fig", "archive", "put", str(proj),
             "--bundle", "cli_b1", "--note", "old run",
             "--fig", "Figure01_Old",
             "--table", "DS1/*unadj*.csv",
@@ -147,7 +147,7 @@ def test_archive_cli_and_notebook_api(tmp_path):
     )
     assert "archived 2 item(s)" in cp.stdout
     cp_ls = subprocess.run(
-        [sys.executable, "-m", "bioflow", "archive", "list", str(proj), "--json"],
+        [sys.executable, "-m", "bioflow", "fig", "archive", "list", str(proj), "--json"],
         capture_output=True, text=True, check=True,
     )
     ls_data = json.loads(cp_ls.stdout)
