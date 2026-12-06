@@ -14,6 +14,7 @@ report draft reads, so numbers in the report always come from the run.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -909,49 +910,155 @@ def _paused(project, ds: str, q: dict) -> None:
     print(f"[paused] {ds}: {q['title']}")
 
 
-def check_hypotheses(project, plan: dict, d: dict, summary: dict) -> None:
-    """ask when a result runs against the stated hypothesis (plan.yaml `hypothesis`).
+def _match_row(df: pd.DataFrame, target: str, cols: tuple[str, ...]) -> pd.DataFrame:
+    col = next((c for c in cols if c in df.columns), None)
+    if col is None:
+        lower_map = {str(c).lower(): c for c in df.columns}
+        col = next((lower_map[k] for k in cols if k in lower_map), None)
+    if col is None:
+        return df.iloc[0:0]
+    ser = df[col].astype(str).str.strip()
+    exact = df[ser.str.lower() == target.strip().lower()]
+    if not exact.empty:
+        return exact
+    return df[ser.str.lower().str.contains(re.escape(target.strip().lower()), na=False)]
 
-    Items: {cell_type, measure: fraction, direction: up|down} or
-           {gene, cell_type, measure: expression, direction: up|down}; optional dataset id.
+
+def _pick_num(row: pd.Series, cols: tuple[str, ...]) -> float | None:
+    lower_map = {str(c).lower(): c for c in row.index}
+    for k in cols:
+        if k in lower_map:
+            try:
+                val = float(row[lower_map[k]])
+                if val == val:
+                    return val
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def check_hypotheses(project, plan: dict, d: dict, summary: dict) -> None:
+    """Evaluate pre-run `hypothesis` and `predictions` items against run outputs.
+
+    Supports measures:
+      - `fraction`: scRNA/deconvolved mean cell-type fraction shift
+      - `expression`: DE table gene log2FoldChange (optional `alpha`, `min_abs_lfc`)
+      - `composition`: `composition_test.csv` cell-type shift & padj
+      - `pathway`: `gsea*.csv` / `pathway_activity*.csv` / `tf_activity*.csv` / `ora*.csv` NES/score & padj
+    Writes `results/summary/<ds>_predictions.json` and records `decisions.auto` / `decisions.ask`.
     """
     c = d["contrast"]
-    for i, h in enumerate(plan.get("hypothesis") or []):
-        if h.get("dataset") not in (None, d["id"]) or d["recipe"] not in ("sc_condition", "bulk_condition"):
+    specs = [("hypothesis", i, h) for i, h in enumerate(plan.get("hypothesis") or [])]
+    specs += [("prediction", i, h) for i, h in enumerate(plan.get("predictions") or [])]
+    pred_records: list[dict] = []
+    pending_asks: list[tuple[str, str, str]] = []
+
+    for kind, i, h in specs:
+        if h.get("dataset") not in (None, d["id"]):
+            continue
+        measure = h.get("measure", "fraction")
+        if measure == "fraction" and d["recipe"] not in ("sc_condition", "bulk_condition"):
             continue
         bulk = d["recipe"] == "bulk_condition"
-        if bulk and h.get("measure", "fraction") == "fraction" and not summary.get("deconvolution"):
+        if bulk and measure == "fraction" and not summary.get("deconvolution"):
             continue
         want = 1 if h.get("direction", "up") == "up" else -1
+        alpha = float(h.get("alpha", 0.05))
+        min_lfc = float(h.get("min_abs_lfc", 0.0))
         seen, text = None, ""
-        if h.get("measure", "fraction") == "fraction":
+
+        if measure == "fraction":
             fr = (summary.get("deconvolution") or {}).get("mean_fraction", {}) if bulk else summary.get("mean_fraction", {})
             a = fr.get(c["reference"], {}).get(h["cell_type"])
             b = fr.get(c["treated"], {}).get(h["cell_type"])
             if a is not None and b is not None and a != b:
                 seen = 1 if b > a else -1
                 text = f"{h['cell_type']} fraction {100 * a:.1f}% → {100 * b:.1f}%"
-        else:
+        elif measure == "expression":
             f = _tables(project, d["id"]) / ("de.csv" if bulk else f"de_{_safe(h['cell_type'])}.csv")
             if f.exists():
-                t = pd.read_csv(f).dropna(subset=["padj"])
-                row = t[(t["gene"] == h["gene"]) & (t["padj"] < 0.05)]
-                if len(row):
-                    lfc = float(row["log2FoldChange"].iloc[0])
-                    where = "bulk" if bulk else h["cell_type"]
-                    seen, text = (1 if lfc > 0 else -1), f"{h['gene']} in {where}: log2FC {lfc:.2f}"
-        if seen is None or seen == want:
-            if seen == want:
-                decisions.auto(project, f"{d['id']}:hypothesis:{i}", f"Hypothesis supported: {text}",
-                               dataset=d["id"], step="report")
-            continue
-        decisions.ask(project, f"{d['id']}:hypothesis:{i}", "Result runs against the hypothesis",
-                      options=[{"id": "report", "label": "Report it as found",
-                                "consequence": "The report states the contradiction and discusses it."},
-                               {"id": "recheck", "label": "Re-check annotation and QC first",
-                                "consequence": "The report waits; the agent reviews cell labels and thresholds."}],
-                      recommended="report", dataset=d["id"], step="report",
-                      detail=f"Expected {h.get('direction', 'up')} in {c['treated']} vs {c['reference']}; found {text}.")
+                t = pd.read_csv(f)
+                if "padj" in t.columns and "gene" in t.columns and "log2FoldChange" in t.columns:
+                    t = t.dropna(subset=["padj"])
+                    row = t[(t["gene"].astype(str) == str(h["gene"])) & (t["padj"] < alpha)]
+                    if len(row):
+                        lfc = float(row["log2FoldChange"].iloc[0])
+                        if abs(lfc) >= min_lfc and lfc != 0:
+                            where = "bulk" if bulk else h["cell_type"]
+                            seen, text = (1 if lfc > 0 else -1), f"{h['gene']} in {where}: log2FC {lfc:.2f}"
+        elif measure == "composition":
+            cf = _tables(project, d["id"]) / "composition_test.csv"
+            if cf.exists():
+                cdf = pd.read_csv(cf)
+                sub = _match_row(cdf, str(h["cell_type"]), ("cell_type", "celltype", "group", "population"))
+                if not sub.empty:
+                    r0 = sub.iloc[0]
+                    eff = _pick_num(r0, ("log2foldchange", "logfc", "effect", "diff", "t", "coef"))
+                    padj = _pick_num(r0, ("padj", "fdr", "qvalue", "p_val_adj"))
+                    sig = True if padj is None else padj < alpha
+                    if eff is not None and sig and abs(eff) >= min_lfc and eff != 0:
+                        seen = 1 if eff > 0 else -1
+                        text = f"{h['cell_type']} composition effect {eff:+.2f}" + (f" (padj={padj:.3g})" if padj is not None else "")
+        elif measure == "pathway":
+            pname = str(h.get("pathway") or h.get("term") or h.get("gene") or "")
+            tdir = _tables(project, d["id"])
+            cands = sorted({*tdir.glob("gsea*.csv"), *tdir.glob("pathway_activity*.csv"),
+                            *tdir.glob("tf_activity*.csv"), *tdir.glob("ora*.csv")})
+            for pf in cands:
+                pdf = pd.read_csv(pf)
+                sub = _match_row(pdf, pname, ("pathway", "term", "source", "name", "set"))
+                if sub.empty:
+                    continue
+                r0 = sub.iloc[0]
+                eff = _pick_num(r0, ("nes", "score", "stat", "log2foldchange", "es"))
+                padj = _pick_num(r0, ("padj", "fdr", "qvalue"))
+                sig = True if padj is None else padj < alpha
+                if eff is not None and sig and abs(eff) >= min_lfc and eff != 0:
+                    seen = 1 if eff > 0 else -1
+                    text = f"{pname} ({pf.name}) score {eff:+.2f}" + (f" (padj={padj:.3g})" if padj is not None else "")
+                    break
+
+        key = f"{d['id']}:{kind}:{i}"
+        falsify = str(h.get("falsify_if") or "")
+        status = "inconclusive"
+        if seen == want:
+            status = "supported"
+            decisions.auto(project, key, f"{kind.capitalize()} supported: {text}", dataset=d["id"], step="report")
+        elif seen is not None and seen != want:
+            status = "falsified"
+            detail = f"Expected {h.get('direction', 'up')} in {c['treated']} vs {c['reference']}; found {text}."
+            if falsify:
+                detail += f" Falsification rule: {falsify}"
+            pending_asks.append((key, f"Result runs against the {kind}", detail))
+        pred_records.append({
+            "key": key,
+            "kind": kind,
+            "measure": measure,
+            "expected": h.get("direction", "up"),
+            "observed": text or "not significant / absent",
+            "status": status,
+            "falsify_if": falsify,
+        })
+
+    if pred_records:
+        out_f = Path(project) / "results" / "summary" / f"{d['id']}_predictions.json"
+        out_f.parent.mkdir(parents=True, exist_ok=True)
+        out_f.write_text(json.dumps({"dataset": d["id"], "records": pred_records}, indent=2, ensure_ascii=False),
+                         encoding="utf-8")
+
+    first_pending: DecisionPending | None = None
+    for key, title, detail in pending_asks:
+        try:
+            decisions.ask(project, key, title,
+                          options=[{"id": "report", "label": "Report it as found",
+                                    "consequence": "The report states the contradiction and discusses it."},
+                                   {"id": "recheck", "label": "Re-check annotation and QC first",
+                                    "consequence": "The report waits; the agent reviews cell labels and thresholds."}],
+                          recommended="report", dataset=d["id"], step="report", detail=detail)
+        except DecisionPending as exc:
+            first_pending = first_pending or exc
+    if first_pending is not None:
+        raise first_pending
 
 
 from . import recipes_bulk as _bulk  # noqa: E402  (it imports helpers defined above)
