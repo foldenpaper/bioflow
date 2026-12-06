@@ -1,0 +1,15 @@
+{
+ "card": "doublet_scdblfinder",
+ "latest": {},
+ "history": [
+  {
+   "date": "2026-12-06T02:57:54+00:00",
+   "bioflow": "0.47.0",
+   "commit": "dc4be1f1fc64e5fb773d5d2b14025ffb1fdb761f",
+   "cases": {
+    "sc_scdblfinder_planted": "skipped",
+    "sc_scdblfinder_none": "skipped"
+   }
+  }
+ ]
+}

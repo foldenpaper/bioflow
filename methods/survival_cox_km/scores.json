@@ -1,0 +1,88 @@
+{
+ "card": "survival_cox_km",
+ "latest": {
+  "survival_planted_hazard": {
+   "case": "survival_planted_hazard",
+   "tier": "toy",
+   "why": "planted hazardous and protective genes adjusted for clinical age must be recovered with matching HR direction and controlled FDR",
+   "metrics": {
+    "planted_recall": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "sign_match": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "background_false_positive_share": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 6.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T03:05:19+00:00"
+  },
+  "survival_null_and_trap": {
+   "case": "survival_null_and_trap",
+   "tier": "trap",
+   "why": "null predictors must keep false positives low, crossing-hazard PH violations must be flagged, and missing/underpowered inputs must be refused",
+   "metrics": {
+    "false_positive_share": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    },
+    "ph_violation_detected": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "invalid_refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 7.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T03:05:19+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T03:05:19+00:00",
+   "bioflow": "0.48.0",
+   "commit": "dc4be1f1fc64e5fb773d5d2b14025ffb1fdb761f",
+   "cases": {
+    "survival_planted_hazard": "pass",
+    "survival_null_and_trap": "pass"
+   }
+  },
+  {
+   "date": "2026-12-06T03:03:13+00:00",
+   "bioflow": "0.47.0",
+   "commit": "dc4be1f1fc64e5fb773d5d2b14025ffb1fdb761f",
+   "cases": {
+    "survival_planted_hazard": "pass",
+    "survival_null_and_trap": "pass"
+   }
+  },
+  {
+   "date": "2026-12-06T02:57:54+00:00",
+   "bioflow": "0.47.0",
+   "commit": "dc4be1f1fc64e5fb773d5d2b14025ffb1fdb761f",
+   "cases": {
+    "survival_planted_hazard": "pass",
+    "survival_null_and_trap": "pass"
+   }
+  }
+ ]
+}

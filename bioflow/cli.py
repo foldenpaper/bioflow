@@ -21,7 +21,7 @@ def main(argv=None):
 
     a = sub.add_parser("synthesize", help="meta-analysis across matched independent cohorts")
     a.add_argument("project")
-    a.add_argument("--orthologs", help="one-to-one mouse,human CSV mapping")
+    a.add_argument("--orthologs", help="'auto' (built-in/library 1:1 mouse->human) or path to mouse,human CSV")
 
     a = sub.add_parser("intake", help="literature + dataset discovery -> plan.md")
     a.add_argument("topic")

@@ -24,4 +24,5 @@ Antigravity's 24,000-byte rule-file limit; agents read this page when they need 
 | `bioflow/baidu_sync.py` | Zero-local-traffic Baidu Netdisk -> Google Drive cloud pull via Colab CPU (`python -m bioflow baidu`) |
 | `bioflow/doctor.py` | Read-only environment, method-card, benchmark, and project/sub-topic health diagnostics (`python -m bioflow doctor`) |
 | `bioflow/status.py` | Fast 1-second read-only workspace and project overview (`python -m bioflow status [project]`) |
-| `bioflow/synthesis.py` | Cross-cohort DerSimonian-Laird and sample-size-weighted signed Stouffer meta-analysis (`python -m bioflow synthesize`) |
+| `bioflow/synthesis.py` | Cross-cohort DerSimonian-Laird and sample-size-weighted signed Stouffer meta-analysis (`python -m bioflow synthesize [--orthologs auto]`) |
+| `bioflow/genes.py` | Offline Ensembl version stripping, HGNC retired/Excel-mangled symbol aliases, and 1:1 human<->mouse ortholog lookup |

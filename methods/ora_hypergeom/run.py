@@ -9,7 +9,19 @@ from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
 DEFAULTS = dict(de_key="de", sets=None, organism="human", padj=0.05, lfc=0.0, min_size=3, top=10,
-                id_col="gene")
+                id_col="gene", deduplicate_jaccard=None)
+
+
+def _odds_ratio(k: int, n_hits: int, set_size: int, n_bg: int) -> float:
+    if k == 0 or n_hits == 0 or set_size == 0 or n_bg <= 0:
+        return 0.0
+    a = float(k)
+    b = float(max(n_hits - k, 0))
+    c = float(max(set_size - k, 0))
+    d = float(max(n_bg - n_hits - set_size + k, 0))
+    if b == 0.0 or c == 0.0 or d == 0.0:
+        a, b, c, d = a + 0.5, b + 0.5, c + 0.5, d + 0.5
+    return (a * d) / (b * c)
 
 
 def run(adata, project=None, **params):
@@ -38,23 +50,37 @@ def run(adata, project=None, **params):
         universe = set(d[p["id_col"]].astype(str))
         n = len(universe)
         rows = []
+        members_map: dict[str, set[str]] = {}
         for direction, mask in (("up", d.log2FoldChange > p["lfc"]), ("down", d.log2FoldChange < -p["lfc"])):
             hits = set(d.loc[(d.padj < p["padj"]) & mask, p["id_col"]].astype(str))
             for s, members in net_use.groupby("source")["target"]:
                 m = set(map(str, members)) & universe
                 if len(m) < p["min_size"]:
                     continue
+                members_map[str(s)] = m
                 k = len(m & hits)
                 pv = hypergeom.sf(k - 1, n, len(m), len(hits)) if k else 1.0
-                rows.append({"set": s, "direction": direction, "overlap": k, "set_size": len(m),
-                             "n_hits": len(hits), "pvalue": pv,
-                             "features": ";".join(sorted(m & hits))})
+                fe = (k / len(hits)) / (len(m) / n) if (k and len(hits) and n) else 0.0
+                rows.append({
+                    "set": s,
+                    "direction": direction,
+                    "overlap": k,
+                    "set_size": len(m),
+                    "n_hits": len(hits),
+                    "n_background": n,
+                    "fold_enrichment": round(float(fe), 6),
+                    "odds_ratio": round(float(_odds_ratio(k, len(hits), len(m), n)), 6),
+                    "pvalue": pv,
+                    "features": ";".join(sorted(m & hits)),
+                })
         t = pd.DataFrame(rows)
         if t.empty:
             continue
         t["padj"] = enrich.bh(t["pvalue"])
         t["score"] = t["overlap"] / t["set_size"] * t["direction"].map({"up": 1, "down": -1})
-        t = t.sort_values(["padj", "pvalue"]).reset_index(drop=True)
+        t = t.sort_values(["padj", "pvalue", "fold_enrichment"], ascending=[True, True, False]).reset_index(drop=True)
+        if p.get("deduplicate_jaccard") is not None:
+            t = enrich.deduplicate_sets_jaccard(t, members_map, float(p["deduplicate_jaccard"]), set_col="set")
         out[group] = t
         if project is not None:
             suffix = f"_{group}" if group else ""

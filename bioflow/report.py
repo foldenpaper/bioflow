@@ -136,7 +136,16 @@ def _de_tables(project) -> dict[str, pd.DataFrame]:
     out = {}
     tdir = project / "results" / "tables"
     if tdir.exists():
-        for p in sorted(list(tdir.rglob("de_*.csv")) + list(tdir.rglob("de_*.tsv"))):
+        cands = sorted({
+            *tdir.rglob("de.csv"),
+            *tdir.rglob("de.tsv"),
+            *tdir.rglob("de_*.csv"),
+            *tdir.rglob("de_*.tsv"),
+        })
+        for p in cands:
+            rel = p.relative_to(tdir).parts
+            if any(part.startswith("_") for part in rel[:-1]) or p.stem in {"de_skipped", "de_design"}:
+                continue
             try:
                 df = pd.read_csv(p, sep="\t" if p.suffix == ".tsv" else ",", encoding="utf-8-sig",
                                  encoding_errors="replace")
@@ -144,9 +153,9 @@ def _de_tables(project) -> dict[str, pd.DataFrame]:
                 continue
             norm = _normalize_de_df(df)
             if norm is not None and not norm.empty:
-                rel = p.relative_to(tdir).parts
-                norm = norm.assign(_dataset=rel[0] if len(rel) > 1 else "")
-                key = p.stem.removeprefix("de_")
+                ds_part = rel[0] if len(rel) > 1 else ""
+                norm = norm.assign(_dataset=ds_part)
+                key = (ds_part or "bulk") if p.stem == "de" else p.stem.removeprefix("de_")
                 out[key] = pd.concat([out[key], norm], ignore_index=True) if key in out else norm
     man_f = project / "import_manifest.json"
     if man_f.exists():

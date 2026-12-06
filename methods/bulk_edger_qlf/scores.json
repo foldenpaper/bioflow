@@ -1,0 +1,16 @@
+{
+ "card": "bulk_edger_qlf",
+ "latest": {},
+ "history": [
+  {
+   "date": "2026-12-06T02:57:54+00:00",
+   "bioflow": "0.47.0",
+   "commit": "dc4be1f1fc64e5fb773d5d2b14025ffb1fdb761f",
+   "cases": {
+    "edger_qlf_planted_de": "skipped",
+    "edger_qlf_null": "skipped",
+    "edger_qlf_requires_contrast": "skipped"
+   }
+  }
+ ]
+}

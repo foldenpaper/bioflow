@@ -8,7 +8,8 @@ from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
 DEFAULTS = dict(de_key="bulk_de", gene_sets="hallmark", organism="human", stat="stat", tmin=10,
-                top=10, times=1000, seed=0, prefix="gsea", curves=True, max_curves=12, rank_bins=200)
+                top=10, times=1000, seed=0, prefix="gsea", curves=True, max_curves=12, rank_bins=200,
+                deduplicate_jaccard=None)
 
 
 def _safe(s):
@@ -49,6 +50,12 @@ def run(adata, project=None, **params):
         t["n_leading_edge"] = n_le
         t["leading_edge"] = le_str
         t = t.assign(_a=-t["score"].abs()).sort_values(["padj", "pvalue", "_a"]).drop(columns="_a").reset_index(drop=True)
+        if p.get("deduplicate_jaccard") is not None:
+            le_sets = {
+                s_name: (set(re_cache[s_name]["leading_edge"]) or set(by_source.get(s_name, [])))
+                for s_name in t["set"]
+            }
+            t = enrich.deduplicate_sets_jaccard(t, le_sets, float(p["deduplicate_jaccard"]), set_col="set")
         out[group] = t
         cmp_name = str(group) if group else "contrast"
         cached_groups.append((cmp_name, stats_s, t, re_cache))

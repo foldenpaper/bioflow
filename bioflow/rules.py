@@ -47,8 +47,11 @@ def choose(f: dict, recipe: str) -> list[dict]:
                            "per-sample MAD on counts, genes, top-20 share; mt cap "
                            + ("5 % (nuclei)" if sn else "from the data (median + 3 MAD, 10–50 %)")))
         steps.append(_step("doublets", "doublet_scrublet", "droplet data: Scrublet per sample (benchmark: flags about 1 in 5 doublets, so removal is partial)",
-                           [(None, "skip (plate-based or already filtered)")]))
+                           [("doublet_scdblfinder", "higher heterotypic doublet recall via Bioconductor scDblFinder (R)"),
+                            (None, "skip (plate-based or already filtered)")]))
         steps.append(_step("normalize", "normalize_hvg_pca", "log-normalize, seurat_v3 HVGs per sample, PCA"))
+        accel = str(f.get("accel") or ("cuda" if f.get("gpu") else "cpu")).lower()
+        has_scvi_accel = bool(f.get("gpu")) or accel == "cuda" or (accel == "tpu" and bool(f.get("tpu_xla", True)))
         if f["n_batches"] <= 1:
             steps.append(_step("integration", None, "one batch: no integration",
                                [("harmony_integration", "if samples still separate by sample in the UMAP")]))
@@ -57,14 +60,15 @@ def choose(f: dict, recipe: str) -> list[dict]:
                                "each batch holds one condition: integrating would remove the condition "
                                "effect too (decision logged)",
                                [("harmony_integration", "only if the user accepts losing the condition signal")]))
-        elif f.get("gpu") and f.get("est_cells", 0) >= SCVI_MIN_CELLS:
+        elif has_scvi_accel and f.get("est_cells", 0) >= SCVI_MIN_CELLS:
+            accel_label = "TPU" if accel == "tpu" else "GPU"
             steps.append(_step("integration", "scvi_integration",
-                               f"{f['n_batches']} batches, ~{f['est_cells']:,} cells and a GPU: scVI",
+                               f"{f['n_batches']} batches, ~{f['est_cells']:,} cells and a {accel_label}: scVI",
                                [("harmony_integration", "faster, CPU")]))
         else:
             steps.append(_step("integration", "harmony_integration",
                                f"{f['n_batches']} batches: Harmony on PCA",
-                               [("scvi_integration", "large data with a GPU")]))
+                               [("scvi_integration", "large data with a GPU or TPU (scvi-tools[tpu])")]))
         steps.append(_step("annotation", "leiden_marker_annotation",
                            "Leiden clusters named by marker scores from plan markers",
                            [("celltypist_reference_annotation", "human data with a matching CellTypist model")]))
@@ -72,10 +76,11 @@ def choose(f: dict, recipe: str) -> list[dict]:
     elif recipe == "spatial_condition":
         steps.append(_step("qc", "qc_mad_filtering", "per-section MAD; mt cap from the data"))
         steps.append(_step("normalize", "normalize_hvg_pca", "log-normalize, HVGs, PCA"))
-        steps.append(_step("domains", "leiden_marker_annotation", "expression clusters named by marker programs"))
+        steps.append(_step("domains", "leiden_marker_annotation", "expression clusters named by marker programs",
+                           [("banksy_spatial_domains", "spatially informed niche/domain segmentation (Visium HD, Xenium, CosMx)")]))
         steps.append(_step("stats", "squidpy_spatial_stats", "neighbourhood enrichment per section"))
-        steps.append(_step("deconvolution", None, "not by default (needs a matched sc reference and a GPU)",
-                           [("cell2location_deconvolution", "with a same-organism sc dataset in the plan and a GPU")]))
+        steps.append(_step("deconvolution", None, "not by default (needs a matched sc reference and a CUDA GPU)",
+                           [("cell2location_deconvolution", "with a same-organism sc dataset in the plan and a CUDA GPU")]))
         steps.append(_de(f, "sections", "cluster or gradient tertile"))
     elif recipe == "bulk_condition":
         steps += _bulk_steps(f)
@@ -99,7 +104,10 @@ def _bulk_steps(f: dict) -> list[dict]:
     covariate = f["n_batches"] > 1 and not f.get("batch_confounded")
     design = "~ batch + condition" if covariate else "~ condition"
     if f["min_reps"] >= MIN_REPS_DE:
-        alts = [("bulk_wilcoxon", f"human cohort with >= {LARGE_COHORT} per group (Li et al. 2022)")]
+        alts = [
+            ("bulk_edger_qlf", "edgeR quasi-likelihood F-test in Python (InMoose)"),
+            ("bulk_wilcoxon", f"human cohort with >= {LARGE_COHORT} per group (Li et al. 2022)"),
+        ]
         why = f"{f['min_reps']}+ samples per group: PyDESeq2, design {design}"
         if f["min_reps"] >= LARGE_COHORT and not covariate:
             why += (f"; with {f['min_reps']} per group a rank test is offered if these are human donors, "
@@ -108,7 +116,8 @@ def _bulk_steps(f: dict) -> list[dict]:
     elif f["min_reps"] == 2:
         steps.append(_step("de", None, f"only 2 samples in the smallest group (< {MIN_REPS_DE}): descriptive "
                                        "fold changes, no test",
-                           [("bulk_deseq2", "exploratory DE with 2 vs 2, labelled exploratory")]))
+                           [("bulk_deseq2", "exploratory DE with 2 vs 2, labelled exploratory"),
+                            ("bulk_edger_qlf", "exploratory edgeR QLF with 2 vs 2")]))
     else:
         steps.append(_step("de", None, f"{f['min_reps']} sample in the smallest group: descriptive only"))
     org_base = str(f.get("organism") or "").strip().lower().split("(")[0].strip()
@@ -137,6 +146,10 @@ def _bulk_steps(f: dict) -> list[dict]:
     else:
         steps.append(_step("deconvolution", None, "no matched single-cell reference in the plan",
                            [("bulk_deconvolution_nnls", "after adding an annotated sc dataset of the same tissue")]))
+    if f.get("has_survival"):
+        steps.append(_step("survival", "survival_cox_km",
+                           "follow-up time and event status available: Kaplan-Meier + multivariable Cox PH",
+                           [(None, "skip")]))
     return steps
 
 
@@ -164,21 +177,27 @@ def _omics_steps(f: dict) -> list[dict]:
                            "pathway over-representation against the measured metabolites" if f.get("has_sets")
                            else "no metabolite pathway sets in the plan yet (enrichment.sets)",
                            [("ora_hypergeom", "after adding pathway sets mapped to the metabolite ids")]))
+    if f.get("has_survival"):
+        steps.append(_step("survival", "survival_cox_km",
+                           "follow-up time and event status available: Kaplan-Meier + multivariable Cox PH",
+                           [(None, "skip")]))
     return steps
 
 
 def features(sheet_rows: list[dict], modality: str, gpu: bool = False, est_cells: int = 0,
-             organism: str | None = None, sc_reference: str | None = None) -> dict:
+             organism: str | None = None, sc_reference: str | None = None,
+             accel: str | None = None) -> dict:
     conds = [r["condition"] for r in sheet_rows]
     groups = {c: conds.count(c) for c in dict.fromkeys(conds)}
     batches = {}
     for r in sheet_rows:
         batches.setdefault(r.get("batch") or "_", set()).add(r["condition"])
     confounded = len(batches) > 1 and all(len(v) == 1 for v in batches.values()) and len(groups) > 1
+    eff_accel = accel or ("cuda" if gpu else "cpu")
     return {"modality": modality, "n_samples": len(sheet_rows), "groups": groups,
             "min_reps": min(groups.values()) if groups else 0, "n_batches": len(batches),
-            "batch_confounded": confounded, "gpu": gpu, "est_cells": est_cells,
-            "organism": organism, "sc_reference": sc_reference}
+            "batch_confounded": confounded, "gpu": bool(gpu or eff_accel == "cuda"), "accel": eff_accel,
+            "est_cells": est_cells, "organism": organism, "sc_reference": sc_reference}
 
 
 def card_for(steps: list[dict], step: str, default=None):

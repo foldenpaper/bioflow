@@ -1,0 +1,69 @@
+id: bulk_edger_qlf
+title: InMoose edgeR quasi-likelihood F-test differential expression
+slot: 04_differential
+modalities:
+- bulk
+- bulk RNA-seq
+status: contract
+default: false
+language: python
+when_to_use: >
+  Bulk RNA-seq raw count cohorts (>= 3 biological replicates per group) when cross-checking PyDESeq2
+  against edgeR quasi-likelihood F-tests in pure Python (InMoose) or modelling overdispersed counts
+  with robust empirical Bayes QL dispersion shrinkage.
+when_not_to_use: >
+  Pre-normalized TPM/FPKM/log matrices; single-cell cell-level matrices without pseudobulk aggregation;
+  confounded batch designs where condition and batch cannot be separated.
+requires:
+  raw_counts: false
+  layers:
+  - counts
+  obs:
+  - sample
+  - condition
+  obsm: []
+  min_reps_per_group: 2
+  gpu: false
+  packages:
+  - inmoose
+inputs:
+- AnnData (samples x genes) with integer raw counts in layers['counts'] and sample/condition metadata in obs
+outputs:
+- uns['bulk_de'], uns['de_design']; table de.csv; plot_data volcano.csv, top_genes.csv
+pitfalls:
+- Supply common/trended NB dispersion to glmQLFit (never tagwise NB dispersion) because gene-wise variance is estimated at the quasi-likelihood stage.
+- InMoose is licensed under GPL-3.0; install as an external optional package (`pip install inmoose`) when selecting this card.
+source:
+  citation: Colange et al., BMC Bioinformatics, 2025 (porting Chen, Lun & Smyth, F1000Research 2016)
+  doi: 10.1186/s12859-025-06180-7
+  pmid: '40551220'
+  repo: https://github.com/epigenelabs/inmoose
+receipts:
+  test: ''
+  verified_on: ''
+  versions: {}
+benchmark:
+- case: edger_qlf_planted_de
+  tier: toy
+  why: planted fold changes in simulated negative-binomial bulk RNA-seq counts must be recovered accurately with low background false positives
+  params:
+    treated: IR
+    reference: Sham
+  pass:
+    planted_recall: '>= 0.9'
+    median_lfc_error: '<= 0.35'
+    background_false_positive_share: '<= 0.05'
+- case: edger_qlf_null
+  tier: trap
+  why: null count cohorts with no planted condition effect must maintain calibrated FDR
+  params:
+    treated: IR
+    reference: Sham
+  pass:
+    false_positive_share: '<= 0.05'
+- case: edger_qlf_requires_contrast
+  tier: trap
+  why: missing explicit treated/reference contrast must be refused
+  params: {}
+  pass:
+    refused: '== 1'

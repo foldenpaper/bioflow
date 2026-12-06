@@ -10,17 +10,18 @@ import numpy as np
 import pandas as pd
 
 from bioflow.figures import save_plot_data
-from bioflow.methods import require_contrast
+from bioflow.methods import default_n_cpus, require_contrast
 from bioflow.omics import sample_design
 from bioflow.project import table_path
 
 DEFAULTS = dict(sample_key="sample", group_key="cell_type", condition_key="condition",
                 treated=None, reference=None, min_cells=10, min_counts=1000, min_reps=2,
                 min_count=10, min_total_count=15, alpha=0.05, top_genes=12,
-                covariates=(), exclude=("Unassigned",))
+                covariates=(), exclude=("Unassigned",), n_cpus=None, shrink_lfc=True)
 
 
 def run(adata, project=None, **params):
+    import warnings
     p = {**DEFAULTS, **params}
     p["treated"], p["reference"] = require_contrast(adata, p["condition_key"], p["treated"], p["reference"])
     if "counts" not in adata.layers:
@@ -56,17 +57,31 @@ def run(adata, project=None, **params):
             continue
         typed_meta = typed_meta.loc[sub_samples].copy()
         typed_meta.index = sub.obs_names
+        typed_meta[condition] = pd.Categorical(
+            typed_meta[condition].astype(str), categories=[str(p["reference"]), str(p["treated"])]
+        )
         dc.pp.filter_by_expr(sub, group=condition, min_count=p["min_count"],
                              min_total_count=p["min_total_count"])
         counts = pd.DataFrame(np.asarray(sub.X, dtype=int), index=sub.obs_names, columns=sub.var_names)
         designs[str(ct)] = {"formula": formula, "dropped_constant": dropped}
+        workers = default_n_cpus(p["n_cpus"], n_features=counts.shape[1])
         dds = DeseqDataSet(counts=counts, metadata=typed_meta, design=formula,
-                           refit_cooks=True, inference=DefaultInference(n_cpus=1), quiet=True)
+                           refit_cooks=True, inference=DefaultInference(n_cpus=workers), quiet=True)
         dds.deseq2()
         st = DeseqStats(dds, contrast=[condition, p["treated"], p["reference"]],
                         alpha=p["alpha"], quiet=True)
         st.summary()
-        res = st.results_df.rename_axis("gene").reset_index()
+        raw_df = st.results_df.copy()
+        res = raw_df.rename_axis("gene").reset_index()
+        if p.get("shrink_lfc", True):
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    st.lfc_shrink()
+                res["log2FC_shrunk"] = st.results_df["log2FoldChange"].reindex(raw_df.index).to_numpy()
+                res["lfcSE_shrunk"] = st.results_df["lfcSE"].reindex(raw_df.index).to_numpy()
+            except Exception:
+                pass
         res.insert(1, "cell_type", ct)
         res["n_samples_treated"] = int(reps[p["treated"]])
         res["n_samples_reference"] = int(reps[p["reference"]])

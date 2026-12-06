@@ -23,10 +23,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.4,
+   "seconds": 10.4,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T17:58:05+08:00"
+   "date": "2026-12-06T02:44:20+00:00"
   },
   "bulk_null": {
    "case": "bulk_null",
@@ -40,10 +40,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.4,
+   "seconds": 2.9,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T17:58:05+08:00"
+   "date": "2026-12-06T02:44:20+00:00"
   },
   "bulk_reversed": {
    "case": "bulk_reversed",
@@ -57,10 +57,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.4,
+   "seconds": 2.9,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T17:58:05+08:00"
+   "date": "2026-12-06T02:44:20+00:00"
   },
   "public_pasilla_knockdown": {
    "case": "public_pasilla_knockdown",
@@ -86,6 +86,16 @@
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T02:44:20+00:00",
+   "bioflow": "0.47.0",
+   "commit": "9c145f8c642b500f1c329879394dd50c52d57f4a",
+   "cases": {
+    "bulk_planted_de": "pass",
+    "bulk_null": "pass",
+    "bulk_reversed": "pass"
+   }
+  },
   {
    "date": "2026-12-02T17:58:05+08:00",
    "bioflow": "0.37.0",
