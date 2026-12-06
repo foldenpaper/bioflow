@@ -29,6 +29,7 @@ SLOTS = {
     "11_enrichment": "Gene set enrichment, pathway and transcription-factor activity",
     "12_composition": "Cell-type composition of bulk samples (deconvolution)",
     "13_targets": "Candidate target ranking from combined evidence (hypotheses, not validation)",
+    "14_survival": "Clinical survival, time-to-event, and prognostic modeling",
     "23_multiomics": "Multi-omics and multimodal integration",
     "24_docking": "Molecular docking and structure-based screening",
 }
@@ -39,6 +40,75 @@ STATUSES = {
 }
 REQUIRED = ["id", "title", "slot", "modalities", "status", "language", "when_to_use",
             "when_not_to_use", "requires", "inputs", "outputs", "source"]
+_IMPORT_NAMES = {
+    "pyyaml": "yaml",
+    "scikit-learn": "sklearn",
+    "scikit-image": "skimage",
+    "scikit-misc": "skmisc",
+    "scvi-tools": "scvi",
+    "python-docx": "docx",
+}
+
+
+def default_n_cpus(requested: int | None = None, *, n_features: int | None = None, cap: int = 8) -> int:
+    """Choose worker count for multi-core inference without spawning workers on tiny toy matrices."""
+    import os
+    if requested is not None and int(requested) >= 1:
+        return int(requested)
+    env = (os.environ.get("BIOFLOW_N_CPUS") or "").strip()
+    if env.isdigit() and int(env) >= 1:
+        return int(env)
+    if n_features is not None and int(n_features) < 300:
+        return 1
+    return max(1, min(os.cpu_count() or 1, int(cap)))
+
+
+def detect_accelerator() -> str:
+    """Return active accelerator kind: 'cuda', 'tpu', 'mps', or 'cpu'."""
+    import os
+    override = (os.environ.get("BIOFLOW_ACCELERATOR") or "").strip().lower()
+    if override in {"cuda", "tpu", "mps", "cpu"}:
+        return override
+    if (
+        os.environ.get("COLAB_TPU_ADDR")
+        or os.environ.get("TPU_NAME")
+        or (os.environ.get("PJRT_DEVICE") or "").upper() == "TPU"
+        or Path("/dev/accel0").exists()
+    ):
+        return "tpu"
+    if importlib.util.find_spec("torch") is not None:
+        try:
+            import torch
+            if torch.cuda.is_available():
+                return "cuda"
+            if getattr(torch.backends, "mps", None) and torch.backends.mps.is_available():
+                return "mps"
+        except Exception:
+            pass
+    if Path("/dev/nvidia0").exists():
+        return "cuda"
+    return "cpu"
+
+
+def tpu_xla_ready() -> bool:
+    """True when running on a TPU host with PyTorch/XLA (`torch_xla`) importable."""
+    return detect_accelerator() == "tpu" and importlib.util.find_spec("torch_xla") is not None
+
+
+def check_packages(card: dict) -> list[str]:
+    """Return missing Python packages declared in card['requires']['packages']."""
+    if card.get("language") == "r":
+        return check_r(card)
+    pkgs = (card.get("requires") or {}).get("packages") or []
+    missing = []
+    for pkg in pkgs:
+        base = str(pkg).split("[", 1)[0].split(">", 1)[0].split("<", 1)[0].split("=", 1)[0].strip()
+        if not base or base.startswith("UNVERIFIED"):
+            continue
+        mod_name = _IMPORT_NAMES.get(base.lower(), base.replace("-", "_"))
+        if importlib.util.find_spec(mod_name) is None:
+            missing.append(base)
+    return [f"missing package(s): {', '.join(missing)}"] if missing else []
 
 
 # card id -> folder that stands in for methods/<id>/ (a challenger in the arena, bioflow.arena)
@@ -144,19 +214,35 @@ def search(modality: str | None = None, slot: str | None = None, keyword: str | 
     return sorted(out, key=lambda c: (c["slot"], not c.get("default", False), c["id"]))
 
 
-def _is_integer_counts(X) -> bool:
+def _sample_values(X, limit: int = 100000) -> np.ndarray:
     data = X.data if hasattr(X, "data") and not isinstance(X, np.ndarray) else np.asarray(X)
-    sample = np.asarray(data).ravel()[:100000]
-    return sample.size > 0 and np.all(sample >= 0) and np.allclose(sample, np.round(sample))
+    return np.asarray(data, dtype=float).ravel()[:limit]
 
 
-def check_requires(card: dict, adata, params: dict | None = None) -> list[str]:
+def _is_integer_counts(X) -> bool:
+    sample = _sample_values(X)
+    return sample.size > 0 and np.all(np.isfinite(sample)) and np.all(sample >= 0) and np.allclose(sample, np.round(sample))
+
+
+def check_requires(card: dict, adata, params: dict | None = None, *, check_env: bool = False) -> list[str]:
     """Return unmet requirements of a card for this AnnData (empty list = OK)."""
     r = card.get("requires") or {}
     params = params or {}
     missing = []
     if r.get("raw_counts") and not _is_integer_counts(adata.X):
         missing.append(".X must hold raw integer counts")
+    norm = r.get("normalized")
+    if norm and hasattr(adata, "X"):
+        sample = _sample_values(adata.X)
+        if sample.size > 0:
+            if not np.isfinite(sample).all():
+                missing.append(".X contains non-finite values")
+            elif norm == "log1p_1e4":
+                uns_logged = isinstance(getattr(adata, "uns", None), dict) and "log1p" in adata.uns
+                if np.any(sample < -1e-6):
+                    missing.append(".X must hold non-negative log1p_1e4 normalized values")
+                elif not uns_logged and (float(sample.max()) > 25.0 or (_is_integer_counts(adata.X) and float(sample.max()) >= 10.0)):
+                    missing.append(".X must be log1p_1e4 normalized (got raw integer counts or unnormalized scale)")
     for layer in r.get("layers", []):
         if layer not in adata.layers:
             missing.append(f"layers['{layer}'] missing")
@@ -180,7 +266,79 @@ def check_requires(card: dict, adata, params: dict | None = None) -> list[str]:
                 missing.append(f"needs >= {n} biological replicates per group; got {low.to_dict()}")
     if r.get("min_samples") and "sample" in adata.obs and adata.obs["sample"].nunique() < r["min_samples"]:
         missing.append(f"needs >= {r['min_samples']} samples")
+    if check_env:
+        gpu_req = r.get("gpu")
+        accel = detect_accelerator()
+        if gpu_req == "cuda" and accel != "cuda":
+            missing.append(f"needs a CUDA GPU runtime (detected {accel})")
+        elif gpu_req in (True, "cuda_or_tpu"):
+            if accel == "tpu" and not tpu_xla_ready():
+                missing.append("TPU detected without torch_xla (install scvi-tools[tpu] or use a CUDA GPU)")
+            elif accel not in ("cuda", "tpu"):
+                missing.append(f"needs a GPU or TPU accelerator (detected {accel})")
+        missing.extend(check_packages(card))
     return missing
+
+
+def plan_install_spec(plan_doc: dict | None, *, accel: str | None = None) -> dict:
+    """Compute minimal pyproject extras and standalone packages required by an approved plan.yaml."""
+    accel = accel or detect_accelerator()
+    if not isinstance(plan_doc, dict) or not plan_doc.get("datasets"):
+        return {"extras": ["sc", "spatial", "multiomics", "paper"], "packages": []}
+    extras = {"sc", "paper"}
+    packages: list[str] = []
+    cards_by_id = {c["id"]: c for c in load_cards()}
+    used_cards: set[str] = set()
+    for ds in plan_doc.get("datasets") or []:
+        rec = ds.get("recipe") or ""
+        if rec == "spatial_condition" or ds.get("modality") == "spatial":
+            extras.add("spatial")
+        if rec == "omics_condition" or ds.get("modality") in ("proteomics", "metabolomics"):
+            extras.add("multiomics")
+        for st in ds.get("steps") or []:
+            if st.get("card"):
+                used_cards.add(str(st["card"]))
+    for st in ((plan_doc.get("joint") or {}).get("steps") or []):
+        if st.get("card"):
+            used_cards.add(str(st["card"]))
+            extras.add("multiomics")
+    extra_group_pkgs = {"liana", "celltypist", "harmonypy", "scvi-tools", "cell2location", "enrichmap"}
+    covered_by_groups = {
+        "scanpy", "anndata", "igraph", "leidenalg", "scikit-misc", "scikit-image", "decoupler", "pydeseq2",
+        "squidpy", "statsmodels", "scikit-learn", "h5py", "pyarrow", "python-docx", "openpyxl",
+        "scipy", "pandas", "numpy", "matplotlib", "pyyaml", "requests", "filelock",
+    }
+    for cid in sorted(used_cards):
+        card = cards_by_id.get(cid)
+        if not card or card.get("language") == "r":
+            continue
+        for raw_pkg in ((card.get("requires") or {}).get("packages") or []):
+            pkg = str(raw_pkg).strip()
+            base = pkg.split("[", 1)[0].split(">", 1)[0].split("<", 1)[0].split("=", 1)[0].strip()
+            if not base or base.startswith("UNVERIFIED") or base in covered_by_groups:
+                continue
+            if base == "scvi-tools" and accel == "tpu":
+                packages.append("scvi-tools[tpu]")
+            elif base in extra_group_pkgs or base not in covered_by_groups:
+                packages.append(pkg)
+    if any(ds.get("modality") in ("bulk", "bulk RNA-seq") for ds in (plan_doc.get("datasets") or [])):
+        extras.add("multiomics")
+    return {"extras": sorted(extras), "packages": list(dict.fromkeys(packages))}
+
+
+def colab_install_command(repo: str, plan_doc: dict | None = None, *, accel: str | None = None) -> str:
+    """Build fast Colab install shell command preferring `uv pip install --system` and plan-scoped extras."""
+    import shlex
+    spec = plan_install_spec(plan_doc, accel=accel)
+    ext = ",".join(spec["extras"])
+    target = f"{repo}[{ext}]" if ext else repo
+    targets = " ".join(shlex.quote(x) for x in [target, *spec["packages"]])
+    return (
+        "pip freeze | grep -iE '^(pandas|numpy)==' > /tmp/colab_pins.txt; "
+        f"if command -v uv >/dev/null 2>&1; then "
+        f"uv pip install --system -q -e {targets} -c /tmp/colab_pins.txt; "
+        f"else pip -q install -e {targets} -c /tmp/colab_pins.txt; fi"
+    )
 
 
 def require_contrast(adata, condition_key: str, treated, reference) -> tuple[str, str]:
