@@ -71,6 +71,8 @@ def main(argv=None):
     a.add_argument("--tier", default="toy,trap", help="comma list of toy, trap, public (public downloads data: Colab)")
     a.add_argument("--list", action="store_true", help="show each card's benchmark coverage and latest grade")
     a.add_argument("--dry", action="store_true", help="run but do not write scores.json")
+    a.add_argument("--arena", action="store_true",
+                   help="compare each named card with its challenger in learn/inbox/<id>/ (writes arena.json)")
 
     a = sub.add_parser("report", help="create report.md or check its numbers")
     a.add_argument("project")
@@ -297,10 +299,17 @@ def main(argv=None):
     b.add_argument("--days", type=int); b.add_argument("--top", type=int, default=25)
     b.add_argument("--source", nargs="*", default=["pubmed", "biorxiv"], choices=["pubmed", "biorxiv"])
     lsub.add_parser("inbox", help="list proposals waiting for review (default)")
-    b = lsub.add_parser("accept", help="accept: learn accept card|lesson <id>")
-    b.add_argument("kind", choices=["card", "lesson"]); b.add_argument("id"); b.add_argument("--note", default="")
-    b = lsub.add_parser("reject", help="reject: learn reject card|lesson <id> --reason ...")
-    b.add_argument("kind", choices=["card", "lesson"]); b.add_argument("id"); b.add_argument("--reason", default="")
+    b = lsub.add_parser("accept", help="accept: learn accept card|lesson|check <id>")
+    b.add_argument("kind", choices=["card", "lesson", "check"]); b.add_argument("id"); b.add_argument("--note", default="")
+    b = lsub.add_parser("reject", help="reject: learn reject card|lesson|check <id> --reason ...")
+    b.add_argument("kind", choices=["card", "lesson", "check"]); b.add_argument("id"); b.add_argument("--reason", default="")
+    b = lsub.add_parser("challenge", help="start an improved version of a card in learn/inbox/<id>/ (then edit, bench --arena)")
+    b.add_argument("card"); b.add_argument("--why", required=True, help="the failing case or finding it fixes")
+    b.add_argument("--by", default="agent")
+    b = lsub.add_parser("propose-check", help="queue a new benchmark case found from a flaw (check.yaml + case.py)")
+    b.add_argument("spec", help="check.yaml: case, tier, why, origin, source, applies_to {card: {pass, params}}")
+    b.add_argument("code", help="case.py registering @case(<name>) (imports from bioflow.bench_cases)")
+    b.add_argument("--no-preview", action="store_true"); b.add_argument("--by", default="agent")
     b = lsub.add_parser("propose-lesson", help="queue a lesson for review in learn/inbox (never edits LESSONS.md)")
     b.add_argument("text"); b.add_argument("--why", required=True); b.add_argument("--applies-to", required=True)
     b.add_argument("--source", required=True, help="run id, file:line, DOI or PMID the lesson rests on")
@@ -707,6 +716,20 @@ def main(argv=None):
             x = learn.propose_lesson(args.text, args.why, args.applies_to, args.source, args.found_by,
                                      lid=args.lid, origin=args.origin, supersedes=args.supersedes)
             print(f"queued lesson {x['id']}" + (" (replaces an existing lesson)" if x.get("action") == "supersede" else ""))
+        elif w == "challenge":
+            from . import arena
+            d = arena.challenge(args.card, args.why, by=args.by)
+            print(f"challenger in {d}: edit its run.py (benchmark cases may be added, never dropped or loosened), "
+                  f"then run: python -m bioflow bench --arena {args.card}")
+        elif w == "propose-check":
+            from pathlib import Path
+            import yaml
+            from . import checks
+            spec = yaml.safe_load(Path(args.spec).read_text(encoding="utf-8"))
+            d = checks.propose(spec, Path(args.code).read_text(encoding="utf-8"), by=args.by,
+                               run_preview=not args.no_preview)
+            print(checks.summary_md(yaml.safe_load((d / "check.yaml").read_text(encoding="utf-8"))))
+            print(f"queued in {d}; the user reviews it in the notebook (知识库 → 待审核)")
         elif w == "check":
             bad = learn.check()
             print(json.dumps(bad or {"ok": True}, indent=2, ensure_ascii=False))
@@ -719,7 +742,10 @@ def main(argv=None):
                       + (f"\tPROBLEMS: {'; '.join(c['problems'])}" if c["problems"] else ""))
             for x in ib["lessons"]:
                 print(f"lesson\t{x['id']}\t{x['text'][:90]}")
-            if not ib["cards"] and not ib["lessons"]:
+            for x in ib["checks"]:
+                print(f"check\t{x['case']}\t{x['tier']}\t{', '.join(x.get('applies_to') or {})}"
+                      + (f"\tcatches {', '.join(x['caught'])}" if x["caught"] else ""))
+            if not ib["cards"] and not ib["lessons"] and not ib["checks"]:
                 print("inbox empty")
         return
     if args.cmd == "decisions":
@@ -1034,6 +1060,16 @@ def main(argv=None):
         bad = [t for t in tiers if t not in bench.TIERS]
         if bad:
             sys.exit(f"unknown tier {bad}; use {', '.join(bench.TIERS)}")
+        if args.arena:
+            from . import arena
+            if not args.cards:
+                sys.exit("name the card(s): bench --arena <card>")
+            verdicts = []
+            for cid in args.cards:
+                res = arena.compare(cid, tiers=tiers, write=not args.dry)
+                print(arena.summary_md(res))
+                verdicts.append(res["verdict"])
+            sys.exit(0 if all(v == "win" for v in verdicts) else 1)
         res = bench.run(args.cards or None, tiers=tiers, write=not args.dry)
         run_ = [r for r in res if not r.get("skipped")]
         failed = [r for r in run_ if not r["ok"]]

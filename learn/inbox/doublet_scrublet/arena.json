@@ -1,0 +1,222 @@
+{
+ "card": "doublet_scrublet",
+ "date": "2026-12-06T02:40:53+00:00",
+ "tiers": [
+  "toy",
+  "trap",
+  "public"
+ ],
+ "champion_version": 1,
+ "challenger_version": 2,
+ "fingerprint": "5d2f7c2b0d1062c9",
+ "verdict": "win",
+ "reasons": [
+  "improved: sc_doublet_planted, sc_doublet_none"
+ ],
+ "problems": [],
+ "rows": [
+  {
+   "case": "sc_doublet_planted",
+   "tier": "toy",
+   "why": "8 % planted heterotypic doublets per sample must score high and mostly be flagged; singlets stay",
+   "new_case": false,
+   "change": "fixed",
+   "better": [
+    "auroc 0.8191→0.9459",
+    "recall 0.1985→0.5221",
+    "singlets_flagged 0.0303→0.0048"
+   ],
+   "worse": [],
+   "champion": {
+    "ok": false,
+    "metrics": {
+     "auroc": {
+      "value": 0.8191,
+      "rule": ">= 0.9",
+      "ok": false
+     },
+     "recall": {
+      "value": 0.1985,
+      "rule": ">= 0.5",
+      "ok": false
+     },
+     "singlets_flagged": {
+      "value": 0.0303,
+      "rule": "<= 0.05",
+      "ok": true
+     }
+    },
+    "error": "",
+    "skipped": ""
+   },
+   "challenger": {
+    "ok": true,
+    "metrics": {
+     "auroc": {
+      "value": 0.9459,
+      "rule": ">= 0.9",
+      "ok": true
+     },
+     "recall": {
+      "value": 0.5221,
+      "rule": ">= 0.5",
+      "ok": true
+     },
+     "singlets_flagged": {
+      "value": 0.0048,
+      "rule": "<= 0.05",
+      "ok": true
+     }
+    },
+    "error": "",
+    "skipped": ""
+   }
+  },
+  {
+   "case": "sc_doublet_none",
+   "tier": "trap",
+   "why": "with no doublets the automatic threshold must not discard a real share of cells",
+   "new_case": false,
+   "change": "better",
+   "better": [
+    "singlets_flagged 0.0398→0.0012"
+   ],
+   "worse": [],
+   "champion": {
+    "ok": true,
+    "metrics": {
+     "singlets_flagged": {
+      "value": 0.0398,
+      "rule": "<= 0.05",
+      "ok": true
+     }
+    },
+    "error": "",
+    "skipped": ""
+   },
+   "challenger": {
+    "ok": true,
+    "metrics": {
+     "singlets_flagged": {
+      "value": 0.0012,
+      "rule": "<= 0.05",
+      "ok": true
+     }
+    },
+    "error": "",
+    "skipped": ""
+   }
+  },
+  {
+   "case": "public_pbmc3k_doublet_sanity",
+   "tier": "public",
+   "why": "Scrublet flags a plausible minority of PBMC3k droplets without discarding healthy cells",
+   "new_case": false,
+   "change": "same",
+   "better": [],
+   "worse": [],
+   "champion": {
+    "ok": true,
+    "metrics": {
+     "flagged": {
+      "value": 0.0119,
+      "rule": ">= 0.01",
+      "ok": true
+     },
+     "retained": {
+      "value": 0.9881,
+      "rule": ">= 0.90",
+      "ok": true
+     }
+    },
+    "error": "",
+    "skipped": ""
+   },
+   "challenger": {
+    "ok": true,
+    "metrics": {
+     "flagged": {
+      "value": 0.0119,
+      "rule": ">= 0.01",
+      "ok": true
+     },
+     "retained": {
+      "value": 0.9881,
+      "rule": ">= 0.90",
+      "ok": true
+     }
+    },
+    "error": "",
+    "skipped": ""
+   }
+  }
+ ],
+ "challenger_results": [
+  {
+   "card": "doublet_scrublet",
+   "case": "sc_doublet_planted",
+   "tier": "toy",
+   "why": "8 % planted heterotypic doublets per sample must score high and mostly be flagged; singlets stay",
+   "metrics": {
+    "auroc": {
+     "value": 0.9459,
+     "rule": ">= 0.9",
+     "ok": true
+    },
+    "recall": {
+     "value": 0.5221,
+     "rule": ">= 0.5",
+     "ok": true
+    },
+    "singlets_flagged": {
+     "value": 0.0048,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.9,
+   "error": "",
+   "skipped": ""
+  },
+  {
+   "card": "doublet_scrublet",
+   "case": "sc_doublet_none",
+   "tier": "trap",
+   "why": "with no doublets the automatic threshold must not discard a real share of cells",
+   "metrics": {
+    "singlets_flagged": {
+     "value": 0.0012,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 1.2,
+   "error": "",
+   "skipped": ""
+  },
+  {
+   "card": "doublet_scrublet",
+   "case": "public_pbmc3k_doublet_sanity",
+   "tier": "public",
+   "why": "Scrublet flags a plausible minority of PBMC3k droplets without discarding healthy cells",
+   "metrics": {
+    "flagged": {
+     "value": 0.0119,
+     "rule": ">= 0.01",
+     "ok": true
+    },
+    "retained": {
+     "value": 0.9881,
+     "rule": ">= 0.90",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 2.4,
+   "error": "",
+   "skipped": ""
+  }
+ ]
+}

@@ -6,6 +6,7 @@ the card's structured `requires` is checked against the AnnData.
 from __future__ import annotations
 
 import importlib.util
+from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
@@ -40,13 +41,47 @@ REQUIRED = ["id", "title", "slot", "modalities", "status", "language", "when_to_
             "when_not_to_use", "requires", "inputs", "outputs", "source"]
 
 
+# card id -> folder that stands in for methods/<id>/ (a challenger in the arena, bioflow.arena)
+_OVERRIDES: dict[str, Path] = {}
+
+
+def _read_card(d: Path) -> dict:
+    c = yaml.safe_load((d / "card.yaml").read_text(encoding="utf-8"))
+    c["_dir"] = d
+    return c
+
+
 def load_cards() -> list[dict]:
     cards = []
     for f in sorted(CARDS.glob("*/card.yaml")):
-        c = yaml.safe_load(f.read_text(encoding="utf-8"))
-        c["_dir"] = f.parent
+        c = _read_card(f.parent)
+        if c.get("id") in _OVERRIDES:
+            c = _read_card(_OVERRIDES[c["id"]])
         cards.append(c)
     return cards
+
+
+@contextmanager
+def override(card_id: str, card_dir):
+    """Within the block, `get(card_id)` and `run(card_id, ...)` use the card in `card_dir` instead of
+    methods/<id>/ (used to run a challenger version through the same benchmark cases)."""
+    prev = _OVERRIDES.get(card_id)
+    _OVERRIDES[card_id] = Path(card_dir)
+    try:
+        yield _read_card(Path(card_dir))
+    finally:
+        if prev is None:
+            _OVERRIDES.pop(card_id, None)
+        else:
+            _OVERRIDES[card_id] = prev
+
+
+def version(card: dict) -> int:
+    """A card's version number (cards without the field are version 1)."""
+    try:
+        return max(1, int(card.get("version") or 1))
+    except (TypeError, ValueError):
+        return 1
 
 
 def get(card_id: str) -> dict:

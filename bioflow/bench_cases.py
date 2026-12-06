@@ -1489,3 +1489,48 @@ def trajectory_requires_root(params, workdir, cache):
     except ValueError as err:
         return {"refused": float("root_group" in str(err))}
     return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- reviewed extra cases (bioflow.checks)
+EXTRA = Path(__file__).with_name("bench_extra")
+
+
+def load_file(path) -> list[str]:
+    """Import a case file (bench_extra/<case>.py or a pending learn/inbox/checks/<case>/case.py) and
+    return the case names it registered. Loading the same file again replaces its own cases; a name
+    that an existing case already uses is refused."""
+    import importlib.util
+
+    path = Path(path)
+    modname = f"bioflow_bench_extra_{path.parent.name}_{path.stem}"
+    before = dict(REGISTRY)
+    spec = importlib.util.spec_from_file_location(modname, path)
+    mod = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(mod)
+    except Exception:
+        REGISTRY.clear(); REGISTRY.update(before)
+        raise
+    names = [k for k, v in REGISTRY.items() if v["fn"].__module__ == modname]
+    clash = [k for k in names if k in before and before[k]["fn"].__module__ != modname]
+    if clash:
+        REGISTRY.clear(); REGISTRY.update(before)
+        raise ValueError(f"{path.name}: case name already used: {', '.join(clash)}")
+    for k in names:
+        REGISTRY[k]["file"] = str(path)
+    return names
+
+
+def _load_extra() -> None:
+    if not EXTRA.is_dir():
+        return
+    for f in sorted(EXTRA.glob("*.py")):
+        if f.name.startswith("_"):
+            continue
+        try:
+            load_file(f)
+        except Exception as e:  # noqa: BLE001 - one broken reviewed case must not hide all the others
+            warnings.warn(f"bench_extra/{f.name} failed to load: {e}")
+
+
+_load_extra()

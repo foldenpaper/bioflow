@@ -213,6 +213,48 @@ def private_notes(dirs: list[Path], root: Path = ROOT) -> list[dict]:
     return out
 
 
+def upgrade_candidates(base: Path, root: Path = ROOT) -> dict:
+    """Where a tool should improve (Hyra-style): cards failing their benchmark (-> `learn challenge`) and
+    problems that keep coming back across topics (-> `learn propose-check`, a new benchmark case)."""
+    out = {"failing_cards": [], "recurring_causes": [], "recurring_review": []}
+    try:
+        from . import bench
+        inbox = Path(root) / "learn" / "inbox"
+        for r in bench.coverage():
+            if r["grade"] == "fail":
+                out["failing_cards"].append({"card": r["card"], "default": r["default"], "failed": r["failed"],
+                                             "challenger": (inbox / r["card"] / "card.yaml").exists()})
+    except Exception:  # noqa: BLE001 - the report must not fail on one broken card
+        pass
+    if not base.exists():
+        return out
+    from .reflect import collect_reflections
+    groups: dict[tuple, list] = {}
+    for e in collect_reflections(base):
+        if e.get("cause_key"):
+            groups.setdefault((e["cause_key"], e.get("card") or ""), []).append(e)
+    for (ck, card), items in sorted(groups.items()):
+        projects = sorted({x["source"]["project"] for x in items})
+        if len(items) >= 2:
+            out["recurring_causes"].append({"cause_key": ck, "card": card, "n": len(items), "projects": projects,
+                                            "example": f"{items[0]['source']['project']}/results/runs/"
+                                                       f"{items[0]['source']['run_id']}/reflection.json"})
+    seen: dict[tuple, set] = {}
+    for proj in _topics(base):
+        f = proj / "results" / "review" / "latest.json"
+        try:
+            items = json.loads(f.read_text(encoding="utf-8")).get("items") or [] if f.exists() else []
+        except (OSError, ValueError):
+            continue
+        for i in items:
+            if i.get("level") in ("block", "warn") and i.get("section") not in ("decisions",):
+                k = (i.get("section", ""), i.get("kind") or str(i.get("msg", ""))[:60])
+                seen.setdefault(k, set()).add(topic_id(proj))
+    out["recurring_review"] = [{"section": k[0], "what": k[1], "topics": sorted(v)}
+                               for k, v in sorted(seen.items(), key=lambda kv: -len(kv[1])) if len(v) >= 2]
+    return out
+
+
 def dream(base=None, root: Path = ROOT, days: int = 7, today: str | None = None, private_dirs=None,
           stale_days: int = 90, hits_path=None, propose: bool = True, write: bool = True) -> dict:
     """Run the weekly memory review. Returns the report; writes learn/dreams/<date>.{md,json}."""
@@ -238,6 +280,7 @@ def dream(base=None, root: Path = ROOT, days: int = 7, today: str | None = None,
         "lessons": lesson_health(root, base=base, hits_path=hits_path, today=today),
         "private_notes": private_notes(dirs, root=root),
         "private_dirs": [str(d) for d in dirs],
+        "upgrades": upgrade_candidates(base, root),
     }
     if write:
         out = learn.paths(root)["dreams"]
@@ -275,11 +318,27 @@ def report_md(r: dict) -> str:
     L += ["", "## Agent-private notes about analysis (move into the repository via the inbox)", ""]
     L += [f"- {p['path']}: {p['description']} [{', '.join(p['terms'])}]" for p in r["private_notes"]] or \
          [f"- none found in {', '.join(r['private_dirs']) or 'no private memory folder'}"]
+    u = r.get("upgrades") or {}
+    L += ["", "## Tools to improve (arena and new checks)", ""]
+    L += [f"- card `{c['card']}`{' (default)' if c['default'] else ''} fails {', '.join(c['failed'])}: "
+          + ("challenger pending in learn/inbox/" if c["challenger"] else
+             f"`python -m bioflow learn challenge {c['card']} --why ...`, improve run.py, `bench --arena {c['card']}`")
+          for c in u.get("failing_cards") or []]
+    L += [f"- recurring run problem `{c['cause_key']}`{' on ' + c['card'] if c['card'] else ''} "
+          f"({c['n']}x in {', '.join(c['projects'])}; e.g. {c['example']}): write a benchmark case that exposes it, "
+          "`learn propose-check`" for c in u.get("recurring_causes") or []]
+    L += [f"- review keeps finding {c['section']} / {c['what']} in {', '.join(c['topics'])}: "
+          "a benchmark case or gate rule could catch it before review" for c in u.get("recurring_review") or []]
+    if not any(u.get(k) for k in ("failing_cards", "recurring_causes", "recurring_review")):
+        L.append("- none: every benchmarked card passes and no problem repeats")
     L += ["", "## For the agent running this", "",
           "1. Read the activity rows with failures or many user edits; if a cause repeats, propose a lesson with "
           "`learn.propose_lesson(..., source='<run id or file:line>')`.",
           "2. For each private note listed, propose its analysis content as a lesson (or a card/skill change); "
           "leave communication preferences where they are.",
           "3. A lesson contradicted by new evidence: `propose_lesson(..., supersedes='<lesson id>')`.",
-          "4. Never edit LESSONS.md, methods/ or rules.py directly. Commit learn/ in the weekly pull request.", ""]
+          "4. For each item under 'Tools to improve': a failing card gets a challenger (`learn challenge`, then "
+          "`bench --arena`); a recurring problem gets a benchmark case (`learn propose-check check.yaml case.py`). "
+          "Never loosen a pass rule.",
+          "5. Never edit LESSONS.md, methods/ or rules.py directly. Commit learn/ in the weekly pull request.", ""]
     return "\n".join(L)

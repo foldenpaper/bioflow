@@ -79,7 +79,7 @@ def index(base) -> dict:
     read = lambda n: (ROOT / n).read_text(encoding="utf-8") if (ROOT / n).exists() else ""
     from . import learn
     ib = learn.inbox()
-    return {"cards": items, "slots": M.SLOTS, "inbox_count": len(ib["cards"]) + len(ib["lessons"]), "statuses": M.STATUSES, "lessons": read("LESSONS.md"),
+    return {"cards": items, "slots": M.SLOTS, "inbox_count": len(ib["cards"]) + len(ib["lessons"]) + len(ib.get("checks") or []), "statuses": M.STATUSES, "lessons": read("LESSONS.md"),
             "agents": read("AGENTS.md"), "skills": skills, "style": style}
 
 
