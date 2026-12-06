@@ -1380,6 +1380,17 @@ document.addEventListener("click", async e => {
   }
 });
 document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target && e.target.id === "memQ") runMemSearch(); });
+const ORIGIN_ZH = {review:"审稿", reflection:"运行复盘", user:"你的批注", bench:"基准", literature:"文献", dream:"每周复盘"};
+const ARENA_ZH = {win:"胜出", no_gain:"没有变好", lose:"退步", incomplete:"没跑全", invalid:"改了考题"};
+const CHANGE_ZH = {fixed:"修好了", broke:"退步", better:"变好", worse:"变差", mixed:"有好有坏", same:"一样", skipped:"没跑"};
+function arenaBox(a, st){
+  const mark = x => x.skipped ? "没跑" : x.ok ? "过" : "没过";
+  const good = a.verdict === "win" && st && st.fresh;
+  return `<div class="box ${good?"ok":"no"}" style="margin:8px 0"><h4>擂台：v${esc(a.champion_version)}（现用）对 v${esc(a.challenger_version)}（改进版） → ${esc(ARENA_ZH[a.verdict]||a.verdict)}${st&&!st.fresh?"（改进版之后又改过，要重跑擂台）":""}</h4>
+    ${(a.reasons||[]).map(r=>`<div class="sub">${esc(r)}</div>`).join("")}
+    <table class="ptab" style="margin-top:6px"><tr><th>案例</th><th>类型</th><th>现用</th><th>改进版</th><th>变化</th></tr>${a.rows.map(r=>`<tr><td>${esc(r.case)}${r.new_case?"（新）":""}</td><td>${esc(TIER_ZH[r.tier]||r.tier)}</td><td>${mark(r.champion)}</td><td>${mark(r.challenger)}</td><td>${esc(CHANGE_ZH[r.change]||r.change)}${(r.better||[]).length||(r.worse||[]).length?`<div class="sub">${esc([...(r.better||[]),...(r.worse||[]).map(w=>"变差 "+w)].join("；"))}</div>`:""}</td></tr>`).join("")}</table>
+    <div class="sub" style="margin-top:6px">规则：原来过的案例一个都不能变成没过，陷阱全过，至少一个案例变好，才算胜出。采纳后旧版存进 methods/${esc(a.card)}/history/，可随时找回。</div></div>`;
+}
 function kbReview(){
   const ib = LR, L = ib.last_digest || {};
   let h = `<section class="card sec"><div class="hd"><h2>文献追踪 <small>${L.date?`上次 ${esc(L.date)} · 近 ${L.window_days} 天 · 筛了 ${L.n_screened} 篇 · ${L.n_candidates} 篇候选${L.found_by?` · ${esc(L.found_by)} 搜索，交叉核对补漏 ${L.n_missed} 篇`:""}`:"还没有运行过"}</small></h2></div>
@@ -1387,13 +1398,14 @@ function kbReview(){
     ${(L.empty_topics||[]).length?`<b>本次没搜到结果的主题：</b>${esc(L.empty_topics.join("、"))}。`:""}
     采纳：卡片进入方法库（仅想法 / 已写代码未验证，不会设为默认），经验写进 LESSONS.md。不采纳：删掉草稿，以后不再提这篇。改动会出现在仓库的未提交文件里，下次 agent 会提交。</div>
     ${(L.top||[]).length?`<details style="margin-top:10px"><summary>本次候选论文（${L.top.length}，未提炼的只供浏览）</summary><table class="ptab">${L.top.map(c=>`<tr><td>${c.via==="cross-check"?"补漏":c.via==="agent"?"搜索":esc(c.score)}</td><td>${esc(MOD_ZH[c.modality]||c.topic||c.modality||"")}</td><td><a href="${esc(c.url)}" target="_blank">${esc(c.title)}</a><div class="sub">${esc(c.journal)}${(c.related_cards||[]).length?` · 相关卡片 ${esc(c.related_cards.join(", "))}`:""}</div></td></tr>`).join("")}</table></details>`:""}</section>`;
-  if (!ib.cards.length && !ib.lessons.length) h += `<div class="card sec empty">没有待审核的内容</div>`;
+  if (!ib.cards.length && !ib.lessons.length && !(ib.checks||[]).length) h += `<div class="card sec empty">没有待审核的内容</div>`;
   for (const c of ib.cards){ const rv = c.review||{}, src = c.source||{};
     h += `<section class="card rv"><div class="rvh"><div style="flex:1">
-      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px"><span class="badge pend" style="margin:0">${rv.kind==="update"?`修订 ${esc(rv.updates||"")}`:rv.found_by==="bioflow.adhoc"?"临时代码沉淀":"新卡片"}</span><span class="badge ${esc(c.status)}" style="margin:0">${STATUS_ZH[c.status]||c.status}</span>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px"><span class="badge pend" style="margin:0">${rv.found_by==="bioflow.arena"?`改进版 v${esc(c.version||"")}（擂台）`:rv.kind==="update"?`修订 ${esc(rv.updates||"")}`:rv.found_by==="bioflow.adhoc"?"临时代码沉淀":"新卡片"}</span><span class="badge ${esc(c.status)}" style="margin:0">${STATUS_ZH[c.status]||c.status}</span>
         ${(c.modalities||[]).map(m=>`<span class="mod ${modClass(m)}">${esc(m)}</span>`).join("")}<span class="chip">${esc(c.slot)} · ${esc(slotLabel(c.slot))}</span></div>
       <h3>${esc(c.title)}</h3><div class="idl" style="color:var(--muted);font:12px ui-monospace,Menlo,monospace">${esc(c.id)}</div></div></div>
-      <div class="why"><b>为什么值得加：</b>${esc(rv.why_new||"")}</div>
+      <div class="why"><b>${rv.found_by==="bioflow.arena"?"为什么要改：":"为什么值得加："}</b>${esc(rv.why_new||"")}</div>
+      ${c.arena?arenaBox(c.arena, c.arena_status):""}
       <div class="two" style="margin:8px 0"><div class="box ok"><h4>适合</h4>${esc(c.when_to_use||"")}</div><div class="box no"><h4>不适合</h4>${esc(c.when_not_to_use||"")}</div></div>
       ${(c.pitfalls||[]).length?`<div class="box" style="margin-bottom:8px"><h4>审稿人会问</h4><ul class="mdl" style="margin:0">${c.pitfalls.map(p=>`<li>${esc(p)}</li>`).join("")}</ul></div>`:""}
       <div class="sub s125">来源：${esc(src.citation||"")} · ${(rv.evidence||[]).map(evLink).join(" · ")}${src.repo?` · <a href="${esc(src.repo)}" target="_blank">代码仓库</a>`:""} · 由 ${esc(rv.found_by||"")} 发现，${esc(rv.proposed||"")} 提出</div>
@@ -1402,6 +1414,16 @@ function kbReview(){
       <div class="acts"><input placeholder="备注或不采纳的理由（可选）" data-lnote="card:${esc(c.id)}">
         <button class="btn" data-learn="accept" data-kind="card" data-id="${esc(c.id)}" ${c.problems.length?"disabled":""}>采纳进方法库</button>
         <button class="btn ghost" data-learn="reject" data-kind="card" data-id="${esc(c.id)}">不采纳</button></div></section>`; }
+  for (const x of (ib.checks||[])){
+    const pv = x.preview||{};
+    h += `<section class="card rv"><div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px"><span class="badge pend" style="margin:0">新检查（${esc(TIER_ZH[x.tier]||x.tier)}）</span><span class="chip">来自：${esc(ORIGIN_ZH[x.origin]||x.origin)}</span>${Object.keys(x.applies_to||{}).map(k=>`<span class="chip">${esc(k)}</span>`).join("")}</div>
+      <h3>${esc(x.case)}</h3><div class="why"><b>它要拦住的问题：</b>${esc(x.why)}</div>
+      <table class="ptab" style="margin:8px 0"><tr><th>卡片</th><th>现在</th><th>指标（规则）</th></tr>${Object.entries(pv).map(([cid,r])=>`<tr><td>${esc(cid)}</td><td>${r.skipped?"没跑（缺包）":r.ok?"能通过":"<b>会被拦下</b>"}</td><td>${Object.entries(r.metrics||{}).map(([m,v])=>`${esc(m)}=${esc(v.value)}（${esc(v.rule)}）${v.ok?"":" ✗"}`).join("；")||esc(r.error||r.skipped||"")}</td></tr>`).join("")}</table>
+      <div class="sub s125">依据：${esc(x.source)} · ${esc((x.review||{}).proposed||"")} 提出。采纳后这个案例加进上面卡片的基准，以后只能加严、不能放宽；被拦下的卡要靠改进版过擂台。</div>
+      <details><summary>case.py</summary><div class="code" style="max-height:360px">${hl(x.code||"")}</div></details>
+      <div class="acts"><input placeholder="备注或不采纳的理由（可选）" data-lnote="check:${esc(x.case)}">
+        <button class="btn" data-learn="accept" data-kind="check" data-id="${esc(x.case)}">加进基准</button>
+        <button class="btn ghost" data-learn="reject" data-kind="check" data-id="${esc(x.case)}">不采纳</button></div></section>`; }
   for (const x of ib.lessons){
     const isPrune = x.action === "prune", isSup = x.action === "supersede";
     h += `<section class="card rv"><div class="row" style="gap:6px;margin-bottom:6px"><span class="badge pend" style="margin:0">${isPrune?"清理旧经验":isSup?"替换旧经验":"新经验"}</span><span class="chip">适用：${esc(x.applies_to)}</span></div>
@@ -1411,7 +1433,7 @@ function kbReview(){
       <div class="acts"><input placeholder="备注或不采纳的理由（可选）" data-lnote="lesson:${esc(x.id)}">
         <button class="btn" data-learn="accept" data-kind="lesson" data-id="${esc(x.id)}">${isPrune?"确认移除（存档）":isSup?"替换":"写进经验"}</button>
         <button class="btn ghost" data-learn="reject" data-kind="lesson" data-id="${esc(x.id)}">${isPrune?"保留":"不采纳"}</button></div></section>`; }
-  if ((ib.log||[]).length) h += `<section class="card sec"><div class="hd"><h2>审核记录</h2></div><table class="ptab">${ib.log.map(l=>`<tr><td>${esc((l.at||"").slice(0,10))}</td><td>${l.action==="accept"?"采纳":"不采纳"}</td><td>${l.kind==="card"?"卡片":"经验"}</td><td>${esc(l.id)}</td><td>${esc(l.note||"")}</td></tr>`).join("")}</table></section>`;
+  if ((ib.log||[]).length) h += `<section class="card sec"><div class="hd"><h2>审核记录</h2></div><table class="ptab">${ib.log.map(l=>`<tr><td>${esc((l.at||"").slice(0,10))}</td><td>${l.action==="accept"?"采纳":"不采纳"}</td><td>${l.kind==="card"?"卡片":l.kind==="check"?"检查":"经验"}</td><td>${esc(l.id)}</td><td>${esc(l.note||"")}</td></tr>`).join("")}</table></section>`;
   return h;
 }
 document.addEventListener("click", async e => {

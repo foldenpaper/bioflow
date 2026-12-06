@@ -627,7 +627,15 @@ def inbox(root: Path = ROOT) -> dict:
         c["has_code"] = (f.parent / "run.py").exists()
         c["code"] = (f.parent / "run.py").read_text(encoding="utf-8") if c["has_code"] else ""
         c["card_yaml"] = f.read_text(encoding="utf-8")
+        if (c.get("review") or {}).get("kind") == "update":
+            from . import arena
+            c["arena"] = arena.load(c["id"], root)
+            c["arena_status"] = arena.status(c["id"], root) if c["arena"] else None
+            c["blocked"] = arena.gate(c["id"], root)
+            c["problems"] = c["problems"] + c["blocked"]
         cards.append(c)
+    from . import checks
+    pending_checks = checks.pending(root)
     lessons = [x for x in _read_lessons(root) if x.get("state") == "pending"]
     digests = sorted(P["digests"].glob("*.json"))
     last = _read_json(digests[-1], {}) if digests else {}
@@ -639,7 +647,7 @@ def inbox(root: Path = ROOT) -> dict:
     log = []
     if P["log"].exists():
         log = [json.loads(l) for l in P["log"].read_text(encoding="utf-8").splitlines() if l.strip()][-15:][::-1]
-    return {"cards": cards, "lessons": lessons, "last_digest": last, "log": log,
+    return {"cards": cards, "lessons": lessons, "checks": pending_checks, "last_digest": last, "log": log,
             "watch": load_watch(root) if P["watch"].exists() else {}}
 
 
@@ -656,9 +664,20 @@ def accept(kind: str, item_id: str, by: str = "user", note: str = "", root: Path
         dst = P["methods"] / item_id
         if dst.exists() and (c["review"].get("kind") != "update"):
             raise ValueError(f"methods/{item_id} already exists")
+        from . import arena
+        blocked = arena.gate(item_id, root) if dst.exists() else []
+        if blocked:  # new code for a benchmarked card only through the arena (bioflow.arena)
+            raise ValueError("; ".join(blocked))
         c["review"].update({"state": "accepted", "reviewed": today, "reviewed_by": by})
         if note:
             c["review"]["note"] = note
+        won = arena.load(item_id, root) if dst.exists() else None
+        if won:
+            arena.install(item_id, c, src, today, root)
+            shutil.rmtree(src)
+            _log(root, action="accept", kind="card", id=item_id, by=by, note=note,
+                 version=c.get("version"), arena=won.get("verdict"))
+            return f"methods/{item_id} (v{c.get('version')})"
         if dst.exists():  # a revision of an existing card: keep its code unless one was proposed
             old = yaml.safe_load((dst / "card.yaml").read_text(encoding="utf-8"))
             c["default"] = bool(old.get("default"))  # never changed by a proposal
@@ -673,6 +692,11 @@ def accept(kind: str, item_id: str, by: str = "user", note: str = "", root: Path
         shutil.rmtree(src)
         _log(root, action="accept", kind="card", id=item_id, by=by, note=note)
         return f"methods/{item_id}"
+    if kind == "check":
+        from . import checks
+        written = checks.accept(item_id, root=root)
+        _log(root, action="accept", kind="check", id=item_id, by=by, note=note, written=written)
+        return ", ".join(written)
     if kind == "lesson":
         items = _read_lessons(root)
         x = next((i for i in items if i["id"] == item_id and i.get("state") == "pending"), None)
@@ -714,6 +738,9 @@ def reject(kind: str, item_id: str, reason: str = "", by: str = "user", root: Pa
         c = yaml.safe_load((src / "card.yaml").read_text(encoding="utf-8"))
         _mark_seen(root, (c.get("review") or {}).get("evidence", []), "rejected", item_id)
         shutil.rmtree(src)
+    elif kind == "check":
+        from . import checks
+        checks.reject(item_id, root=root)
     elif kind == "lesson":
         items = _read_lessons(root)
         x = next((i for i in items if i["id"] == item_id), None)
@@ -736,7 +763,8 @@ def check(root: Path = ROOT) -> dict[str, list[str]]:
     rules = (P["root"] / "bioflow" / "rules.py")
     if rules.exists():
         named = set(re.findall(r'"([a-z0-9_]+)"', rules.read_text(encoding="utf-8")))
-        inbox_ids = {f.parent.name for f in P["inbox"].glob("*/card.yaml")}
+        inbox_ids = {f.parent.name for f in P["inbox"].glob("*/card.yaml")
+                     if not (P["methods"] / f.parent.name).exists()}  # a new version of an existing card is fine
         for cid in named & inbox_ids:
             problems.setdefault(cid, []).append("rules.py names a card that is still pending review")
     for x in _read_lessons(root):

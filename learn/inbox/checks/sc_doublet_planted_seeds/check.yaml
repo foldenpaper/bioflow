@@ -1,0 +1,37 @@
+case: sc_doublet_planted_seeds
+tier: toy
+why: sc_doublet_planted draws its doublets once (seed 21), so a card can pass or fail it by luck. In the
+  2026-12-06 arena for doublet_scrublet v2, recall on the same design ranged from 0.40 to 0.65 across
+  three doublet draws and two random states. This case applies the existing pass rules (AUROC >= 0.9,
+  recall >= 0.5, singlets flagged <= 0.05) to the worst of three draws.
+origin: bench
+source: learn/inbox/doublet_scrublet/arena.json; seed sweep of doublet_scrublet v1/v2, 2026-12-06
+applies_to:
+  doublet_scrublet:
+    pass:
+      worst_auroc: '>= 0.9'
+      worst_recall: '>= 0.5'
+      worst_singlets_flagged: <= 0.05
+review:
+  state: pending
+  proposed: '2026-12-06'
+  proposed_by: agent
+preview:
+  doublet_scrublet:
+    ok: false
+    metrics:
+      worst_auroc:
+        value: 0.8191
+        rule: '>= 0.9'
+        ok: false
+      worst_recall:
+        value: 0.1985
+        rule: '>= 0.5'
+        ok: false
+      worst_singlets_flagged:
+        value: 0.0321
+        rule: <= 0.05
+        ok: true
+    error: ''
+    skipped: ''
+    seconds: 10.8
