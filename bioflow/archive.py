@@ -167,7 +167,7 @@ def _write_readme(bdir: Path, manifest: dict) -> None:
         "",
         "Restore with:",
         f"```bash",
-        f"python -m bioflow archive restore <project> {manifest.get('id', bdir.name)}",
+        f"python -m bioflow fig archive restore <project> {manifest.get('id', bdir.name)}",
         "```",
         "",
     ])

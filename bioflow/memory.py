@@ -1,7 +1,7 @@
 """Rebuildable SQLite FTS5 memory index over BioFlow's Markdown/YAML/JSON files + stale lesson pruning.
 
 Files on disk remain the single source of truth; the SQLite index can be deleted and rebuilt
-at any time via `python -m bioflow memory index`.
+at any time via `python -m bioflow learn index`.
 """
 from __future__ import annotations
 

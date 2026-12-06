@@ -21,5 +21,5 @@ description: AI-first workflow for adopting irregular legacy bioinformatics proj
    - 在 `copied` 和 `pointers` 分别记录已复制文件与未移动的大文件指针（含 `baidu_path`，日后需要时可用 `bioflow baidu pull` 0 本地流量拉取）。
 4. **登记笔记本并打通报告/论文流**：
    - 用 `bioflow.notebook`（`init_notebook`、`upsert_dataset`、`set_step`、`add_todo`）写入 `datasets.yaml`、`progress.md`、`todo.md`；
-   - 运行 `python -m bioflow draft <project>` 生成 `report/report.md` 骨架，由 AI 补齐 `<!-- AGENT -->` 段落；
-   - 运行 `python -m bioflow report <project> --check` 校验数字与方向，随后即可用 `python -m bioflow paper draft <project>` 进入网页端批注修订。
+   - 运行 `python -m bioflow report draft <project>` 生成 `report/report.md` 骨架，由 AI 补齐 `<!-- AGENT -->` 段落；
+   - 运行 `python -m bioflow report check <project>` 校验数字与方向，随后即可用 `python -m bioflow paper draft <project>` 进入网页端批注修订。

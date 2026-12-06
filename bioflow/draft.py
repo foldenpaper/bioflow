@@ -1,8 +1,8 @@
 """Draft report.md from a finished `bioflow run`, then let the agent finish the prose.
 
-    python -m bioflow run <project> --report         # or: python -m bioflow draft <project>
-    python -m bioflow report <project> --check        # numbers, directions, units
-    python -m bioflow export <project> --to docx      # pandoc: docx, pdf, html
+    python -m bioflow run <project> --report         # or: python -m bioflow report draft <project>
+    python -m bioflow report check <project>        # numbers, directions, units
+    python -m bioflow report export <project> --to docx      # pandoc: docx, pdf, html
 
 What the draft fills by itself, from results/summary/*.json, the DE tables and method cards:
 Data table, Methods (one paragraph per step with card citation and parameters), Results
@@ -559,7 +559,7 @@ def draft_report(project, title: str | None = None) -> Path:
     from . import conclusions as cc
     cres = cc.check(project) if cc.load(project) else None
     if cres and cres["cards"]:
-        L += ["Each finding scored against every DE table (`bioflow conclude`, conclusion cards):", "",
+        L += ["Each finding scored against every DE table (`bioflow report conclude`, conclusion cards):", "",
               cc.markdown(cres).rstrip(), "",
               "<!-- AGENT: write strong and moderate findings as results, weak ones as trends only; explain mixed ones; "
               "drop contradicted ones. Then rank candidate targets and check druggability with ChEMBL / Open Targets. -->",
@@ -567,7 +567,7 @@ def draft_report(project, title: str | None = None) -> Path:
     else:
         L += ["| Rank | Gene / pathway / cell state | Evidence across datasets | Strength | Druggable / docking ready |",
               "|---|---|---|---|---|",
-              "<!-- AGENT: write each finding into conclusions.yaml and run `bioflow conclude`; rank from the DE tables "
+              "<!-- AGENT: write each finding into conclusions.yaml and run `bioflow report conclude`; rank from the DE tables "
               "above; check druggability with ChEMBL / Open Targets. -->", ""]
     L += ["## 6. Limitations", ""]
     for d in blocks:

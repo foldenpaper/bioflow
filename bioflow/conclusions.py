@@ -22,7 +22,7 @@ trend (same sign, not significant or no padj), opposite trend, or absent. The cl
 
 Writes `results/conclusions/conclusions.json` and `conclusions.md` (the table the report's section 5 uses), and
 `bioflow review` lists contradicted claims as blocks, mixed or untested ones as warnings.
-`python -m bioflow conclude <project> [--add "claim" --genes A B --direction up] [--json]`.
+`python -m bioflow report conclude <project> [--add "claim" --genes A B --direction up] [--json]`.
 """
 from __future__ import annotations
 
@@ -174,7 +174,7 @@ def markdown(res: dict) -> str:
 
 def text(res: dict) -> str:
     if not res["cards"]:
-        return f"没有结论卡：在 {FILE} 里写，或 `bioflow conclude <项目> --add \"结论\" --genes A B --direction up`"
+        return f"没有结论卡：在 {FILE} 里写，或 `bioflow report conclude <项目> --add \"结论\" --genes A B --direction up`"
     out = []
     for c in res["cards"]:
         out.append(f"{c['id']} [{c['level']}] {c['claim']}（{c['direction']}）")

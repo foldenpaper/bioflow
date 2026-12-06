@@ -60,8 +60,8 @@ rather than a single file. This is always step 1.
    for approval. Do not download data or run analysis before approval. After approval set
    `status: approved` in plan.yaml and run it: `python -m bioflow run <project> --report`
    (on Colab: `skills/colab.md` step 4c). Then finish every `<!-- AGENT: … -->` in
-   `report/report.md`, run `python -m bioflow report <project> --check`, and
-   `python -m bioflow export <project> --to docx`.
+   `report/report.md`, run `python -m bioflow report check <project>`, and
+   `python -m bioflow report export <project> --to docx`.
 
 ## Quality bar
 - No invented accessions or PMIDs: everything comes from the generated files or a live lookup.

@@ -190,6 +190,6 @@ def inspect(path=None) -> list[dict]:
             item("provenance", not problems, problems or "inspected", f"python -m bioflow run {arg}")
 
         stale = memory._needs_rebuild(memory.default_db_path(), root, base)
-        item("memory FTS", not stale, "stale" if stale else "current", "python -m bioflow memory index")
+        item("memory FTS", not stale, "stale" if stale else "current", "python -m bioflow learn index")
 
     return items

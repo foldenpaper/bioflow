@@ -505,7 +505,7 @@ def propose_lesson(text: str, why: str, applies_to: str, source: str, found_by: 
                    supersedes: str | None = None, root: Path = ROOT) -> dict:
     """Add a pending lesson to learn/inbox/lessons.yaml.
 
-    `supersedes`: id (from `bioflow memory lessons`) or exact line of a LESSONS.md entry that this
+    `supersedes`: id (from `bioflow learn lessons`) or exact line of a LESSONS.md entry that this
     lesson replaces. Accepting it puts the new lesson in that entry's place and moves the old line
     to `learn/retired_lessons.md` with the date and reason, so nothing is silently deleted.
     """

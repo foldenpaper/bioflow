@@ -5,7 +5,7 @@ description: Write the final standardized report for a topic from results tables
 
 # Report writer
 
-1. Draft the report from the run: `python -m bioflow draft <project> --title "..."` (`bioflow run --report`
+1. Draft the report from the run: `python -m bioflow report draft <project> --title "..."` (`bioflow run --report`
    already did this). It fills data, methods, results and captions; you finish every `<!-- AGENT -->` item.
    `bioflow report <project>` without `--check` only writes an empty template: use it only when there is no run.
 2. Fill every section from files, not memory: numbers from `results/tables/`,
@@ -15,15 +15,15 @@ description: Write the final standardized report for a topic from results tables
    what the data show. No hype words ("groundbreaking", "novel insights", "comprehensive").
    Every claim has a number, a figure panel or a citation.
 4. Key findings: write each one as a conclusion card first
-   (`python -m bioflow conclude <project> --add "<claim>" --genes A B --direction up`, or edit
-   `conclusions.yaml`), then `python -m bioflow conclude <project>` scores it against every DE table. Report strong and
+   (`python -m bioflow report conclude <project> --add "<claim>" --genes A B --direction up`, or edit
+   `conclusions.yaml`), then `python -m bioflow report conclude <project>` scores it against every DE table. Report strong and
    moderate cards as results, weak ones only as trends, explain mixed ones, never report a contradicted one.
    `draft` puts the scored table into section 5 when conclusions.yaml exists.
    Candidate targets table: rank by consistency across datasets, not by fold change alone.
    Mark a target "docking ready" only if a structure exists (PDB or AlphaFold) and
    the binding site is known.
 5. Limitations are mandatory and specific.
-6. Run `python -m bioflow report <project> --check`. It checks four things; fix every hit:
+6. Run `python -m bioflow report check <project>`. It checks four things; fix every hit:
    - numbers: each must appear in `results/tables/` (after rounding);
    - directions: up/down wording must match the sign of log2FoldChange in `de_*.csv`;
    - units: P values and significance must rest on biological replicates, never

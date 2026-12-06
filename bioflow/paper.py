@@ -7,7 +7,7 @@
         comments.json                 the user's comments: anchor (paragraph + quoted text), text,
                                       status open / done / wontfix, the agent's reply, version that resolved it
 
-The first version is built from the topic's report (report/report.md, drafted by `bioflow draft`)
+The first version is built from the topic's report (report/report.md, drafted by `bioflow report draft`)
 and rearranged as a paper: Title, Abstract, Introduction, Results, Discussion, Methods, Data
 availability, Figure legends, References. Prose the data cannot write is marked
 `<!-- AGENT: ... -->` for the agent to finish.
