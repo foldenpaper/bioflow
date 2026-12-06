@@ -47,7 +47,8 @@ def choose(f: dict, recipe: str) -> list[dict]:
                            "per-sample MAD on counts, genes, top-20 share; mt cap "
                            + ("5 % (nuclei)" if sn else "from the data (median + 3 MAD, 10–50 %)")))
         steps.append(_step("doublets", "doublet_scrublet", "droplet data: Scrublet per sample (benchmark: flags about 1 in 5 doublets, so removal is partial)",
-                           [(None, "skip (plate-based or already filtered)")]))
+                           [("doublet_scdblfinder", "higher heterotypic doublet recall via Bioconductor scDblFinder (R)"),
+                            (None, "skip (plate-based or already filtered)")]))
         steps.append(_step("normalize", "normalize_hvg_pca", "log-normalize, seurat_v3 HVGs per sample, PCA"))
         accel = str(f.get("accel") or ("cuda" if f.get("gpu") else "cpu")).lower()
         has_scvi_accel = bool(f.get("gpu")) or accel == "cuda" or (accel == "tpu" and bool(f.get("tpu_xla", True)))
@@ -75,7 +76,8 @@ def choose(f: dict, recipe: str) -> list[dict]:
     elif recipe == "spatial_condition":
         steps.append(_step("qc", "qc_mad_filtering", "per-section MAD; mt cap from the data"))
         steps.append(_step("normalize", "normalize_hvg_pca", "log-normalize, HVGs, PCA"))
-        steps.append(_step("domains", "leiden_marker_annotation", "expression clusters named by marker programs"))
+        steps.append(_step("domains", "leiden_marker_annotation", "expression clusters named by marker programs",
+                           [("banksy_spatial_domains", "spatially informed niche/domain segmentation (Visium HD, Xenium, CosMx)")]))
         steps.append(_step("stats", "squidpy_spatial_stats", "neighbourhood enrichment per section"))
         steps.append(_step("deconvolution", None, "not by default (needs a matched sc reference and a CUDA GPU)",
                            [("cell2location_deconvolution", "with a same-organism sc dataset in the plan and a CUDA GPU")]))
@@ -102,7 +104,10 @@ def _bulk_steps(f: dict) -> list[dict]:
     covariate = f["n_batches"] > 1 and not f.get("batch_confounded")
     design = "~ batch + condition" if covariate else "~ condition"
     if f["min_reps"] >= MIN_REPS_DE:
-        alts = [("bulk_wilcoxon", f"human cohort with >= {LARGE_COHORT} per group (Li et al. 2022)")]
+        alts = [
+            ("bulk_edger_qlf", "edgeR quasi-likelihood F-test in Python (InMoose)"),
+            ("bulk_wilcoxon", f"human cohort with >= {LARGE_COHORT} per group (Li et al. 2022)"),
+        ]
         why = f"{f['min_reps']}+ samples per group: PyDESeq2, design {design}"
         if f["min_reps"] >= LARGE_COHORT and not covariate:
             why += (f"; with {f['min_reps']} per group a rank test is offered if these are human donors, "
@@ -111,7 +116,8 @@ def _bulk_steps(f: dict) -> list[dict]:
     elif f["min_reps"] == 2:
         steps.append(_step("de", None, f"only 2 samples in the smallest group (< {MIN_REPS_DE}): descriptive "
                                        "fold changes, no test",
-                           [("bulk_deseq2", "exploratory DE with 2 vs 2, labelled exploratory")]))
+                           [("bulk_deseq2", "exploratory DE with 2 vs 2, labelled exploratory"),
+                            ("bulk_edger_qlf", "exploratory edgeR QLF with 2 vs 2")]))
     else:
         steps.append(_step("de", None, f"{f['min_reps']} sample in the smallest group: descriptive only"))
     org_base = str(f.get("organism") or "").strip().lower().split("(")[0].strip()
@@ -140,6 +146,10 @@ def _bulk_steps(f: dict) -> list[dict]:
     else:
         steps.append(_step("deconvolution", None, "no matched single-cell reference in the plan",
                            [("bulk_deconvolution_nnls", "after adding an annotated sc dataset of the same tissue")]))
+    if f.get("has_survival"):
+        steps.append(_step("survival", "survival_cox_km",
+                           "follow-up time and event status available: Kaplan-Meier + multivariable Cox PH",
+                           [(None, "skip")]))
     return steps
 
 
@@ -167,6 +177,10 @@ def _omics_steps(f: dict) -> list[dict]:
                            "pathway over-representation against the measured metabolites" if f.get("has_sets")
                            else "no metabolite pathway sets in the plan yet (enrichment.sets)",
                            [("ora_hypergeom", "after adding pathway sets mapped to the metabolite ids")]))
+    if f.get("has_survival"):
+        steps.append(_step("survival", "survival_cox_km",
+                           "follow-up time and event status available: Kaplan-Meier + multivariable Cox PH",
+                           [(None, "skip")]))
     return steps
 
 

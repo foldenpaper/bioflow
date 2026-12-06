@@ -1,0 +1,64 @@
+id: doublet_scdblfinder
+title: scDblFinder multi-sample gradient-boosted doublet detection
+slot: 01_qc_preprocessing
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: contract
+default: false
+language: r
+defaults:
+  sample_key: sample
+  remove: true
+  dbr: null
+  seed: 0
+when_to_use: >
+  Droplet-based scRNA-seq or snRNA-seq datasets where Scrublet's bimodal histogram threshold has low
+  heterotypic doublet recall; runs per capture/sample via Bioconductor scDblFinder.
+when_not_to_use: >
+  Plate-based low-throughput protocols (Smart-seq2) with negligible multiplet rates, or datasets
+  already filtered for doublets upstream.
+requires:
+  raw_counts: true
+  layers: []
+  obs: []
+  obsm: []
+  min_reps_per_group: 0
+  gpu: false
+  packages: []
+  r_packages:
+  - scDblFinder
+  - SingleCellExperiment
+inputs:
+- AnnData with raw UMI counts in .X and optional obs['sample'] per capture/library
+outputs:
+- obs['doublet_score'], obs['predicted_doublet'] (filtered when remove=True); table doublet_summary.csv
+pitfalls:
+- Always pass sample_key on multi-sample cohorts so artificial doublets are generated within each capture rather than across batches.
+- Homotypic doublets (two cells of identical transcriptional state) remain harder to detect than heterotypic doublets.
+source:
+  citation: Germain et al., F1000Research, 2022
+  doi: 10.12688/f1000research.73600.2
+  pmid: '35814628'
+  repo: https://github.com/plger/scDblFinder
+receipts:
+  test: ''
+  verified_on: ''
+  versions: {}
+benchmark:
+- case: sc_scdblfinder_planted
+  tier: toy
+  why: 8 % planted heterotypic doublets per sample should achieve high AUROC and >= 50 % recall while keeping singlet false positives <= 5 %
+  params:
+    remove: false
+  pass:
+    auroc: '>= 0.9'
+    recall: '>= 0.5'
+    singlets_flagged: '<= 0.05'
+- case: sc_scdblfinder_none
+  tier: trap
+  why: with no planted doublets, scDblFinder must not discard a large share of true singlets
+  params:
+    remove: false
+  pass:
+    singlets_flagged: '<= 0.05'

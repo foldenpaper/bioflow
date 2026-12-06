@@ -1,0 +1,69 @@
+{
+ "card": "banksy_spatial_domains",
+ "latest": {
+  "banksy_planted_niche": {
+   "case": "banksy_planted_niche",
+   "tier": "toy",
+   "why": "mixed-cell-type tissue domains defined by local neighborhood composition must be recovered accurately",
+   "metrics": {
+    "ari": {
+     "value": 0.8787,
+     "rule": ">= 0.85",
+     "ok": true
+    },
+    "label_accuracy": {
+     "value": 0.9688,
+     "rule": ">= 0.90",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 28.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T03:05:19+00:00"
+  },
+  "banksy_section_isolation_trap": {
+   "case": "banksy_section_isolation_trap",
+   "tier": "trap",
+   "why": "identical (x, y) coordinates on different tissue sections must never leak spatial neighborhood signal across sections, and missing markers must be refused unless allow_unlabelled=True",
+   "metrics": {
+    "cross_section_leakage": {
+     "value": 0.0,
+     "rule": "== 0",
+     "ok": true
+    },
+    "refused_missing_markers": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.7,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-06T03:05:19+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-06T03:05:19+00:00",
+   "bioflow": "0.48.0",
+   "commit": "dc4be1f1fc64e5fb773d5d2b14025ffb1fdb761f",
+   "cases": {
+    "banksy_planted_niche": "pass",
+    "banksy_section_isolation_trap": "pass"
+   }
+  },
+  {
+   "date": "2026-12-06T02:57:54+00:00",
+   "bioflow": "0.47.0",
+   "commit": "dc4be1f1fc64e5fb773d5d2b14025ffb1fdb761f",
+   "cases": {
+    "banksy_planted_niche": "pass",
+    "banksy_section_isolation_trap": "pass"
+   }
+  }
+ ]
+}

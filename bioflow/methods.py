@@ -476,6 +476,10 @@ def run_r(card: dict, adata, project=None, timeout: int = 0, **params):
             for c in new.columns:
                 adata.obs[c] = new[c].reindex(adata.obs_names.astype(str)).to_numpy()
         uns = json.loads((out / "uns.json").read_text(encoding="utf-8")) if (out / "uns.json").exists() else {}
+        keep_obs = uns.pop("_keep_obs", None) if isinstance(uns, dict) else None
+        if keep_obs is not None:
+            keep_set = set(map(str, keep_obs))
+            adata = adata[adata.obs_names.astype(str).isin(keep_set)].copy()
         rv = (out / "r_version.txt").read_text().strip() if (out / "r_version.txt").exists() else ""
     adata.uns[card["id"]] = {**uns, "tables": {k: v for k, v in tabs.items()}, "r_version": rv}
     return adata

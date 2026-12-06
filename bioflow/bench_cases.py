@@ -1491,6 +1491,244 @@ def trajectory_requires_root(params, workdir, cache):
     return {"refused": 0.0}
 
 
+# ---------------------------------------------------------------- BANKSY spatial domains
+def _banksy_niche_toy(seed: int = 53):
+    """Hex grid with two spatial tissue niches (NicheA left, NicheB right) sharing common parenchymal cells
+    plus niche-resident stromal cells, so microenvironment neighborhood cleanly resolves the domain boundary."""
+    import anndata as ad
+    import scanpy as sc
+
+    rng = np.random.default_rng(seed)
+    n_rows, n_cols = 20, 24
+    genes = [f"NicheA_{i}" for i in range(8)] + [f"NicheB_{i}" for i in range(8)] + [f"House_{i}" for i in range(120)]
+    coords, rows_x, true_dom = [], [], []
+    for r in range(n_rows):
+        for c in range(n_cols):
+            x = c + 0.5 * (r % 2)
+            y = r * np.sqrt(3) / 2
+            dom = "NicheA" if c < (n_cols // 2) else "NicheB"
+            is_resident = rng.uniform() < 0.55
+            mu = np.full(len(genes), 0.6, dtype=float)
+            mu[16:40] = 6.0
+            if dom == "NicheA":
+                mu[:8] = 14.0 if is_resident else 2.2
+                mu[8:16] = 0.2
+            else:
+                mu[:8] = 0.2
+                mu[8:16] = 14.0 if is_resident else 2.2
+            rows_x.append(rng.poisson(mu * rng.lognormal(0, 0.15)))
+            coords.append((x, y))
+            true_dom.append(dom)
+    obs = pd.DataFrame(
+        {"sample": "Sec1", "true_domain": true_dom},
+        index=[f"sp_{i:04d}" for i in range(len(coords))],
+    )
+    a = ad.AnnData(np.asarray(rows_x, dtype=np.float32), obs=obs, var=pd.DataFrame(index=genes))
+    a.obsm["spatial"] = np.asarray(coords, dtype=float)
+    sc.pp.normalize_total(a, target_sum=1e4)
+    sc.pp.log1p(a)
+    return a
+
+
+@case("banksy_planted_niche", packages=("scanpy", "sklearn"))
+def banksy_planted_niche(params, workdir, cache):
+    """Mixed-cell-type spatial niches must be segmented accurately by BANKSY neighborhood augmentation."""
+    from sklearn.metrics import adjusted_rand_score
+
+    a = _banksy_niche_toy()
+    markers = {
+        "NicheA": [f"NicheA_{i}" for i in range(6)],
+        "NicheB": [f"NicheB_{i}" for i in range(6)],
+    }
+    out = _run(
+        "banksy_spatial_domains",
+        a,
+        workdir,
+        **{"markers": markers, "key": "domain", "lambda_param": 0.8, "resolution": 0.3, "min_score": 0.1, **params},
+    )
+    ari = adjusted_rand_score(out.obs["true_domain"].astype(str), out.obs["domain"].astype(str))
+    acc = float((out.obs["true_domain"].astype(str) == out.obs["domain"].astype(str)).mean())
+    return {"ari": float(ari), "label_accuracy": acc}
+
+
+@case("banksy_section_isolation_trap", packages=("scanpy", "sklearn"))
+def banksy_section_isolation_trap(params, workdir, cache):
+    """Two sections with identical (x, y) coordinates must never leak neighborhood signal across sections."""
+    import anndata as ad
+
+    coords = np.array([[float(i % 6), float(i // 6)] for i in range(36)], dtype=float)
+    genes = [f"M_{i}" for i in range(6)] + [f"G_{i}" for i in range(24)]
+    X1 = np.full((36, 30), 4.5, dtype=np.float32)
+    X1[:18, :3] = 8.0
+    X2 = np.zeros((36, 30), dtype=np.float32)  # constant zero expression in Section 2
+    obs = pd.DataFrame(
+        {"sample": ["Sec1"] * 36 + ["Sec2"] * 36},
+        index=[f"s1_{i}" for i in range(36)] + [f"s2_{i}" for i in range(36)],
+    )
+    a = ad.AnnData(np.vstack([X1, X2]), obs=obs, var=pd.DataFrame(index=genes))
+    a.obsm["spatial"] = np.vstack([coords, coords])
+    a.uns["log1p"] = {"base": None}
+
+    refused = 0.0
+    try:
+        _run("banksy_spatial_domains", a.copy(), workdir)
+    except ValueError as err:
+        refused = float("markers is required" in str(err))
+
+    # Give Section 2 tiny uniform values on 2 genes so Z in Section 2 is constant across all 36 spots;
+    # if Section 1 leaked into Section 2's spatial kNN graph, Section 2's first 18 vs last 18 spots would differ!
+    a2 = a.copy()
+    out = _run("banksy_spatial_domains", a2, workdir, allow_unlabelled=True, resolution=0.3)
+    m0_norms = np.asarray(out.uns["banksy"]["m0_l2_by_obs"], dtype=float)
+    sec2_norms = m0_norms[36:]
+    # All 36 spots of uniform Section 2 must have identical neighborhood M0 norm (zero spatial gradient from Sec1)
+    leak = float(np.max(sec2_norms) - np.min(sec2_norms) > 1e-4)
+    return {"cross_section_leakage": leak, "refused_missing_markers": refused}
+
+
+# ---------------------------------------------------------------- survival (survival_cox_km)
+def _survival_toy(seed: int = 61, n: int = 180, planted: bool = True):
+    import anndata as ad
+
+    rng = np.random.default_rng(seed)
+    age = rng.normal(60.0, 10.0, n)
+    n_genes = 32
+    X = rng.normal(0.0, 1.0, (n, n_genes)).astype(np.float32)
+    genes = ["Onco1", "Prot1"] + [f"NullG{i:02d}" for i in range(n_genes - 2)]
+    age_z = (age - age.mean()) / age.std()
+    linpred = 0.35 * age_z + (1.05 * X[:, 0] - 1.05 * X[:, 1] if planted else 0.0)
+    hazard = 0.04 * np.exp(linpred)
+    event_time = rng.exponential(1.0 / hazard)
+    censor_time = rng.exponential(1.0 / 0.015, n)
+    obs_time = np.minimum(event_time, censor_time)
+    event = (event_time <= censor_time).astype(int)
+    obs = pd.DataFrame(
+        {
+            "patient": [f"P{i:03d}" for i in range(n)],
+            "time": np.round(obs_time, 4),
+            "event": event,
+            "age": np.round(age, 2),
+        },
+        index=[f"P{i:03d}" for i in range(n)],
+    )
+    return ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=genes))
+
+
+@case("survival_planted_hazard", packages=("statsmodels", "anndata"))
+def survival_planted_hazard(params, workdir, cache):
+    """Planted Onco1 (HR > 1) and Prot1 (HR < 1) adjusted for clinical age."""
+    a = _survival_toy(planted=True)
+    out = _run("survival_cox_km", a, workdir, **{"time_col": "time", "event_col": "event", "covariates": ["age"], **params})
+    cox = out.uns["survival_cox"].set_index("feature")
+    recall = float((cox.loc[["Onco1", "Prot1"], "padj"] < 0.01).mean())
+    sign_ok = float(cox.loc["Onco1", "hr"] > 1.5 and cox.loc["Prot1", "hr"] < (1.0 / 1.5))
+    nulls = [g for g in cox.index if g.startswith("NullG")]
+    fp = float((cox.loc[nulls, "padj"] < 0.05).mean()) if nulls else 0.0
+    return {"planted_recall": recall, "sign_match": sign_ok, "background_false_positive_share": fp}
+
+
+@case("survival_null_and_trap", packages=("statsmodels", "anndata"))
+def survival_null_and_trap(params, workdir, cache):
+    """Null survival calibration, time-varying PH violation detection, and underpowered/missing refusal."""
+    import anndata as ad
+
+    a_null = _survival_toy(seed=67, planted=False)
+    out_null = _run("survival_cox_km", a_null, workdir, **{"time_col": "time", "event_col": "event", **params})
+    cox_null = out_null.uns["survival_cox"]
+    fp = float((cox_null["padj"] < 0.05).mean())
+
+    # Crossing-hazards trap: GroupB has high early hazard (t < 1.0) and very low late hazard (t >= 1.0)
+    rng = np.random.default_rng(73)
+    n_half = 120
+    t_ref = rng.exponential(2.0, n_half)
+    # Piecewise hazard for GroupB: 55% fail very early (~0.15), 45% survive very long (~12.0)
+    early = rng.uniform(size=n_half) < 0.55
+    t_cross = np.where(early, rng.exponential(0.12, n_half), 1.5 + rng.exponential(12.0, n_half))
+    obs_ph = pd.DataFrame(
+        {
+            "time": np.concatenate([t_ref, t_cross]),
+            "event": np.ones(2 * n_half, dtype=int),
+            "arm": ["Ctrl"] * n_half + ["CrossArm"] * n_half,
+        },
+        index=[f"S{i}" for i in range(2 * n_half)],
+    )
+    a_ph = ad.AnnData(np.zeros((2 * n_half, 1), dtype=np.float32), obs=obs_ph, var=pd.DataFrame(index=["G0"]))
+    out_ph = _run("survival_cox_km", a_ph, workdir, time_col="time", event_col="event", group_col="arm", reference="Ctrl", features=[])
+    ph_flagged = float(bool(out_ph.uns["survival_cox"].iloc[0]["ph_violated"]))
+
+    refused_missing = 0.0
+    try:
+        _run("survival_cox_km", a_null, workdir)
+    except ValueError:
+        refused_missing = 1.0
+    refused_few = 0.0
+    a_few = a_null.copy()
+    a_few.obs["event"] = [1, 1] + [0] * (a_few.n_obs - 2)
+    try:
+        _run("survival_cox_km", a_few, workdir, time_col="time", event_col="event")
+    except ValueError:
+        refused_few = 1.0
+    return {
+        "false_positive_share": fp,
+        "ph_violation_detected": ph_flagged,
+        "invalid_refused": float(refused_missing == 1.0 and refused_few == 1.0),
+    }
+
+
+# ---------------------------------------------------------------- scDblFinder (R) & InMoose edgeR QLF
+@case("sc_scdblfinder_planted", packages=("anndata", "scipy"))
+def sc_scdblfinder_planted(params, workdir, cache):
+    """6 toy samples with 8 % planted heterotypic doublets scored by Bioconductor scDblFinder."""
+    a = _run("doublet_scdblfinder", _with_doublets(workdir, cache, 0.08), workdir, **{**params, "remove": False})
+    return _doublet_metrics(a)
+
+
+@case("sc_scdblfinder_none", packages=("anndata", "scipy"))
+def sc_scdblfinder_none(params, workdir, cache):
+    """No planted doublets: scDblFinder must keep singlet false positives <= 5 %."""
+    a = _run("doublet_scdblfinder", _with_doublets(workdir, cache, 0.0), workdir, **{**params, "remove": False})
+    return _doublet_metrics(a)
+
+
+@case("edger_qlf_planted_de", packages=("inmoose", "anndata"))
+def edger_qlf_planted_de(params, workdir, cache):
+    """4 vs 4 bulk RNA-seq counts with planted up/down genes tested via InMoose edgeR QLF."""
+    a = toydata.make_bulk(n_per_group=4)
+    a = _run("bulk_qc_filter", a, workdir)
+    a = _run("bulk_edger_qlf", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
+    de = a.uns["bulk_de"]
+    t = de.set_index("gene")
+    lfc_err = abs(t.loc[toydata.BULK_UP, "log2FoldChange"].median() - toydata.BULK_LFC)
+    exclude = toydata.BULK_UP + toydata.BULK_DOWN + list(toydata.CELL_TYPES["Neutrophil"])
+    return {
+        "planted_recall": _de_share(de, toydata.BULK_UP + toydata.BULK_DOWN),
+        "median_lfc_error": float(lfc_err),
+        "background_false_positive_share": _background_fp(de, exclude),
+    }
+
+
+@case("edger_qlf_null", packages=("inmoose", "anndata"))
+def edger_qlf_null(params, workdir, cache):
+    """Null bulk counts: edgeR QLF must maintain calibrated FDR."""
+    a = toydata.make_bulk(n_per_group=4, effect=0.0)
+    a = _run("bulk_qc_filter", a, workdir)
+    a = _run("bulk_edger_qlf", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
+    de = a.uns["bulk_de"]
+    return {"false_positive_share": float((de["padj"].fillna(1) < 0.05).mean())}
+
+
+@case("edger_qlf_requires_contrast", packages=("inmoose", "anndata"))
+def edger_qlf_requires_contrast(params, workdir, cache):
+    """Missing contrast levels must be refused."""
+    a = toydata.make_bulk(n_per_group=3)
+    a.layers["counts"] = a.X.copy()
+    try:
+        _run("bulk_edger_qlf", a, workdir)
+    except ValueError as err:
+        return {"refused": float("treated and reference" in str(err))}
+    return {"refused": 0.0}
+
+
 # ---------------------------------------------------------------- reviewed extra cases (bioflow.checks)
 EXTRA = Path(__file__).with_name("bench_extra")
 

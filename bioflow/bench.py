@@ -97,6 +97,11 @@ def run_case(card: dict, spec: dict, workdir: Path, cache: dict) -> dict:
     if missing:
         out["skipped"] = "missing packages: " + ", ".join(missing)
         return out
+    if card.get("language") == "r":
+        r_miss = M.check_r(card)
+        if r_miss:
+            out["skipped"] = "; ".join(r_miss)
+            return out
     t0 = time.time()
     try:
         values = bench_cases.REGISTRY[name]["fn"](dict(spec.get("params") or {}), workdir, cache)
