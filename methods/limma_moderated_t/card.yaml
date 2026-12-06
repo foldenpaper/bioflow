@@ -8,8 +8,8 @@ status: verified
 default: true
 language: python
 implementation:
-  kind: reimplementation
-  package: R limma
+  kind: wrapper
+  package: R limma (Bioconductor)
 when_to_use: "Continuous log-scale abundances (proteomics log2 intensities, metabolomics log2 peak areas,
   microarray log2 expression) with >= 2 biological replicates per group; borrows variance across features,
   which matters most at n = 3-5."
@@ -22,6 +22,8 @@ requires:
   min_reps_per_group: 2
   packages:
   - scipy>=1.10
+  r_packages:
+  - limma
 inputs:
 - AnnData with log2 values in .X (imputed or with NaN; NaN features are fit on observed samples)
 outputs:

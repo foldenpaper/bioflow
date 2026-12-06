@@ -18,8 +18,11 @@ def test_parameters_read_without_import():
     assert p and all(isinstance(k, str) for k in p)
 
 
-def test_reimplementation_named_in_methods_text():
+def test_reimplementation_named_in_methods_text(monkeypatch):
+    # no shipped card is a re-implementation any more (v0.53.0), so use a stand-in card
     from bioflow import draft
-    c = next(c for c in methods.load_cards()
-             if (c.get("implementation") or {}).get("kind") == "reimplementation" and c["source"].get("citation"))
-    assert "re-implementation" in draft._cite(c["id"])
+    card = {"id": "x", "source": {"citation": "Doe et al. 2020"}, "implementation": {"kind": "reimplementation"}}
+    monkeypatch.setattr(draft.methods, "get", lambda cid: card)
+    assert "re-implementation" in draft._cite("x")
+    card["implementation"] = {"kind": "wrapper", "package": "R pkg"}
+    assert "re-implementation" not in draft._cite("x")

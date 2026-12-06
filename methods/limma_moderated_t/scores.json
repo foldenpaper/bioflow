@@ -23,10 +23,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.1,
+   "seconds": 2.9,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T17:58:05+08:00"
+   "date": "2026-12-06T14:50:19+00:00"
   },
   "prot_limma_null": {
    "case": "prot_limma_null",
@@ -40,13 +40,22 @@
     }
    },
    "ok": true,
-   "seconds": 0.1,
+   "seconds": 3.0,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T17:58:05+08:00"
+   "date": "2026-12-06T14:50:19+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T14:50:19+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "prot_limma_planted_de": "pass",
+    "prot_limma_null": "pass"
+   }
+  },
   {
    "date": "2026-12-02T17:58:05+08:00",
    "bioflow": "0.37.0",

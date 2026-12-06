@@ -3,7 +3,8 @@
 UCell (Andreatta & Carmona, CSBJ 2021) computes per-cell Mann-Whitney U rank
 statistics independent of other cells in the dataset, supporting directional '+'/'-'
 gene modifiers. AUCell (Aibar et al., Nat Methods 2017) computes the normalized
-area under the top-rank recovery curve per cell.
+area under the top-rank recovery curve per cell. Both scores come from the authors'
+R packages (official.R).
 """
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from scipy import sparse, stats
 from statsmodels.stats.multitest import multipletests
 
 from bioflow import genes as G
+from bioflow import methods, rcall
 from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
@@ -86,33 +88,6 @@ def _parse_gene_sets(gene_sets, var_names, min_genes: int, min_coverage: float) 
     return parsed
 
 
-def _ucell_from_ranks(ranks_row: np.ndarray, idx: np.ndarray, r_max: int) -> float:
-    k = len(idx)
-    if k == 0 or r_max <= 0:
-        return 0.0
-    r_sub = np.minimum(ranks_row[idx], float(r_max + 1))
-    u_val = float(np.sum(r_sub)) - (k * (k + 1)) / 2.0
-    u_max = float(k * r_max) - (k * (k - 1)) / 2.0
-    if u_max <= 0:
-        return 0.0
-    return float(np.clip(1.0 - u_val / u_max, 0.0, 1.0))
-
-
-def _aucell_from_ranks(ranks_row: np.ndarray, idx: np.ndarray, max_rank: int) -> float:
-    k = len(idx)
-    if k == 0 or max_rank <= 0:
-        return 0.0
-    r_sub = ranks_row[idx]
-    hit = r_sub[r_sub <= max_rank]
-    if hit.size == 0:
-        return 0.0
-    # Area under recovery curve up to max_rank, normalized by ideal step recovery
-    auc_raw = float(np.sum(max_rank - hit + 1.0))
-    m_cap = min(k, max_rank)
-    auc_max = float(m_cap * (max_rank + 1.0) - (m_cap * (m_cap + 1.0)) / 2.0)
-    return float(np.clip(auc_raw / max(auc_max, 1e-12), 0.0, 1.0))
-
-
 def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
     method = str(p["method"]).lower()
@@ -134,25 +109,22 @@ def run(adata, project=None, **params):
     ucell_scores = np.zeros((n_obs, len(sets)), dtype=np.float32) if do_ucell else None
     aucell_scores = np.zeros((n_obs, len(sets)), dtype=np.float32) if do_aucell else None
 
-    is_sp = sparse.issparse(X)
-    chunk_size = 512
-    for start in range(0, n_obs, chunk_size):
-        stop = min(start + chunk_size, n_obs)
-        block = X[start:stop].toarray() if is_sp else np.asarray(X[start:stop], dtype=float)
-        for loc_i in range(stop - start):
-            row = block[loc_i]
-            if not np.all(np.isfinite(row)):
-                raise ValueError("expression matrix contains non-finite values")
-            ranks = stats.rankdata(-row, method="average")
-            obs_i = start + loc_i
-            for s_i, s in enumerate(sets):
-                if do_ucell:
-                    sp = _ucell_from_ranks(ranks, s["pos_idx"], r_max_ucell)
-                    sn = _ucell_from_ranks(ranks, s["neg_idx"], r_max_ucell) if len(s["neg_idx"]) else 0.0
-                    ucell_scores[obs_i, s_i] = float(np.clip(sp - w_neg * sn, 0.0, 1.0))
-                if do_aucell:
-                    all_idx = s["pos_idx"]
-                    aucell_scores[obs_i, s_i] = _aucell_from_ranks(ranks, all_idx, m_max_aucell)
+    genes = [str(g) for g in adata.var_names]
+    cells = [str(o) for o in adata.obs_names]
+    if not np.all(np.isfinite(X.data if sparse.issparse(X) else np.asarray(X))):
+        raise ValueError("expression matrix contains non-finite values")
+    res = rcall.call(methods.get("sc_geneset_scoring"),
+                     {"X": rcall.matrix(X, cells, genes),
+                      "ucell_sets": {s["name"]: [genes[j] for j in s["pos_idx"]] + [genes[j] + "-" for j in s["neg_idx"]]
+                                     for s in sets},
+                      "aucell_sets": {s["name"]: [genes[j] for j in s["pos_idx"]] for s in sets}},
+                     {"method": method, "max_rank": r_max_ucell, "w_neg": w_neg, "auc_max_rank": m_max_aucell,
+                      "seed": int(p["seed"])})
+    for s_i, s in enumerate(sets):
+        if do_ucell:
+            ucell_scores[:, s_i] = res["tables"]["ucell"].loc[cells, s["name"]].to_numpy(dtype=float)
+        if do_aucell:
+            aucell_scores[:, s_i] = res["tables"]["aucell"].loc[cells, s["name"]].to_numpy(dtype=float)
 
     score_cols = []
     for s_i, s in enumerate(sets):
@@ -201,6 +173,7 @@ def run(adata, project=None, **params):
 
     adata.uns["sc_geneset_scoring"] = {
         "method": method,
+        "backend": "R " + ", ".join(f"{k} {v}" for k, v in res["versions"].items()),
         "max_rank": r_max_ucell,
         "auc_max_rank": m_max_aucell,
         "summary": summary_df,

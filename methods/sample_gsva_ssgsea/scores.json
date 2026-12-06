@@ -23,10 +23,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.2,
+   "seconds": 21.3,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T11:44:52+00:00"
+   "date": "2026-12-06T14:50:19+00:00"
   },
   "bulk_gsva_null_and_sparse_trap": {
    "case": "bulk_gsva_null_and_sparse_trap",
@@ -50,10 +50,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.6,
+   "seconds": 19.6,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T11:44:52+00:00"
+   "date": "2026-12-06T14:50:19+00:00"
   },
   "public_pbmc3k_pseudobulk_gsva": {
    "case": "public_pbmc3k_pseudobulk_gsva",
@@ -79,6 +79,15 @@
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T14:50:19+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "bulk_gsva_planted_pathway": "pass",
+    "bulk_gsva_null_and_sparse_trap": "pass"
+   }
+  },
   {
    "date": "2026-12-06T11:44:52+00:00",
    "bioflow": "0.50.0",

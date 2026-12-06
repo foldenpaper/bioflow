@@ -7,8 +7,8 @@ status: verified
 default: false
 language: python
 implementation:
-  kind: reimplementation
-  package: Python commot
+  kind: wrapper
+  package: commot (zcang/COMMOT)
 origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Inferring spatially constrained paracrine ligand-receptor signaling flows across Visium,
@@ -29,6 +29,7 @@ requires:
   - scipy
   - statsmodels
   - anndata
+  - commot
 inputs:
 - Spatial AnnData with obsm['spatial'], expression in .X (or layers['log1p']), and explicit lr_pairs (list of (ligand, receptor[, pathway]) or DataFrame)
 outputs:
@@ -36,6 +37,8 @@ outputs:
 - uns['spatial_ccc_commot'] (lr_summary with total_flow, mean_dist, pvalue, padj; cluster_flow; dis_thr)
 - results/tables/spatial_ccc_commot.csv, spatial_ccc_cluster_flow.csv, and plot_data/spatial_ccc_commot.csv (when project is provided)
 pitfalls:
+- Runs commot.tl.spatial_communication (collective optimal transport, COMMOT defaults) per section; the LR-level p-value is a BioFlow addition that re-runs COMMOT on shuffled spot positions, so it costs n_perm COMMOT runs (about 7 min for 196 spots x 3 pairs x 49 permutations): run on Colab for real sections.
+- commot 0.0.3 uses np.Inf, removed in NumPy 2; the card sets np.Inf = np.inf before importing it.
 - Multi-section spatial slides must be isolated per section_key ('library_id' or 'sample') so overlapping coordinate frames never transport ligand to receptors on another slide.
 - Setting dis_thr too large allows biologically implausible long-range signaling; keep dis_thr finite and calibrated to tissue scale (dis_thr=0 strictly blocks paracrine transport).
 source:

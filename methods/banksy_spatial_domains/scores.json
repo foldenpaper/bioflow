@@ -7,21 +7,21 @@
    "why": "mixed-cell-type tissue domains defined by local neighborhood composition must be recovered accurately",
    "metrics": {
     "ari": {
-     "value": 0.8787,
+     "value": 0.9424,
      "rule": ">= 0.85",
      "ok": true
     },
     "label_accuracy": {
-     "value": 0.9688,
+     "value": 0.9854,
      "rule": ">= 0.90",
      "ok": true
     }
    },
    "ok": true,
-   "seconds": 28.1,
+   "seconds": 9.9,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T03:05:19+00:00"
+   "date": "2026-12-06T15:55:58+00:00"
   },
   "banksy_section_isolation_trap": {
    "case": "banksy_section_isolation_trap",
@@ -40,13 +40,40 @@
     }
    },
    "ok": true,
-   "seconds": 0.7,
+   "seconds": 2.3,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T03:05:19+00:00"
+   "date": "2026-12-06T15:55:58+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T15:55:58+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "banksy_planted_niche": "pass",
+    "banksy_section_isolation_trap": "pass"
+   }
+  },
+  {
+   "date": "2026-12-06T15:55:35+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "banksy_planted_niche": "pass",
+    "banksy_section_isolation_trap": "fail"
+   }
+  },
+  {
+   "date": "2026-12-06T15:54:38+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "banksy_planted_niche": "pass",
+    "banksy_section_isolation_trap": "fail"
+   }
+  },
   {
    "date": "2026-12-06T03:05:19+00:00",
    "bioflow": "0.48.0",

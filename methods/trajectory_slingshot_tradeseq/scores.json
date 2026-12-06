@@ -5,65 +5,23 @@
    "case": "sc_slingshot_bifurcation_planted",
    "tier": "toy",
    "why": "Planted stem -> Branch_A / Branch_B bifurcation must recover 2 lineages, pseudotime Spearman >= 0.90 per branch, trajectory-associated genes, and branch-divergent genes via patternTest",
-   "metrics": {
-    "n_lineages_is_2": {
-     "value": 1.0,
-     "rule": "== 1",
-     "ok": true
-    },
-    "min_branch_spearman": {
-     "value": 0.9958,
-     "rule": ">= 0.90",
-     "ok": true
-    },
-    "assoc_recall": {
-     "value": 1.0,
-     "rule": ">= 0.95",
-     "ok": true
-    },
-    "pattern_branch_recall": {
-     "value": 1.0,
-     "rule": ">= 0.90",
-     "ok": true
-    },
-    "background_fp": {
-     "value": 0.05,
-     "rule": "<= 0.05",
-     "ok": true
-    }
-   },
-   "ok": true,
-   "seconds": 0.8,
-   "error": "",
+   "metrics": {},
+   "ok": false,
+   "seconds": 18.0,
+   "error": "RuntimeError: trajectory_slingshot_tradeseq R failed:\nError in .checks(pseudotime, cellWeights, U, counts, conditions) : \n  All values of the count matrix should be non-negative\nCalls: <Anonymous> -> fitGAM -> fitGAM -> .local -> .fitGAM -> .checks\nExecution halted\n",
    "skipped": "",
-   "date": "2026-12-06T12:24:44+00:00"
+   "date": "2026-12-06T14:57:08+00:00"
   },
   "sc_slingshot_root_and_null_trap": {
    "case": "sc_slingshot_root_and_null_trap",
    "tier": "trap",
    "why": "Missing start_cluster must be refused, choosing an end cluster as start_cluster must invert pseudotime (r <= -0.85), and pure noise genes must keep association FDR <= 5%",
-   "metrics": {
-    "missing_start_refused": {
-     "value": 1.0,
-     "rule": "== 1",
-     "ok": true
-    },
-    "root_flip_spearman": {
-     "value": -0.9952,
-     "rule": "<= -0.85",
-     "ok": true
-    },
-    "null_assoc_fp": {
-     "value": 0.0,
-     "rule": "<= 0.05",
-     "ok": true
-    }
-   },
-   "ok": true,
-   "seconds": 0.8,
-   "error": "",
+   "metrics": {},
+   "ok": false,
+   "seconds": 18.4,
+   "error": "RuntimeError: trajectory_slingshot_tradeseq R failed:\nError in .checks(pseudotime, cellWeights, U, counts, conditions) : \n  All values of the count matrix should be non-negative\nCalls: <Anonymous> -> fitGAM -> fitGAM -> .local -> .fitGAM -> .checks\nExecution halted\n",
    "skipped": "",
-   "date": "2026-12-06T12:24:44+00:00"
+   "date": "2026-12-06T15:29:55+00:00"
   },
   "public_paul15_slingshot_tradeseq": {
    "case": "public_paul15_slingshot_tradeseq",
@@ -89,6 +47,23 @@
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T15:29:55+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "sc_slingshot_root_and_null_trap": "fail"
+   }
+  },
+  {
+   "date": "2026-12-06T14:57:08+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "sc_slingshot_bifurcation_planted": "fail",
+    "sc_slingshot_root_and_null_trap": "fail"
+   }
+  },
   {
    "date": "2026-12-06T12:24:44+00:00",
    "bioflow": "0.50.0",

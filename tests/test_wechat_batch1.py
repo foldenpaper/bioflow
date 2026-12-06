@@ -17,6 +17,8 @@ def _assert_card_toy_trap(card_id: str) -> None:
     results = bench.run([card_id], tiers=("toy", "trap"), write=False)
     assert len(results) >= 2
     for r in results:
+        if str(r.get("skipped", "")).startswith("missing R packages"):
+            pytest.skip(f"{card_id}: {r['skipped']}")  # official R package not installed here (CI)
         assert not r.get("skipped"), f"Skipped {card_id}: {r.get('skipped')}"
         assert not r.get("error"), f"Errored {card_id}: {r.get('error')}"
         assert r["ok"], f"Failed {card_id} ({r['case']}): {r['metrics']}"

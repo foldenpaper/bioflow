@@ -45,10 +45,10 @@
     }
    },
    "ok": true,
-   "seconds": 1.3,
+   "seconds": 938.9,
    "error": "",
    "skipped": "",
-   "date": "2026-12-04T10:31:48+08:00"
+   "date": "2026-12-06T16:13:13+00:00"
   },
   "netbid2_sign_reversal": {
    "case": "netbid2_sign_reversal",
@@ -67,10 +67,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.1,
+   "seconds": 101.4,
    "error": "",
    "skipped": "",
-   "date": "2026-12-04T10:31:48+08:00"
+   "date": "2026-12-06T16:13:13+00:00"
   },
   "netbid2_guardrails_refuse": {
    "case": "netbid2_guardrails_refuse",
@@ -84,13 +84,23 @@
     }
    },
    "ok": true,
-   "seconds": 0.2,
+   "seconds": 26.3,
    "error": "",
    "skipped": "",
-   "date": "2026-12-04T10:31:48+08:00"
+   "date": "2026-12-06T16:13:13+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T16:13:13+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "netbid2_null_calibrated": "pass",
+    "netbid2_sign_reversal": "pass",
+    "netbid2_guardrails_refuse": "pass"
+   }
+  },
   {
    "date": "2026-12-04T10:31:48+08:00",
    "bioflow": "0.41.1",

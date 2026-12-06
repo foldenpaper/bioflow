@@ -28,10 +28,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.2,
+   "seconds": 2.8,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T11:44:52+00:00"
+   "date": "2026-12-06T14:50:19+00:00"
   },
   "geneset_camera_correlated_null_trap": {
    "case": "geneset_camera_correlated_null_trap",
@@ -55,10 +55,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.3,
+   "seconds": 3.2,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T11:44:52+00:00"
+   "date": "2026-12-06T14:50:19+00:00"
   },
   "public_camera_pbmc3k_lineage": {
    "case": "public_camera_pbmc3k_lineage",
@@ -84,6 +84,15 @@
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T14:50:19+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "geneset_camera_planted": "pass",
+    "geneset_camera_correlated_null_trap": "pass"
+   }
+  },
   {
    "date": "2026-12-06T11:44:52+00:00",
    "bioflow": "0.50.0",

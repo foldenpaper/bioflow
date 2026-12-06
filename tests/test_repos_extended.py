@@ -65,18 +65,23 @@ def test_biostudies_and_gdc_nulls_and_aliquots():
     assert group["aliquot_duplicates_dropped"] == 1
 
 
-def test_exact_python_ksea(tmp_path):
+def test_ksea_official(tmp_path):
     pytest.importorskip("anndata")
     pytest.importorskip("scipy")
     import anndata as ad
     from scipy import stats
+
+    from bioflow import rcall
+
+    if rcall.missing(["KSEAapp"]):
+        pytest.skip("R package KSEAapp not installed")
 
     res = bench_cases.phospho_ksea_planted({}, tmp_path, {})
     assert res == {"hit": 1.0, "exact_formula": 1.0}
     assert bench_cases.phospho_ksea_reversed({}, tmp_path, {}) == {"reversed": 1.0}
     assert bench_cases.phospho_ksea_mismatch({}, tmp_path, {}) == {"refused": 1.0}
 
-    # Verify fallback to 'gene' column (from limma_moderated_t) + exact Wiredja formula
+    # Verify fallback to 'gene' column (from limma_moderated_t) + the Wiredja formula as KSEAapp computes it
     vals = np.array([2.5, 2.1, 1.9, -0.2, 0.1, -0.1, 0.05, -0.15])
     sites = ["AKT1_S473-p", "GSK3B:Ser9", "FOXO1-T24", "MAPK1_T185", "MAPK1_Y187", "RPS6_S235", "MTOR_S2448", "BAD_S136"]
     a = ad.AnnData(np.empty((0, 0)))
@@ -84,7 +89,7 @@ def test_exact_python_ksea(tmp_path):
     methods.run("phospho_ksea", a, network={"AKT1": ["akt1_s473", "GSK3B_S9", "FOXO1_Thr24"]})
     row = a.uns["ksea"].iloc[0]
     exp_z = (vals[:3].mean() - vals.mean()) * np.sqrt(3) / vals.std(ddof=1)
-    exp_p = 2.0 * stats.norm.sf(abs(exp_z))
+    exp_p = stats.norm.sf(abs(exp_z))  # KSEAapp: pnorm(-|z|)
     assert np.isclose(row["score"], exp_z, rtol=1e-12)
     assert np.isclose(row["pvalue"], exp_p, rtol=1e-12)
     assert row["n_substrates"] == 3

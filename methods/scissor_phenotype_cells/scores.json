@@ -23,10 +23,10 @@
     }
    },
    "ok": true,
-   "seconds": 2.0,
+   "seconds": 318.3,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T12:24:44+00:00"
+   "date": "2026-12-06T15:32:34+00:00"
   },
   "sc_scissor_null_permutation_trap": {
    "case": "sc_scissor_null_permutation_trap",
@@ -45,10 +45,10 @@
     }
    },
    "ok": true,
-   "seconds": 2.3,
+   "seconds": 15.2,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T12:24:44+00:00"
+   "date": "2026-12-06T15:40:18+00:00"
   },
   "public_pbmc3k_scissor_lineage": {
    "case": "public_pbmc3k_scissor_lineage",
@@ -79,6 +79,49 @@
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T15:40:18+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "sc_scissor_null_permutation_trap": "pass"
+   }
+  },
+  {
+   "date": "2026-12-06T15:32:34+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "sc_scissor_planted_phenotype": "pass",
+    "sc_scissor_null_permutation_trap": "fail"
+   }
+  },
+  {
+   "date": "2026-12-06T15:32:14+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "sc_scissor_null_permutation_trap": "fail"
+   }
+  },
+  {
+   "date": "2026-12-06T15:31:42+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "sc_scissor_planted_phenotype": "fail",
+    "sc_scissor_null_permutation_trap": "fail"
+   }
+  },
+  {
+   "date": "2026-12-06T15:31:16+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "sc_scissor_planted_phenotype": "fail",
+    "sc_scissor_null_permutation_trap": "fail"
+   }
+  },
   {
    "date": "2026-12-06T12:24:44+00:00",
    "bioflow": "0.50.0",

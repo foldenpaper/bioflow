@@ -10,8 +10,8 @@ status: verified
 default: false
 language: python
 implementation:
-  kind: reimplementation
-  package: R ConsensusClusterPlus, CMScaller ntp
+  kind: wrapper
+  package: R ConsensusClusterPlus (Bioconductor), CMScaller ntp (github Lothelab/CMScaller)
 origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
   Discovering robust molecular subtypes via bootstrap consensus clustering with PAC k-selection
@@ -32,6 +32,9 @@ requires:
   - sklearn
   - statsmodels
   - anndata
+  r_packages:
+  - ConsensusClusterPlus
+  - CMScaller
 inputs:
 - Sample-level AnnData (and optional templates dict mapping subtype -> gene list for predict mode)
 outputs:
@@ -39,6 +42,7 @@ outputs:
 - uns['subtype_consensus_ntp'] (consensus k metrics, null_structure_flag, extracted templates, NTP results)
 - results/tables/subtype_assignments.csv, consensus_k_metrics.csv, subtype_templates.csv, plot_data/subtype_assignments.csv
 pitfalls:
+- ConsensusClusterPlus runs with its defaults (hierarchical clustering, Pearson distance): its k-means path with feature resampling (pFeature < 1) stops with an error on R >= 4.2 (still in 1.78).
 - Consensus clustering will always partition pure noise if forced; always check PAC and silhouette (null_structure_flag=True) before claiming novel subtypes.
 - Never drop the NTP permutation FDR threshold to assign low-confidence samples; report them as unassigned.
 source:

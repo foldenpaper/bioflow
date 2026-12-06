@@ -9,8 +9,8 @@ status: verified
 default: false
 language: python
 implementation:
-  kind: reimplementation
-  package: R UCell, AUCell
+  kind: wrapper
+  package: R UCell, AUCell (Bioconductor)
 origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
   Scoring functional gene signatures, cell-state programs, or metabolic gene sets per cell or spot
@@ -29,6 +29,9 @@ requires:
   packages:
   - scipy
   - anndata
+  r_packages:
+  - UCell
+  - AUCell
 inputs:
 - AnnData with expression matrix in .X (or layers['counts']) and gene_sets dict (name -> gene list, supporting optional '+' / '-' direction suffixes for UCell)
 outputs:

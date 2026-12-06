@@ -9,8 +9,8 @@ Two backends:
 - `backend="linear_wls_nnls"`: Strictly linear CP10K inverse-variance-weighted NNLS with
   RCTD-style composition-matched `fitBulk` platform-effect correction (2-step EM estimation of
   regularized per-gene capture ratio gamma_g = spatial_bulk / composition_matched_ref_bulk).
-- `backend="auto"` (default): Uses native `spacexr::RCTD` when R + `spacexr` are installed,
-  otherwise falls back to `linear_wls_nnls` and records `backend_used` in `uns`.
+- `backend="auto"` (opt-in): uses `spacexr::RCTD` when R + `spacexr` are installed, otherwise falls back to
+  `linear_wls_nnls` and records `backend_used` in `uns`. The default is `rctd`, which stops when spacexr is missing.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from scipy import io as sp_io, optimize, sparse
 DEFAULTS = dict(
     reference=None,
     cell_type_key="cell_type",
-    backend="auto",               # "auto" | "rctd" | "linear_wls_nnls"
+    backend="rctd",               # "rctd" (official spacexr) | "linear_wls_nnls" | "auto" (opt-in fallback)
     doublet_mode="full",          # "full" (Visium) | "doublet" (Slide-seq) | "multi"
     platform_correction=True,
     n_markers=40,
@@ -488,6 +488,9 @@ def run(adata, project=None, **params):
     if backend not in ("auto", "rctd", "linear_wls_nnls"):
         raise ValueError(f"rctd_deconvolution: unknown backend {backend!r}; use 'auto', 'rctd', or 'linear_wls_nnls'.")
 
+    if backend == "rctd" and not _has_r_spacexr():
+        raise RuntimeError("rctd_deconvolution: R package spacexr is not installed (see skills/colab_reference.md); "
+                           "pass backend='linear_wls_nnls' or 'auto' to use the BioFlow approximation instead.")
     use_rctd = (backend == "rctd") or (backend == "auto" and _has_r_spacexr())
 
     adata = adata.copy()

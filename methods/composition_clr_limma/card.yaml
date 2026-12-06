@@ -6,8 +6,8 @@ status: verified
 default: true
 language: python
 implementation:
-  kind: reimplementation
-  package: R limma
+  kind: wrapper
+  package: R limma (Bioconductor); BioFlow CLR transform and df cap
 when_to_use: Compare relative abundance of cell types or domains across independent samples or paired donors.
 when_not_to_use: Absolute cell counts, unreplicated conditions, or a non-estimable design.
 requires:

@@ -1,4 +1,4 @@
-"""Distance-constrained spatial cell-cell communication via unbalanced OT (COMMOT)."""
+"""Spatial cell-cell communication with the COMMOT package (Cang et al., Nat Methods 2023)."""
 from __future__ import annotations
 
 import numpy as np
@@ -17,13 +17,14 @@ DEFAULTS = dict(
     section_key=None,
     cluster_key=None,
     layer=None,
-    reg=0.1,
-    reg_m=1.0,
+    cot_eps_p=0.1,          # COMMOT defaults
+    cot_rho=10.0,
+    cot_nitermax=10000,
     heteromeric_delim="_",
+    heteromeric_rule="min",
     include_autocrine=False,
-    n_perm=40,
+    n_perm=40,              # BioFlow coordinate-permutation test (COMMOT re-run per permutation)
     fdr_thresh=0.05,
-    max_perm_spots=600,
     seed=0,
 )
 
@@ -58,69 +59,33 @@ def _normalize_lr_pairs(lr_pairs) -> list[tuple[str, str, str]]:
     return out
 
 
-def _get_gene_vector(X, var_to_idx: dict[str, int], symbol: str, delim: str, is_sp: bool) -> np.ndarray | None:
-    parts = [s.strip() for s in symbol.split(delim) if s.strip()]
-    if not parts or any(pt not in var_to_idx for pt in parts):
-        return None
-    if len(parts) == 1:
-        col = X[:, var_to_idx[parts[0]]]
-        v = col.toarray().ravel() if is_sp else np.asarray(col, dtype=float).ravel()
-        return np.maximum(v.astype(float), 0.0)
-    cols = []
-    for pt in parts:
-        col = X[:, var_to_idx[pt]]
-        v = col.toarray().ravel() if is_sp else np.asarray(col, dtype=float).ravel()
-        cols.append(np.maximum(v.astype(float), 0.0))
-    return np.power(np.prod(np.stack(cols, axis=0), axis=0), 1.0 / len(cols))
+def _import_commot():
+    if not hasattr(np, "Inf"):  # commot 0.0.3 uses np.Inf as a default argument, removed in NumPy 2
+        np.Inf = np.inf
+    import commot
+
+    return commot
 
 
-def _unbalanced_ot_flow(
-    s: np.ndarray,
-    r: np.ndarray,
-    D: np.ndarray,
-    dis_thr: float,
-    reg: float,
-    reg_m: float,
-    include_autocrine: bool,
-    n_iter: int = 80,
-) -> tuple[np.ndarray, float, float]:
-    """Masked unbalanced Sinkhorn OT preserving K_ij = 0 strictly outside dis_thr."""
-    if dis_thr < 0:
-        raise ValueError("dis_thr must be >= 0")
-    if dis_thr == 0.0 and not include_autocrine:
-        return np.zeros((len(s), len(r)), dtype=float), 0.0, 0.0
+def _commot_flows(sub, lr_df: pd.DataFrame, dis_thr: float, p: dict) -> dict[str, sparse.csr_matrix]:
+    """Run commot.tl.spatial_communication on one section; returns sender x receiver flow per LR pair."""
+    ct = _import_commot()
+    ct.tl.spatial_communication(sub, database_name="bf", df_ligrec=lr_df, dis_thr=dis_thr,
+                                heteromeric=True, heteromeric_delimiter=p["heteromeric_delim"],
+                                heteromeric_rule=p["heteromeric_rule"], pathway_sum=False,
+                                cot_eps_p=float(p["cot_eps_p"]), cot_rho=float(p["cot_rho"]),
+                                cot_nitermax=int(p["cot_nitermax"]), copy=False)
+    out = {}
+    for lig, rec, _ in lr_df.itertuples(index=False):
+        key = f"commot-bf-{lig}-{rec}"
+        out[f"{lig}-{rec}"] = sparse.csr_matrix(sub.obsp[key]) if key in sub.obsp else None
+    return out
 
-    allowed = D <= dis_thr
-    if not include_autocrine and D.shape[0] == D.shape[1]:
-        # Callers passing D between active subsets must handle self-identity if needed
-        pass
-    if not np.any(allowed):
-        return np.zeros((len(s), len(r)), dtype=float), 0.0, 0.0
 
-    s_sum, r_sum = float(s.sum()), float(r.sum())
-    if s_sum <= 1e-12 or r_sum <= 1e-12:
-        return np.zeros((len(s), len(r)), dtype=float), 0.0, 0.0
+def _commot_version() -> str:
+    from importlib.metadata import version
 
-    scale = max(float(dis_thr), 1e-9)
-    K = np.zeros_like(D, dtype=float)
-    K[allowed] = np.exp(-D[allowed] / (scale * max(float(reg), 1e-4)))
-    if float(K.sum()) <= 1e-30:
-        return np.zeros((len(s), len(r)), dtype=float), 0.0, 0.0
-
-    tau = float(reg_m) / (float(reg_m) + float(reg))
-    u = np.ones(len(s), dtype=float)
-    v = np.ones(len(r), dtype=float)
-    for _ in range(n_iter):
-        Kv = K @ v
-        u = np.where(Kv > 1e-30, np.power(np.maximum(s, 0.0) / np.maximum(Kv, 1e-30), tau), 0.0)
-        KTu = K.T @ u
-        v = np.where(KTu > 1e-30, np.power(np.maximum(r, 0.0) / np.maximum(KTu, 1e-30), tau), 0.0)
-        if not (np.all(np.isfinite(u)) and np.all(np.isfinite(v))):
-            break
-    P = (u[:, None] * K) * v[None, :]
-    tot = float(P.sum())
-    mean_d = float((P * D).sum() / tot) if tot > 1e-12 else 0.0
-    return P, tot, mean_d
+    return version("commot")
 
 
 def run(adata, project=None, **params):
@@ -169,147 +134,91 @@ def run(adata, project=None, **params):
     if ckey is not None and ckey not in adata.obs.columns:
         raise ValueError(f"cluster_key {ckey!r} not found in adata.obs")
 
+    import anndata as ad
+
     rng = np.random.default_rng(int(p["seed"]))
     n_lr = len(lr_list)
+    pair_names = [f"{l}-{r}" for l, r, _ in lr_list]
     sender_mat = np.zeros((adata.n_obs, n_lr), dtype=float)
     receiver_mat = np.zeros((adata.n_obs, n_lr), dtype=float)
-    pair_names = [f"{l}-{r}" for l, r, _ in lr_list]
-
-    # Precompute section indices and full or active distance helper
+    lr_in = pd.DataFrame(lr_list, columns=["ligand", "receptor", "pathway"])
+    known = set(var_to_idx)
+    present = [all(g in known for g in str(x).split(p["heteromeric_delim"]) if g)
+               for x in lr_in["ligand"]]
+    present = [a_ and all(g in known for g in str(x).split(p["heteromeric_delim"]) if g)
+               for a_, x in zip(present, lr_in["receptor"])]
+    lr_use = lr_in[present].reset_index(drop=True)
+    Xd = X.toarray() if is_sp else np.asarray(X, dtype=float)
+    if np.nanmin(Xd) < 0:
+        raise ValueError("COMMOT needs non-negative expression (log-normalized counts)")
     sec_indices = [np.where(sec_labels == sec)[0] for sec in sections]
-    lr_rows = []
+    total = {k: 0.0 for k in pair_names}
+    dist_sum = {k: 0.0 for k in pair_names}
+    n_edges = {k: 0 for k in pair_names}
+    null_tot = {k: np.zeros(int(p["n_perm"])) for k in pair_names}
     cluster_rows = []
-
-    for col_j, (lig, rec, pathway) in enumerate(lr_list):
-        v_lig = _get_gene_vector(X, var_to_idx, lig, p["heteromeric_delim"], is_sp)
-        v_rec = _get_gene_vector(X, var_to_idx, rec, p["heteromeric_delim"], is_sp)
-        if v_lig is None or v_rec is None:
-            lr_rows.append({
-                "lr_pair": f"{lig}-{rec}",
-                "ligand": lig,
-                "receptor": rec,
-                "pathway": pathway,
-                "present": False,
-                "total_flow": 0.0,
-                "mean_distance": 0.0,
-                "n_active_edges": 0,
-                "pvalue": 1.0,
-                "padj": 1.0,
-            })
+    for idx_sec in sec_indices:
+        if lr_use.empty or len(idx_sec) < 2:
             continue
-
-        tot_flow_all = 0.0
-        weighted_dist_sum = 0.0
-        n_edges_all = 0
-        null_totals = np.zeros(int(p["n_perm"]), dtype=float)
-
-        for idx_sec in sec_indices:
-            c_sec = coords[idx_sec]
-            s_full = v_lig[idx_sec]
-            r_full = v_rec[idx_sec]
-            act_s = np.where(s_full > 0.0)[0]
-            act_r = np.where(r_full > 0.0)[0]
-            if len(act_s) == 0 or len(act_r) == 0:
+        sub = ad.AnnData(X=Xd[idx_sec], var=pd.DataFrame(index=list(adata.var_names.astype(str))))
+        c_sec = coords[idx_sec]
+        sub.obsm["spatial"] = c_sec
+        flows = _commot_flows(sub, lr_use, dis_thr, p)
+        D = cdist(c_sec, c_sec)
+        cl_sec = adata.obs[ckey].astype(str).to_numpy()[idx_sec] if ckey is not None else None
+        for name, P in flows.items():
+            if P is None:
                 continue
-
-            if dis_thr == 0.0 and not p["include_autocrine"]:
-                continue
-
-            # Work on active subsets for efficiency & mask diagonal for autocrine control
-            D_sub = cdist(c_sec[act_s], c_sec[act_r])
+            j = pair_names.index(name)
             if not p["include_autocrine"]:
-                # Set self-spot distances above dis_thr so diagonal K == 0
-                same = act_s[:, None] == act_r[None, :]
-                D_sub = np.where(same, dis_thr + 1.0, D_sub)
-
-            P_sub, flow_sec, md_sec = _unbalanced_ot_flow(
-                s_full[act_s],
-                r_full[act_r],
-                D_sub,
-                dis_thr=dis_thr,
-                reg=float(p["reg"]),
-                reg_m=float(p["reg_m"]),
-                include_autocrine=bool(p["include_autocrine"]),
-            )
-            if flow_sec > 0.0:
-                tot_flow_all += flow_sec
-                weighted_dist_sum += md_sec * flow_sec
-                n_edges_all += int((P_sub > 1e-8).sum())
-                sender_mat[idx_sec[act_s], col_j] += P_sub.sum(axis=1)
-                receiver_mat[idx_sec[act_r], col_j] += P_sub.sum(axis=0)
-
-                if ckey is not None:
-                    cl_sec = adata.obs[ckey].astype(str).to_numpy()[idx_sec]
-                    cl_s = cl_sec[act_s]
-                    cl_r = cl_sec[act_r]
-                    for cs in np.unique(cl_s):
-                        ms = cl_s == cs
-                        for cr in np.unique(cl_r):
-                            mr = cl_r == cr
-                            f_cl = float(P_sub[np.ix_(ms, mr)].sum())
-                            if f_cl > 1e-8:
-                                cluster_rows.append({
-                                    "section": str(sec_labels[idx_sec[0]]),
-                                    "lr_pair": f"{lig}-{rec}",
-                                    "pathway": pathway,
-                                    "sender": str(cs),
-                                    "receiver": str(cr),
-                                    "flow": f_cl,
-                                })
-
-            # Within-section spatial coordinate permutation null
-            if int(p["n_perm"]) > 0 and flow_sec > 0.0:
-                max_n = int(p["max_perm_spots"])
-                # Subsample symmetrically if active set is huge while scaling flow consistently
-                if len(act_s) > max_n:
-                    sub_s = rng.choice(len(act_s), size=max_n, replace=False)
-                    perm_s_idx = act_s[sub_s]
-                    s_perm_vec = s_full[perm_s_idx] * (s_full[act_s].sum() / max(s_full[perm_s_idx].sum(), 1e-12))
-                else:
-                    perm_s_idx = act_s
-                    s_perm_vec = s_full[act_s]
-                if len(act_r) > max_n:
-                    sub_r = rng.choice(len(act_r), size=max_n, replace=False)
-                    perm_r_idx = act_r[sub_r]
-                    r_perm_vec = r_full[perm_r_idx] * (r_full[act_r].sum() / max(r_full[perm_r_idx].sum(), 1e-12))
-                else:
-                    perm_r_idx = act_r
-                    r_perm_vec = r_full[act_r]
-
-                for b in range(int(p["n_perm"])):
-                    c_perm = rng.permutation(c_sec)
-                    Dp = cdist(c_perm[perm_s_idx], c_perm[perm_r_idx])
+                P = P.tolil()
+                P.setdiag(0)
+                P = P.tocsr()
+                P.eliminate_zeros()
+            f = float(P.sum())
+            if f <= 0:
+                continue
+            total[name] += f
+            coo = P.tocoo()
+            dist_sum[name] += float((coo.data * D[coo.row, coo.col]).sum())
+            n_edges[name] += int((coo.data > 1e-8).sum())
+            sender_mat[idx_sec, j] += np.asarray(P.sum(axis=1)).ravel()
+            receiver_mat[idx_sec, j] += np.asarray(P.sum(axis=0)).ravel()
+            if cl_sec is not None:
+                Pd = P.toarray()
+                for cs in np.unique(cl_sec):
+                    for cr in np.unique(cl_sec):
+                        f_cl = float(Pd[np.ix_(cl_sec == cs, cl_sec == cr)].sum())
+                        if f_cl > 1e-8:
+                            cluster_rows.append({"section": str(sec_labels[idx_sec[0]]), "lr_pair": name,
+                                                 "pathway": lr_list[j][2], "sender": str(cs), "receiver": str(cr),
+                                                 "flow": f_cl})
+        # BioFlow addition: within-section coordinate permutation null, COMMOT re-run on shuffled positions
+        if int(p["n_perm"]) > 0 and any(total[k] > 0 for k in flows):
+            for b in range(int(p["n_perm"])):
+                subp = sub.copy()
+                for key in list(subp.obsp.keys()):
+                    del subp.obsp[key]
+                subp.obsm = {"spatial": c_sec[rng.permutation(len(c_sec))]}
+                for name, P in _commot_flows(subp, lr_use, dis_thr, p).items():
+                    if P is None:
+                        continue
                     if not p["include_autocrine"]:
-                        Dp = np.where(perm_s_idx[:, None] == perm_r_idx[None, :], dis_thr + 1.0, Dp)
-                    _, fp, _ = _unbalanced_ot_flow(
-                        s_perm_vec,
-                        r_perm_vec,
-                        Dp,
-                        dis_thr=dis_thr,
-                        reg=float(p["reg"]),
-                        reg_m=float(p["reg_m"]),
-                        include_autocrine=bool(p["include_autocrine"]),
-                        n_iter=30,
-                    )
-                    null_totals[b] += fp
+                        P = P.tolil()
+                        P.setdiag(0)
+                    null_tot[name][b] += float(P.sum())
 
-        if tot_flow_all <= 1e-12 or int(p["n_perm"]) <= 0:
+    lr_rows = []
+    for (lig, rec, pathway), name, ok in zip(lr_list, pair_names, present):
+        tot = total[name]
+        if tot <= 1e-12 or int(p["n_perm"]) <= 0:
             pval = 1.0
         else:
-            pval = float((1 + np.sum(null_totals >= tot_flow_all)) / (int(p["n_perm"]) + 1))
-
-        lr_rows.append({
-            "lr_pair": f"{lig}-{rec}",
-            "ligand": lig,
-            "receptor": rec,
-            "pathway": pathway,
-            "present": True,
-            "total_flow": round(tot_flow_all, 6),
-            "mean_distance": round(weighted_dist_sum / tot_flow_all, 4) if tot_flow_all > 1e-12 else 0.0,
-            "n_active_edges": n_edges_all,
-            "pvalue": float(pval),
-            "padj": 1.0,
-        })
+            pval = float((1 + np.sum(null_tot[name] >= tot)) / (int(p["n_perm"]) + 1))
+        lr_rows.append({"lr_pair": name, "ligand": lig, "receptor": rec, "pathway": pathway, "present": bool(ok),
+                        "total_flow": round(tot, 6),
+                        "mean_distance": round(dist_sum[name] / tot, 4) if tot > 1e-12 else 0.0,
+                        "n_active_edges": n_edges[name], "pvalue": pval, "padj": 1.0})
 
     lr_df = pd.DataFrame(lr_rows)
     if not lr_df.empty:
@@ -327,6 +236,7 @@ def run(adata, project=None, **params):
     adata.obsm["commot_receiver"] = pd.DataFrame(receiver_mat, index=adata.obs_names, columns=pair_names)
     adata.uns["spatial_ccc_commot"] = {
         "dis_thr": dis_thr,
+        "backend": "commot " + _commot_version(),
         "section_key": sec_key,
         "lr_summary": lr_df,
         "cluster_flow": cl_df,

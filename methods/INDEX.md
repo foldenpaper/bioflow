@@ -31,7 +31,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | --- | --- | --- | --- | --- |
 | *`leiden_marker_annotation` | verified | official (scanpy) | scRNA-seq, snRNA-seq, spatial | Leiden clustering with marker-based annotation |
 | `celltypist_reference_annotation` | contract | official (celltypist) | scRNA-seq, snRNA-seq | CellTypist automated annotation |
-| `cluster_purity_rogue` | verified | reimplementation (R ROGUE) | scRNA-seq, snRNA-seq | Entropy-based single-cell cluster purity and over-clustering test (ROGUE) |
+| `cluster_purity_rogue` | verified | wrapper (R ROGUE (github PaulingLiu/ROGUE)) | scRNA-seq, snRNA-seq | Entropy-based single-cell cluster purity and over-clustering test (ROGUE) |
 | `cnv_malignancy_inference` | verified | generic | scRNA-seq, snRNA-seq | Single-cell chromosomal CNV inference and diploid-calibrated malignancy calling |
 
 ## 04_differential: Condition-level differential expression and composition
@@ -39,8 +39,8 @@ Implementation: `official` calls the method's own package (Python package or bin
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | *`bulk_deseq2` | verified | official (pydeseq2) | bulk | Bulk RNA-seq differential expression with PyDESeq2 |
-| *`composition_clr_limma` | verified | reimplementation (R limma) | scRNA-seq, snRNA-seq, spatial | Sample-level centered log-ratio composition test |
-| *`limma_moderated_t` | verified | reimplementation (R limma) | proteomics, metabolomics | Differential abundance with limma-style moderated t (empirical Bayes) |
+| *`composition_clr_limma` | verified | wrapper (R limma (Bioconductor); BioFlow CLR transform and df cap) | scRNA-seq, snRNA-seq, spatial | Sample-level centered log-ratio composition test |
+| *`limma_moderated_t` | verified | wrapper (R limma (Bioconductor)) | proteomics, metabolomics | Differential abundance with limma-style moderated t (empirical Bayes) |
 | *`pseudobulk_deseq2` | verified | official (pydeseq2 + decoupler) | scRNA-seq, snRNA-seq, spatial | Pseudobulk differential expression with PyDESeq2 |
 | `bulk_edger_qlf` | contract | port (InMoose (Python port of edgeR)) | bulk, bulk RNA-seq | InMoose edgeR quasi-likelihood F-test differential expression |
 | `bulk_wilcoxon` | verified | generic | bulk, proteomics, metabolomics | Wilcoxon rank-sum test for large bulk cohorts |
@@ -50,14 +50,14 @@ Implementation: `official` calls the method's own package (Python package or bin
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | `liana_consensus_ccc` | contract | official (liana) | scRNA-seq, snRNA-seq | LIANA consensus ligand-receptor inference |
-| `spatial_ccc_commot` | verified | reimplementation (Python commot) | spatial | Distance-constrained spatial cell-cell communication via optimal transport (COMMOT) |
+| `spatial_ccc_commot` | verified | wrapper (commot (zcang/COMMOT)) | spatial | Distance-constrained spatial cell-cell communication via optimal transport (COMMOT) |
 
 ## 06_spatial_domain: Spatial domains and niches
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | *`squidpy_spatial_stats` | verified | official (squidpy) | spatial | Squidpy spatial neighbors, SVGs and neighborhood enrichment |
-| `banksy_spatial_domains` | verified | reimplementation (R Banksy / Python banksy_py) | spatial | BANKSY spatially informed domain and niche segmentation |
+| `banksy_spatial_domains` | verified | wrapper (pybanksy (prabhakarlab/Banksy_py)) | spatial | BANKSY spatially informed domain and niche segmentation |
 | `spatial_niche_exclusion` | verified | generic | spatial | Spatial interface detection, distance gradient and immune exclusion analysis |
 
 ## 07_spatial_deconvolution: Mapping cell types onto spots
@@ -73,7 +73,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | --- | --- | --- | --- | --- |
 | *`paga_dpt_trajectory` | verified | official (scanpy) | scRNA-seq, snRNA-seq | PAGA graph abstraction with diffusion pseudotime |
 | `cytotrace2_potency` | verified | official (cytotrace2_py weights (backend cytotrace2); GCS backend is a BioFlow reimplementation) | scRNA-seq, snRNA-seq | Single-cell developmental potential and potency estimation (CytoTRACE 2 / GCS) |
-| `trajectory_slingshot_tradeseq` | verified | reimplementation (R slingshot, tradeSeq) | scRNA-seq, snRNA-seq | Multi-lineage Slingshot pseudotime curves and tradeSeq B-spline dynamic DE tests |
+| `trajectory_slingshot_tradeseq` | contract | wrapper (R slingshot, tradeSeq (Bioconductor)) | scRNA-seq, snRNA-seq | Multi-lineage Slingshot pseudotime curves and tradeSeq B-spline dynamic DE tests |
 
 ## 11_enrichment: Gene set enrichment, pathway and transcription-factor activity
 
@@ -83,18 +83,18 @@ Implementation: `official` calls the method's own package (Python package or bin
 | *`ora_hypergeom` | verified | generic | metabolomics, proteomics, bulk | Over-representation analysis of significant features (hypergeometric) |
 | *`tf_pathway_activity` | verified | official (decoupler) | bulk, scRNA-seq, snRNA-seq, spatial | Transcription-factor and pathway activity from the DE statistic (decoupler ULM) |
 | `enrichmap_spatial_scoring` | verified | official (enrichmap) | spatial | EnrichMap spatially informed gene set enrichment scoring |
-| `geneset_camera_fry` | verified | reimplementation (R limma camera/fry) | bulk, bulk RNA-seq, proteomics, metabolomics | Inter-gene correlation-adjusted gene set tests (CAMERA and fry) |
-| `netbid2_driver_activity` | verified | reimplementation (R NetBID2) | bulk, proteomics, multiomics | NetBID2 sample-level hidden driver activity and differential activity (TF/SIG interactomes) |
-| `phospho_ksea` | verified | reimplementation (R KSEAapp) | proteomics | Kinase-substrate enrichment analysis (Wiredja et al. exact KSEA z-score) |
-| `sample_gsva_ssgsea` | verified | reimplementation (R GSVA) | bulk, bulk RNA-seq, proteomics, metabolomics, multiomics | Sample-level gene set variation and single-sample GSEA (GSVA / ssGSEA) |
-| `sc_geneset_scoring` | verified | reimplementation (R UCell, AUCell) | scRNA-seq, snRNA-seq, spatial | Single-cell rank-based gene signature scoring (UCell and AUCell) |
+| `geneset_camera_fry` | verified | wrapper (R limma camera/fry (Bioconductor)) | bulk, bulk RNA-seq, proteomics, metabolomics | Inter-gene correlation-adjusted gene set tests (CAMERA and fry) |
+| `netbid2_driver_activity` | verified | wrapper (R NetBID2 (jyyulab/NetBID)) | bulk, proteomics, multiomics | NetBID2 sample-level hidden driver activity and differential activity (TF/SIG interactomes) |
+| `phospho_ksea` | contract | wrapper (R KSEAapp (CRAN)) | proteomics | Kinase-substrate enrichment analysis (Wiredja et al. exact KSEA z-score) |
+| `sample_gsva_ssgsea` | verified | wrapper (R GSVA (Bioconductor)) | bulk, bulk RNA-seq, proteomics, metabolomics, multiomics | Sample-level gene set variation and single-sample GSEA (GSVA / ssGSEA) |
+| `sc_geneset_scoring` | verified | wrapper (R UCell, AUCell (Bioconductor)) | scRNA-seq, snRNA-seq, spatial | Single-cell rank-based gene signature scoring (UCell and AUCell) |
 
 ## 12_composition: Cell-type composition of bulk samples (deconvolution)
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | *`bulk_deconvolution_nnls` | verified | generic | bulk | Bulk cell-type composition by NNLS on a single-cell signature |
-| `bayesprism_deconv` | verified | reimplementation (R BayesPrism) | bulk, bulk RNA-seq, scRNA-seq | Bayesian cell-type fraction and expression deconvolution (BayesPrism) |
+| `bayesprism_deconv` | contract | wrapper (R BayesPrism (Danko-Lab/BayesPrism)) | bulk, bulk RNA-seq, scRNA-seq | Bayesian cell-type fraction and expression deconvolution (BayesPrism) |
 
 ## 13_targets: Candidate target ranking from combined evidence (hypotheses, not validation)
 
@@ -112,19 +112,19 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
-| `spatial_svg_sparkx` | verified | reimplementation (R SPARK (sparkx)) | spatial | Non-parametric spatially variable gene detection (SPARK-X) |
+| `spatial_svg_sparkx` | verified | wrapper (R SPARK (sparkx; github xzhoulab/SPARK)) | spatial | Non-parametric spatially variable gene detection (SPARK-X) |
 
 ## 16_subtyping: Molecular subtypes: consensus clustering and template prediction
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
-| `subtype_consensus_ntp` | verified | reimplementation (R ConsensusClusterPlus, CMScaller ntp) | bulk, bulk RNA-seq, proteomics, multiomics | Consensus clustering molecular subtyping and Nearest Template Prediction (NTP) |
+| `subtype_consensus_ntp` | verified | wrapper (R ConsensusClusterPlus (Bioconductor), CMScaller ntp (github Lothelab/CMScaller)) | bulk, bulk RNA-seq, proteomics, multiomics | Consensus clustering molecular subtyping and Nearest Template Prediction (NTP) |
 
 ## 17_phenotype_link: Linking bulk phenotypes or outcomes to single-cell subpopulations
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
-| `scissor_phenotype_cells` | verified | reimplementation (R Scissor) | scRNA-seq, snRNA-seq, bulk, bulk RNA-seq | Bulk phenotype-to-single-cell subpopulation mapping (Scissor) |
+| `scissor_phenotype_cells` | verified | wrapper (R Scissor (sunduanchen/Scissor)) | scRNA-seq, snRNA-seq, bulk, bulk RNA-seq | Bulk phenotype-to-single-cell subpopulation mapping (Scissor) |
 
 ## 23_multiomics: Multi-omics and multimodal integration
 
