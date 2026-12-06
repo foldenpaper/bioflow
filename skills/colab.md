@@ -14,70 +14,13 @@ Generic CLI reference: run `colab skill` (bundled SKILL.md) or `colab help <cmd>
 3. If `v5e1` is unavailable, **ask the user** before switching to T4/L4/G4 GPU or CPU. Never fall back silently.
 4. **Never auto-stop or delete a named Colab runtime** after a run or failure (do **not** pass `--stop` and do **not** run `colab stop` automatically). Keep the VM online until the user explicitly decides to stop/delete it (do not run fake/dummy idle-timeout bypass loops). Only clean up unnamed orphan runtimes left by an aborted `colab new` (`colab_monitor orphans --release`).
 
-## Facts about this setup
+## Data route in one paragraph
 
-- CLI: `/Users/cc/.local/bin/colab` (uv tool `google-colab-cli`, 0.8.0). Auth is oauth2 and already signed in; check with `colab whoami` and `colab usage` (compute-unit balance).
-- Google Drive for Desktop mirrors MyDrive at
-  `~/Library/CloudStorage/GoogleDrive-<account>/我的云端硬盘/` (the folder name is Chinese; find it with `ls ~/Library/CloudStorage`). Call it `$DRIVE` below.
-  - Code: the git clone `$REPO=~/code/bioflow` of the private GitHub repo `foldenpaper/bioflow`
-    (never inside the Drive folder: Drive sync corrupts `.git`). `MyDrive/bioflow` is retired.
-  - Outputs: `$DRIVE/bioflow_projects` (= `MyDrive/bioflow_projects`)
-- Every `colab` command run from a shell tool: add `</dev/null` where it might wait for input, and pass `--timeout 900` (or `0`) to `exec` for steps that print nothing for >30 s (pip install, DE).
-- Kernel state persists between `colab exec` calls in the same session.
-
-## Data route: rclone straight between the VM and Drive (preferred)
-
-When the Mac's rclone.conf has a Google Drive remote named `gdrive`, `colab_monitor run --project P`
-moves the data inside Google's network (`bioflow/drive_sync.py`), nothing big goes through the Mac:
-
-- **in**: the small notebook files (project.json, plan.yaml, datasets.yaml, progress.md, decisions.yaml of
-  the big project and the topic) go Mac → VM by tar, fresh from the local mirror; every `--pull PATH`
-  (relative to the big project, e.g. `data/processed/GSE1`, `data/raw`) is `rclone copy`'d Drive → VM local
-  disk `/content/bioflow_projects/<project>/PATH`. Copy to local SSD, never a FUSE mount: h5ad/HDF5 and many
-  small files break on a mounted Drive.
-- **out** (also after a failed script): `rclone copy --update` of the whole big project VM → Drive.
-  Never `rclone sync` (it deletes what the VM does not have). `--update` never overwrites a file that is
-  newer on Drive. Excluded at the big-project and topic level: todo.md, progress.md, datasets.yaml,
-  decisions.yaml, plan.yaml, plan.md, project.json, edits.jsonl (the user may edit them in the notebook
-  page during the run). The run's progress.md, datasets.yaml, decisions.yaml come back by tar and are
-  merged by `note sync` (todo.md stays local).
-- **credentials**: only the `[gdrive]` section of rclone.conf goes to the VM, as `/tmp/.bioflow_rclone.conf`
-  (chmod 600), uploaded before each copy and deleted right after it (script `finally` + a second delete from
-  the Mac), so it is not on the VM while the analysis runs.
-- **always prefer `rclone` on the VM**: `rclone` executes **inside the Colab VM** on Google's datacenter network
-  (seconds per copy) and never traverses the Mac's proxy or broadband. Never switch to `--transfer upload` just
-  because a local `rclone` command on the Mac hits a proxy TLS error.
-- **no `gdrive` remote**: `--transfer auto` (default) falls back to the tar route through the Mac only when no
-  `gdrive` remote exists in `rclone.conf`. `--transfer rclone` refuses instead of falling back; `--transfer none`
-  moves nothing (old behaviour).
-
-- **lost connection**: the colab client sometimes prints `RuntimeError: Connection was lost.` and then hangs instead of exiting. Each copy runs under a watchdog: 20 s after such an error (or after `BIOFLOW_RCLONE_TIMEOUT`, default 6 h) the client is killed and the copy runs once more (rclone copy is idempotent); a second failure stops the run and still pushes what exists, while keeping the VM online for inspection unless `--stop` was explicitly requested.
-
-Check it without starting a VM: `$PY -m bioflow.colab_monitor drive` (exit 0 = direct route ready).
-
-### One-time setup on the Mac (the user does it once)
-
-```bash
-brew install rclone            # or: curl https://rclone.org/install.sh | sudo bash
-rclone config                  # n → name: gdrive → storage: drive → client_id/secret: Enter (rclone's own)
-                               # → scope: 1 (full drive) → browser login → shared drive: n
-rclone lsd gdrive:             # must list MyDrive, including bioflow_projects
-```
-
-- rclone's built-in client_id works and its refresh token does not expire, but its quota is shared by all
-  rclone users; thousands of small files can hit `userRateLimitExceeded` (rclone retries). For a private
-  client_id from Google Cloud Console, **publish the OAuth consent screen "In production"**: in "Testing"
-  Google expires refresh tokens after 7 days.
-- The `drive` scope can read, change and delete the whole Drive; that is why only that section goes to the
-  VM and only for the copy.
-- The same remote serves `bioflow baidu` (`skills/baidu.md`).
-- Projects live at `gdrive:bioflow_projects` (= MyDrive/bioflow_projects); another location:
-  `BIOFLOW_DRIVE_ROOT=<path in MyDrive>`.
-- After the push, Drive for Desktop needs seconds to a minute to show the new results on the Mac; a page
-  refresh or `bioflow decisions` right away may still show the old state. The notebook files are already
-  local (note sync), only results lag.
-- `rclone mount` on the VM: not used (FUSE stalls). Raw data larger than the VM disk (~70–200 GB): pull and
-  process it per sample or batch, delete, then the next.
+With an rclone remote `gdrive`, `colab_monitor run --project P [--pull data/…]` copies inputs Drive → VM and
+results VM → Drive inside Google's network (`rclone copy`, never `sync`; notebook files come back by `note sync`).
+`rclone` runs on the VM, so a proxy error on the Mac is never a reason for `--transfer upload`. Check the route
+without a VM: `$PY -m bioflow.colab_monitor drive` (exit 0 = ready). Setup, credentials, lost connections and the
+Drive mount: `skills/colab_reference.md`.
 
 ## Standard run (agent can do all of it, no user click)
 
@@ -150,22 +93,6 @@ Notes:
 - Pass criteria for `01_verify_sc_spatial`: cell type accuracy 1.0; the 4 planted DE genes found with matching sign (Cxcl2, Hmox1, Mt2 up, Cyp7a1 down); pericentral/periportal map 1:1 to the two leiden clusters; all 3 `*.check.json` show `ok: True`. Last passed via CLI on 2026-11-28.
 - Upload/download move one file at a time, so always tar.
 - Resource library: `MyDrive/bioflow_projects/_library/` holds the shared user resource library. `--pull` is relative to the big project, so for `library:<id>` on the VM copy it by hand once: `rclone copy gdrive:bioflow_projects/_library/<id> /content/bioflow_projects/_library/<id>` in a `%%bash` cell after uploading the conf, or tar `_library/<id>/genesets.gmt` and upload it.
-
-## Optional: mount Drive on the VM (needs the user; not yet tested end to end)
-
-Superseded by the rclone route above; use only when no `gdrive` remote can be set up.
-`colab drivemount -s $S` opens a Google consent page in the user's browser and then waits for Enter. With `</dev/null` it sends Enter at once and fails with 400. Do this instead:
-
-```bash
-: > $W/dm.in             # empty file; works across separate shell calls
-(tail -f $W/dm.in | colab drivemount -s $S > $W/dm.log 2>&1 &)   # run in background
-# tell the user: "Approve the Google Drive page that just opened in your browser, then tell me"
-# after they confirm:
-echo >> $W/dm.in          # this is the Enter keypress
-sleep 20; cat $W/dm.log   # should report success; then /content/drive/MyDrive/... exists
-pkill -f "tail -f $W/dm.in"
-```
-Then set `BIOFLOW_PROJECTS=/content/drive/MyDrive/bioflow_projects` and run with `--transfer none` (nothing to move). The mount lasts only for that VM.
 
 ## Safety
 
