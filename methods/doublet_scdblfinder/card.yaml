@@ -1,0 +1,96 @@
+id: doublet_scdblfinder
+title: scDblFinder per-sample doublet detection
+slot: 01_qc_preprocessing
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: contract
+default: false
+language: python
+when_to_use: >
+  Droplet scRNA-seq or snRNA-seq datasets (10x Chromium, DNBelab C4, Drop-seq) after cell
+  calling, run strictly per sample (capture lane) on raw integer counts before integration.
+  Preferred over Scrublet on complex multi-lineage tissues because gradient-boosted trees
+  combine kNN doublet density, cluster-origin features, and library-size dynamics for higher
+  precision/recall and better automatic thresholding.
+when_not_to_use: >
+  Plate-based single-cell protocols (one cell per well); multiplexed hashtag (HTO) or genetic
+  demultiplexed libraries where experimental inter-donor doublet ground truth already exists
+  (though scDblFinder can complement HTO to catch intra-donor heterotypic doublets); normalized
+  or log-transformed matrices (raw integer counts are strictly required).
+requires:
+  raw_counts: true
+  obs: []
+  packages:
+  - scipy
+  - anndata
+  r_packages:
+  - Matrix
+  - SingleCellExperiment
+  - scDblFinder
+  - BiocParallel
+inputs:
+- AnnData with raw integer counts in .X (or specified layer) and optional obs['sample'] / obs['cluster_key']
+outputs:
+- obs['doublet_score'], obs['predicted_doublet'], obs['scDblFinder_score'], obs['scDblFinder_class']
+- uns['doublet_scdblfinder'] (per-sample doublet rate summary and R package version)
+- Filtered AnnData (if remove=True)
+- results/tables/doublet_summary.csv (when project is provided)
+pitfalls:
+- Always run per capture lane (sample_key) — never pool multiple lanes into a single scDblFinder call, as real doublets can only form within the same capture reaction and expected doublet rate (dbr) scales with recovered cells per lane (~0.8% per 1,000 cells on 10x). If an object was already subsetted to a small lineage (<2,000 cells from a 10,000-cell lane) or super-loaded, pass the original lane's expected `dbr` (or widen `dbr_sd`) so the automatic threshold does not under-call doublets.
+- Run on raw integer counts BEFORE aggressive ambient decontamination or MAD trimming so doublet library-size and mixed-profile features remain intact.
+- Computational doublet callers detect heterotypic doublets (two distinct cell types) far better than homotypic doublets; supplement with a mutually-exclusive lineage co-expression audit in damaged tissues.
+- Very small samples (<200 cells) or tiny clusters (<10 cells in cluster mode) can destabilize artificial doublet generation; tiny clusters are merged automatically before calling scDblFinder.
+source:
+  citation: Germain et al., F1000Research, 2022
+  doi: 10.12688/f1000research.73600.2
+  pmid: '35814628'
+  repo: https://github.com/plger/scDblFinder
+receipts:
+  test: ''
+  verified_on: '2026-12-06: staged 3-tier benchmark 3/3 PASS (toy 3%/8%+trap null+public Stoeckius GSE108313 HTO PBMC) on R 4.6.0 (scDblFinder 1.26.7; effective dbr=0.008*n/1000: toy_3pct=0.0289, toy_8pct=0.0696, trap_null=0.0080/lane, public_hto=0.1017) & cross-checked toy+trap on Colab TPU R 4.6.2 (scDblFinder 1.28.1); awaiting promotion to methods/ + tests/'
+  versions:
+    R: '4.6.0'
+    scDblFinder: '1.26.7'
+    SingleCellExperiment: '1.34.0'
+    Matrix: '1.7.5'
+    python: '3.12.13'
+    scanpy: '1.12.6'
+    anndata: '0.13.4'
+  effective_dbr_used:
+    toy_3pct: 0.02886
+    toy_8pct: 0.06957
+    trap_singlets_null_per_sample: 0.008
+    public_hto_gse108313: 0.10174
+benchmark:
+- case: sc_scdblfinder_planted_3pct_8pct
+  tier: toy
+  why: Planted heterotypic doublets at 3% and 8% across multi-sample toy liver scRNA; verify AUROC, AUPRC, F1 and head-to-head advantage over doublet_scrublet
+  params:
+    remove: false
+  pass:
+    auroc_3pct: '>= 0.90'
+    auprc_3pct: '>= 0.65'
+    f1_3pct: '>= 0.55'
+    auroc_8pct: '>= 0.92'
+    auprc_8pct: '>= 0.75'
+    f1_8pct: '>= 0.65'
+    beats_or_matches_scrublet_auroc: '== 1'
+- case: sc_scdblfinder_singlets_null
+  tier: trap
+  why: Pure singlets (0% doublets) must keep false-positive rate <= 0.02; non-integer log1p input must be refused
+  params:
+    remove: false
+  pass:
+    false_positive_rate: '<= 0.02'
+    non_integer_refused: '== 1'
+- case: public_hto_pbmc_doublets
+  tier: public
+  why: Real experimental Cell Hashing / HTO ground-truth PBMC benchmark (Stoeckius et al. 2018 GSE108313 / Xi & Li 2021 pbmc-ch); verify experimental AUROC, AUPRC, F1 vs Scrublet
+  params:
+    remove: false
+  pass:
+    auroc: '>= 0.80'
+    auprc: '>= 0.50'
+    f1: '>= 0.45'
+    auroc_delta_vs_scrublet: '>= 0.0'

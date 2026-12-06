@@ -1,0 +1,111 @@
+id: ambient_decontx
+title: Bayesian ambient RNA decontamination with decontX
+slot: 01_qc_preprocessing
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: contract
+default: false
+language: python
+when_to_use: >
+  Droplet scRNA-seq or snRNA-seq libraries with lysed-cell ambient RNA soup (e.g., damaged or
+  ischemic parenchymal tissue releasing Alb/Saa1/S100a8/Hba into immune droplets, or high-UMI
+  background in 10x/C4 runs). Run per sample (batch) on raw integer counts before non-immune
+  stripping, doublet co-expression gating, or pseudobulk DE, optionally supplying true empty
+  droplets as background.
+when_not_to_use: >
+  Plate-based full-length protocols (Smart-seq2/3) with one cell per well; already normalized
+  or log-transformed expression matrices (raw integer counts are strictly required); datasets
+  containing only a single homogeneous cell type without an empirical empty-droplet background
+  matrix (contamination is unidentifiable without cell-type contrast or empty droplets).
+requires:
+  raw_counts: true
+  obs: []
+  packages:
+  - scipy
+  - anndata
+  r_packages:
+  - Matrix
+  - decontX
+inputs:
+- AnnData with raw integer counts in .X (or layers['raw_counts'] / layers['counts'])
+- Optional obs['sample'] (batch), obs['cluster_key'] (z), and empty-droplet background_matrix (+ background_batch)
+outputs:
+- layers['raw_counts'] (untouched raw counts), layers['counts'] and .X (rounded integer decontaminated counts)
+- obs['decontX_contamination'], obs['decontX_high_contam_flag']
+- uns['ambient_decontx'] (sample summary, condition medians, asymmetry ratio/flag, R package version)
+- results/tables/decontx_summary.csv (when project is provided)
+pitfalls:
+- Always round decontXcounts to non-negative integers before downstream PyDESeq2/DESeq2 or scDblFinder; raw decontX outputs are continuous floats.
+- Run decontX BEFORE removing non-immune or dying cells from immune-enriched libraries so the model sees the true source clusters of the ambient soup; supply empty droplets via background_matrix whenever available (without background, empirical decontX can only identify cross-cluster soup and underestimates total rho when one major lineage dominates the ambient pool).
+- Check per-condition contamination asymmetry (IR/Sham median ratio > 2x): unequal ambient soup between conditions can create false DE hits unless decontaminated per sample.
+- Per-sample decontX can strip specific genes unevenly across samples or conditions (e.g., zeroing counts in control while leaving residual counts in treated), inducing spurious pseudobulk DE fold changes; always audit `decont_shift = LFC_decont - LFC_raw` and require concordant raw and decontaminated DE direction for headline genes.
+- When `batch_mode='auto'` triggers the P1 guard and switches to joint shared-profile mode (`batch=NULL`), `decontX` assumes a shared ambient soup composition across samples; when conditions differ in soup composition (e.g., IR enriched in `S100a8`/`Saa1` vs Sham), joint mode can under- or over-correct condition-specific soup, so downstream dual-track raw-vs-decontaminated `decont_shift` DE auditing remains mandatory and cannot be replaced by the P1 guard alone.
+- Remove heavily contaminated cells (decontX_contamination > 0.5) or inspect them before final pseudobulk aggregation.
+source:
+  citation: Yang et al., Genome Biology, 2020
+  doi: 10.1186/s13059-020-1950-6
+  pmid: '32138770'
+  repo: https://github.com/campbio/decontX
+receipts:
+  test: ''
+  verified_on: '2026-12-06: staged 3-tier benchmark 5/5 PASS (toy+clean_null+P1_asymmetric_source_trap+public 10x hgmm_1k_v3 cross-species ground truth+public 10x PBMC 4k) on R 4.6.0 (decontX 1.10.0) & cross-checked on Colab TPU R 4.6.2 (decontX 1.12.0); awaiting promotion to methods/ + tests/'
+  versions:
+    R: '4.6.0'
+    decontX: '1.10.0'
+    Matrix: '1.7.5'
+    python: '3.12.13'
+    scanpy: '1.12.6'
+    anndata: '0.13.4'
+benchmark:
+- case: sc_decontx_planted_soup
+  tier: toy
+  why: Planted ambient RNA soup at rho in {0.05, 0.15, 0.25} across 4 lineages; verify contamination recovery, off-lineage soup removal, and native marker preservation
+  params:
+    cluster_key: true_cell_type
+    sample_key: sample
+  pass:
+    rho_mae: '<= 0.05'
+    rho_pearson_r: '>= 0.80'
+    non_expressing_fp_reduction: '>= 0.70'
+    native_marker_preservation: '>= 0.85'
+- case: sc_decontx_clean_null
+  tier: trap
+  why: Clean data with rho=0 must not destroy native lineage markers or hallucinate high soup; non-integer log1p matrices must be refused
+  params:
+    cluster_key: true_cell_type
+    sample_key: sample
+  pass:
+    median_estimated_rho: '<= 0.05'
+    native_marker_preservation: '>= 0.85'
+    non_integer_refused: '== 1'
+- case: sc_decontx_p1_asymmetric_source_trap
+  tier: trap
+  why: Reproduces #20 P1 differential-stripping failure mode (contamination source cluster abundant in Sham, depleted in IR); verifies |decont_shift| <= 0.25 (tightened per #39 so per-sample ablation 0.47 fails both gates) and IR/Sham removal ratio in [0.80, 1.25]
+  params:
+    cluster_key: true_cell_type
+    sample_key: sample
+  pass:
+    max_abs_decont_shift: '<= 0.25'
+    removal_ratio_ir_vs_sham_min: '>= 0.80'
+    removal_ratio_ir_vs_sham_max: '<= 1.25'
+- case: public_hgmm_decontx_groundtruth
+  tier: public
+  why: Official 10x Genomics human+mouse mixture hgmm_1k_v3 (Yang et al. 2020 Fig 2 cross-species ground truth, run unsupervised z=NULL with zero species labels); verifies true cross-species contamination correlation and removal
+  params:
+    cluster_key: null
+    sample_key: null
+  pass:
+    cross_species_rho_pearson_r: '>= 0.70'
+    cross_species_read_reduction: '>= 0.65'
+    native_species_retention: '>= 0.90'
+- case: public_pbmc4k_decontx
+  tier: public
+  why: Official 10x Genomics PBMC 4k raw+filtered matrices (Yang et al. 2020 standard); verify cross-lineage LYZ/S100A8/CD79A/CD3D soup drop while preserving native markers and clusters
+  params:
+    cluster_key: coarse_lineage
+    sample_key: sample
+  pass:
+    cross_lineage_soup_drop: '>= 0.40'
+    native_marker_retention: '>= 0.85'
+    cluster_ari: '>= 0.75'

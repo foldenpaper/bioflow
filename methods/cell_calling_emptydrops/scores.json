@@ -1,0 +1,166 @@
+{
+  "card": "cell_calling_emptydrops",
+  "latest": {
+    "sc_emptydrops_bimodal_small_immune": {
+      "case": "sc_emptydrops_bimodal_small_immune",
+      "tier": "toy",
+      "why": "Bimodal raw droplet pool (large high-UMI hepatocytes + small 300-1400 UMI immune cells + 5% Alb ambient empty droplets); verify small-cell recall vs hard UMI>=2000 cutoff and empty-droplet FDR <= 0.01",
+      "metrics": {
+        "small_cell_recall": {
+          "value": 1.0,
+          "rule": ">= 0.90",
+          "ok": true
+        },
+        "large_cell_recall": {
+          "value": 1.0,
+          "rule": ">= 0.98",
+          "ok": true
+        },
+        "empty_droplet_fdr": {
+          "value": 0.0,
+          "rule": "<= 0.01",
+          "ok": true
+        },
+        "small_cell_recall_gain_vs_umi2000": {
+          "value": 1.0,
+          "rule": ">= 0.70",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 3.5,
+      "error": "",
+      "info": {
+        "empty_droplet_fpr": 0.0,
+        "umi2000_small_recall": 0.0,
+        "umi2000_large_recall": 1.0,
+        "knee": 6715.4,
+        "inflection": 2132.6,
+        "retain_used": 6715.4,
+        "n_called_cells": 600.0,
+        "r_package": "DropletUtils 1.32.1 (R 4.6.0)"
+      },
+      "date": "2026-12-06T10:29:05+08:00"
+    },
+    "sc_emptydrops_pure_empty_null": {
+      "case": "sc_emptydrops_pure_empty_null",
+      "tier": "trap",
+      "why": "Pure empty-droplet pool with zero real cells must stay calibrated (FPR <= 0.01); already-filtered matrices lacking empty droplets must be refused",
+      "metrics": {
+        "empty_pool_fpr": {
+          "value": 0.0,
+          "rule": "<= 0.01",
+          "ok": true
+        },
+        "filtered_matrix_refused": {
+          "value": 1.0,
+          "rule": "== 1",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 3.1,
+      "error": "",
+      "info": {
+        "n_false_calls_in_5000_empty": 0.0
+      },
+      "date": "2026-12-06T10:29:05+08:00"
+    },
+    "sc_emptydrops_high_ambient_plateau_trap": {
+      "case": "sc_emptydrops_high_ambient_plateau_trap",
+      "tier": "trap",
+      "why": "High-ambient platform (300-500 UMI empty-droplet soup plateau mimicking GSE349785 / DNBelab C4); verifies lower=500 and knee protection reject plateau empty droplets (FDR <= 0.01) while recovering small immune and large parenchymal cells",
+      "metrics": {
+        "plateau_empty_fdr": {
+          "value": 0.0,
+          "rule": "<= 0.01",
+          "ok": true
+        },
+        "small_cell_recall": {
+          "value": 1.0,
+          "rule": ">= 0.85",
+          "ok": true
+        },
+        "large_cell_recall": {
+          "value": 1.0,
+          "rule": ">= 0.98",
+          "ok": true
+        },
+        "knee_above_plateau": {
+          "value": 1.0,
+          "rule": "== 1",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 6.8,
+      "error": "",
+      "info": {
+        "knee_umi": 6843.0,
+        "inflection_umi": 1886.6,
+        "retain_used": 6843.0,
+        "n_called": 600.0,
+        "n_false_plateau_calls": 0.0,
+        "diag_naive_lower100_fdr": 0.005,
+        "diag_naive_lower100_knee": 6843.0,
+        "diag_naive_lower100_n_called": 603.0
+      },
+      "date": "2026-12-06T10:54:07+08:00"
+    },
+    "public_pbmc4k_emptydrops": {
+      "case": "public_pbmc4k_emptydrops",
+      "tier": "public",
+      "why": "Official 10x Genomics PBMC 4k raw unfiltered matrix (Lun et al. 2019 standard); verify recovery of low-UMI T/NK/platelet/immune cells below knee cutoff and >=99% empty-droplet rejection",
+      "metrics": {
+        "n_called_cells": {
+          "value": 4412.0,
+          "rule": ">= 3800",
+          "ok": true
+        },
+        "low_umi_cells_recovered_vs_knee": {
+          "value": 893.0,
+          "rule": ">= 100",
+          "ok": true
+        },
+        "recovered_immune_platelet_enrichment": {
+          "value": 2.1395,
+          "rule": ">= 2.0",
+          "ok": true
+        },
+        "empty_droplet_rejection_rate": {
+          "value": 0.994,
+          "rule": ">= 0.99",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 8.2,
+      "error": "",
+      "info": {
+        "n_total_raw_barcodes": 737280.0,
+        "knee_umi": 2857.0,
+        "inflection_umi": 449.9,
+        "n_above_knee": 3519.0,
+        "cellranger_filtered_n": 4340.0,
+        "overlap_recall_vs_cellranger": 0.9286,
+        "rescued_marker_cp10k": 68.21,
+        "rejected_matched_umi_marker_cp10k": 31.88,
+        "r_package": "DropletUtils 1.32.1 (R 4.6.0)",
+        "pbmc4k_raw_sha256": "f11529c40ca97ae37579ccecb0e4d658be9e85f8027e737dea3df96902fc2583",
+        "pbmc4k_filtered_sha256": "097ff873bae645bec5586898ac002ccebbce952d52ac19ea0a35c27c4820df26"
+      },
+      "date": "2026-12-06T10:29:05+08:00"
+    }
+  },
+  "history": [
+    {
+      "date": "2026-12-06T11:01:49+08:00",
+      "cases": {
+        "sc_emptydrops_bimodal_small_immune": "pass",
+        "sc_emptydrops_pure_empty_null": "pass",
+        "sc_emptydrops_high_ambient_plateau_trap": "pass",
+        "public_pbmc4k_emptydrops": "pass"
+      }
+    }
+  ]
+}

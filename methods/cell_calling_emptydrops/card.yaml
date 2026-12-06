@@ -1,0 +1,104 @@
+id: cell_calling_emptydrops
+title: EmptyDrops raw droplet cell calling
+slot: 01_qc_preprocessing
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: contract
+default: false
+language: python
+when_to_use: >
+  Unfiltered raw droplet count matrices (e.g., 10x Cell Ranger raw_feature_bc_matrix or
+  DNBelab C4 raw barcode matrices) before QC filtering, especially in tissues containing
+  both large high-UMI parenchymal cells (hepatocytes, cardiomyocytes, epithelial cells) and
+  small low-UMI immune cells (T/NK cells, neutrophils, platelets) that a fixed UMI cutoff
+  or knee-point filter would discard. Also estimates the empirical ambient RNA profile from
+  confirmed empty droplets for downstream ambient_decontx.
+when_not_to_use: >
+  Already-filtered feature-barcode matrices lacking empty droplets (emptyDrops requires a
+  true empty-droplet background pool with total UMI <= lower to estimate the ambient
+  profile); plate-based protocols (Smart-seq2/3); spatial transcriptomics (Visium).
+requires:
+  raw_counts: true
+  obs: []
+  packages:
+  - scipy
+  - anndata
+  r_packages:
+  - Matrix
+  - DropletUtils
+  - BiocParallel
+inputs:
+- Unfiltered raw AnnData with integer counts in .X (containing both cell and empty-droplet barcodes)
+outputs:
+- obs['emptydrops_total'], obs['emptydrops_logprob'], obs['emptydrops_pvalue'], obs['emptydrops_fdr'], obs['emptydrops_limited'], obs['emptydrops_is_cell']
+- uns['cell_calling_emptydrops'] (knee, inflection, retain used, per-sample calling summary, ambient_profile, R package version)
+- Called-cell AnnData (if filter_cells=True) or full annotated AnnData (if filter_cells=False)
+- results/tables/emptydrops_summary.csv (when project is provided)
+pitfalls:
+- Never run emptyDrops on an already-filtered Cell Ranger matrix (no empty droplets remain below lower=100; the card refuses matrices with < min_bg_barcodes background droplets).
+- On pure empty-droplet or failed-capture libraries, DropletUtils's default retain=knee forces barcodes above a spurious spline knee to FDR=0; retain='auto' only activates knee retention when knee >= max(min_retain_umi, 5 * lower), preventing false positives on empty pools.
+- Inspect the `emptydrops_limited` column: if many non-significant barcodes have Limited=TRUE, increase `niters` (e.g., 20000-50000) so Monte Carlo p-values are not lower-bounded above the BH FDR threshold.
+- On high-ambient platforms (e.g., DNBelab C4 or damaged liver with an elevated ambient plateau at 150-300 UMI), verify the barcode-rank curve and raise `lower` to the ambient plateau ceiling so empty droplets are not tested as cells.
+source:
+  citation: Lun et al., Genome Biology, 2019
+  doi: 10.1186/s13059-019-1662-y
+  pmid: '30902100'
+  repo: https://github.com/MarioniLab/DropletUtils
+receipts:
+  test: ''
+  verified_on: '2026-12-06: staged 3-tier benchmark 4/4 PASS (toy bimodal liver+trap pure empty+trap 300-500 UMI high-ambient plateau+public 10x PBMC 4k raw) on R 4.6.0 (DropletUtils 1.32.1); awaiting promotion to methods/ + tests/'
+  versions:
+    R: '4.6.0'
+    DropletUtils: '1.32.1'
+    Matrix: '1.7.5'
+    python: '3.12.13'
+    scanpy: '1.12.6'
+    anndata: '0.13.4'
+benchmark:
+- case: sc_emptydrops_bimodal_small_immune
+  tier: toy
+  why: Bimodal raw droplet pool (large high-UMI hepatocytes + small 300-1400 UMI immune cells + 5% Alb ambient empty droplets); verify small-cell recall vs hard UMI>=2000 cutoff and empty-droplet FDR <= 0.01
+  params:
+    lower: 100
+    fdr_threshold: 0.001
+    filter_cells: false
+  pass:
+    small_cell_recall: '>= 0.90'
+    large_cell_recall: '>= 0.98'
+    empty_droplet_fdr: '<= 0.01'
+    small_cell_recall_gain_vs_umi2000: '>= 0.70'
+- case: sc_emptydrops_pure_empty_null
+  tier: trap
+  why: Pure empty-droplet pool with zero real cells must stay calibrated (FPR <= 0.01); already-filtered matrices lacking empty droplets must be refused
+  params:
+    lower: 100
+    fdr_threshold: 0.001
+    filter_cells: false
+  pass:
+    empty_pool_fpr: '<= 0.01'
+    filtered_matrix_refused: '== 1'
+- case: sc_emptydrops_high_ambient_plateau_trap
+  tier: trap
+  why: High-ambient platform (300-500 UMI empty-droplet soup plateau mimicking GSE349785 / DNBelab C4); verifies lower=500 and knee protection reject plateau empty droplets (FDR <= 0.01) while recovering small immune and large parenchymal cells
+  params:
+    lower: 500
+    fdr_threshold: 0.001
+    filter_cells: false
+  pass:
+    plateau_empty_fdr: '<= 0.01'
+    small_cell_recall: '>= 0.85'
+    large_cell_recall: '>= 0.98'
+    knee_above_plateau: '== 1'
+- case: public_pbmc4k_emptydrops
+  tier: public
+  why: Official 10x Genomics PBMC 4k raw unfiltered matrix (Lun et al. 2019 standard); verify recovery of low-UMI T/NK/platelet/immune cells below knee cutoff and >=99% empty-droplet rejection
+  params:
+    lower: 100
+    fdr_threshold: 0.001
+    filter_cells: false
+  pass:
+    n_called_cells: '>= 3800'
+    low_umi_cells_recovered_vs_knee: '>= 100'
+    recovered_immune_platelet_enrichment: '>= 2.0'
+    empty_droplet_rejection_rate: '>= 0.99'

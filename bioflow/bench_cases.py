@@ -1491,6 +1491,980 @@ def trajectory_requires_root(params, workdir, cache):
     return {"refused": 0.0}
 
 
+# ---------------------------------------------------------------- R QC & spatial deconvolution cards
+# (ambient_decontx, doublet_scdblfinder, cell_calling_emptydrops, rctd_deconvolution)
+_QC4_MM10_TO_GRCM39 = {
+    **{f"Sept{i}": f"Septin{i}" for i in range(1, 16)},
+    **{f"March{i}": f"Marchf{i}" for i in range(1, 12)},
+    "Marc1": "Mtarc1", "Marc2": "Mtarc2", "H3f3a": "H3-3a", "H3f3b": "H3-3b",
+    "H2afx": "H2ax", "H2afz": "H2az1", "H2afv": "H2az2", "Emr1": "Adgre1",
+    "Tmem173": "Sting1", "Gpr56": "Adgrg1", "Eltd1": "Adgrl4", "Ctgf": "Ccn2",
+    "Cyr61": "Ccn1", "Wisp1": "Ccn4", "Casp11": "Casp4",
+}
+
+_QC4_C_SPARSE_TSV = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdint.h>
+
+int main(int argc, char **argv) {
+    if (argc < 4) return 1;
+    FILE *fm = fopen(argv[1], "rb");
+    if (!fm) return 2;
+    int32_t ncols = 0;
+    if (fread(&ncols, sizeof(int32_t), 1, fm) != 1) return 3;
+    int32_t *colmap = (int32_t *)malloc((size_t)ncols * sizeof(int32_t));
+    if (!colmap) return 4;
+    if ((int32_t)fread(colmap, sizeof(int32_t), (size_t)ncols, fm) != ncols) return 5;
+    fclose(fm);
+
+    FILE *fg = fopen(argv[2], "w");
+    FILE *ft = fopen(argv[3], "wb");
+    if (!fg || !ft) return 6;
+
+    static char buf[1 << 20];
+    size_t nread;
+    int state = 0;
+    int32_t row = 0, col = 0, val = 0;
+    int32_t trip[3];
+    while ((nread = fread(buf, 1, sizeof(buf), stdin)) > 0) {
+        for (size_t i = 0; i < nread; i++) {
+            char c = buf[i];
+            if (state == 0) {
+                if (c == '\n') { state = 1; col = 0; }
+            } else if (state == 1) {
+                if (c == '\t') {
+                    fputc('\n', fg);
+                    state = 2; col = 0; val = 0;
+                } else if (c != '\r' && c != '\n') {
+                    fputc(c, fg);
+                }
+            } else {
+                if (c >= '0' && c <= '9') {
+                    val = val * 10 + (c - '0');
+                } else if (c == '\t' || c == '\n') {
+                    if (val > 0 && col < ncols) {
+                        int32_t mc = colmap[col];
+                        if (mc >= 0) {
+                            trip[0] = row; trip[1] = mc; trip[2] = val;
+                            fwrite(trip, sizeof(int32_t), 3, ft);
+                        }
+                    }
+                    val = 0;
+                    if (c == '\t') {
+                        col++;
+                    } else {
+                        row++;
+                        state = 1;
+                    }
+                }
+            }
+        }
+    }
+    fclose(fg);
+    fclose(ft);
+    free(colmap);
+    return 0;
+}
+"""
+
+
+def _read_10x_tar_bench(tar_path: Path, var_names: str = "gene_symbols"):
+    import tarfile
+    import tempfile
+    import scanpy as sc
+
+    with tempfile.TemporaryDirectory(prefix="bioflow_10x_") as td:
+        with tarfile.open(tar_path, "r:gz") as tf:
+            tf.extractall(td, filter="data")
+        mtx_f = next(Path(td).rglob("matrix.mtx*"))
+        return sc.read_10x_mtx(mtx_f.parent, var_names=var_names, make_unique=True)
+
+
+def _pbmc4k_pair(cache: dict):
+    if "pbmc4k_pair" in cache:
+        return cache["pbmc4k_pair"]
+    p_raw = _fetch_public_bench(
+        "pbmc4k_raw_gene_bc_matrices.tar.gz",
+        "https://cf.10xgenomics.com/samples/cell-exp/2.1.0/pbmc4k/pbmc4k_raw_gene_bc_matrices.tar.gz",
+        "f11529c40ca97ae37579ccecb0e4d658be9e85f8027e737dea3df96902fc2583",
+    )
+    p_flt = _fetch_public_bench(
+        "pbmc4k_filtered_gene_bc_matrices.tar.gz",
+        "https://cf.10xgenomics.com/samples/cell-exp/2.1.0/pbmc4k/pbmc4k_filtered_gene_bc_matrices.tar.gz",
+        "097ff873bae645bec5586898ac002ccebbce952d52ac19ea0a35c27c4820df26",
+    )
+    a_raw = _read_10x_tar_bench(p_raw)
+    a_flt = _read_10x_tar_bench(p_flt)
+    a_raw.obs["sample"] = "PBMC4k"
+    a_flt.obs["sample"] = "PBMC4k"
+    cache["pbmc4k_pair"] = (a_raw, a_flt)
+    return a_raw, a_flt
+
+
+def _make_decontx_toy(rhos: list[float], seed: int = 11):
+    import anndata as ad
+    from scipy import sparse
+
+    rng = np.random.default_rng(seed)
+    lineages = ["Hepatocyte", "Myeloid", "T_cell", "B_cell"]
+    n_markers, n_bg = 20, 320
+    genes = [f"{ct}_M{j:02d}" for ct in lineages for j in range(n_markers)] + [f"BG{j:03d}" for j in range(n_bg)]
+    n_genes = len(genes)
+
+    bg_rates = rng.gamma(0.8, 0.8, n_bg)
+    prof = np.zeros((len(lineages), n_genes), dtype=np.float64)
+    for k in range(len(lineages)):
+        prof[k, len(lineages) * n_markers :] = bg_rates * rng.lognormal(0.0, 0.12, n_bg)
+        boost = rng.uniform(18.0, 48.0, n_markers)
+        if k == 0:
+            boost[:5] *= 2.5
+        prof[k, k * n_markers : (k + 1) * n_markers] = boost
+    prof = prof / prof.sum(axis=1, keepdims=True)
+
+    ambient = np.array([0.55, 0.20, 0.15, 0.10]) @ prof
+    ambient = ambient / ambient.sum()
+
+    rows_X, rows_native, obs_rows = [], [], []
+    for smp in ("S1", "S2"):
+        for k, ct in enumerate(lineages):
+            for i in range(200):
+                rho = float(rhos[i % len(rhos)])
+                lib = float(rng.lognormal(np.log(2800.0), 0.22))
+                c_nat = rng.poisson(max(1.0 - rho, 0.0) * lib * prof[k])
+                c_soup = rng.poisson(rho * lib * ambient) if rho > 0 else np.zeros(n_genes, dtype=np.int64)
+                rows_native.append(c_nat)
+                rows_X.append(c_nat + c_soup)
+                obs_rows.append({"sample": smp, "condition": "IR" if smp == "S2" else "Sham",
+                                 "true_cell_type": ct, "true_rho": rho})
+
+    obs = pd.DataFrame(obs_rows, index=[f"cell{i:05d}" for i in range(len(obs_rows))])
+    a = ad.AnnData(X=sparse.csr_matrix(np.asarray(rows_X, dtype=np.float32)), obs=obs, var=pd.DataFrame(index=genes))
+    a.layers["true_native"] = sparse.csr_matrix(np.asarray(rows_native, dtype=np.float32))
+
+    bg_rows, bg_batch = [], []
+    for smp in ("S1", "S2"):
+        for _ in range(1000):
+            bg_rows.append(rng.poisson(float(rng.uniform(40.0, 120.0)) * ambient))
+            bg_batch.append(smp)
+    bg_mat = sparse.csr_matrix(np.asarray(bg_rows, dtype=np.float32))
+    marker_idx = {ct: np.arange(k * n_markers, (k + 1) * n_markers) for k, ct in enumerate(lineages)}
+    return a, bg_mat, bg_batch, marker_idx
+
+
+def _decontx_marker_metrics(a_decont, marker_idx: dict[str, np.ndarray]) -> tuple[float, float]:
+    X_raw = a_decont.layers["raw_counts"].toarray()
+    X_dec = a_decont.layers["counts"].toarray()
+    ct_arr = a_decont.obs["true_cell_type"].astype(str).to_numpy()
+    raw_off = dec_off = raw_nat = dec_nat = 0.0
+    for ct, gidx in marker_idx.items():
+        m_nat = ct_arr == ct
+        m_off = ~m_nat
+        raw_nat += float(X_raw[np.ix_(m_nat, gidx)].sum())
+        dec_nat += float(X_dec[np.ix_(m_nat, gidx)].sum())
+        raw_off += float(X_raw[np.ix_(m_off, gidx)].sum())
+        dec_off += float(X_dec[np.ix_(m_off, gidx)].sum())
+    fp_red = 1.0 - (dec_off / max(raw_off, 1.0)) if raw_off > 0 else 1.0
+    nat_pres = dec_nat / max(raw_nat, 1.0)
+    return float(fp_red), float(nat_pres)
+
+
+@case("sc_decontx_planted_soup", packages=("anndata", "scipy"))
+def sc_decontx_planted_soup(params, workdir, cache):
+    """4-lineage synthetic scRNA with planted ambient soup rho in {0.05, 0.15, 0.25} + matched empty droplets."""
+    a, bg_mat, bg_batch, marker_idx = _make_decontx_toy([0.05, 0.15, 0.25], seed=11)
+    out = _run("ambient_decontx", a.copy(), workdir, **{**params, "background_matrix": bg_mat, "background_batch": bg_batch})
+    true_rho = out.obs["true_rho"].to_numpy(float)
+    est_rho = out.obs["decontX_contamination"].to_numpy(float)
+    fp_red, nat_pres = _decontx_marker_metrics(out, marker_idx)
+    return {
+        "rho_mae": float(np.mean(np.abs(est_rho - true_rho))),
+        "rho_pearson_r": float(np.corrcoef(true_rho, est_rho)[0, 1]),
+        "non_expressing_fp_reduction": fp_red,
+        "native_marker_preservation": nat_pres,
+    }
+
+
+@case("sc_decontx_clean_null", packages=("scanpy", "anndata", "scipy"))
+def sc_decontx_clean_null(params, workdir, cache):
+    """Zero-soup null (rho=0) must preserve native markers; log1p input must be refused."""
+    import scanpy as sc
+
+    a, _, _, marker_idx = _make_decontx_toy([0.0], seed=17)
+    out = _run("ambient_decontx", a.copy(), workdir, **params)
+    est_rho = out.obs["decontX_contamination"].to_numpy(float)
+    _, nat_pres = _decontx_marker_metrics(out, marker_idx)
+    a_log = a.copy()
+    sc.pp.normalize_total(a_log, target_sum=1e4)
+    sc.pp.log1p(a_log)
+    a_log.layers.clear()
+    refused = 0.0
+    try:
+        _run("ambient_decontx", a_log, workdir, **params)
+    except ValueError as err:
+        if "integer" in str(err).lower():
+            refused = 1.0
+    return {
+        "median_estimated_rho": float(np.median(est_rho)),
+        "native_marker_preservation": nat_pres,
+        "non_integer_refused": refused,
+    }
+
+
+@case("sc_decontx_p1_asymmetric_source_trap", packages=("anndata", "scipy"))
+def sc_decontx_p1_asymmetric_source_trap(params, workdir, cache):
+    """Asymmetric source-cluster trap (300 vs 5 Hepatocytes across Sham/IR): prevents differential stripping."""
+    import anndata as ad
+    from scipy import sparse
+
+    rng = np.random.default_rng(77)
+    lineages = ["Hepatocyte", "B_cell", "T_cell", "Myeloid"]
+    n_m, n_bg = 20, 300
+    genes = [f"{ct}_M{j:02d}" for ct in lineages for j in range(n_m)] + [f"BG{j:03d}" for j in range(n_bg)]
+    bg_r = rng.gamma(0.8, 0.8, n_bg)
+    prof = np.zeros((4, len(genes)), dtype=np.float64)
+    for k in range(4):
+        prof[k, 4 * n_m :] = bg_r
+        prof[k, k * n_m : (k + 1) * n_m] = rng.uniform(25.0, 50.0, n_m)
+    prof = prof / prof.sum(axis=1, keepdims=True)
+    amb = 0.60 * prof[0] + 0.15 * prof[1] + 0.15 * prof[2] + 0.10 * prof[3]
+    amb = amb / amb.sum()
+
+    rows, obs = [], []
+    for smp, n_hep in [("Sham", 300), ("IR", 5)]:
+        for k, ct in enumerate(lineages):
+            for _ in range({"Hepatocyte": n_hep, "B_cell": 300, "T_cell": 300, "Myeloid": 300}[ct]):
+                lib = float(rng.lognormal(np.log(2500.0), 0.20))
+                rows.append(rng.poisson(0.92 * lib * prof[k]) + rng.poisson(0.08 * lib * amb))
+                obs.append({"sample": smp, "condition": smp, "true_cell_type": ct})
+    a = ad.AnnData(
+        sparse.csr_matrix(np.asarray(rows, dtype=np.float32)),
+        obs=pd.DataFrame(obs, index=[f"p1c{i:04d}" for i in range(len(obs))]),
+        var=pd.DataFrame(index=genes),
+    )
+    out = _run("ambient_decontx", a.copy(), workdir, **params)
+    Xr, Xd = out.layers["raw_counts"].toarray(), out.layers["counts"].toarray()
+    ct, smp = out.obs["true_cell_type"].to_numpy(), out.obs["sample"].to_numpy()
+    b_sh, b_ir = (ct == "B_cell") & (smp == "Sham"), (ct == "B_cell") & (smp == "IR")
+    hep_g = np.arange(0, n_m)
+    raw_sh, raw_ir = Xr[np.ix_(b_sh, hep_g)].sum(axis=0), Xr[np.ix_(b_ir, hep_g)].sum(axis=0)
+    dec_sh, dec_ir = Xd[np.ix_(b_sh, hep_g)].sum(axis=0), Xd[np.ix_(b_ir, hep_g)].sum(axis=0)
+    shift = np.abs(np.log2((dec_ir + 1.0) / (dec_sh + 1.0)) - np.log2((raw_ir + 1.0) / (raw_sh + 1.0)))
+    rem_sh = 1.0 - dec_sh.sum() / max(raw_sh.sum(), 1.0)
+    rem_ir = 1.0 - dec_ir.sum() / max(raw_ir.sum(), 1.0)
+    ratio = float(rem_ir / max(rem_sh, 1e-6))
+    return {
+        "max_abs_decont_shift": float(np.max(shift)),
+        "removal_ratio_ir_vs_sham_min": ratio,
+        "removal_ratio_ir_vs_sham_max": ratio,
+    }
+
+
+@case("public_hgmm_decontx_groundtruth", packages=("scanpy", "anndata", "scipy"))
+def public_hgmm_decontx_groundtruth(params, workdir, cache):
+    """Official 10x hgmm_1k_v3 human+mouse mixture (Yang 2020 Fig 2 ground truth, unsupervised z=NULL)."""
+    p_tar = _fetch_public_bench(
+        "hgmm_1k_v3_filtered_feature_bc_matrix.tar.gz",
+        "https://cf.10xgenomics.com/samples/cell-exp/3.0.0/hgmm_1k_v3/hgmm_1k_v3_filtered_feature_bc_matrix.tar.gz",
+        "3dffdda7376fe88bfdf61d0b8674a8f948c923f8befe131d86849f79957e5b6c",
+    )
+    a = _read_10x_tar_bench(p_tar, var_names="gene_ids")
+    is_hg = a.var_names.str.startswith("hg19_")
+    is_mm = a.var_names.str.startswith("mm10_")
+    hg_tot = np.asarray(a[:, is_hg].X.sum(axis=1)).ravel().astype(np.float64)
+    mm_tot = np.asarray(a[:, is_mm].X.sum(axis=1)).ravel().astype(np.float64)
+    cross_frac = np.minimum(hg_tot, mm_tot) / np.maximum(hg_tot + mm_tot, 1.0)
+    singlets = cross_frac < 0.20
+    a_s = a[singlets].copy()
+    true_cross = cross_frac[singlets]
+    is_hg_cell = hg_tot[singlets] > mm_tot[singlets]
+
+    out = _run("ambient_decontx", a_s, workdir, **params)
+    est = out.obs["decontX_contamination"].to_numpy(float)
+    Xr, Xd = out.layers["raw_counts"].tocsr(), out.layers["counts"].tocsr()
+    raw_cross = float(Xr[is_hg_cell][:, is_mm].sum() + Xr[~is_hg_cell][:, is_hg].sum())
+    dec_cross = float(Xd[is_hg_cell][:, is_mm].sum() + Xd[~is_hg_cell][:, is_hg].sum())
+    raw_nat = float(Xr[is_hg_cell][:, is_hg].sum() + Xr[~is_hg_cell][:, is_mm].sum())
+    dec_nat = float(Xd[is_hg_cell][:, is_hg].sum() + Xd[~is_hg_cell][:, is_mm].sum())
+    return {
+        "cross_species_rho_pearson_r": float(np.corrcoef(true_cross, est)[0, 1]),
+        "cross_species_read_reduction": float(1.0 - dec_cross / max(raw_cross, 1.0)),
+        "native_species_retention": float(dec_nat / max(raw_nat, 1.0)),
+    }
+
+
+@case("public_pbmc4k_decontx", packages=("scanpy", "igraph", "sklearn", "scipy"))
+def public_pbmc4k_decontx(params, workdir, cache):
+    """Official 10x PBMC 4k raw+filtered matrices (Yang et al. 2020 standard)."""
+    import scanpy as sc
+    from sklearn.metrics import adjusted_rand_score
+
+    a_raw, a_flt = _pbmc4k_pair(cache)
+    a = a_flt.copy()
+    sc.pp.filter_cells(a, min_genes=200)
+    tmp = a.copy()
+    sc.pp.normalize_total(tmp, target_sum=1e4)
+    sc.pp.log1p(tmp)
+    sc.pp.highly_variable_genes(tmp, n_top_genes=2000)
+    sc.pp.pca(tmp, n_comps=20, mask_var="highly_variable", random_state=0)
+    sc.pp.neighbors(tmp, n_neighbors=15, n_pcs=20, random_state=0)
+    sc.tl.leiden(tmp, resolution=0.5, random_state=0, key_added="raw_leiden")
+    canon = {
+        "T": ["CD3D", "CD3E", "TRAC", "IL7R"],
+        "B": ["CD79A", "CD79B", "MS4A1"],
+        "Monocyte": ["LYZ", "S100A8", "S100A9", "FCN1", "CST3"],
+        "NK": ["GNLY", "NKG7", "PRF1"],
+    }
+    for k, gs in canon.items():
+        sc.tl.score_genes(tmp, [g for g in gs if g in tmp.var_names], score_name=f"sc_{k}", random_state=0)
+    cl_map = {
+        cl: max(canon, key=lambda k: float(tmp.obs.loc[tmp.obs["raw_leiden"] == cl, f"sc_{k}"].mean()))
+        for cl in tmp.obs["raw_leiden"].unique()
+    }
+    a.obs["raw_leiden"] = tmp.obs["raw_leiden"].astype(str).to_numpy()
+    a.obs["coarse_lineage"] = tmp.obs["raw_leiden"].map(cl_map).astype(str).to_numpy()
+
+    raw_tot = np.asarray(a_raw.X.sum(axis=1)).ravel()
+    bg_idx = np.flatnonzero((raw_tot >= 50) & (raw_tot <= 100))
+    if len(bg_idx) > 10000:
+        bg_idx = np.sort(np.random.default_rng(0).choice(bg_idx, 10000, replace=False))
+    a_bg = a_raw[bg_idx, a.var_names].X.tocsr()
+
+    out = _run("ambient_decontx", a.copy(), workdir, **{**params, "background_matrix": a_bg})
+    Xr, Xd = out.layers["raw_counts"].tocsr(), out.layers["counts"].tocsr()
+    lin, vn = out.obs["coarse_lineage"].to_numpy(), out.var_names
+
+    def _pair_sum(genes, mask):
+        idx = [vn.get_loc(g) for g in genes if g in vn]
+        return float(Xr[mask][:, idx].sum()), float(Xd[mask][:, idx].sum())
+
+    drops = [
+        1.0 - d / max(r, 1.0)
+        for r, d in [
+            _pair_sum(["LYZ", "S100A8", "S100A9"], np.isin(lin, ["T", "B"])),
+            _pair_sum(["CD79A", "MS4A1"], np.isin(lin, ["T", "Monocyte"])),
+            _pair_sum(["CD3D", "CD3E"], np.isin(lin, ["B", "Monocyte"])),
+        ]
+    ]
+    rets = [
+        d / max(r, 1.0)
+        for r, d in [
+            _pair_sum(["LYZ", "S100A8", "S100A9"], lin == "Monocyte"),
+            _pair_sum(["CD79A", "MS4A1"], lin == "B"),
+            _pair_sum(["CD3D", "CD3E"], lin == "T"),
+        ]
+    ]
+    t2 = out.copy()
+    t2.X = t2.layers["counts"].copy()
+    sc.pp.normalize_total(t2, target_sum=1e4)
+    sc.pp.log1p(t2)
+    sc.pp.highly_variable_genes(t2, n_top_genes=2000)
+    sc.pp.pca(t2, n_comps=20, mask_var="highly_variable", random_state=0)
+    sc.pp.neighbors(t2, n_neighbors=15, n_pcs=20, random_state=0)
+    sc.tl.leiden(t2, resolution=0.5, random_state=0, key_added="dec_leiden")
+    return {
+        "cross_lineage_soup_drop": float(np.mean(drops)),
+        "native_marker_retention": float(np.mean(rets)),
+        "cluster_ari": float(adjusted_rand_score(out.obs["raw_leiden"], t2.obs["dec_leiden"])),
+    }
+
+
+def _make_scdblfinder_toy(doublet_rate: float, cells_per_sample: int = 1000, n_samples: int = 2, seed: int = 21):
+    import anndata as ad
+    from scipy import sparse
+
+    rng = np.random.default_rng(seed)
+    types = ["Hepatocyte", "Kupffer", "LSEC", "Stellate", "Neutrophil"]
+    props = np.array([0.30, 0.20, 0.20, 0.15, 0.15])
+    n_markers, n_bg = 35, 625
+    n_genes = len(types) * n_markers + n_bg
+    genes = [f"{ct}_M{j:02d}" for ct in types for j in range(n_markers)] + [f"Gene{j:04d}" for j in range(n_bg)]
+    base = rng.gamma(0.5, 0.7, n_genes)
+    prof = np.tile(base, (len(types), 1))
+    for k in range(len(types)):
+        prof[k, k * n_markers : (k + 1) * n_markers] += rng.uniform(8.0, 24.0, n_markers)
+
+    X_rows, obs_rows = [], []
+    for s_i in range(n_samples):
+        smp = f"S{s_i + 1}"
+        seff = np.exp(rng.normal(0.0, 0.10, n_genes))
+        ct_idx = rng.choice(len(types), size=cells_per_sample, p=props)
+        s_X = np.asarray([rng.poisson(prof[ci] * seff * rng.lognormal(0.0, 0.25)) for ci in ct_idx], dtype=np.float32)
+        for i, ci in enumerate(ct_idx):
+            X_rows.append(s_X[i])
+            obs_rows.append({"sample": smp, "true_cell_type": types[ci], "is_doublet": False})
+        if doublet_rate > 0:
+            n_dbl = int(round(cells_per_sample * doublet_rate / (1.0 - doublet_rate)))
+            for _ in range(n_dbl):
+                i = int(rng.integers(0, cells_per_sample))
+                j = int(rng.choice(np.flatnonzero(ct_idx != ct_idx[i])))
+                X_rows.append(s_X[i] + s_X[j])
+                obs_rows.append({"sample": smp, "true_cell_type": f"{types[ct_idx[i]]}+{types[ct_idx[j]]}", "is_doublet": True})
+    obs = pd.DataFrame(obs_rows, index=[f"bc{i:05d}" for i in range(len(obs_rows))])
+    return ad.AnnData(X=sparse.csr_matrix(np.asarray(X_rows, dtype=np.float32)), obs=obs, var=pd.DataFrame(index=genes))
+
+
+@case("sc_scdblfinder_planted_3pct_8pct", packages=("scanpy", "sklearn", "skimage"))
+def sc_scdblfinder_planted_3pct_8pct(params, workdir, cache):
+    """Planted heterotypic doublets at 3% (3.5k lane) and 8% (8k lane); compares AUROC/AUPRC/F1 vs Scrublet."""
+    import scanpy as sc
+    from sklearn.metrics import average_precision_score, f1_score, roc_auc_score
+
+    res, wins = {}, []
+    for rate, tag, n_cells, seed in [(0.03, "3pct", 3500, 21), (0.08, "8pct", 8000, 22)]:
+        a = _make_scdblfinder_toy(rate, cells_per_sample=n_cells, n_samples=1, seed=seed)
+        y = a.obs["is_doublet"].to_numpy(bool)
+        out = _run("doublet_scdblfinder", a.copy(), workdir, **{**params, "remove": False})
+        s_sdf, p_sdf = out.obs["doublet_score"].to_numpy(float), out.obs["predicted_doublet"].to_numpy(bool)
+        b = a.copy()
+        sc.pp.scrublet(b, expected_doublet_rate=0.06, random_state=0)
+        auroc_sdf = float(roc_auc_score(y, s_sdf))
+        auroc_scr = float(roc_auc_score(y, b.obs["doublet_score"].to_numpy(float)))
+        res[f"auroc_{tag}"] = auroc_sdf
+        res[f"auprc_{tag}"] = float(average_precision_score(y, s_sdf))
+        res[f"f1_{tag}"] = float(f1_score(y, p_sdf, zero_division=0))
+        wins.append(auroc_sdf >= auroc_scr)
+    res["beats_or_matches_scrublet_auroc"] = float(all(wins))
+    return res
+
+
+@case("sc_scdblfinder_singlets_null", packages=("scanpy", "anndata", "scipy"))
+def sc_scdblfinder_singlets_null(params, workdir, cache):
+    """Pure singlets (0% doublets) must keep FPR <= 0.02; log1p input must be refused."""
+    import scanpy as sc
+
+    a = _make_scdblfinder_toy(0.0, cells_per_sample=1000, n_samples=2, seed=29)
+    out = _run("doublet_scdblfinder", a.copy(), workdir, **{**params, "remove": False})
+    a_log = a.copy()
+    sc.pp.normalize_total(a_log, target_sum=1e4)
+    sc.pp.log1p(a_log)
+    refused = 0.0
+    try:
+        _run("doublet_scdblfinder", a_log, workdir, **{**params, "remove": False})
+    except ValueError as err:
+        if "integer" in str(err).lower():
+            refused = 1.0
+    return {"false_positive_rate": float(out.obs["predicted_doublet"].mean()), "non_integer_refused": refused}
+
+
+@case("public_hto_pbmc_doublets", packages=("scanpy", "sklearn", "skimage", "scipy"))
+def public_hto_pbmc_doublets(params, workdir, cache):
+    """Real experimental Cell Hashing / HTO ground-truth PBMC benchmark (Stoeckius 2018 GSE108313)."""
+    import gzip
+    import shutil
+    import subprocess
+    import tempfile
+    import anndata as ad
+    import scanpy as sc
+    from scipy import sparse
+    from sklearn.metrics import average_precision_score, f1_score, roc_auc_score
+
+    p_rna = _fetch_public_bench(
+        "GSM2895282_Hashtag-RNA.umi.txt.gz",
+        "https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM2895nnn/GSM2895282/suppl/GSM2895282_Hashtag-RNA.umi.txt.gz",
+        "98a2be289ce79c2a2104eeaff3e39528ea25dfa0b3f3c1faf7246843f65ce3d9",
+    )
+    p_hto = _fetch_public_bench(
+        "GSM2895283_Hashtag-HTO-count.csv.gz",
+        "https://ftp.ncbi.nlm.nih.gov/geo/samples/GSM2895nnn/GSM2895283/suppl/GSM2895283_Hashtag-HTO-count.csv.gz",
+        "68ab6cd853964026a79f5c3da58a901808eab18c25684b3eecd41ebb71b9bce2",
+    )
+    hto_df = pd.read_csv(p_hto, index_col=0)
+    hto_mat = hto_df.loc[[i for i in hto_df.index if str(i).startswith("Batch")]]
+    hto_pass = set(hto_mat.columns[hto_mat.sum(axis=0) >= 50].astype(str))
+
+    with gzip.open(p_rna, "rt") as f:
+        bcs_all = f.readline().rstrip("\r\n").split("\t")[1:]
+    colmap = np.full(len(bcs_all), -1, dtype=np.int32)
+    kept_bcs = []
+    for j, bc in enumerate(bcs_all):
+        if bc in hto_pass:
+            colmap[j] = len(kept_bcs)
+            kept_bcs.append(bc)
+    gcc = shutil.which("gcc")
+    if not gcc:
+        raise RuntimeError("gcc required for fast sparse HTO TSV parsing")
+    with tempfile.TemporaryDirectory(prefix="bioflow_hto_") as td:
+        td_p = Path(td)
+        (td_p / "reader.c").write_text(_QC4_C_SPARSE_TSV, encoding="utf-8")
+        subprocess.run([gcc, "-O3", str(td_p / "reader.c"), "-o", str(td_p / "reader")], check=True)
+        with (td_p / "colmap.bin").open("wb") as f:
+            np.array([len(colmap)], dtype=np.int32).tofile(f)
+            colmap.tofile(f)
+        p_gz = subprocess.Popen(["gzip", "-dc", str(p_rna)], stdout=subprocess.PIPE)
+        p_rd = subprocess.Popen([str(td_p / "reader"), str(td_p / "colmap.bin"), str(td_p / "genes.txt"), str(td_p / "trips.bin")], stdin=p_gz.stdout)
+        p_gz.stdout.close()
+        assert p_rd.wait() == 0 and p_gz.wait() == 0
+        genes = [g for g in (td_p / "genes.txt").read_text(encoding="utf-8").splitlines() if g]
+        trips = np.fromfile(td_p / "trips.bin", dtype=np.int32).reshape(-1, 3)
+        X_rna = sparse.coo_matrix((trips[:, 2].astype(np.float32), (trips[:, 1], trips[:, 0])), shape=(len(kept_bcs), len(genes))).tocsr()
+
+        tot_umi = np.asarray(X_rna.sum(axis=1)).ravel()
+        n_genes = np.asarray((X_rna > 0).sum(axis=1)).ravel()
+        keep = (n_genes >= 200) & (tot_umi >= 500)
+        bcs_keep = pd.Index(kept_bcs)[keep]
+        hto_keep = hto_mat[bcs_keep]
+        hto_keep.to_csv(td_p / "hto.csv")
+        r_hd = (
+            'suppressPackageStartupMessages(library(DropletUtils)); a <- commandArgs(TRUE); '
+            'h <- as.matrix(read.csv(a[1], row.names=1, check.names=FALSE)); r <- DropletUtils::hashedDrops(h); '
+            'write.csv(data.frame(barcode=rownames(r), doublet=as.logical(r$Doublet), confident=as.logical(r$Confident)), a[2], row.names=FALSE)'
+        )
+        subprocess.run(["Rscript", "--vanilla", "-e", r_hd, str(td_p / "hto.csv"), str(td_p / "hd.csv")], check=True)
+        hd = pd.read_csv(td_p / "hd.csv").set_index("barcode").reindex(bcs_keep)
+
+    hd_dbl = hd["doublet"].fillna(False).to_numpy(bool)
+    hd_sng = hd["confident"].fillna(False).to_numpy(bool) & (~hd_dbl)
+    eval_m = hd_dbl | hd_sng
+    a = ad.AnnData(
+        X=X_rna[keep][eval_m].tocsr(),
+        obs=pd.DataFrame({"sample": "PBMC_HTO_GSE108313", "hto_doublet": hd_dbl[eval_m]}, index=bcs_keep[eval_m].astype(str)),
+        var=pd.DataFrame(index=pd.Index(genes, dtype=str)),
+    )
+    y = a.obs["hto_doublet"].to_numpy(bool)
+    out = _run("doublet_scdblfinder", a.copy(), workdir, **{**params, "remove": False})
+    s_sdf, p_sdf = out.obs["doublet_score"].to_numpy(float), out.obs["predicted_doublet"].to_numpy(bool)
+    b = a.copy()
+    sc.pp.scrublet(b, expected_doublet_rate=0.06, random_state=0)
+    auroc_sdf = float(roc_auc_score(y, s_sdf))
+    auroc_scr = float(roc_auc_score(y, b.obs["doublet_score"].to_numpy(float)))
+    return {
+        "auroc": auroc_sdf,
+        "auprc": float(average_precision_score(y, s_sdf)),
+        "f1": float(f1_score(y, p_sdf, zero_division=0)),
+        "auroc_delta_vs_scrublet": float(auroc_sdf - auroc_scr),
+    }
+
+
+def _make_emptydrops_liver_toy(high_plateau: bool = False, seed: int = 31):
+    import anndata as ad
+    from scipy import sparse
+
+    rng = np.random.default_rng(seed)
+    n_genes = 600
+    genes = ["Alb"] + [f"Hep{i:02d}" for i in range(49)] + [f"Tcell{i:02d}" for i in range(40)] + [f"Neut{i:02d}" for i in range(40)] + [f"BG{i:03d}" for i in range(n_genes - 130)]
+    bg = rng.gamma(0.6, 0.7, n_genes)
+    p_hep = bg.copy(); p_hep[1:50] += rng.uniform(15.0, 40.0, 49); p_hep = p_hep / p_hep.sum(); p_hep[0] = 0.08; p_hep /= p_hep.sum()
+    p_t = bg.copy() * 0.5; p_t[0] = 0.0; p_t[50:90] += rng.uniform(20.0, 45.0, 40); p_t /= p_t.sum()
+    p_n = bg.copy() * 0.5; p_n[0] = 0.0; p_n[90:130] += rng.uniform(20.0, 45.0, 40); p_n /= p_n.sum()
+    ambient = 0.75 * p_hep + 0.15 * p_t + 0.10 * p_n; ambient[0] = 0.0; ambient = ambient / ambient.sum() * 0.95; ambient[0] = 0.05
+
+    X_rows, bc_types = [], []
+    for _ in range(300):
+        lib = float(rng.uniform(6000.0, 12000.0) if high_plateau else rng.lognormal(np.log(8000.0), 0.25))
+        X_rows.append(rng.poisson(lib * ((0.95 if high_plateau else 0.97) * p_hep + (0.05 if high_plateau else 0.03) * ambient)))
+        bc_types.append("large_parenchymal")
+    for ct_p in (p_t, p_n):
+        for _ in range(150):
+            lib = float(rng.uniform(900.0, 1800.0) if high_plateau else np.clip(rng.lognormal(np.log(650.0), 0.25), 350.0, 1400.0))
+            X_rows.append(rng.poisson(lib * ((0.90 if high_plateau else 0.95) * ct_p + (0.10 if high_plateau else 0.05) * ambient)))
+            bc_types.append("small_immune")
+    if high_plateau:
+        for _ in range(4000):
+            X_rows.append(rng.poisson(float(rng.uniform(300.0, 500.0)) * ambient)); bc_types.append("empty")
+        for _ in range(1000):
+            X_rows.append(rng.poisson(float(rng.uniform(50.0, 300.0)) * ambient)); bc_types.append("empty")
+    else:
+        for _ in range(5000):
+            lib = float(rng.choice([rng.uniform(15.0, 95.0), rng.uniform(95.0, 240.0)], p=[0.75, 0.25]))
+            X_rows.append(rng.poisson(lib * ambient)); bc_types.append("empty")
+    obs = pd.DataFrame({"sample": "LiverRaw", "true_droplet_type": bc_types}, index=[f"bc{i:05d}" for i in range(len(bc_types))])
+    return ad.AnnData(X=sparse.csr_matrix(np.asarray(X_rows, dtype=np.float32)), obs=obs, var=pd.DataFrame(index=genes))
+
+
+@case("sc_emptydrops_bimodal_small_immune", packages=("anndata", "scipy"))
+def sc_emptydrops_bimodal_small_immune(params, workdir, cache):
+    """Bimodal liver raw droplet pool (large hepatocytes + small immune + 5% Alb empty droplets)."""
+    a = _make_emptydrops_liver_toy(high_plateau=False, seed=31)
+    out = _run("cell_calling_emptydrops", a.copy(), workdir, **{**params, "filter_cells": False})
+    dt = out.obs["true_droplet_type"].to_numpy()
+    called = out.obs["emptydrops_is_cell"].to_numpy(bool)
+    tot = out.obs["emptydrops_total"].to_numpy(float)
+    small_rec = float(called[dt == "small_immune"].mean())
+    umi2000_small = float((tot >= 2000)[dt == "small_immune"].mean())
+    return {
+        "small_cell_recall": small_rec,
+        "large_cell_recall": float(called[dt == "large_parenchymal"].mean()),
+        "empty_droplet_fdr": float((called & (dt == "empty")).sum() / max(int(called.sum()), 1)),
+        "small_cell_recall_gain_vs_umi2000": float(small_rec - umi2000_small),
+    }
+
+
+@case("sc_emptydrops_pure_empty_null", packages=("anndata", "scipy"))
+def sc_emptydrops_pure_empty_null(params, workdir, cache):
+    """Pure empty-droplet pool must keep FPR <= 0.01; pre-filtered matrices must be refused."""
+    import anndata as ad
+    from scipy import sparse
+
+    rng = np.random.default_rng(37)
+    ambient = rng.gamma(0.5, 1.0, 500); ambient /= ambient.sum()
+    libs = rng.lognormal(np.log(70.0), 0.45, size=5000).clip(15.0, 320.0)
+    a_empty = ad.AnnData(
+        X=sparse.csr_matrix(np.asarray([rng.poisson(l * ambient) for l in libs], dtype=np.float32)),
+        obs=pd.DataFrame({"sample": "PureEmpty"}, index=[f"e{i:05d}" for i in range(5000)]),
+        var=pd.DataFrame(index=[f"G{i:04d}" for i in range(500)]),
+    )
+    out = _run("cell_calling_emptydrops", a_empty, workdir, **{**params, "filter_cells": False})
+    a_bim = _make_emptydrops_liver_toy(high_plateau=False, seed=31)
+    a_flt = a_bim[np.asarray(a_bim.X.sum(axis=1)).ravel() >= 500].copy()
+    refused = 0.0
+    try:
+        _run("cell_calling_emptydrops", a_flt, workdir, **{**params, "filter_cells": False})
+    except ValueError as err:
+        if "filtered" in str(err).lower() or "empty" in str(err).lower():
+            refused = 1.0
+    return {"empty_pool_fpr": float(out.obs["emptydrops_is_cell"].mean()), "filtered_matrix_refused": refused}
+
+
+@case("sc_emptydrops_high_ambient_plateau_trap", packages=("anndata", "scipy"))
+def sc_emptydrops_high_ambient_plateau_trap(params, workdir, cache):
+    """High-ambient 300-500 UMI empty plateau (GSE349785/C4-like); verifies lower=500 & knee protection."""
+    a = _make_emptydrops_liver_toy(high_plateau=True, seed=39)
+    out = _run("cell_calling_emptydrops", a.copy(), workdir, **{**params, "filter_cells": False})
+    dt = out.obs["true_droplet_type"].to_numpy()
+    called = out.obs["emptydrops_is_cell"].to_numpy(bool)
+    meta = out.uns["cell_calling_emptydrops"]["sample_summary"].iloc[0]
+    knee, ret = float(meta["knee"]), float(meta["retain_used"])
+    return {
+        "plateau_empty_fdr": float((called & (dt == "empty")).sum() / max(int(called.sum()), 1)),
+        "small_cell_recall": float(called[dt == "small_immune"].mean()),
+        "large_cell_recall": float(called[dt == "large_parenchymal"].mean()),
+        "knee_above_plateau": float(np.isfinite(knee) and knee > 500.0 and np.isfinite(ret) and abs(ret - knee) < 1.0),
+    }
+
+
+@case("public_pbmc4k_emptydrops", packages=("scanpy", "anndata", "scipy"))
+def public_pbmc4k_emptydrops(params, workdir, cache):
+    """Official 10x PBMC 4k raw unfiltered matrix (Lun et al. 2019 standard)."""
+    a_raw, _ = _pbmc4k_pair(cache)
+    out = _run("cell_calling_emptydrops", a_raw.copy(), workdir, **{**params, "filter_cells": False})
+    called = out.obs["emptydrops_is_cell"].to_numpy(bool)
+    tot = out.obs["emptydrops_total"].to_numpy(float)
+    knee = float(out.uns["cell_calling_emptydrops"]["sample_summary"].iloc[0]["knee"])
+    rescued = called & (tot < knee)
+    rejected = (~called) & (tot > float(params.get("lower", 100))) & (tot < knee)
+    gidx = [out.var_names.get_loc(g) for g in ["PPBP", "PF4", "GP9", "CD3D", "CD3E", "NKG7", "GNLY", "CD79A", "MS4A1", "CST3"] if g in out.var_names]
+    X_csr = out.X.tocsr()
+    cp_res = float(np.mean(np.asarray(X_csr[rescued][:, gidx].sum(axis=1)).ravel() / np.maximum(tot[rescued], 1.0) * 1e4)) if rescued.any() else 0.0
+    cp_rej = float(np.mean(np.asarray(X_csr[rejected][:, gidx].sum(axis=1)).ravel() / np.maximum(tot[rejected], 1.0) * 1e4)) if rejected.any() else 1e-6
+    return {
+        "n_called_cells": float(called.sum()),
+        "low_umi_cells_recovered_vs_knee": float(rescued.sum()),
+        "recovered_immune_platelet_enrichment": float(cp_res / max(cp_rej, 1e-6)),
+        "empty_droplet_rejection_rate": float(1.0 - called.mean()),
+    }
+
+
+def _deconv_score_metrics(W_true: np.ndarray, W_est: np.ndarray) -> dict:
+    from scipy.spatial.distance import jensenshannon
+
+    r = float(np.corrcoef(W_true.ravel(), W_est.ravel())[0, 1])
+    rmse = float(np.sqrt(np.mean((W_true - W_est) ** 2)))
+    jsds = [float(jensenshannon(p / max(p.sum(), 1e-12), q / max(q.sum(), 1e-12), base=2.0) ** 2) for p, q in zip(W_true, W_est)]
+    return {"pearson_r": r, "rmse": rmse, "mean_jsd": float(np.nanmean(jsds))}
+
+
+def _make_rctd_toy(absent_last: bool = False, seed: int = 41):
+    import anndata as ad
+    from scipy import sparse
+
+    rng = np.random.default_rng(seed)
+    types = ["Hepatocyte", "LSEC", "Kupffer", "HSC", "Neutrophil"]
+    n_markers, n_bg = 35, 425
+    n_genes = len(types) * n_markers + n_bg
+    genes = [f"{ct}_M{j:02d}" for ct in types for j in range(n_markers)] + [f"Gene{j:04d}" for j in range(n_bg)]
+    base = rng.gamma(0.6, 0.8, n_genes)
+    prof = np.tile(base, (len(types), 1))
+    for k in range(len(types)):
+        prof[k, k * n_markers : (k + 1) * n_markers] += rng.uniform(12.0, 40.0, n_markers)
+
+    ref_X, ref_ct = [], []
+    for k, ct in enumerate(types):
+        for _ in range(80):
+            ref_X.append(rng.poisson(prof[k] * rng.lognormal(np.log(2.5), 0.25)))
+            ref_ct.append(ct)
+    ref = ad.AnnData(sparse.csr_matrix(np.asarray(ref_X, dtype=np.float32)),
+                     obs=pd.DataFrame({"cell_type": ref_ct}, index=[f"rc{i:04d}" for i in range(len(ref_ct))]),
+                     var=pd.DataFrame(index=genes))
+
+    gamma = np.clip(np.exp(rng.normal(0.0, 0.7, n_genes)), 0.25, 4.0)
+    prof_sp = (prof / prof.sum(axis=1, keepdims=True)) * gamma[None, :]
+    prof_sp /= prof_sp.sum(axis=1, keepdims=True)
+    n_spots = 180
+    W_true = np.column_stack([rng.dirichlet([3.0, 1.5, 1.2, 0.8], size=n_spots), np.zeros(n_spots)]) if absent_last else rng.dirichlet([3.0, 1.5, 1.0, 0.8, 1.0], size=n_spots)
+    sp_X = np.asarray([rng.poisson((W_true[i] @ prof_sp) * rng.uniform(4000, 12000)) for i in range(n_spots)], dtype=np.float32)
+    vis = ad.AnnData(sparse.csr_matrix(sp_X), obs=pd.DataFrame({"sample": "SimVisium"}, index=[f"sp{i:04d}" for i in range(n_spots)]), var=pd.DataFrame(index=genes))
+    vis.obsm["spatial"] = np.column_stack([(np.arange(n_spots) % 15).astype(float), (np.arange(n_spots) // 15).astype(float)])
+    return vis, ref, types, W_true
+
+
+@case("spatial_rctd_planted_cross_platform", packages=("anndata", "scipy"))
+def spatial_rctd_planted_cross_platform(params, workdir, cache):
+    """Synthetic Visium spots with Dirichlet truth + cross-platform gene-specific shift."""
+    vis, ref, types, W_true = _make_rctd_toy(absent_last=False, seed=41)
+    out = _run("rctd_deconvolution", vis.copy(), workdir, **{"reference": ref, **params})
+    return _deconv_score_metrics(W_true, out.obsm["cell_fractions"][types].to_numpy(float))
+
+
+@case("spatial_rctd_absent_type_and_log1p_trap", packages=("scanpy", "anndata", "scipy"))
+def spatial_rctd_absent_type_and_log1p_trap(params, workdir, cache):
+    """Absent type leakage <= 0.03, linear/RCTD beats naive log1p NNLS, and log1p input refused."""
+    import scanpy as sc
+    from scipy import optimize, sparse
+
+    vis_abs, ref_abs, types, _ = _make_rctd_toy(absent_last=True, seed=43)
+    out_abs = _run("rctd_deconvolution", vis_abs.copy(), workdir, **{"reference": ref_abs, **params})
+    leak = float(out_abs.obsm["cell_fractions"]["Neutrophil"].mean())
+
+    vis_p, ref_p, types_p, W_p = _make_rctd_toy(absent_last=False, seed=41)
+    out_lin = _run("rctd_deconvolution", vis_p.copy(), workdir, **{"reference": ref_p, **params})
+    rmse_lin = _deconv_score_metrics(W_p, out_lin.obsm["cell_fractions"][types_p].to_numpy(float))["rmse"]
+
+    Xr = ref_p.X.toarray() if sparse.issparse(ref_p.X) else np.asarray(ref_p.X, dtype=np.float64)
+    Xr = np.log1p(Xr / np.maximum(Xr.sum(axis=1, keepdims=True), 1.0) * 1e4)
+    lab = ref_p.obs["cell_type"].astype(str).to_numpy()
+    S = np.column_stack([Xr[lab == t].mean(axis=0) for t in types_p])
+    Xs = vis_p.X.toarray() if sparse.issparse(vis_p.X) else np.asarray(vis_p.X, dtype=np.float64)
+    Xs = np.log1p(Xs / np.maximum(Xs.sum(axis=1, keepdims=True), 1.0) * 1e4)
+    W_log = np.zeros((vis_p.n_obs, len(types_p)))
+    for i in range(vis_p.n_obs):
+        w, _ = optimize.nnls(S, Xs[i])
+        W_log[i] = w / w.sum() if w.sum() > 0 else 0.0
+    rmse_log = _deconv_score_metrics(W_p, W_log)["rmse"]
+
+    vis_log = vis_p.copy()
+    sc.pp.normalize_total(vis_log, target_sum=1e4)
+    sc.pp.log1p(vis_log)
+    refused = 0.0
+    try:
+        _run("rctd_deconvolution", vis_log, workdir, **{"reference": ref_p, **params})
+    except ValueError as err:
+        if "integer" in str(err).lower() or "log1p" in str(err).lower():
+            refused = 1.0
+    return {
+        "absent_type_leakage": leak,
+        "linear_beats_log1p_rmse": float(rmse_lin < rmse_log),
+        "log1p_input_refused": refused,
+    }
+
+
+def _find_hiri_project_dir() -> Path | None:
+    import os
+
+    candidates = []
+    if os.environ.get("BIOFLOW_PROJECTS"):
+        candidates.append(Path(os.environ["BIOFLOW_PROJECTS"]) / "hepatic_ischemia_reperfusion_injury")
+    candidates += [
+        Path("/content/bioflow_projects/hepatic_ischemia_reperfusion_injury"),
+        Path.home() / "Library/CloudStorage/GoogleDrive-leflargutrerrez155@gmail.com/我的云端硬盘/bioflow_projects/hepatic_ischemia_reperfusion_injury",
+        Path.home() / "bioflow_projects/hepatic_ischemia_reperfusion_injury",
+    ]
+    for p in candidates:
+        if (p / "data/processed/PRJCA023120/PRJCA023120_reQC_v2_annotated.h5ad").exists():
+            return p
+    return None
+
+
+@case("spatial_rctd_acute_phase_burst_trap", packages=("anndata", "scipy"))
+def spatial_rctd_acute_phase_burst_trap(params, workdir, cache):
+    """Acute-phase dilution trap: inject Saa1/Saa2/Mt1/Mt2 at 20-30% of spot UMI; max shift <= 0.03."""
+    import anndata as ad
+    from scipy import sparse
+
+    proj = _find_hiri_project_dir()
+    rng = np.random.default_rng(19)
+    if proj is not None and (proj / "data/processed/GSE315482/GSE315482_R2_clean_annotated.h5ad").exists():
+        a023 = ad.read_h5ad(proj / "data/processed/PRJCA023120/PRJCA023120_reQC_v2_annotated.h5ad")
+        a315 = ad.read_h5ad(proj / "data/processed/GSE315482/GSE315482_R2_clean_annotated.h5ad")
+        X023 = a023.X.tocsr() if sparse.issparse(a023.X) else sparse.csr_matrix(a023.X)
+        X315 = (a315.layers["counts"] if "counts" in a315.layers else a315.X).tocsr()
+        common = sorted(set(a023.var_names.astype(str)) & set(a315.var_names.astype(str)))
+        m023, m315 = {str(g): i for i, g in enumerate(a023.var_names)}, {str(g): i for i, g in enumerate(a315.var_names)}
+        X023_c, X315_c = X023[:, [m023[g] for g in common]].tocsr(), X315[:, [m315[g] for g in common]].tocsr()
+        sh023 = a023.obs["condition"].astype(str).str.contains("Sham", case=False).to_numpy()
+        ct023 = a023.obs["cell_type"].astype(str)
+        sh315 = a315.obs["condition"].astype(str).str.contains("Sham", case=False).to_numpy()
+        ct315 = a315.obs["cell_type"].astype(str)
+        pools = {
+            "Hepatocyte": ("023", np.flatnonzero(sh023 & ct023.str.contains("Hep", case=False).to_numpy())),
+            "LSEC": ("023", np.flatnonzero(sh023 & ct023.str.contains("LSEC", case=False).to_numpy())),
+            "HSC": ("023", np.flatnonzero(sh023 & ct023.str.contains("HSC", case=False).to_numpy())),
+            "Cholangiocyte": ("023", np.flatnonzero(sh023 & ct023.str.contains("Chol", case=False).to_numpy())),
+            "Kupffer": ("315", np.flatnonzero(sh315 & ct315.isin(["Kupffer"]).to_numpy())),
+            "T_NK": ("315", np.flatnonzero(sh315 & ct315.isin(["CD4 T", "CD8 T", "Innate-like T", "NK/ILC1"]).to_numpy())),
+        }
+        ref_mats, ref_lbl, hold, types = [], [], {}, []
+        for ct, (src, idxs) in pools.items():
+            perm = rng.permutation(idxs)
+            mid = len(perm) // 2
+            Xs = X023_c if src == "023" else X315_c
+            ref_mats.append(Xs[perm[: min(mid, 180)]]); ref_lbl.extend([ct] * min(mid, 180))
+            hold[ct] = Xs[perm[mid : min(len(perm), mid + 180)]]; types.append(ct)
+        ref_ad = ad.AnnData(sparse.vstack(ref_mats).tocsr(), obs=pd.DataFrame({"cell_type": ref_lbl}, index=[f"br{i:04d}" for i in range(len(ref_lbl))]), var=pd.DataFrame(index=common))
+        gkeep = np.flatnonzero(np.asarray((ref_ad.X > 0).mean(axis=0)).ravel() >= 0.01)
+        for g in ("Saa1", "Saa2", "Mt1", "Mt2"):
+            gi = common.index(g)
+            if gi not in gkeep:
+                gkeep = np.append(gkeep, gi)
+        gkeep = np.sort(np.unique(gkeep))
+        genes_u = [common[i] for i in gkeep]
+        ref_ad = ref_ad[:, gkeep].copy()
+        for ct in types:
+            hold[ct] = hold[ct][:, gkeep].tocsr()
+        n_spots = 100
+        W_true = rng.dirichlet([3.0, 1.2, 0.8, 0.6, 1.0, 1.0], size=n_spots)
+        rows_base, rows_burst = [], []
+        b_idx = [genes_u.index(g) for g in ("Saa1", "Saa2", "Mt1", "Mt2")]
+        for i in range(n_spots):
+            prof = np.zeros(len(genes_u))
+            for k, ct in enumerate(types):
+                v = np.asarray(hold[ct][rng.integers(0, hold[ct].shape[0], size=4)].sum(axis=0)).ravel().astype(float)
+                prof += W_true[i, k] * (v / max(v.sum(), 1.0))
+            c0 = rng.poisson(prof * float(rng.uniform(6000.0, 12000.0)))
+            rows_base.append(c0)
+            f_b = float(rng.uniform(0.20, 0.30))
+            add_tot = c0.sum() * (f_b / (1.0 - f_b))
+            c1 = c0.copy()
+            for gi, bw in zip(b_idx, (0.40, 0.30, 0.15, 0.15)):
+                c1[gi] += int(rng.poisson(add_tot * bw))
+            rows_burst.append(c1)
+        coords = np.column_stack([(np.arange(n_spots) % 10).astype(float), (np.arange(n_spots) // 10).astype(float)])
+        ps_base = ad.AnnData(sparse.csr_matrix(np.asarray(rows_base, dtype=np.float32)), obs=pd.DataFrame(index=[f"bs{i:03d}" for i in range(n_spots)]), var=pd.DataFrame(index=genes_u))
+        ps_burst = ad.AnnData(sparse.csr_matrix(np.asarray(rows_burst, dtype=np.float32)), obs=pd.DataFrame(index=[f"bs{i:03d}" for i in range(n_spots)]), var=pd.DataFrame(index=genes_u))
+        ps_base.obsm["spatial"] = coords.copy(); ps_burst.obsm["spatial"] = coords.copy()
+    else:
+        ps_base, ref_ad, types, _ = _make_rctd_toy(absent_last=False, seed=41)
+        X0 = ps_base.X.toarray().astype(np.int64)
+        X1 = X0.copy()
+        for i in range(X0.shape[0]):
+            f_b = float(rng.uniform(0.20, 0.30))
+            add_tot = X0[i].sum() * (f_b / (1.0 - f_b))
+            for gi, bw in zip((0, 1, 2, 3), (0.40, 0.30, 0.15, 0.15)):
+                X1[i, gi] += int(rng.poisson(add_tot * bw))
+        ps_burst = ps_base.copy()
+        ps_burst.X = sparse.csr_matrix(X1.astype(np.float32))
+
+    o0 = _run("rctd_deconvolution", ps_base.copy(), workdir, **{"reference": ref_ad, **params})
+    o1 = _run("rctd_deconvolution", ps_burst.copy(), workdir, **{"reference": ref_ad, **params})
+    W0, W1 = o0.obsm["cell_fractions"][types].to_numpy(float), o1.obsm["cell_fractions"][types].to_numpy(float)
+    return {
+        "max_celltype_prop_shift": float(np.abs(W1.mean(axis=0) - W0.mean(axis=0)).max()),
+        "max_spot_mae": float(np.abs(W1 - W0).mean(axis=0).max()),
+    }
+
+
+@case("public_liver_paired_and_visium_landmarks", packages=("scanpy", "anndata", "scipy"))
+def public_liver_paired_and_visium_landmarks(params, workdir, cache):
+    """Real mouse liver paired snRNA+scRNA held-out pseudo-Visium + ST_Sham_1 anatomical landmarks."""
+    import tarfile
+    import tempfile
+    import anndata as ad
+    import scanpy as sc
+    from scipy import sparse, stats
+
+    proj = _find_hiri_project_dir()
+    if proj is None:
+        raise FileNotFoundError("Paired liver project (PRJCA023120 + GSE315482) not found in BIOFLOW_PROJECTS")
+    a023 = ad.read_h5ad(proj / "data/processed/PRJCA023120/PRJCA023120_reQC_v2_annotated.h5ad")
+    a315 = ad.read_h5ad(proj / "data/processed/GSE315482/GSE315482_R2_clean_annotated.h5ad")
+    X023 = a023.X.tocsr() if sparse.issparse(a023.X) else sparse.csr_matrix(a023.X)
+    X315 = (a315.layers["counts"] if "counts" in a315.layers else a315.X).tocsr()
+
+    vis = sc.read_10x_h5(proj / "data/raw/GSE315482/unpacked_RAW/GSM9429345_Spatial_liver_SedSham_rep1_filtered_feature_bc_matrix.h5")
+    vis.var_names_make_unique()
+    with tempfile.TemporaryDirectory() as td:
+        with tarfile.open(proj / "data/raw/GSE315482/unpacked_RAW/GSM9429345_Spatial_liver_SedSham_rep1_spatial.tar.gz", "r:gz") as tf:
+            tf.extractall(td, filter="data")
+        pos_f = next(Path(td).rglob("tissue_positions*.csv"))
+        if "barcode" in pos_f.read_text().splitlines()[0].lower():
+            pos = pd.read_csv(pos_f).rename(columns={"pxl_row_in_fullres": "y", "pxl_col_in_fullres": "x"}).set_index("barcode")
+        else:
+            pos = pd.read_csv(pos_f, header=None, names=["barcode", "in_tissue", "array_row", "array_col", "y", "x"]).set_index("barcode")
+    common_bcs = vis.obs_names.intersection(pos.index)
+    vis = vis[common_bcs].copy()
+    vis.obsm["spatial"] = pos.loc[common_bcs, ["x", "y"]].to_numpy(dtype=np.float64)
+    vis = vis[np.asarray(vis.X.sum(axis=1)).ravel() >= 500].copy()
+
+    ref_set = set(a023.var_names.astype(str))
+    rev = {v: k for k, v in _QC4_MM10_TO_GRCM39.items()}
+    def _harm(gs):
+        return [g if g in ref_set else (_QC4_MM10_TO_GRCM39[g] if g in _QC4_MM10_TO_GRCM39 and _QC4_MM10_TO_GRCM39[g] in ref_set else (rev[g] if g in rev and rev[g] in ref_set else g)) for g in gs]
+    m023 = {str(g): i for i, g in enumerate(a023.var_names)}
+    m315, mvis = {}, {}
+    for i, g in enumerate(_harm(a315.var_names.astype(str).tolist())):
+        m315.setdefault(g, i)
+    for i, g in enumerate(_harm(vis.var_names.astype(str).tolist())):
+        mvis.setdefault(g, i)
+    common_g = sorted(set(m023) & set(m315) & set(mvis))
+    X_vis_c = vis.X.tocsr()[:, [mvis[g] for g in common_g]]
+    keep_g = np.flatnonzero(np.asarray((X_vis_c > 0).mean(axis=0)).ravel() >= 0.01)
+    genes_u = [common_g[j] for j in keep_g]
+    X_vis_u = X_vis_c[:, keep_g].tocsr()
+    X023_u = X023[:, [m023[common_g[j]] for j in keep_g]].tocsr()
+    X315_u = X315[:, [m315[common_g[j]] for j in keep_g]].tocsr()
+
+    sh023 = a023.obs["condition"].astype(str).str.contains("Sham", case=False).to_numpy()
+    ct023 = a023.obs["cell_type"].astype(str)
+    sh315 = a315.obs["condition"].astype(str).str.contains("Sham", case=False).to_numpy()
+    ct315 = a315.obs["cell_type"].astype(str)
+    hep_idx = np.flatnonzero(sh023 & ct023.str.contains("Hep", case=False).to_numpy())
+    X_hlog = X023_u[hep_idx].toarray().astype(np.float64)
+    X_hlog = np.log1p(X_hlog / np.maximum(X_hlog.sum(axis=1, keepdims=True), 1.0) * 1e4)
+    g2u = {g: j for j, g in enumerate(genes_u)}
+    z_hep = X_hlog[:, [g2u[g] for g in ["Glul", "Cyp2e1", "Oat", "Lect2", "Slc1a2"] if g in g2u]].mean(axis=1) - X_hlog[:, [g2u[g] for g in ["Hal", "Cyp2f2", "Sds", "Ass1", "Pck1"] if g in g2u]].mean(axis=1)
+    pools = {
+        "Hepatocyte_PC": ("023", hep_idx[z_hep >= np.percentile(z_hep, 70)]),
+        "Hepatocyte_PP": ("023", hep_idx[z_hep <= np.percentile(z_hep, 30)]),
+        "LSEC": ("023", np.flatnonzero(sh023 & ct023.str.contains("LSEC", case=False).to_numpy())),
+        "HSC": ("023", np.flatnonzero(sh023 & ct023.str.contains("HSC", case=False).to_numpy())),
+        "Cholangiocyte": ("023", np.flatnonzero(sh023 & ct023.str.contains("Chol", case=False).to_numpy())),
+        "Kupffer": ("315", np.flatnonzero(sh315 & ct315.isin(["Kupffer"]).to_numpy())),
+        "T_NK": ("315", np.flatnonzero(sh315 & ct315.isin(["CD4 T", "CD8 T", "Treg", "Innate-like T", "NK/ILC1"]).to_numpy())),
+        "B": ("315", np.flatnonzero(sh315 & ct315.isin(["B", "Plasma"]).to_numpy())),
+    }
+    rng = np.random.default_rng(7)
+    ref_mats, ref_lbl, hold, types = [], [], {}, []
+    for ct, (src, idxs) in pools.items():
+        if len(idxs) < 60:
+            continue
+        perm = rng.permutation(idxs)
+        mid = len(perm) // 2
+        Xs = X023_u if src == "023" else X315_u
+        ref_mats.append(Xs[perm[: min(mid, 250)]]); ref_lbl.extend([ct] * min(mid, 250))
+        hold[ct] = Xs[perm[mid : min(len(perm), mid + 250)]]; types.append(ct)
+    ref_ad = ad.AnnData(sparse.vstack(ref_mats).tocsr(), obs=pd.DataFrame({"cell_type": ref_lbl}, index=[f"ref{i:05d}" for i in range(len(ref_lbl))]), var=pd.DataFrame(index=genes_u))
+
+    n_spots = 150
+    W_true = rng.dirichlet([2.5 if "Hep" in t else 1.0 for t in types], size=n_spots)
+    ps_rows = []
+    for i in range(n_spots):
+        sp = np.zeros(len(genes_u))
+        for k, ct in enumerate(types):
+            v = np.asarray(hold[ct][rng.integers(0, hold[ct].shape[0], size=4)].sum(axis=0)).ravel().astype(float)
+            sp += W_true[i, k] * (v / max(v.sum(), 1.0))
+        ps_rows.append(rng.poisson(sp * float(rng.uniform(5000.0, 15000.0))))
+    ps_ad = ad.AnnData(sparse.csr_matrix(np.asarray(ps_rows, dtype=np.float32)), obs=pd.DataFrame({"sample": "LiverPseudoVisium"}, index=[f"ps{i:04d}" for i in range(n_spots)]), var=pd.DataFrame(index=genes_u))
+    ps_ad.obsm["spatial"] = np.column_stack([(np.arange(n_spots) % 15).astype(float), (np.arange(n_spots) // 15).astype(float)])
+
+    out_ps = _run("rctd_deconvolution", ps_ad.copy(), workdir, **{"reference": ref_ad, **params})
+    m_ps = _deconv_score_metrics(W_true, out_ps.obsm["cell_fractions"][types].to_numpy(float))
+
+    vis_ad = ad.AnnData(X=X_vis_u.copy(), obs=vis.obs.copy(), var=pd.DataFrame(index=genes_u))
+    vis_ad.obsm["spatial"] = vis.obsm["spatial"].copy()
+    out_vis = _run("rctd_deconvolution", vis_ad, workdir, **{"reference": ref_ad, **params})
+    F_vis = out_vis.obsm["cell_fractions"]
+    Xv_arr = X_vis_u.toarray().astype(np.float64)
+    Xv_log = np.log1p(Xv_arr / np.maximum(Xv_arr.sum(axis=1, keepdims=True), 1.0) * 1e4)
+    return {
+        "real_pseudospot_pearson_r": m_ps["pearson_r"],
+        "real_pseudospot_rmse": m_ps["rmse"],
+        "real_pseudospot_jsd": m_ps["mean_jsd"],
+        "visium_glul_central_r": float(stats.spearmanr(F_vis["Hepatocyte_PC"], Xv_log[:, g2u["Glul"]]).statistic),
+        "visium_hal_portal_r": float(stats.spearmanr(F_vis["Hepatocyte_PP"], Xv_log[:, g2u["Hal"]]).statistic),
+        "visium_krt19_chol_r": float(stats.spearmanr(F_vis["Cholangiocyte"], Xv_log[:, g2u["Krt19"]]).statistic),
+    }
+
+
 # ---------------------------------------------------------------- reviewed extra cases (bioflow.checks)
 EXTRA = Path(__file__).with_name("bench_extra")
 

@@ -1,0 +1,205 @@
+{
+  "card": "ambient_decontx",
+  "latest": {
+    "sc_decontx_planted_soup": {
+      "case": "sc_decontx_planted_soup",
+      "tier": "toy",
+      "why": "Planted ambient RNA soup at rho in {0.05, 0.15, 0.25} across 4 lineages; verify contamination recovery, off-lineage soup removal, and native marker preservation",
+      "metrics": {
+        "rho_mae": {
+          "value": 0.0077,
+          "rule": "<= 0.05",
+          "ok": true
+        },
+        "rho_pearson_r": {
+          "value": 0.993,
+          "rule": ">= 0.80",
+          "ok": true
+        },
+        "non_expressing_fp_reduction": {
+          "value": 0.9936,
+          "rule": ">= 0.70",
+          "ok": true
+        },
+        "native_marker_preservation": {
+          "value": 0.9577,
+          "rule": ">= 0.85",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 16.9,
+      "error": "",
+      "info": {
+        "mean_est_at_rho_0.05": 0.0476,
+        "mean_est_at_rho_0.15": 0.147,
+        "mean_est_at_rho_0.25": 0.2466,
+        "nobg_rho_mae": 0.0701,
+        "nobg_rho_pearson_r": 0.9508,
+        "nobg_fp_reduction": 0.6903,
+        "nobg_native_preservation": 0.9994,
+        "r_package": "decontX 1.10.0 (R 4.6.0)"
+      },
+      "date": "2026-12-06T10:54:07+08:00"
+    },
+    "sc_decontx_clean_null": {
+      "case": "sc_decontx_clean_null",
+      "tier": "trap",
+      "why": "Clean data with rho=0 must not destroy native lineage markers or hallucinate high soup; non-integer log1p matrices must be refused",
+      "metrics": {
+        "median_estimated_rho": {
+          "value": 0.0001,
+          "rule": "<= 0.05",
+          "ok": true
+        },
+        "native_marker_preservation": {
+          "value": 1.0,
+          "rule": ">= 0.85",
+          "ok": true
+        },
+        "non_integer_refused": {
+          "value": 1.0,
+          "rule": "== 1",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 9.2,
+      "error": "",
+      "info": {
+        "mean_estimated_rho": 0.0002
+      },
+      "date": "2026-12-06T10:54:07+08:00"
+    },
+    "sc_decontx_p1_asymmetric_source_trap": {
+      "case": "sc_decontx_p1_asymmetric_source_trap",
+      "tier": "trap",
+      "why": "Reproduces",
+      "metrics": {
+        "max_abs_decont_shift": {
+          "value": 0.0279,
+          "rule": "<= 0.25",
+          "ok": true
+        },
+        "removal_ratio_ir_vs_sham_min": {
+          "value": 1.0056,
+          "rule": ">= 0.80",
+          "ok": true
+        },
+        "removal_ratio_ir_vs_sham_max": {
+          "value": 1.0056,
+          "rule": "<= 1.25",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 17.8,
+      "error": "",
+      "info": {
+        "median_abs_decont_shift": 0.0065,
+        "rem_sham": 0.1401,
+        "rem_ir": 0.1409,
+        "batch_mode_used": "joint_auto_p1_guard",
+        "p1_asymmetric_clusters": [
+          "Hepatocyte(5..300)"
+        ],
+        "ablation_per_sample_rem_sham": 0.2487,
+        "ablation_per_sample_rem_ir": 0.0,
+        "ablation_per_sample_ratio": 0.0,
+        "ablation_per_sample_max_shift": 0.4698
+      },
+      "date": "2026-12-06T11:01:49+08:00"
+    },
+    "public_hgmm_decontx_groundtruth": {
+      "case": "public_hgmm_decontx_groundtruth",
+      "tier": "public",
+      "why": "Official 10x Genomics human+mouse mixture hgmm_1k_v3 (Yang et al. 2020 Fig 2 cross-species ground truth, run unsupervised z=NULL with zero species labels); verifies true cross-species contamination correlation and removal",
+      "metrics": {
+        "cross_species_rho_pearson_r": {
+          "value": 0.9666,
+          "rule": ">= 0.70",
+          "ok": true
+        },
+        "cross_species_read_reduction": {
+          "value": 0.8496,
+          "rule": ">= 0.65",
+          "ok": true
+        },
+        "native_species_retention": {
+          "value": 1.0,
+          "rule": ">= 0.90",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 19.8,
+      "error": "",
+      "info": {
+        "cross_species_spearman_rho": 0.9874,
+        "n_singlets": 1044.0,
+        "n_human_singlets": 497.0,
+        "n_mouse_singlets": 547.0,
+        "median_true_cross_frac": 0.0045,
+        "median_est_decontx": 0.0037,
+        "r_package": "decontX 1.10.0 (R 4.6.0)",
+        "hgmm_1k_v3_sha256": "3dffdda7376fe88bfdf61d0b8674a8f948c923f8befe131d86849f79957e5b6c"
+      },
+      "date": "2026-12-06T10:54:07+08:00"
+    },
+    "public_pbmc4k_decontx": {
+      "case": "public_pbmc4k_decontx",
+      "tier": "public",
+      "why": "Official 10x Genomics PBMC 4k raw+filtered matrices (Yang et al. 2020 standard); verify cross-lineage LYZ/S100A8/CD79A/CD3D soup drop while preserving native markers and clusters",
+      "metrics": {
+        "cross_lineage_soup_drop": {
+          "value": 1.0,
+          "rule": ">= 0.40",
+          "ok": true
+        },
+        "native_marker_retention": {
+          "value": 0.9597,
+          "rule": ">= 0.85",
+          "ok": true
+        },
+        "cluster_ari": {
+          "value": 0.8923,
+          "rule": ">= 0.75",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 83.1,
+      "error": "",
+      "info": {
+        "drop_Mono_in_TB": 1.0,
+        "drop_B_in_TMono": 1.0,
+        "drop_T_in_BMono": 1.0,
+        "ret_Mono_native": 0.9444,
+        "ret_B_native": 0.9968,
+        "ret_T_native": 0.9378,
+        "median_contam_bg": 0.0916,
+        "nobg_soup_drop": 1.0,
+        "nobg_native_retention": 0.9997,
+        "nobg_cluster_ari": 0.8795,
+        "nobg_median_contam": 0.0653,
+        "n_cells": 4340.0,
+        "n_bg_empty_droplets": 4481.0,
+        "pbmc4k_raw_sha256": "f11529c40ca97ae37579ccecb0e4d658be9e85f8027e737dea3df96902fc2583",
+        "pbmc4k_filtered_sha256": "097ff873bae645bec5586898ac002ccebbce952d52ac19ea0a35c27c4820df26"
+      },
+      "date": "2026-12-06T10:54:07+08:00"
+    }
+  },
+  "history": [
+    {
+      "date": "2026-12-06T11:01:49+08:00",
+      "cases": {
+        "sc_decontx_planted_soup": "pass",
+        "sc_decontx_clean_null": "pass",
+        "sc_decontx_p1_asymmetric_source_trap": "pass",
+        "public_hgmm_decontx_groundtruth": "pass",
+        "public_pbmc4k_decontx": "pass"
+      }
+    }
+  ]
+}
