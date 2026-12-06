@@ -396,6 +396,35 @@ def check_figure(fig) -> list[str]:
                 where = (t1.axes or t2.axes)
                 panel = f"panel {fig.axes.index(where) + 1}: " if where in fig.axes else ""
                 issues.append(f"{panel}text overlap: {t1.get_text()[:25]!r} / {t2.get_text()[:25]!r}")
+    if getattr(fig, "_bioflow_width", None) is not None:
+        fbb = fig.bbox
+        pad_px = 3.0
+        for t1, b1 in boxes:
+            if b1.width <= 1 or b1.height <= 1:
+                continue
+            if (
+                b1.x0 < fbb.x0 - pad_px
+                or b1.y0 < fbb.y0 - pad_px
+                or b1.x1 > fbb.x1 + pad_px
+                or b1.y1 > fbb.y1 + pad_px
+            ):
+                issues.append(f"text clipped at figure edge: {t1.get_text()[:25]!r}")
+    legends = list(fig.legends) + [a.get_legend() for a in fig.axes if a.get_legend() is not None]
+    for leg in legends:
+        if not leg.get_visible():
+            continue
+        try:
+            lbb = leg.get_window_extent(renderer)
+        except Exception:
+            continue
+        own_texts = {id(lt) for lt in leg.findobj(mpl.text.Text)}
+        for t1, b1 in boxes:
+            if id(t1) in own_texts or not b1.overlaps(lbb):
+                continue
+            inter_w = min(b1.x1, lbb.x1) - max(b1.x0, lbb.x0)
+            inter_h = min(b1.y1, lbb.y1) - max(b1.y0, lbb.y0)
+            if inter_w > 2 and inter_h > 2:
+                issues.append(f"text overlaps legend: {t1.get_text()[:25]!r}")
     min_lw = L["lines"]["min_width_pt"]
     for line in fig.findobj(mpl.lines.Line2D):
         if line.get_visible() and line.get_linestyle() not in ("None", "") and 0 < line.get_linewidth() < min_lw:
