@@ -1,0 +1,101 @@
+id: rctd_deconvolution
+title: RCTD & platform-corrected linear CP10K spatial spot deconvolution
+slot: 07_spatial_deconvolution
+modalities:
+- spatial
+status: contract
+default: false
+language: python
+when_to_use: >
+  Multi-cell spatial transcriptomics spots (10x Visium, Slide-seq, Stereo-seq bins) paired
+  with an annotated same-species, same-tissue scRNA-seq or snRNA-seq reference. Accounts for
+  cross-platform gene-specific capture differences (e.g., snRNA vs Visium cytoplasmic RNA)
+  via either native R spacexr::RCTD (Poisson-lognormal mixture model with platform-effect
+  normalization) or composition-matched platform-corrected linear CP10K weighted NNLS
+  (CPU-fast fallback when spacexr is unavailable or combining heterogeneous snRNA+scRNA references).
+when_not_to_use: >
+  Single-cell resolved spatial platforms (Xenium, MERFISH, CosMx) where cells should be
+  annotated directly; log-transformed or scaled spot/reference matrices (strictly linear
+  raw integer counts are required — log1p breaks additive mixture deconvolution); references
+  from a mismatched tissue or species or missing major resident cell types.
+requires:
+  raw_counts: true
+  obsm:
+  - spatial
+  packages:
+  - scipy
+  - anndata
+  r_packages:
+  - Matrix
+  - spacexr
+inputs:
+- Spatial AnnData with raw integer counts in .X (or layer) and coordinates in obsm['spatial']
+- Annotated reference AnnData (`reference`) with raw integer counts and obs[cell_type_key]
+outputs:
+- obsm['cell_fractions'] (spots x cell_types DataFrame summing to 1 per spot)
+- obs['prop_<cell_type>'] normalized proportion columns and fit diagnostics
+- uns['rctd_deconvolution'] (backend_used, cell_types, n_genes, platform_gamma/RCTD metadata)
+- results/tables/spatial_deconvolution.csv (when project is provided)
+pitfalls:
+- ALWAYS deconvolve in linear count/CP10K space, NEVER in log1p space: linear mRNA mixing is non-additive after log transformation, inflating error and bleeding into absent cell types (Avila Cobos et al. 2020; Cable et al. 2022).
+- Cross-platform references (especially snRNA-seq vs Visium) suffer strong gene-specific capture shifts (nuclear lncRNAs vs cytoplasmic mRNAs); platform-effect correction (RCTD fitBulk or composition-matched bulk gamma scaling) is essential and must be estimated after matching cell-type composition.
+- spacexr::Reference prohibits '/' in cell-type labels and requires >= 25 cells per type (CELL_MIN_INSTANCE); this card sanitizes labels automatically and records any dropped rare types in uns.
+- Use doublet_mode='full' for multi-cell 55 um Visium spots (3-10+ cells per spot); reserve doublet_mode='doublet' for near-single-cell Slide-seq / Visium HD bins.
+source:
+  citation: Cable et al., Nature Biotechnology, 2022
+  doi: 10.1038/s41587-021-00830-w
+  pmid: '33603203'
+  repo: https://github.com/dmcable/spacexr
+receipts:
+  test: ''
+  verified_on: '2026-12-06: staged 3-tier benchmark 3/4 PASS + 1 un-loosened public zero-inflation finding (toy+absent_type/log1p trap+25% Saa1/2/Mt1/2 acute-phase burst trap PASS; public real liver pseudo-spots r=0.9657, Visium Glul=0.5587/Hal=0.4654 PASS, sparse 96.7%-zero Krt19 r=0.1611 vs >=0.25 preserved verbatim) on R 4.6.0 (spacexr 2.2.1); awaiting user review'
+  versions:
+    R: '4.6.0'
+    spacexr: '2.2.1'
+    Matrix: '1.7.5'
+    python: '3.12.13'
+    scanpy: '1.12.6'
+    anndata: '0.13.4'
+benchmark:
+- case: spatial_rctd_planted_cross_platform
+  tier: toy
+  why: Synthetic Visium spots with known ground-truth proportions and simulated cross-platform snRNA->Visium gene-specific capture shift; verify Pearson r, RMSE, and JSD
+  params:
+    doublet_mode: full
+    platform_correction: true
+  pass:
+    pearson_r: '>= 0.90'
+    rmse: '<= 0.08'
+    mean_jsd: '<= 0.05'
+- case: spatial_rctd_absent_type_and_log1p_trap
+  tier: trap
+  why: Absent cell type in spatial spots must keep leakage <= 0.03; linear/RCTD must strictly outperform naive log1p NNLS; log1p count input must be refused
+  params:
+    doublet_mode: full
+    platform_correction: true
+  pass:
+    absent_type_leakage: '<= 0.03'
+    linear_beats_log1p_rmse: '== 1'
+    log1p_input_refused: '== 1'
+- case: spatial_rctd_acute_phase_burst_trap
+  tier: trap
+  why: Reproduces #20 P3 acute-phase dilution trap by injecting Saa1/Saa2/Mt1/Mt2 at 20-30% of spot UMI into real liver pseudo-spots against a Sham reference; requires cell-type proportion shift <= 0.03
+  params:
+    doublet_mode: full
+    platform_correction: true
+  pass:
+    max_celltype_prop_shift: '<= 0.03'
+    max_spot_mae: '<= 0.03'
+- case: public_liver_paired_and_visium_landmarks
+  tier: public
+  why: Real mouse liver paired snRNA (PRJCA023120) + scRNA (GSE315482) synthetic Visium pseudo-spots with known mixing truth AND real GSE315482 Visium Glul-central vs Krt19/Hal-portal anatomical landmark concordance
+  params:
+    doublet_mode: full
+    platform_correction: true
+  pass:
+    real_pseudospot_pearson_r: '>= 0.85'
+    real_pseudospot_rmse: '<= 0.10'
+    real_pseudospot_jsd: '<= 0.06'
+    visium_glul_central_r: '>= 0.45'
+    visium_hal_portal_r: '>= 0.45'
+    visium_krt19_chol_r: '>= 0.25'

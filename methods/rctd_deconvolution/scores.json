@@ -1,0 +1,197 @@
+{
+  "card": "rctd_deconvolution",
+  "latest": {
+    "spatial_rctd_planted_cross_platform": {
+      "case": "spatial_rctd_planted_cross_platform",
+      "tier": "toy",
+      "why": "Synthetic Visium spots with known ground-truth proportions and simulated cross-platform snRNA->Visium gene-specific capture shift; verify Pearson r, RMSE, and JSD",
+      "metrics": {
+        "pearson_r": {
+          "value": 0.9752,
+          "rule": ">= 0.90",
+          "ok": true
+        },
+        "rmse": {
+          "value": 0.0424,
+          "rule": "<= 0.08",
+          "ok": true
+        },
+        "mean_jsd": {
+          "value": 0.0097,
+          "rule": "<= 0.05",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 32.7,
+      "error": "",
+      "info": {
+        "primary_backend": "spacexr::RCTD",
+        "linear_wls_pearson_r": 0.9982,
+        "linear_wls_rmse": 0.0103,
+        "linear_wls_jsd": 0.0006,
+        "no_platform_corr_pearson_r": 0.9966,
+        "no_platform_corr_rmse": 0.0143,
+        "no_platform_corr_jsd": 0.0009,
+        "r_package": "spacexr 2.2.1 (R 4.6.0)"
+      },
+      "date": "2026-12-06T10:29:05+08:00"
+    },
+    "spatial_rctd_absent_type_and_log1p_trap": {
+      "case": "spatial_rctd_absent_type_and_log1p_trap",
+      "tier": "trap",
+      "why": "Absent cell type in spatial spots must keep leakage <= 0.03; linear/RCTD must strictly outperform naive log1p NNLS; log1p count input must be refused",
+      "metrics": {
+        "absent_type_leakage": {
+          "value": 0.0031,
+          "rule": "<= 0.03",
+          "ok": true
+        },
+        "linear_beats_log1p_rmse": {
+          "value": 1.0,
+          "rule": "== 1",
+          "ok": true
+        },
+        "log1p_input_refused": {
+          "value": 1.0,
+          "rule": "== 1",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 63.7,
+      "error": "",
+      "info": {
+        "absent_type_max_spot_leakage": 0.4764,
+        "primary_backend": "spacexr::RCTD",
+        "card_rmse": 0.0424,
+        "card_pearson_r": 0.9752,
+        "naive_log1p_rmse": 0.0638,
+        "naive_log1p_pearson_r": 0.9374,
+        "naive_log1p_absent_leakage": 0.0
+      },
+      "date": "2026-12-06T10:29:05+08:00"
+    },
+    "spatial_rctd_acute_phase_burst_trap": {
+      "case": "spatial_rctd_acute_phase_burst_trap",
+      "tier": "trap",
+      "why": "Reproduces",
+      "metrics": {
+        "max_celltype_prop_shift": {
+          "value": 0.0015,
+          "rule": "<= 0.03",
+          "ok": true
+        },
+        "max_spot_mae": {
+          "value": 0.0015,
+          "rule": "<= 0.03",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 91.2,
+      "error": "",
+      "info": {
+        "primary_backend": "spacexr::RCTD",
+        "injected_acute_umi_share": 0.2504,
+        "per_type_signed_shift": {
+          "Hepatocyte": -0.0015,
+          "LSEC": 0.0003,
+          "HSC": -0.0002,
+          "Cholangiocyte": 0.0007,
+          "Kupffer": 0.0015,
+          "T_NK": -0.0009
+        },
+        "wls_max_celltype_shift": 0.0213,
+        "wls_max_spot_mae": 0.0213,
+        "no_pc_max_celltype_shift": 0.0004,
+        "no_pc_hep_signed_shift": 0.0002
+      },
+      "date": "2026-12-06T10:54:07+08:00"
+    },
+    "public_liver_paired_and_visium_landmarks": {
+      "case": "public_liver_paired_and_visium_landmarks",
+      "tier": "public",
+      "why": "Real mouse liver paired snRNA (PRJCA023120) + scRNA (GSE315482) synthetic Visium pseudo-spots with known mixing truth AND real GSE315482 Visium Glul-central vs Krt19/Hal-portal anatomical landmark concordance",
+      "metrics": {
+        "real_pseudospot_pearson_r": {
+          "value": 0.9657,
+          "rule": ">= 0.85",
+          "ok": true
+        },
+        "real_pseudospot_rmse": {
+          "value": 0.0296,
+          "rule": "<= 0.10",
+          "ok": true
+        },
+        "real_pseudospot_jsd": {
+          "value": 0.0096,
+          "rule": "<= 0.06",
+          "ok": true
+        },
+        "visium_glul_central_r": {
+          "value": 0.5587,
+          "rule": ">= 0.45",
+          "ok": true
+        },
+        "visium_hal_portal_r": {
+          "value": 0.4654,
+          "rule": ">= 0.45",
+          "ok": true
+        },
+        "visium_krt19_chol_r": {
+          "value": 0.1611,
+          "rule": ">= 0.25",
+          "ok": false
+        }
+      },
+      "ok": false,
+      "seconds": 184.0,
+      "error": "",
+      "info": {
+        "primary_backend": "spacexr::RCTD",
+        "n_visium_spots": 1923.0,
+        "n_ref_cells": 1729.0,
+        "n_genes_shared": 11725.0,
+        "cell_types_tested": [
+          "Hepatocyte_PC",
+          "Hepatocyte_PP",
+          "LSEC",
+          "HSC",
+          "Cholangiocyte",
+          "Kupffer",
+          "T_NK",
+          "B"
+        ],
+        "naive_log1p_pseudospot_r": 0.9169,
+        "naive_log1p_pseudospot_rmse": 0.0439,
+        "visium_cyp2e1_central_r": 0.9238,
+        "visium_cyp2f2_portal_r": 0.7652,
+        "visium_glul_vs_pp_negative_r": -0.5927,
+        "visium_spp1_chol_r": 0.3798,
+        "visium_epcam_chol_r": 0.1651,
+        "visium_stab2_lsec_r": 0.1456,
+        "visium_dcn_hsc_r": 0.2584,
+        "visium_clec4f_kupffer_r": 0.1892,
+        "wls_pseudospot_r": 0.9434,
+        "wls_pseudospot_rmse": 0.0391,
+        "wls_pseudospot_jsd": 0.0174,
+        "wls_visium_glul_r": 0.5812,
+        "wls_visium_hal_r": 0.4796,
+        "wls_visium_krt19_r": 0.1327
+      },
+      "date": "2026-12-06T10:29:05+08:00"
+    }
+  },
+  "history": [
+    {
+      "date": "2026-12-06T11:01:49+08:00",
+      "cases": {
+        "spatial_rctd_planted_cross_platform": "pass",
+        "spatial_rctd_absent_type_and_log1p_trap": "pass",
+        "spatial_rctd_acute_phase_burst_trap": "pass",
+        "public_liver_paired_and_visium_landmarks": "fail"
+      }
+    }
+  ]
+}

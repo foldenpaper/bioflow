@@ -290,8 +290,9 @@ def test_scdblfinder_r_syntax_and_keep_obs_filtering(tmp_path):
     if not r_exe:
         pytest.skip("Rscript not installed")
 
-    # 1. Verify methods/doublet_scdblfinder/run.R parses cleanly in R
-    r_file = Path(__file__).resolve().parent.parent / "methods" / "doublet_scdblfinder" / "run.R"
+    # 1. Verify the R script embedded in methods/doublet_scdblfinder/run.py parses cleanly in R
+    r_file = tmp_path / "scdblfinder.R"
+    r_file.write_text(_load_card_py("doublet_scdblfinder")._R_SCDBLFINDER_SCRIPT, encoding="utf-8")
     chk = subprocess.run([r_exe, "--vanilla", "-e", f"parse(file={str(r_file)!r})"], capture_output=True, text=True)
     assert chk.returncode == 0, chk.stderr
 

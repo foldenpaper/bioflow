@@ -1,15 +1,152 @@
 {
- "card": "doublet_scdblfinder",
- "latest": {},
- "history": [
-  {
-   "date": "2026-12-06T02:57:54+00:00",
-   "bioflow": "0.47.0",
-   "commit": "dc4be1f1fc64e5fb773d5d2b14025ffb1fdb761f",
-   "cases": {
-    "sc_scdblfinder_planted": "skipped",
-    "sc_scdblfinder_none": "skipped"
-   }
-  }
- ]
+  "card": "doublet_scdblfinder",
+  "latest": {
+    "sc_scdblfinder_planted_3pct_8pct": {
+      "case": "sc_scdblfinder_planted_3pct_8pct",
+      "tier": "toy",
+      "why": "Planted heterotypic doublets at 3% and 8% across multi-sample toy liver scRNA; verify AUROC, AUPRC, F1 and head-to-head advantage over doublet_scrublet",
+      "metrics": {
+        "auroc_3pct": {
+          "value": 1.0,
+          "rule": ">= 0.90",
+          "ok": true
+        },
+        "auprc_3pct": {
+          "value": 0.999,
+          "rule": ">= 0.65",
+          "ok": true
+        },
+        "f1_3pct": {
+          "value": 0.72,
+          "rule": ">= 0.55",
+          "ok": true
+        },
+        "auroc_8pct": {
+          "value": 0.9997,
+          "rule": ">= 0.92",
+          "ok": true
+        },
+        "auprc_8pct": {
+          "value": 0.9951,
+          "rule": ">= 0.75",
+          "ok": true
+        },
+        "f1_8pct": {
+          "value": 0.8929,
+          "rule": ">= 0.65",
+          "ok": true
+        },
+        "beats_or_matches_scrublet_auroc": {
+          "value": 1.0,
+          "rule": "== 1",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 171.9,
+      "error": "",
+      "info": {
+        "recall_3pct": 1.0,
+        "precision_3pct": 0.5625,
+        "fpr_3pct": 0.024,
+        "scrublet_auroc_3pct": 0.9928,
+        "scrublet_auprc_3pct": 0.9767,
+        "scrublet_f1_3pct": 0.9307,
+        "scrublet_recall_3pct": 0.8704,
+        "r_package": "scDblFinder 1.26.7 (R 4.6.0)",
+        "recall_8pct": 1.0,
+        "precision_8pct": 0.8065,
+        "fpr_8pct": 0.0209,
+        "scrublet_auroc_8pct": 0.9988,
+        "scrublet_auprc_8pct": 0.9956,
+        "scrublet_f1_8pct": 0.9817,
+        "scrublet_recall_8pct": 0.9641
+      },
+      "date": "2026-12-06T10:29:05+08:00"
+    },
+    "sc_scdblfinder_singlets_null": {
+      "case": "sc_scdblfinder_singlets_null",
+      "tier": "trap",
+      "why": "Pure singlets (0% doublets) must keep false-positive rate <= 0.02; non-integer log1p input must be refused",
+      "metrics": {
+        "false_positive_rate": {
+          "value": 0.0165,
+          "rule": "<= 0.02",
+          "ok": true
+        },
+        "non_integer_refused": {
+          "value": 1.0,
+          "rule": "== 1",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 32.1,
+      "error": "",
+      "info": {
+        "n_flagged": 33.0,
+        "n_singlets": 2000.0
+      },
+      "date": "2026-12-06T10:29:05+08:00"
+    },
+    "public_hto_pbmc_doublets": {
+      "case": "public_hto_pbmc_doublets",
+      "tier": "public",
+      "why": "Real experimental Cell Hashing / HTO ground-truth PBMC benchmark (Stoeckius et al. 2018 GSE108313 / Xi & Li 2021 pbmc-ch); verify experimental AUROC, AUPRC, F1 vs Scrublet",
+      "metrics": {
+        "auroc": {
+          "value": 0.8172,
+          "rule": ">= 0.80",
+          "ok": true
+        },
+        "auprc": {
+          "value": 0.6232,
+          "rule": ">= 0.50",
+          "ok": true
+        },
+        "f1": {
+          "value": 0.5515,
+          "rule": ">= 0.45",
+          "ok": true
+        },
+        "auroc_delta_vs_scrublet": {
+          "value": 0.019,
+          "rule": ">= 0.0",
+          "ok": true
+        }
+      },
+      "ok": true,
+      "seconds": 216.7,
+      "error": "",
+      "info": {
+        "precision": 0.7716,
+        "recall": 0.4291,
+        "fpr": 0.0311,
+        "scrublet_default_auroc": 0.7982,
+        "scrublet_default_auprc": 0.555,
+        "scrublet_default_f1": 0.0,
+        "scrublet_matched_dbr_auroc": 0.7982,
+        "scrublet_matched_dbr_auprc": 0.555,
+        "scrublet_matched_dbr_f1": 0.1222,
+        "r_package": "scDblFinder 1.26.7 (R 4.6.0)",
+        "hto_rna_sha256": "98a2be289ce79c2a2104eeaff3e39528ea25dfa0b3f3c1faf7246843f65ce3d9",
+        "hto_counts_sha256": "68ab6cd853964026a79f5c3da58a901808eab18c25684b3eecd41ebb71b9bce2",
+        "n_cells_eval": 12718.0,
+        "n_hto_doublets": 2503.0,
+        "hto_doublet_rate": 0.1968,
+        "hashedDrops_vs_CLR_concordance": 0.9358
+      },
+      "date": "2026-12-06T10:29:05+08:00"
+    }
+  },
+  "history": [
+    {
+      "date": "2026-12-06T11:01:49+08:00",
+      "cases": {
+        "sc_scdblfinder_planted_3pct_8pct": "pass",
+        "sc_scdblfinder_singlets_null": "pass",
+        "public_hto_pbmc_doublets": "pass"
+      }
+    }
+  ]
 }
