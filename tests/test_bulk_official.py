@@ -34,3 +34,37 @@ def test_bulk_qc_filter_pca_is_deseq2_plotpca(tmp_path):
     ours = out.obsm["X_pca"][:, :2]
     for j in range(2):  # PCs are defined up to sign
         assert abs(np.corrcoef(ours[:, j], ref.iloc[:, j])[0, 1]) > 0.999
+
+
+DESEQ2_REF = """main <- function(inp, params) {
+  suppressPackageStartupMessages(library(DESeq2))
+  cnt <- round(as.matrix(inp$counts))
+  cd <- data.frame(row.names = colnames(cnt),
+                   condition = factor(inp$samples$condition, levels = c(params$reference, params$treated)))
+  dds <- DESeq(DESeqDataSetFromMatrix(cnt, cd, ~ condition), quiet = TRUE)
+  list(tables = list(res = as.data.frame(results(dds, name = resultsNames(dds)[2], alpha = 0.05))),
+       packages = "DESeq2")
+}
+"""
+
+
+@pytest.mark.parametrize("n,seed,lfc", [(3, 2, 1.5), (6, 7, 0.8)])
+def test_pydeseq2_matches_r_deseq2(tmp_path, n, seed, lfc):
+    """bulk_deseq2 keeps PyDESeq2 (user decision 2026-12-07) on the condition that it agrees with R DESeq2."""
+    _need("DESeq2", "edgeR")
+    pytest.importorskip("pydeseq2")
+    import pandas as pd
+    a = methods.run("bulk_qc_filter", toydata.make_bulk(n_per_group=n, seed=seed, lfc=lfc), None)
+    py = methods.run("bulk_deseq2", a.copy(), None, treated="IR", reference="Sham",
+                     shrink_lfc=False).uns["bulk_de"].set_index("gene")
+    r_file = tmp_path / "deseq2.R"
+    r_file.write_text(DESEQ2_REF, encoding="utf-8")
+    s = list(a.obs_names)
+    ref = rcall.run_script(r_file, {"counts": rcall.matrix(np.asarray(a.layers["counts"]).T, a.var_names, s, dense=True),
+                                    "samples": pd.DataFrame({"condition": a.obs["condition"].astype(str).values}, index=s)},
+                           {"treated": "IR", "reference": "Sham"}, packages=("DESeq2",))["tables"]["res"]
+    j = py.join(ref, rsuffix="_R", how="inner")
+    assert len(j) == len(py)
+    assert np.abs(j["log2FoldChange"] - j["log2FoldChange_R"]).max() < 0.05
+    assert np.corrcoef(np.log10(j["pvalue"]), np.log10(j["pvalue_R"]))[0, 1] > 0.99
+    assert ((j["padj"] < 0.05) == (j["padj_R"] < 0.05)).mean() > 0.98
