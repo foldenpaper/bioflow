@@ -80,3 +80,18 @@ optional: set `ZOTERO_API_KEY` and `ZOTERO_LIBRARY=users/<id>` (or `groups/<id>`
 
 `python -m bioflow paper export <topic> --to docx` (pandoc; AGENT markers are dropped, figures
 embedded, `[@key]` citations numbered and the reference list written from the library). The file is written next to the version, e.g. `paper/versions/v003.docx`.
+
+## Taste & blind audit
+
+Before submission, run `python -m bioflow paper taste <topic> --save` (optionally adding orthogonal
+1–5 `--score dim=val` entries across `problem_significance`, `mechanistic_rigor`,
+`generality_robustness`, `narrative_visual_impact`) to strip hype phrases, produce a de-jargoned
+blind abstract, verify coverage of the four journal acceptance criteria (`new_avenue`,
+`critical_problem`, `impactful_method`, `interest`), and check against same-cohort observational
+evidence double-counting.
+
+The likelihood ratios shipped in `bioflow/taste.py` are placeholders, not fitted to accept/reject
+outcomes, so without `--lr-table` the score is marked UNCALIBRATED and only gives a log-LR sum for
+ranking drafts against each other. Never report it as an acceptance probability. A probability
+appears only with `--lr-table <json> --prior <base rate>`, where the table comes from
+`taste.fit_lr_table()` on labelled records and was checked with `taste.evaluate_calibration()`.
