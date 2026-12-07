@@ -1,5 +1,6 @@
-"""Clinical survival analysis: Kaplan-Meier curves, Mantel-Cox log-rank test, and multivariable
-Cox proportional-hazards regression (Efron ties) with proportional-hazards time-interaction diagnostics.
+"""Clinical survival analysis with Therneau's R package survival (via official.R): Kaplan-Meier curves
+(survfit, log-log CI), log-rank test (survdiff), multivariable Cox regression (coxph, Efron ties) and the
+Grambsch-Therneau proportional-hazards test (cox.zph). This file only builds predictors and writes tables.
 
 Statistical unit is the patient/donor (never cells). Continuous gene/signature predictors are tested
 on a continuous 1-SD scale (never optimal-cutpoint p-hacked) with Benjamini-Hochberg FDR correction.
@@ -12,7 +13,7 @@ import numpy as np
 import pandas as pd
 from scipy import sparse
 
-from bioflow import enrich, genes as G
+from bioflow import enrich, genes as G, methods, rcall
 from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
@@ -85,79 +86,29 @@ def _covariate_matrix(obs_sub: pd.DataFrame, covariates) -> tuple[np.ndarray, li
     return np.hstack(blocks), names
 
 
-def _fit_cox_single(time: np.ndarray, event: np.ndarray, x: np.ndarray, cov_mat: np.ndarray, ties: str) -> dict:
-    from statsmodels.duration.hazard_regression import PHReg
-
-    exog = np.column_stack([x, cov_mat]) if cov_mat.shape[1] else x[:, None]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        res = PHReg(time, exog, status=event, ties=ties).fit(disp=False)
-    beta = float(res.params[0])
-    se = float(res.bse[0])
-    z = float(res.tvalues[0]) if np.isfinite(res.tvalues[0]) else (beta / se if se > 0 else 0.0)
-    pval = float(res.pvalues[0])
-    ci_low = float(np.exp(np.clip(beta - 1.96 * se, -50, 50)))
-    ci_high = float(np.exp(np.clip(beta + 1.96 * se, -50, 50)))
-    hr = float(np.exp(np.clip(beta, -50, 50)))
-
-    # Proportional-hazards diagnostic: test time-interaction x * log(time + 1)
-    ph_pval = np.nan
-    try:
-        lt = np.log1p(time)
-        lt = lt - float(np.mean(lt))
-        inter = x * lt
-        if np.std(inter) > 1e-10:
-            exog_ph = np.column_stack([x, inter, cov_mat]) if cov_mat.shape[1] else np.column_stack([x, inter])
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                res_ph = PHReg(time, exog_ph, status=event, ties=ties).fit(disp=False)
-            ph_pval = float(res_ph.pvalues[1])
-    except Exception:
-        ph_pval = np.nan
-
-    return {
-        "log_hr": beta,
-        "hr": hr,
-        "se": se,
-        "ci_low": ci_low,
-        "ci_high": ci_high,
-        "z": z,
-        "pvalue": pval,
-        "ph_pvalue": ph_pval,
-        "ph_violated": bool(np.isfinite(ph_pval) and ph_pval < 0.05),
-    }
+def _r(inputs: dict, ties: str) -> dict:
+    return rcall.call(methods.get("survival_cox_km"), inputs, {"ties": ties})
 
 
-def _km_curves(time: np.ndarray, event: np.ndarray, labels: np.ndarray) -> pd.DataFrame:
-    from statsmodels.duration.survfunc import SurvfuncRight
+def _cov_frame(cov_mat: np.ndarray, rows) -> pd.DataFrame | None:
+    if not cov_mat.shape[1]:
+        return None
+    return pd.DataFrame(cov_mat, index=rows, columns=[f"c{i}" for i in range(cov_mat.shape[1])])
 
-    rows = []
-    for grp in pd.unique(labels):
-        m = labels == grp
-        if int(m.sum()) < 2:
-            continue
-        sf = SurvfuncRight(time[m], event[m])
-        rows.append({"group": str(grp), "time": 0.0, "survival": 1.0, "ci_low": 1.0, "ci_high": 1.0,
-                     "n_at_risk": int(m.sum()), "n_events": 0})
-        lcb, ucb = sf.simultaneous_cb() if len(sf.surv_times) >= 3 else (np.full_like(sf.surv_prob, np.nan), np.full_like(sf.surv_prob, np.nan))
-        for t_i, s_i, nr_i, ne_i, lo_i, hi_i in zip(
-            sf.surv_times, sf.surv_prob, sf.n_risk, sf.n_events, lcb, ucb
-        ):
-            rows.append({
-                "group": str(grp),
-                "time": float(t_i),
-                "survival": float(s_i),
-                "ci_low": float(np.clip(lo_i, 0.0, 1.0)) if np.isfinite(lo_i) else np.nan,
-                "ci_high": float(np.clip(hi_i, 0.0, 1.0)) if np.isfinite(hi_i) else np.nan,
-                "n_at_risk": int(nr_i),
-                "n_events": int(ne_i),
-            })
-    return pd.DataFrame(rows)
+
+def _km_curves(time: np.ndarray, event: np.ndarray, labels: np.ndarray, ties: str = "efron"):
+    """KM curves and the log-rank p over the groups (groups with < 2 records dropped)."""
+    labels = np.asarray(labels).astype(str)
+    keep = np.isin(labels, [g for g, n in pd.Series(labels).value_counts().items() if n >= 2])
+    if len(set(labels[keep])) < 2:
+        return pd.DataFrame(), np.nan
+    res = _r({"surv": pd.DataFrame({"time": time[keep], "event": event[keep], "group": labels[keep]})}, ties)
+    km = res["tables"]["km"].reset_index(drop=True)
+    km["group"] = km["group"].astype(str)
+    return km, float(res["values"].get("logrank_pvalue", np.nan))
 
 
 def run(adata, project=None, **params):
-    from statsmodels.duration.survfunc import survdiff
-
     p = {**DEFAULTS, **params}
     if p["patient_key"]:
         if p["patient_key"] not in adata.obs.columns:
@@ -171,7 +122,7 @@ def run(adata, project=None, **params):
     sub = adata[valid_mask].copy()
     cov_mat, cov_names = _covariate_matrix(sub.obs, p["covariates"])
 
-    cox_rows: list[dict] = []
+    tests: list[tuple[np.ndarray, dict]] = []
     km_df = pd.DataFrame()
     logrank_p = np.nan
 
@@ -186,27 +137,20 @@ def run(adata, project=None, **params):
         ref = str(p["reference"]) if p["reference"] is not None else sorted(levels)[0]
         if ref not in set(levels):
             raise ValueError(f"reference {ref!r} not found in obs['{gcol}'] (levels: {levels})")
-        km_df = _km_curves(time, event, gvals)
-        try:
-            _, logrank_p = survdiff(time, event, gvals)
-            logrank_p = float(logrank_p)
-        except Exception:
-            logrank_p = np.nan
+        km_df, logrank_p = _km_curves(time, event, gvals, str(p["ties"]))
         for lv in [x for x in sorted(levels) if x != ref]:
             keep = np.isin(gvals, [ref, lv])
             if int(event[keep].sum()) < int(p["min_events"]):
                 continue
-            x_bin = (gvals[keep] == lv).astype(float)
-            stats_d = _fit_cox_single(time[keep], event[keep], x_bin, cov_mat[keep], str(p["ties"]))
-            cox_rows.append({
+            x_bin = np.where(keep, (gvals == lv).astype(float), np.nan)
+            tests.append((x_bin, {
                 "feature": f"{gcol}:{lv}_vs_{ref}",
                 "kind": "group",
                 "scale": f"{lv} vs {ref}",
                 "n_samples": int(keep.sum()),
                 "n_events": int(event[keep].sum()),
                 "logrank_pvalue": logrank_p if len(levels) == 2 else np.nan,
-                **stats_d,
-            })
+            }))
 
     feats = p["features"]
     if feats is None and p["group_col"] is None:
@@ -232,20 +176,35 @@ def run(adata, project=None, **params):
             sd = float(np.std(vec[ok], ddof=1))
             if sd <= 1e-10:
                 continue
-            z_vec = (vec[ok] - float(np.mean(vec[ok]))) / sd
-            try:
-                stats_d = _fit_cox_single(time[ok], event[ok], z_vec, cov_mat[ok], str(p["ties"]))
-            except Exception:
-                continue
-            cox_rows.append({
+            z_full = np.full(len(vec), np.nan)
+            z_full[ok] = (vec[ok] - float(np.mean(vec[ok]))) / sd
+            tests.append((z_full, {
                 "feature": fn,
                 "kind": "continuous_1sd",
                 "scale": "per 1 SD",
                 "n_samples": int(ok.sum()),
                 "n_events": int(event[ok].sum()),
                 "logrank_pvalue": np.nan,
-                **stats_d,
-            })
+            }))
+
+    cox_rows: list[dict] = []
+    if tests:
+        rows = sub.obs_names.astype(str)
+        T = pd.DataFrame({f"t{i}": x for i, (x, _) in enumerate(tests)}, index=rows)
+        inputs = {"surv": pd.DataFrame({"time": time, "event": event}, index=rows), "tests": T}
+        cf = _cov_frame(cov_mat, rows)
+        if cf is not None:
+            inputs["covariates"] = cf
+        cox = _r(inputs, str(p["ties"]))["tables"].get("cox", pd.DataFrame())
+        for i, (_, meta) in enumerate(tests):
+            if f"t{i}" not in cox.index:
+                continue
+            r = cox.loc[f"t{i}"]
+            ph = float(r["ph_pvalue"]) if pd.notna(r["ph_pvalue"]) else np.nan
+            cox_rows.append({**meta, "log_hr": float(r["log_hr"]), "hr": float(r["hr"]), "se": float(r["se"]),
+                             "ci_low": float(r["ci_low"]), "ci_high": float(r["ci_high"]), "z": float(r["z"]),
+                             "pvalue": float(r["pvalue"]), "ph_pvalue": ph,
+                             "ph_violated": bool(np.isfinite(ph) and ph < 0.05)})
 
     if not cox_rows:
         raise ValueError("no estimable survival contrasts or continuous features")
@@ -266,7 +225,7 @@ def run(adata, project=None, **params):
             v_top = np.asarray(X_mat[:, list(sub.var_names).index(resolved)], dtype=float).ravel()
         med = float(np.nanmedian(v_top))
         strata = np.where(v_top >= med, f"{top_feat} >= median", f"{top_feat} < median")
-        km_df = _km_curves(time, event, strata)
+        km_df, _ = _km_curves(time, event, strata, str(p["ties"]))
 
     adata.uns["survival_cox"] = cox_df
     adata.uns["survival_km"] = km_df

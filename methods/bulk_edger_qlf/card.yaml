@@ -1,5 +1,5 @@
 id: bulk_edger_qlf
-title: InMoose edgeR quasi-likelihood F-test differential expression
+title: edgeR quasi-likelihood F-test differential expression
 slot: 04_differential
 modalities:
 - bulk
@@ -8,11 +8,11 @@ status: contract
 default: false
 language: python
 implementation:
-  kind: port
-  package: InMoose (Python port of edgeR)
+  kind: wrapper
+  package: R edgeR (Bioconductor) glmQLFit/glmQLFTest
 when_to_use: >
   Bulk RNA-seq raw count cohorts (>= 3 biological replicates per group) when cross-checking PyDESeq2
-  against edgeR quasi-likelihood F-tests in pure Python (InMoose) or modelling overdispersed counts
+  against edgeR quasi-likelihood F-tests (the authors' R package) or modelling overdispersed counts
   with robust empirical Bayes QL dispersion shrinkage.
 when_not_to_use: >
   Pre-normalized TPM/FPKM/log matrices; single-cell cell-level matrices without pseudobulk aggregation;
@@ -28,19 +28,23 @@ requires:
   min_reps_per_group: 2
   gpu: false
   packages:
-  - inmoose
+  - scipy
+  - anndata
+  r_packages:
+  - edgeR
+  r_install: BiocManager::install("edgeR")
 inputs:
 - AnnData (samples x genes) with integer raw counts in layers['counts'] and sample/condition metadata in obs
 outputs:
 - uns['bulk_de'], uns['de_design']; table de.csv; plot_data volcano.csv, top_genes.csv
 pitfalls:
-- Supply common/trended NB dispersion to glmQLFit (never tagwise NB dispersion) because gene-wise variance is estimated at the quasi-likelihood stage.
-- InMoose is licensed under GPL-3.0; install as an external optional package (`pip install inmoose`) when selecting this card.
+- Runs edgeR in R through official.R (TMM, filterByExpr, estimateDisp, glmQLFit robust, glmQLFTest on the last design column); needs Rscript and edgeR.
+- Genes removed by filterByExpr stay in de.csv with NA pvalue/padj; padj is BH over the tested genes only (as edgeR topTags). Set filter=False to test every gene.
 source:
-  citation: Colange et al., BMC Bioinformatics, 2025 (porting Chen, Lun & Smyth, F1000Research 2016)
-  doi: 10.1186/s12859-025-06180-7
-  pmid: '40551220'
-  repo: https://github.com/epigenelabs/inmoose
+  citation: Chen, Lun & Smyth, F1000Research 2016 (edgeR quasi-likelihood pipeline)
+  doi: 10.12688/f1000research.8987.2
+  pmid: '27508061'
+  repo: https://bioconductor.org/packages/edgeR
 receipts:
   test: ''
   verified_on: ''

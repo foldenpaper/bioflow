@@ -105,7 +105,7 @@ def _bulk_steps(f: dict) -> list[dict]:
     design = "~ batch + condition" if covariate else "~ condition"
     if f["min_reps"] >= MIN_REPS_DE:
         alts = [
-            ("bulk_edger_qlf", "edgeR quasi-likelihood F-test in Python (InMoose)"),
+            ("bulk_edger_qlf", "edgeR quasi-likelihood F-test (R edgeR)"),
             ("bulk_wilcoxon", f"human cohort with >= {LARGE_COHORT} per group (Li et al. 2022)"),
         ]
         why = f"{f['min_reps']}+ samples per group: PyDESeq2, design {design}"

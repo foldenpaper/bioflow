@@ -23,10 +23,10 @@
     }
    },
    "ok": true,
-   "seconds": 6.2,
+   "seconds": 5.4,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T03:05:19+00:00"
+   "date": "2026-12-07T08:09:58+00:00"
   },
   "survival_null_and_trap": {
    "case": "survival_null_and_trap",
@@ -50,13 +50,22 @@
     }
    },
    "ok": true,
-   "seconds": 7.2,
+   "seconds": 6.7,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T03:05:19+00:00"
+   "date": "2026-12-07T08:09:58+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-07T08:09:58+00:00",
+   "bioflow": "0.55.0",
+   "commit": "e59212165fc7acaa5a84046496f6cb5b859ee5d1",
+   "cases": {
+    "survival_planted_hazard": "pass",
+    "survival_null_and_trap": "pass"
+   }
+  },
   {
    "date": "2026-12-06T03:05:19+00:00",
    "bioflow": "0.48.0",

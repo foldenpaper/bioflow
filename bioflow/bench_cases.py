@@ -2588,7 +2588,7 @@ def _survival_toy(seed: int = 61, n: int = 180, planted: bool = True):
     return ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=genes))
 
 
-@case("survival_planted_hazard", packages=("statsmodels", "anndata"))
+@case("survival_planted_hazard", packages=("anndata", "scipy"))
 def survival_planted_hazard(params, workdir, cache):
     """Planted Onco1 (HR > 1) and Prot1 (HR < 1) adjusted for clinical age."""
     a = _survival_toy(planted=True)
@@ -2601,7 +2601,7 @@ def survival_planted_hazard(params, workdir, cache):
     return {"planted_recall": recall, "sign_match": sign_ok, "background_false_positive_share": fp}
 
 
-@case("survival_null_and_trap", packages=("statsmodels", "anndata"))
+@case("survival_null_and_trap", packages=("anndata", "scipy"))
 def survival_null_and_trap(params, workdir, cache):
     """Null survival calibration, time-varying PH violation detection, and underpowered/missing refusal."""
     import anndata as ad
@@ -2649,7 +2649,7 @@ def survival_null_and_trap(params, workdir, cache):
     }
 
 
-# ---------------------------------------------------------------- scDblFinder (R) & InMoose edgeR QLF
+# ---------------------------------------------------------------- scDblFinder (R) & edgeR QLF (R)
 @case("sc_scdblfinder_planted", packages=("anndata", "scipy"))
 def sc_scdblfinder_planted(params, workdir, cache):
     """6 toy samples with 8 % planted heterotypic doublets scored by Bioconductor scDblFinder."""
@@ -2664,9 +2664,9 @@ def sc_scdblfinder_none(params, workdir, cache):
     return _doublet_metrics(a)
 
 
-@case("edger_qlf_planted_de", packages=("inmoose", "anndata"))
+@case("edger_qlf_planted_de", packages=("anndata", "scipy"))
 def edger_qlf_planted_de(params, workdir, cache):
-    """4 vs 4 bulk RNA-seq counts with planted up/down genes tested via InMoose edgeR QLF."""
+    """4 vs 4 bulk RNA-seq counts with planted up/down genes tested with R edgeR QLF."""
     a = toydata.make_bulk(n_per_group=4)
     a = _run("bulk_qc_filter", a, workdir)
     a = _run("bulk_edger_qlf", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
@@ -2681,17 +2681,17 @@ def edger_qlf_planted_de(params, workdir, cache):
     }
 
 
-@case("edger_qlf_null", packages=("inmoose", "anndata"))
+@case("edger_qlf_null", packages=("anndata", "scipy"))
 def edger_qlf_null(params, workdir, cache):
     """Null bulk counts: edgeR QLF must maintain calibrated FDR."""
-    a = toydata.make_bulk(n_per_group=4, effect=0.0)
+    a = toydata.make_bulk(n_per_group=4, lfc=0.0, same_composition=True, seed=21)  # same null as bulk_null
     a = _run("bulk_qc_filter", a, workdir)
     a = _run("bulk_edger_qlf", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
     de = a.uns["bulk_de"]
     return {"false_positive_share": float((de["padj"].fillna(1) < 0.05).mean())}
 
 
-@case("edger_qlf_requires_contrast", packages=("inmoose", "anndata"))
+@case("edger_qlf_requires_contrast", packages=("anndata", "scipy"))
 def edger_qlf_requires_contrast(params, workdir, cache):
     """Missing contrast levels must be refused."""
     a = toydata.make_bulk(n_per_group=3)

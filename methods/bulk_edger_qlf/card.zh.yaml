@@ -1,10 +1,10 @@
-source_hash: a46af849b642
-title: 基于 InMoose edgeR 拟似然 F 检验的批量差异表达
-when_to_use: 具有至少 3 个生物学重复/组的 bulk RNA-seq 原始计数队列，需要用纯 Python（InMoose）将 PyDESeq2 与 edgeR 拟似然 F 检验交叉印证，或用稳健经验贝叶斯 QL 离散度收缩建模过离散计数时使用。
+source_hash: 76691ec02692
+title: edgeR 拟似然 F 检验的批量差异表达
+when_to_use: 具有至少 3 个生物学重复/组的 bulk RNA-seq 原始计数队列，需要用 edgeR 原版 R 包的拟似然 F 检验与 PyDESeq2 交叉印证，或用稳健经验贝叶斯 QL 离散度收缩建模过离散计数时使用。
 when_not_to_use: 已提前标准化的 TPM/FPKM/log 矩阵；未经伪 bulk 聚合的单细胞级矩阵；或条件与批次完全混杂、无法分离的设计。
 pitfalls:
-- 向 `glmQLFit` 传入公共/趋势 NB 离散度（绝不传 `tagwise` NB 离散度），因为逐基因方差是在拟似然阶段估计的。
-- InMoose 采用 GPL-3.0 协议；选用此方法卡时需作为外部可选包安装（`pip install inmoose`）。
+- 通过 official.R 在 R 里调用 edgeR（TMM、filterByExpr、estimateDisp、robust glmQLFit、对设计矩阵最后一列做 glmQLFTest）；需要 Rscript 和 edgeR。
+- 被 filterByExpr 过滤掉的基因仍留在 de.csv 里，pvalue/padj 为 NA；padj 只在检验过的基因上做 BH（与 edgeR topTags 相同）。设 `filter=False` 可检验全部基因。
 benchmark:
   edger_qlf_planted_de: 必须准确还原模拟负二项分布 bulk RNA-seq 计数中的预埋倍数变化，并保持低背景假阳性
   edger_qlf_null: 无预埋条件效应的零假设对照计数队列必须保持校准的 FDR
