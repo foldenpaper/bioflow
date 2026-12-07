@@ -4,6 +4,7 @@ evidence double-counting guard, and de-jargoned blind abstract evaluation.
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 
@@ -39,8 +40,12 @@ ORTHOGONAL_DIMS = (
     "narrative_visual_impact",
 )
 
-DEFAULT_PRIOR = 0.10
-DEFAULT_LR: dict[str, dict[int, float]] = {
+# PLACEHOLDERS, not estimates. Nobody fitted these numbers to accept/reject outcomes, so they only
+# give a relative ordering of score profiles. bayesian_score() returns a probability only when the
+# caller passes an lr_table fitted with fit_lr_table() on labelled records (and checked with
+# evaluate_calibration()); with these placeholders it reports `calibrated: False` and no probability.
+PLACEHOLDER_PRIOR = 0.10
+PLACEHOLDER_LR: dict[str, dict[int, float]] = {
     dim: {1: 0.25, 2: 0.55, 3: 1.00, 4: 2.20, 5: 4.50}
     for dim in ORTHOGONAL_DIMS
 }
@@ -149,41 +154,68 @@ def detect_evidence_double_counting(evidence_items: list[dict]) -> list[str]:
 def bayesian_score(
     scores: dict[str, int],
     *,
-    prior: float = DEFAULT_PRIOR,
+    prior: float | None = None,
     lr_table: dict | None = None,
     evidence_items: list[dict] | None = None,
 ) -> dict:
-    """Compute Bayesian posterior acceptance odds/probability from integer 1-5 scores."""
-    if not 0.0 < float(prior) < 1.0:
+    """Combine integer 1-5 dimension scores by likelihood ratios.
+
+    Without ``lr_table`` the placeholder LRs are used and the result is uncalibrated: it carries
+    ``calibrated: False``, ``posterior_prob: None`` and only ``log_lr_sum`` (a relative score for
+    ranking drafts against each other). With a fitted ``lr_table`` (from ``fit_lr_table``) and a
+    ``prior`` it also returns posterior odds and probability.
+    """
+    calibrated = lr_table is not None
+    if prior is None:
+        prior = PLACEHOLDER_PRIOR
+    elif not 0.0 < float(prior) < 1.0:
         raise ValueError("prior must lie strictly in (0, 1)")
-    table = lr_table or DEFAULT_LR
-    prior_odds = float(prior) / (1.0 - float(prior))
+    table = lr_table if calibrated else PLACEHOLDER_LR
     lr_used: dict[str, float] = {}
     clean_scores: dict[str, int] = {}
-    odds = prior_odds
+    log_lr = 0.0
     for dim, raw in scores.items():
         if isinstance(raw, bool) or not isinstance(raw, int) or not 1 <= raw <= 5:
             raise ValueError(f"score for {dim!r} must be an integer in 1..5 (got {raw!r})")
         clean_scores[dim] = raw
-        dim_map = table.get(dim) or {1: 0.25, 2: 0.55, 3: 1.0, 4: 2.2, 5: 4.5}
+        dim_map = table.get(dim)
+        if dim_map is None:
+            if calibrated:
+                raise ValueError(f"lr_table has no fitted entry for dimension {dim!r}")
+            dim_map = PLACEHOLDER_LR[ORTHOGONAL_DIMS[0]]
         lr = float(dim_map.get(raw, dim_map.get(str(raw), 1.0)))
+        if lr <= 0:
+            raise ValueError(f"lr_table entry for {dim!r}={raw} must be > 0")
         lr_used[dim] = round(lr, 6)
-        odds *= lr
-    posterior_prob = odds / (1.0 + odds)
+        log_lr += math.log(lr)
     weakest = min(clean_scores, key=lambda k: (clean_scores[k], lr_used[k])) if clean_scores else None
-    return {
-        "prior_prob": round(float(prior), 6),
-        "prior_odds": round(prior_odds, 6),
+    out: dict = {
+        "calibrated": calibrated,
+        "lr_source": "fitted" if calibrated else "placeholder",
         "scores": clean_scores,
         "lrs": lr_used,
-        "posterior_odds": round(odds, 6),
-        "posterior_prob": round(posterior_prob, 6),
+        "log_lr_sum": round(log_lr, 6),
         "weakest_dim": weakest,
+        "posterior_odds": None,
+        "posterior_prob": None,
         "double_counting_warnings": detect_evidence_double_counting(evidence_items or []),
     }
+    if calibrated:
+        prior_odds = float(prior) / (1.0 - float(prior))
+        odds = prior_odds * math.exp(log_lr)
+        out.update(
+            prior_prob=round(float(prior), 6),
+            prior_odds=round(prior_odds, 6),
+            posterior_odds=round(odds, 6),
+            posterior_prob=round(odds / (1.0 + odds), 6),
+        )
+    else:
+        out["note"] = ("uncalibrated: placeholder likelihood ratios, not fitted to outcomes; "
+                       "log_lr_sum only ranks drafts against each other and is not an acceptance probability")
+    return out
 
 
-def evaluate_calibration(records: list[dict], lr_table: dict, *, prior: float = DEFAULT_PRIOR) -> dict:
+def evaluate_calibration(records: list[dict], lr_table: dict, *, prior: float = PLACEHOLDER_PRIOR) -> dict:
     """Evaluate Brier score, mean posteriors, and Mann-Whitney ROC-AUC on holdout labeled records."""
     pos_probs: list[float] = []
     neg_probs: list[float] = []
@@ -242,7 +274,8 @@ def blind_abstract_audit(
     source: str | Path,
     *,
     scores: dict[str, int] | None = None,
-    prior: float = DEFAULT_PRIOR,
+    prior: float | None = None,
+    lr_table: dict | None = None,
     save: bool = False,
 ) -> dict:
     """Run hype stripping, 4-criteria signal check, and optional Bayesian scoring."""
@@ -261,7 +294,7 @@ def blind_abstract_audit(
         "blind_text": _strip_for_blind_audit(raw)[:4000],
     }
     if scores:
-        audit["bayesian"] = bayesian_score(scores, prior=prior)
+        audit["bayesian"] = bayesian_score(scores, prior=prior, lr_table=lr_table)
     if save and proj is not None:
         rdir = proj / "results" / "review"
         rdir.mkdir(parents=True, exist_ok=True)
@@ -282,10 +315,15 @@ def format_text(audit: dict) -> str:
     if audit.get("missing_signals"):
         lines.append("- Missing narrative signals: " + ", ".join(audit["missing_signals"]))
     bayes = audit.get("bayesian")
-    if bayes:
+    if bayes and bayes.get("calibrated"):
         lines.append(
-            f"- Bayesian posterior: {bayes['posterior_prob']:.3f} "
+            f"- Bayesian posterior (fitted LRs): {bayes['posterior_prob']:.3f} "
             f"(odds {bayes['posterior_odds']:.3f}, prior {bayes['prior_prob']:.2f}, weakest={bayes['weakest_dim']})"
+        )
+    elif bayes:
+        lines.append(
+            f"- Score profile (UNCALIBRATED, placeholder LRs, not a probability): "
+            f"log-LR sum {bayes['log_lr_sum']:+.2f}, weakest={bayes['weakest_dim']}"
         )
     lines.extend(["", "## De-jargoned Blind Text (excerpt)", "", audit.get("blind_text", "")[:1200]])
     return "\n".join(lines)

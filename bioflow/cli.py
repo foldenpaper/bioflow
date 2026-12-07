@@ -254,7 +254,10 @@ def main(argv=None):
     b.add_argument("--by", default="agent")
     b = psub.add_parser("taste", help="journal criteria, hype stripping, and Bayesian taste audit")
     b.add_argument("project")
-    b.add_argument("--prior", type=float, default=0.10)
+    b.add_argument("--prior", type=float, default=None,
+                   help="base acceptance rate; used only with --lr-table")
+    b.add_argument("--lr-table", default=None,
+                   help="JSON of fitted likelihood ratios (taste.fit_lr_table); without it the score is uncalibrated")
     b.add_argument("--score", action="append", default=[], metavar="DIM=1..5",
                    help="dimension score (e.g. problem_significance=4), repeatable")
     b.add_argument("--save", action="store_true", help="write results/review/taste_audit.{json,md}")
@@ -842,7 +845,15 @@ def main(argv=None):
                     raise SystemExit(f"bad --score {item!r}; expected DIM=1..5")
                 k, v = item.split("=", 1)
                 parsed_scores[k.strip()] = int(v.strip())
-            res = taste.blind_abstract_audit(proj, scores=parsed_scores or None, prior=args.prior, save=args.save)
+            lr_table = None
+            if args.lr_table:
+                from pathlib import Path as _P
+                raw_tab = json.loads(_P(args.lr_table).read_text(encoding="utf-8"))
+                lr_table = {d: {int(k): float(v) for k, v in m.items()} for d, m in raw_tab.items()}
+            elif args.prior is not None:
+                raise SystemExit("--prior needs --lr-table: without fitted LRs no probability is reported")
+            res = taste.blind_abstract_audit(proj, scores=parsed_scores or None, prior=args.prior,
+                                             lr_table=lr_table, save=args.save)
             print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else taste.format_text(res))
         return
     if args.cmd == "refs":

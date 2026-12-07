@@ -89,3 +89,9 @@ Before submission, run `python -m bioflow paper taste <topic> --save` (optionall
 blind abstract, verify coverage of the four journal acceptance criteria (`new_avenue`,
 `critical_problem`, `impactful_method`, `interest`), and check against same-cohort observational
 evidence double-counting.
+
+The likelihood ratios shipped in `bioflow/taste.py` are placeholders, not fitted to accept/reject
+outcomes, so without `--lr-table` the score is marked UNCALIBRATED and only gives a log-LR sum for
+ranking drafts against each other. Never report it as an acceptance probability. A probability
+appears only with `--lr-table <json> --prior <base rate>`, where the table comes from
+`taste.fit_lr_table()` on labelled records and was checked with `taste.evaluate_calibration()`.
