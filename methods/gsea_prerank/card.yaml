@@ -30,7 +30,7 @@ outputs:
 pitfalls:
 - The Hallmark download needs internet (OmniPath); on Colab it works, offline pass a dict.
 - Mouse gene sets are translated from human orthologs; say so in the methods.
-- P values are permutation-based; BH-adjusted across sets of one contrast.
+- P values are permutation-based and BH-adjusted once across sets of one contrast (decoupler>=2.0 dc.mt.gsea() returns BH-adjusted FDR internally, so raw permutation p-values are read from dc.mt.gsea.func to prevent double-BH distortion).
 source:
   citation: Subramanian et al., PNAS, 2005 (GSEA); Badia-i-Mompel et al., Bioinform Adv, 2022 (decoupler)
   doi: 10.1073/pnas.0506580102

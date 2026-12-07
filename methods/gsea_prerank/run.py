@@ -16,6 +16,46 @@ def _safe(s):
     return str(s).replace(" ", "_").replace("/", "_")
 
 
+def _run_decoupler_gsea(dc, v: pd.DataFrame, net: pd.DataFrame, *, tmin: int, times: int, seed: int):
+    """Run decoupler GSEA returning (es_df, raw_pvalue_df, bh_padj_df) without double-BH.
+
+    In decoupler>=2.0, dc.mt.gsea() applies BH FDR internally to its second return value before
+    returning. When running the real decoupler Method object, invoke its underlying permutation
+    engine (dc.mt.gsea.func with dc.pp.extract/prune/idxmat) to keep exact raw empirical
+    permutation p-values and apply BH exactly once. Falls back cleanly for test mocks.
+    """
+    gsea_fn = dc.mt.gsea
+    if (
+        hasattr(gsea_fn, "func")
+        and hasattr(dc, "pp")
+        and all(hasattr(dc.pp, k) for k in ("extract", "prune", "idxmat"))
+    ):
+        mat, obs, var = dc.pp.extract(v, empty=True, shuffle=True)
+        pruned = dc.pp.prune(features=var, net=net, tmin=tmin)
+        sources, cnct, starts, offsets = dc.pp.idxmat(features=var, net=pruned)
+        es_arr, pv_arr = gsea_fn.func(mat, cnct, starts, offsets, times=times, seed=seed)
+        es_df = pd.DataFrame(es_arr, index=obs, columns=sources)
+        raw_p_df = pd.DataFrame(pv_arr, index=obs, columns=sources)
+        padj_df = pd.DataFrame(
+            [enrich.bh(raw_p_df.iloc[i].to_numpy(dtype=float)) for i in range(len(obs))],
+            index=obs,
+            columns=sources,
+        )
+        return es_df, raw_p_df, padj_df
+
+    es, pv = gsea_fn(v, net, tmin=tmin, times=times, seed=seed)
+    if isinstance(es, pd.Series):
+        es = pd.DataFrame([es], index=v.index)
+    if isinstance(pv, pd.Series):
+        pv = pd.DataFrame([pv], index=v.index)
+    padj = pd.DataFrame(
+        [enrich.bh(pv.iloc[i].to_numpy(dtype=float)) for i in range(len(pv))],
+        index=pv.index,
+        columns=pv.columns,
+    )
+    return es, pv, padj
+
+
 def run(adata, project=None, **params):
     import decoupler as dc
 
@@ -27,14 +67,14 @@ def run(adata, project=None, **params):
     for group, de in enrich.de_tables(adata, p["de_key"]).items():
         v = enrich.stat_frame(de, p["stat"])
         net = enrich.match_case(net0, v.columns)[["source", "target"]]
-        es, pv = dc.mt.gsea(v, net, tmin=p["tmin"], times=p["times"], seed=p["seed"])
-        if isinstance(es, pd.Series):
-            es = pd.DataFrame([es], index=v.index)
-        if isinstance(pv, pd.Series):
-            pv = pd.DataFrame([pv], index=v.index)
+        es, raw_pv, padj_df = _run_decoupler_gsea(dc, v, net, tmin=p["tmin"], times=p["times"], seed=p["seed"])
         size = net[net["target"].isin(set(v.columns))].groupby("source").size()
-        t = pd.DataFrame({"set": list(es.columns), "score": es.iloc[0].values, "pvalue": pv.iloc[0].values})
-        t["padj"] = enrich.bh(t["pvalue"])
+        t = pd.DataFrame({
+            "set": list(es.columns),
+            "score": es.iloc[0].to_numpy(dtype=float),
+            "pvalue": raw_pv.iloc[0].to_numpy(dtype=float),
+            "padj": padj_df.iloc[0].to_numpy(dtype=float),
+        })
         t["n_genes"] = t["set"].map(size).fillna(0).astype(int)
         stats_s = pd.Series(v.iloc[0].to_numpy(dtype=float), index=v.columns.astype(str))
         by_source = net.groupby("source")["target"].apply(list).to_dict()

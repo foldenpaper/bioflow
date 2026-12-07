@@ -76,6 +76,41 @@ def test_gsea_finds_planted_set(bulk):
     assert t.loc["RANDOM_SET", "padj"] > 0.05
 
 
+def test_gsea_prerank_no_double_bh():
+    """decoupler>=2.0 dc.mt.gsea() returns BH FDR internally; verify raw permutation pvalue and single-pass padj."""
+    import anndata as ad
+    import decoupler as dc
+    from bioflow import enrich, gate
+
+    rng = np.random.default_rng(42)
+    genes = [f"G{i}" for i in range(500)]
+    stat_vals = rng.normal(size=500)
+    sets = {}
+    for s_i, boost in enumerate([3.5, 2.5, 2.0, 1.5, 0.2, -0.1, 0.0, 0.1, -0.2, 0.05]):
+        gs = genes[s_i * 15 : s_i * 15 + 15]
+        stat_vals[s_i * 15 : s_i * 15 + 15] += boost
+        sets[f"S{s_i}"] = gs
+
+    a = ad.AnnData(X=np.zeros((2, len(genes))))
+    a.uns["bulk_de"] = pd.DataFrame({"gene": genes, "stat": stat_vals})
+    a = methods.run("gsea_prerank", a, gene_sets=sets, tmin=5, times=500, seed=0)
+    t = a.uns["gsea"].set_index("set")
+
+    # Compare against decoupler's own single-pass BH output directly
+    v = pd.DataFrame([stat_vals], index=["c"], columns=genes)
+    net = pd.DataFrame([(s, g) for s, gs in sets.items() for g in gs], columns=["source", "target"])
+    es_dc, padj_dc = dc.mt.gsea(v, net, tmin=5, times=500, seed=0)
+    order = t.index.tolist()
+    assert np.allclose(t["score"].to_numpy(), es_dc.loc["c", order].to_numpy(), atol=1e-6)
+    assert np.allclose(t["padj"].to_numpy(), padj_dc.loc["c", order].to_numpy(), atol=1e-5)
+    # Single-pass BH of raw permutation pvalue matches padj, and raw pvalue < padj on enriched sets
+    assert np.allclose(t["padj"].to_numpy(), enrich.bh(t["pvalue"].to_numpy()), atol=1e-6)
+    assert (t.loc[["S0", "S1", "S2", "S3"], "pvalue"] < t.loc[["S0", "S1", "S2", "S3"], "padj"]).all()
+    # Passes gate multiple-testing check cleanly with zero blocks
+    issues = gate.check_multiple_testing(de={}, enr={"gsea": t.reset_index()})
+    assert [x for x in issues if x["severity"] == "block"] == []
+
+
 def test_tf_activity_finds_planted_regulator(bulk):
     proj, a = bulk
     a = methods.run("tf_pathway_activity", a, proj, tf_net=toydata.BULK_NET, pathway_net=None)
