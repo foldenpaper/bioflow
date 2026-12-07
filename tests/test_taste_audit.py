@@ -48,8 +48,16 @@ def test_bayesian_score_monotonicity_and_validation():
                                 "generality_robustness": 2, "narrative_visual_impact": 2})
     high = taste.bayesian_score({"problem_significance": 5, "mechanistic_rigor": 4,
                                  "generality_robustness": 4, "narrative_visual_impact": 5})
-    assert high["posterior_prob"] > low["posterior_prob"]
+    assert not high["calibrated"] and high["posterior_prob"] is None and high["posterior_odds"] is None
+    assert "uncalibrated" in high["note"]
+    assert high["log_lr_sum"] > low["log_lr_sum"]
     assert low["weakest_dim"] == "problem_significance"
+
+    fitted = {d: {1: 0.2, 2: 0.5, 3: 1.0, 4: 2.0, 5: 5.0} for d in taste.ORTHOGONAL_DIMS}
+    cal = taste.bayesian_score({"problem_significance": 5}, prior=0.10, lr_table=fitted)
+    assert cal["calibrated"] and cal["posterior_odds"] == pytest.approx(5.0 / 9.0, rel=1e-5)
+    with pytest.raises(ValueError):
+        taste.bayesian_score({"unknown_dim": 3}, lr_table=fitted)
 
     with pytest.raises(ValueError):
         taste.bayesian_score({"problem_significance": 6})
@@ -94,7 +102,8 @@ def test_blind_abstract_audit_strips_hype_and_saves(tmp_path):
     assert "groundbreaking" not in audit["blind_text"].lower()
     assert audit["coverage_signals"]["gap"] and audit["coverage_signals"]["mechanism"]
     assert "limitations" in audit["missing_signals"]
-    assert audit["bayesian"]["posterior_prob"] > 0.10
+    assert audit["bayesian"]["calibrated"] is False and audit["bayesian"]["posterior_prob"] is None
+    assert "UNCALIBRATED" in (tmp_path / "results" / "review" / "taste_audit.md").read_text(encoding="utf-8")
     assert (tmp_path / "results" / "review" / "taste_audit.json").is_file()
     assert (tmp_path / "results" / "review" / "taste_audit.md").is_file()
 
