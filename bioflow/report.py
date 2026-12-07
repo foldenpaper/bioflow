@@ -100,6 +100,16 @@ def check_numbers(project: str | Path, report: str | Path | None = None) -> list
 
 UP_WORDS = r"(up-?regulat\w*|increas\w*|elevat\w*|higher|induc\w*|上调|升高|增加|增高)"
 DOWN_WORDS = r"(down-?regulat\w*|decreas\w*|reduc\w*|lower|suppress\w*|下调|降低|减少|下降)"
+CAUSAL_WORDS = re.compile(
+    r"\b(drives?|induces?|causes?|triggers?|mediates?|promotes?|is\s+required\s+for|is\s+necessary\s+for)\b"
+    r"|(驱动|导致|引起|诱发|必需)",
+    re.I,
+)
+HEDGE_WORDS = re.compile(
+    r"\b(may|might|could|suggests?|potential\w*|possibly|hypothes\w*|correlat\w*|associat\w*|candidate|putative)\b"
+    r"|(可能|提示|推测|相关|关联|候选)",
+    re.I,
+)
 
 
 def _sentences(line: str) -> list[str]:
@@ -254,11 +264,50 @@ def check_units(project, report=None) -> list[str]:
     return issues
 
 
+def check_causality_overclaim(project, report=None) -> list[str]:
+    """Warn when T1/T2 observational conclusion features use unhedged causal phrasing."""
+    project = Path(project)
+    if not (project / "conclusions.yaml").is_file():
+        return []
+    rep_path = Path(report or project / "report" / "report.md")
+    if not rep_path.is_file():
+        return []
+    from . import conclusions as cc
+    res = cc.check(project, write=False)
+    feat_tiers: dict[str, set[str]] = {}
+    for c in res.get("cards") or []:
+        tier = c.get("causal_tier")
+        if not tier or c.get("level") not in ("strong", "moderate"):
+            continue
+        for g in c.get("genes") or []:
+            feat_tiers.setdefault(str(g), set()).add(tier)
+    capped = {g: max(ts) for g, ts in feat_tiers.items() if not ({"T3", "T4"} & ts)}
+    if not capped:
+        return []
+
+    cleaned = _line_preserving_clean(_body(project, rep_path))
+    warnings: list[str] = []
+    for line_no, text in enumerate(cleaned.splitlines(), 1):
+        if text.lstrip().startswith(("#", "!", "|")):
+            continue
+        for sent in _sentences(text):
+            if not CAUSAL_WORDS.search(sent) or HEDGE_WORDS.search(sent):
+                continue
+            for feat, tier in capped.items():
+                if re.search(rf"(?<!\w){re.escape(feat)}(?!\w)", sent, re.I):
+                    warnings.append(
+                        f"WARN overclaiming_causality (line {line_no}): {feat} has observational evidence "
+                        f"({tier}) but uses unhedged causal wording"
+                    )
+                    break
+    return warnings
+
+
 def check_all(project, report=None) -> dict[str, list[str]]:
     cross = check_cross_references(project, report)
     return {"errors": [f"line {v['line']}: unsupported {v['metric']} = {v['value']}" for v in check_contextual_facts(project, report)]
             + [x for x in cross if not x.startswith("WARN")],
-            "warnings": [x for x in cross if x.startswith("WARN")],
+            "warnings": [x for x in cross if x.startswith("WARN")] + check_causality_overclaim(project, report),
             "numbers": check_numbers(project, report),
             "directions": check_directions(project, report),
             "units": check_units(project, report),
