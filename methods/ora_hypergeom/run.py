@@ -1,10 +1,13 @@
-"""Over-representation of significant features in sets (hypergeometric, background = all tested)."""
+"""Over-representation of significant features in sets with clusterProfiler::enricher (via official.R).
+
+Hits are split by direction (up, down); the background passed as `universe` is every tested feature.
+clusterProfiler keeps only universe features that belong to at least one set (its documented behaviour),
+so n_background is that annotated universe; padj is enricher's BH within each direction."""
 from __future__ import annotations
 
 import pandas as pd
-from scipy.stats import hypergeom
 
-from bioflow import enrich
+from bioflow import enrich, methods, rcall
 from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
@@ -47,36 +50,31 @@ def run(adata, project=None, **params):
             net_use = net
         else:
             net_use = enrich.match_case(net, d[p["id_col"]].astype(str))
-        universe = set(d[p["id_col"]].astype(str))
-        n = len(universe)
-        rows = []
-        members_map: dict[str, set[str]] = {}
+        universe = sorted(set(d[p["id_col"]].astype(str)))
+        hits = {}
         for direction, mask in (("up", d.log2FoldChange > p["lfc"]), ("down", d.log2FoldChange < -p["lfc"])):
-            hits = set(d.loc[(d.padj < p["padj"]) & mask, p["id_col"]].astype(str))
-            for s, members in net_use.groupby("source")["target"]:
-                m = set(map(str, members)) & universe
-                if len(m) < p["min_size"]:
-                    continue
-                members_map[str(s)] = m
-                k = len(m & hits)
-                pv = hypergeom.sf(k - 1, n, len(m), len(hits)) if k else 1.0
-                fe = (k / len(hits)) / (len(m) / n) if (k and len(hits) and n) else 0.0
-                rows.append({
-                    "set": s,
-                    "direction": direction,
-                    "overlap": k,
-                    "set_size": len(m),
-                    "n_hits": len(hits),
-                    "n_background": n,
-                    "fold_enrichment": round(float(fe), 6),
-                    "odds_ratio": round(float(_odds_ratio(k, len(hits), len(m), n)), 6),
-                    "pvalue": pv,
-                    "features": ";".join(sorted(m & hits)),
-                })
-        t = pd.DataFrame(rows)
-        if t.empty:
+            hits[direction] = sorted(set(d.loc[(d.padj < p["padj"]) & mask, p["id_col"]].astype(str)))
+        net_u = net_use[net_use["target"].astype(str).isin(universe)][["source", "target"]].astype(str)
+        members_map: dict[str, set[str]] = {str(k): set(v) for k, v in net_u.groupby("source")["target"]}
+        if not any(hits.values()) or net_u.empty:
             continue
-        t["padj"] = enrich.bh(t["pvalue"])
+        r = rcall.call(methods.get("ora_hypergeom"), {"net": net_u.reset_index(drop=True), "universe": universe,
+                                                      "hits": hits}, {"min_size": int(p["min_size"])})["tables"]["ora"]
+        if r.empty:
+            continue
+        k = r["Count"].astype(int)
+        n_hits = r["GeneRatio"].astype(str).str.split("/").str[1].astype(int)
+        set_size = r["BgRatio"].astype(str).str.split("/").str[0].astype(int)
+        n_bg = r["BgRatio"].astype(str).str.split("/").str[1].astype(int)
+        t = pd.DataFrame({
+            "set": r["ID"].astype(str), "direction": r["direction"].astype(str), "overlap": k,
+            "set_size": set_size, "n_hits": n_hits, "n_background": n_bg,
+            "fold_enrichment": ((k / n_hits) / (set_size / n_bg)).round(6),
+            "odds_ratio": [round(float(_odds_ratio(int(a), int(b), int(c), int(e))), 6)
+                           for a, b, c, e in zip(k, n_hits, set_size, n_bg)],
+            "pvalue": r["pvalue"].astype(float), "padj": r["p.adjust"].astype(float),
+            "features": r["geneID"].astype(str).str.replace("/", ";", regex=False),
+        })
         t["score"] = t["overlap"] / t["set_size"] * t["direction"].map({"up": 1, "down": -1})
         t = t.sort_values(["padj", "pvalue", "fold_enrichment"], ascending=[True, True, False]).reset_index(drop=True)
         if p.get("deduplicate_jaccard") is not None:
