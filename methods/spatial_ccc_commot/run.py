@@ -70,7 +70,11 @@ def _import_commot():
 def _commot_flows(sub, lr_df: pd.DataFrame, dis_thr: float, p: dict) -> dict[str, sparse.csr_matrix]:
     """Run commot.tl.spatial_communication on one section; returns sender x receiver flow per LR pair."""
     ct = _import_commot()
-    ct.tl.spatial_communication(sub, database_name="bf", df_ligrec=lr_df, dis_thr=dis_thr,
+    # commot 0.0.3 reads df_ligrec.iloc[i][0]: integer column labels keep that working on pandas >= 3,
+    # which no longer falls back from a label lookup to a position
+    lr_pos = lr_df.copy()
+    lr_pos.columns = list(range(lr_pos.shape[1]))
+    ct.tl.spatial_communication(sub, database_name="bf", df_ligrec=lr_pos, dis_thr=dis_thr,
                                 heteromeric=True, heteromeric_delimiter=p["heteromeric_delim"],
                                 heteromeric_rule=p["heteromeric_rule"], pathway_sum=False,
                                 cot_eps_p=float(p["cot_eps_p"]), cot_rho=float(p["cot_rho"]),

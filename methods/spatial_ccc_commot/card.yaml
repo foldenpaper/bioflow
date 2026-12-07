@@ -38,7 +38,7 @@ outputs:
 - results/tables/spatial_ccc_commot.csv, spatial_ccc_cluster_flow.csv, and plot_data/spatial_ccc_commot.csv (when project is provided)
 pitfalls:
 - Runs commot.tl.spatial_communication (collective optimal transport, COMMOT defaults) per section; the LR-level p-value is a BioFlow addition that re-runs COMMOT on shuffled spot positions, so it costs n_perm COMMOT runs (about 7 min for 196 spots x 3 pairs x 49 permutations): run on Colab for real sections.
-- commot 0.0.3 uses np.Inf, removed in NumPy 2; the card sets np.Inf = np.inf before importing it.
+- commot 0.0.3 uses np.Inf (removed in NumPy 2) and df_ligrec.iloc[i][0] (no positional fallback in pandas 3); the card sets np.Inf = np.inf and passes the LR table with integer column labels.
 - Multi-section spatial slides must be isolated per section_key ('library_id' or 'sample') so overlapping coordinate frames never transport ligand to receptors on another slide.
 - Setting dis_thr too large allows biologically implausible long-range signaling; keep dis_thr finite and calibrated to tissue scale (dis_thr=0 strictly blocks paracrine transport).
 source:

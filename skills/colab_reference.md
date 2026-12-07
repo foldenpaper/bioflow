@@ -108,6 +108,10 @@ Rscript -e 'for (d in c("/tmp/gh_SPARK","/tmp/gh_ROGUE","/tmp/gh_Scissor","/tmp/
 pip install commot pybanksy cytotrace2-py   # Python packages used by spatial_ccc_commot, banksy_spatial_domains, cytotrace2_potency
 ```
 
+Scissor 2.0.0 fails to compile on R >= 4.6 (-Werror=format-security in its old RcppExports.cpp): run
+`Rscript -e 'Rcpp::compileAttributes("/tmp/gh_Scissor")'` before install_local. Checked on Colab 2026-12-07 (R 4.6.2,
+most packages from Colab's r2u binaries).
+
 NetBID2 depends on about 30 Bioconductor/CRAN packages (DESeq2, GEOquery, biomaRt, ComplexHeatmap, MCMCglmm,
 msigdbr, …); install those first with apt or BiocManager. Check what a card still lacks with
 `python -c "from bioflow import rcall, methods; print(rcall.missing(methods.get('<card>')['requires']['r_packages']))"`.
