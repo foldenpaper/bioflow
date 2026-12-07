@@ -1,0 +1,9 @@
+source_hash: bf5d471aef5c
+title: 基于 PCA 的 Harmony 批次整合
+when_to_use: 同一组织存在多个样本或批次且批次效应中等时的首选快速整合方法。
+when_not_to_use: 存在强烈测序技术差异（scRNA vs snRNA、不同试剂盒化学体系）或超大尺度图谱数据：应优先使用 `scvi_integration`。绝不把整合校正后的降维空间用于差异表达检验。
+pitfalls:
+- 核查整合过程没有把真实的实验条件差异抹平：按样本（`sample`）整合，而不是按条件（`condition`）整合。
+benchmark:
+  sc_harmony_planted_batch: 同一种细胞类型跨不同测序批次必须充分混合，同时不同细胞类型保持分离
+  sc_harmony_no_batch: 在没有批次效应的数据中，Harmony 不得过度校正而模糊细胞类型边界

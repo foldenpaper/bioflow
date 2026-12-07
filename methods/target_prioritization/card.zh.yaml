@@ -1,0 +1,8 @@
+source_hash: f86a038a1986
+title: 多证据融合候选靶点优先级排序
+when_to_use: 将基于生物学重复算出的差异表达表与显式声明的外部证据权重结合，用于生成假说性的候选靶点排序。
+when_not_to_use: 无重复对比组、负数或未定义权重，或未做实验验证便宣称已确认靶点功能。
+pitfalls: []
+benchmark:
+  target_prioritization_toy: 结合差异表达与外部特异性权重后，预埋高优先级靶点 `G1` 必须排在首位
+  target_prioritization_trap: 仅有单重复统计量时必须拒绝执行靶点排序

@@ -1,0 +1,7 @@
+source_hash: ec2c1cee511f
+title: scVI 概率隐变量批次整合
+when_to_use: 合并单细胞 scRNA 与单细胞核 snRNA 数据、跨多项研究或存在强烈批次效应的数据集；需要在 Colab 上申请 GPU 运行时。
+when_not_to_use: 极小数据集（`<2,000` 个细胞），模型容易欠拟合；以及 Harmony 已足以解决的快速探索性分析。
+pitfalls:
+- 设置 `scvi.settings.seed` 以保证可复现性。
+- 使用 `model.save()` 将训练好的模型保存到 Google Drive。

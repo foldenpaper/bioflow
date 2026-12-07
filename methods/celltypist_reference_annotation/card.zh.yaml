@@ -1,0 +1,7 @@
+source_hash: 4e4be3d5aaa2
+title: CellTypist 自动参考注释
+when_to_use: 拥有匹配 CellTypist 预训练模型的人类免疫或组织单细胞数据；作为标志基因注释之外的独立参考佐证。
+when_not_to_use: 没有对应小鼠模型的小鼠数据；或目标组织不在模型训练数据涵盖范围内时。
+pitfalls:
+- 低置信度标签应保留为 `unassigned`，不要强行指定细胞类型。
+- 必须按组织和物种显式传入 `model`（不隐式默认纯免疫模型）。

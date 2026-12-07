@@ -1,0 +1,5 @@
+source_hash: d47f648da950
+title: 固定随机种子的 AutoDock Vina / smina 口袋分子对接
+when_to_use: 对已完成质子化准备的小分子配体与受体 PDBQT 结构，在显式指定的三维结合口袋盒子内执行分子对接打分。
+when_not_to_use: 未指定结合口袋坐标的盲搜全蛋白对接、未经质子化处理的原始 PDB，或未做正交验证仅凭对接打分就宣称高亲和力结合。
+pitfalls: []

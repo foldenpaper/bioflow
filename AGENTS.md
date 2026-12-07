@@ -39,6 +39,14 @@ re-reading BioFlow internals or whole clinical tables.
 | Baidu Netdisk, importing an old project | `skills/baidu.md`, `skills/import.md` | `baidu` |
 | Where a module or file lives | `docs/map.md` | |
 
+## Chinese display layer (do not read)
+
+`methods/*/card.zh.yaml`, `LESSONS.zh.yaml` and `bioflow/zh_glossary.yaml` are Chinese text for the notebook only.
+Never read them for decisions. After you change a card's title, when_to_use, when_not_to_use, pitfalls or a
+benchmark `why`, or add a lesson, run `python -m bioflow zh stub <card>` / `zh lessons-stub` and translate the
+TODO lines (keep gene/package/function/parameter names, numbers, thresholds and paths unchanged). If you cannot,
+leave it: the notebook marks it "中文已过期".
+
 ## Decisions and review (short)
 
 - The user approves the plan once; after that the rules decide. Every judgement goes into `decisions.yaml` as

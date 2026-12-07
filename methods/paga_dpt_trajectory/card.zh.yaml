@@ -1,0 +1,10 @@
+source_hash: cfd6fb11f628
+title: PAGA 图抽象与扩散拟时序（DPT）轨迹推断
+when_to_use: 具有生物学合理起点的单一谱系内连续过程（如细胞分化、激活，或空间/代谢梯度）。
+when_not_to_use: 彼此离散不相关的细胞类型；缺乏真实时间点支撑的时序断言；或 snRNA 速率分析（单细胞核未剪接比例不同）。
+pitfalls:
+- 明确说明轨迹起点（root）是如何选定的，并检验换用不同起始细胞时的稳健性。
+benchmark:
+  trajectory_planted_order: 从最早阶段起步的拟时序必须与真实时间顺序一致
+  trajectory_root_flip: 起点决定拟时序方向；指定晚期细胞群作起点必须反转拟时序顺序，而不能被静默忽略
+  trajectory_requires_root: 不指定起点就不做拟时序（绝不静默自选起点）

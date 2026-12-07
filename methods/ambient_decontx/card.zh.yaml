@@ -1,0 +1,17 @@
+source_hash: 2c06959198d3
+title: 基于 decontX 的贝叶斯环境 RNA 去污染
+when_to_use: 存在裂解细胞环境 RNA 游离污染（ambient RNA soup）的液滴式 scRNA-seq 或 snRNA-seq 文库（例如受损或缺血实质组织向免疫液滴释放 `Alb`/`Saa1`/`S100a8`/`Hba`，或 10x/C4 运行的高 UMI 背景）。在剔除非免疫细胞、双细胞共表达门控或伪 bulk 差异表达之前，按样本（批次）在原始整数计数上运行，可选传入真实空液滴作为背景。
+when_not_to_use: 基于孔板的单细胞全长转录组测序（如 Smart-seq2/3，每孔一个细胞）；已完成标准化或对数转换的表达矩阵（严格要求原始整数计数）；仅含单一均质细胞类型且没有实测空液滴背景矩阵的数据集（缺乏细胞类型对比或空液滴时，环境污染不可识别）。
+pitfalls:
+- 在下游运行 PyDESeq2/DESeq2 或 scDblFinder 之前，务必将 `decontXcounts` 四舍五入为非负整数；原始 `decontX` 输出为连续浮点数。
+- 务必在从免疫富集文库中剔除非免疫细胞或濒死细胞之前运行 `decontX`，使模型能看见游离 RNA 的真实来源簇；只要有空液滴就通过 `background_matrix` 提供（无背景时，经验 `decontX` 仅能识别跨簇游离 RNA，当某单一主要谱系主导环境 RNA 池时会低估总 `rho`）。
+- 检查各实验条件间污染的不对称性（IR/Sham 中位污染比 > 2x）：条件间环境 RNA 水平不等若不按样本去污染，会制造假阳性差异基因。
+- 按样本单独运行 `decontX` 可能在不同样本或条件间不均匀地剥离特定基因（例如把对照组计数清零而处理组仍有残留），从而诱发伪 bulk 差异倍数假象；务必审计 `decont_shift = LFC_decont - LFC_raw`，并要求核心标题基因在去污染前后差异方向一致。
+- 当 `batch_mode='auto'` 触发 P1 保护并切换为跨样本联合共享污染谱模式（`batch=NULL`）时，`decontX` 假设各样本具有相同的环境 RNA 组成；若不同条件的污染组成差异明显（如 IR 组富集 `S100a8`/`Saa1` 而 Sham 组不同），联合模式可能对条件特异污染欠校正或过校正，因此下游原始与去污染双轨 `decont_shift` 差异审计依然强制必做，不能仅靠 P1 保护替代。
+- 在最终伪 bulk 聚合前，移除重度污染细胞（`decontX_contamination > 0.5`）或对其进行单独复核。
+benchmark:
+  sc_decontx_planted_soup: 在 4 个谱系中预埋 `rho` ∈ {0.05, 0.15, 0.25} 的环境 RNA 污染；验证污染比例还原、跨谱系游离 RNA 清除以及原生标志基因保留
+  sc_decontx_clean_null: 零假设对照（`rho=0` 洁净数据）不得破坏原生谱系标志基因或凭空估计出高污染；非整数 `log1p` 矩阵必须拒绝执行
+  sc_decontx_p1_asymmetric_source_trap: 复现 #20 P1 差异化过度剥离失效模式（污染源细胞簇在 Sham 丰富而在 IR 极少）；验证 `|decont_shift| <= 0.25` 且 IR/Sham 清除率比值落在 `[0.80, 1.25]`
+  public_hgmm_decontx_groundtruth: 官方 10x Genomics 人鼠混合数据集 `hgmm_1k_v3`（Yang et al. 2020 Fig 2 跨物种真值，在无物种标签下以无监督 `z=NULL` 运行）；验证真实跨物种污染相关性与清除效果
+  public_pbmc4k_decontx: 官方 10x Genomics PBMC 4k 原始与过滤矩阵（Yang et al. 2020 标准基准）；验证跨谱系 `LYZ`/`S100A8`/`CD79A`/`CD3D` 游离信号下降并保留原生标志基因与聚类结构

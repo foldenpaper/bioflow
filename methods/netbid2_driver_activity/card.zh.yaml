@@ -1,0 +1,15 @@
+source_hash: 087c03f01b50
+title: NetBID2 样本级隐性驱动因子活性与差异活性分析（TF/SIG 互作网络）
+when_to_use: 在 bulk RNA-seq、蛋白组或配对多组学队列中，利用上下文特异性互作网络（SJARACNe 或 NetBID2 内置的 145 套 TCGA/GTEx/TARGET 网络），计算转录因子（TF）与信号蛋白（SIG——激酶、受体、表观遗传/代谢调控因子）的样本级调控活性及重复水平的差异活性（DA），尤其用于发现自身 mRNA 或蛋白丰度平稳但调控网络活性显著改变的“隐性驱动因子”。对比默认卡 `tf_pathway_activity`：仅在每组约 20 例以上样本、拥有待测样本之外构建的外部网络且关心单样本活性或信号蛋白时选用；小型动物实验（每组 3-6 只）或只需快速带符号 TF/通路汇总时继续用 `tf_pathway_activity`。
+when_not_to_use: 未经标准化的原始整数计数（应传入 `log_cpm` / VST / `log2` 强度）；单重复或细胞级伪重复比较；在待测病例-对照同批样本上逆向构建互作网络（样本内重复利用即“二次偷看”会膨胀 DA p 值——应优先选用外部上下文匹配网络如 `TCGA-COADREAD`，或在单一均质组织/条件下构网）；以及未考虑宿主实质污染的跨器官 bulk 对比（如肝转移灶对比结肠原发灶）。
+pitfalls:
+- 样本内循环论证（double-dipping）：在合并的病例+对照队列上重构 SJARACNe 后又在同批样本检验病例 vs 对照 DA，会膨胀 MI 与 DA 显著性。优先选用外部上下文匹配网络（如 NetBID2 预建 TCGA/GTEx 网络，CRC 可用 `TCGA COADREAD.T n=568`），或在单一均质组织状态下构网（建议 `N > 20`，理想 `>= 100`）。
+- 散装组织/器官构成混杂：NetBID2 收录的 SIG 列表（约 ~10,586 个基因）包含分泌型血浆/代谢/组织特异蛋白（如 `ALB`、`FGA`、`APOB`）。比较不同宿主器官来源的实体瘤（如肝转移对比原发结肠癌）会产生大量实质组织驱动的假阳性驱动因子，必须配合肿瘤纯度或去卷积核查。
+- 多重检验校正：NetBID2 的 R 默认图表在 2,000-10,000+ 个 TF/SIG 上展示未校正的 `P.Value`；BioFlow 始终以 BH FDR（`padj`）排序和把关，并强制执行协变量/配对线性设计（如 `~ batch + condition` 或 `~ pair_patient + condition`）。
+- 活性计算调用作者官方 R 函数 `NetBID2::cal.Activity`（`official.R`；`weightedmean = MI × sign(spearman)`），DA 检验使用 limma（`bioflow.omics.moderated_t`），`Stouffer/Fisher combineDE` 留在 Python。NetBID2 需加载约 30 个 R 包，每次调用 R 启动约耗时 ~15 秒；且拒收缺失值（其 `do.std` 会直接删去）。SJARACNe 网络构建本身属于外部或 Colab 二档步骤（`jyyulab/SJARACNe`），且此处不复现 `MCMCglmm BID` 有序模型。
+- 网络活性同时聚合了直接与间接共调控靶基因，并假设驱动因子在构网队列中有表达变异；单个靶基因仅作次要结果，候选隐性驱动因子仍需实验验证。
+benchmark:
+  netbid2_planted_hidden_driver: 预埋隐性 TF（自身 mRNA 平稳但正负双向调控子偏移）与经典 SIG 驱动因子必须以精确的 `weightedmean` 公式找回，同时零假设假阳性维持低水平
+  netbid2_null_calibrated: 30 个随机种子下配合外部固定互作网络的纯零假设表达数据必须保持 BH FDR 校准
+  netbid2_sign_reversal: 反转对比方向时每个驱动因子的 `DA diff/stat/z-score` 必须完全反号，且 `weightedmean` 能捕捉无权重均值相互抵消的双向平衡调控子
+  netbid2_guardrails_refuse: 原始整数计数、混杂批次协变量、无重叠基因 ID、`n=1` 重复以及缺失显式对比组时必须拒绝执行

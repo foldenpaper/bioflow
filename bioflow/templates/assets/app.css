@@ -615,3 +615,13 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 .envf{margin-top:6px}
 .envsteps{margin-top:12px;font-size:13px}
 .envsteps>summary{cursor:pointer;font-weight:600;color:var(--ink-deep);margin-bottom:6px}
+/* language toggle and Chinese display tags */
+.side-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 10px 10px}
+.side-hd .brand{padding:0}
+.lang-toggle{display:inline-flex;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:2px;gap:2px;flex:none}
+.lang-toggle button{border:0;background:none;border-radius:999px;padding:2px 8px;font-size:11px;color:var(--muted);cursor:pointer;line-height:1.4}
+.lang-toggle button.on{background:var(--ink);color:var(--paper);font-weight:600}
+.tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;margin-left:6px;vertical-align:1px;font-weight:500}
+.tag.mute{background:var(--na);color:var(--ink-deep)}
+.tag.warn{background:color-mix(in srgb,var(--gold) 40%,var(--card));color:var(--ink-deep);border:1px solid var(--gold)}
+.mprev{max-width:100%;display:block;border-radius:8px;border:1px solid var(--line);background:var(--card)}

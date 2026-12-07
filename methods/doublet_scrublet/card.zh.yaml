@@ -1,0 +1,13 @@
+source_hash: a6fbc3cf989c
+title: Scrublet 按样本双细胞检测
+when_to_use: 液滴单细胞数据在质控之后、批次整合之前，按样本（`batch_key`）逐个运行。
+when_not_to_use: 孔板单细胞数据（每孔仅一个细胞）；已有遗传分型或 HTO 标签判定双细胞的复用测序数据。
+pitfalls:
+- v2（2026-12-06 擂台胜出）：每样本约 300 个细胞时，采用 10 个主成分和 5x 模拟双细胞可将预埋异型双细胞的 AUROC 从 0.82 提至约 0.95、召回率从 0.20 提至约 0.5；不同随机种子下召回率仍在 0.40 到 0.65 之间波动，因此 `predicted_doublet` 仍属于下界估计。
+- 每样本细胞数从 1,000 起则原样采用 Scrublet 默认参数（30 PCs、2x 模拟双细胞）。
+- 需逐样本检查双细胞得分直方图；小样本下自动阈值仍可能失灵。
+benchmark:
+  sc_doublet_planted: 每样本预埋 8% 异型双细胞必须获得高双细胞得分并大多被标出，同时正常单细胞保留
+  sc_doublet_none: 在无双细胞的零假设数据下，自动阈值不得误删真实比例的正常细胞
+  public_pbmc3k_doublet_sanity: Scrublet 应在 PBMC3k 液滴中检出合理少数比例的双细胞而不误弃健康细胞
+  sc_doublet_planted_seeds: "`sc_doublet_planted` 仅抽样一次双细胞（种子 21），存在运气成分；2026-12-06 `doublet_scrublet` v2 擂台在同设计三次抽样与两组随机状态下的召回率为 0.40-0.65，本用例要求三次抽样中的最差结果仍满足原有通过标准（`AUROC >= 0.9`、`recall >= 0.5`、`singlets_flagged <= 0.05`）"

@@ -1,0 +1,10 @@
+source_hash: a805e2184689
+title: 类 limma 经验贝叶斯调节 t 检验差异丰度分析
+when_to_use: 连续对数尺度丰度矩阵（蛋白组 log2 强度、代谢组 log2 峰面积、芯片 log2 表达）且每组 >= 2 个生物学重复；跨特征借用方差信息，在 `n = 3-5` 的小样本场景收益最为显著。
+when_not_to_use: 原始整数计数（改用 `bulk_deseq2`）；某一组绝大多数数值靠填补得到的数据（应将开关型有无特征分开报告）；拖尾极重的大样本人类队列（已有 `bulk_wilcoxon` 可选）。
+pitfalls:
+- 与条件交叉的协变量纳入设计矩阵；与条件完全嵌套混杂的协变量会自动剔除。
+- 用 NumPy 实现了 limma `lmFit + eBayes`（含基于 trigamma 反演的 `fitFDist`）；按预埋真值基准核验，不追求与 R limma 输出在末位小数逐位完全一致。
+benchmark:
+  prot_limma_planted_de: 4 对 4 非标记定量蛋白组样本经质控与左删失填补后，含 50 个预埋差异蛋白
+  prot_limma_null: 无任何预埋变化；缺失值填补不得人为制造出显著差异

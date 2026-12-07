@@ -1,0 +1,18 @@
+source_hash: 52f0fd966b26
+title: BANKSY 空间区域划分
+summary: 把每个点自己的表达和它周围邻居的表达合在一起再聚类，划出空间上连成片的组织区域（niche）。用作者的 pybanksy 包。
+when_to_use: Visium、Visium HD、Xenium、CosMx 或 Stereo-seq 等空间转录组数据，当组织功能区或细胞生态位同时取决于点/细胞自身转录组与局部空间微环境时使用（组织功能区划分设 `lambda_param=0.8`，结合空间信息的细胞分型设 `0.2`）。
+when_not_to_use: 不含空间坐标的解离单细胞/单核转录组（scRNA-seq/snRNA-seq）；或者当聚类在缺乏解剖对齐的切片间强烈跟随实验条件而非组织结构时（此时应改在解剖梯度内部比较）。
+pitfalls:
+- 按切片分别调用 `pybanksy`（`initialize_banksy` + `generate_banksy_matrix`，`max_m = 1`，`scaled_gaussian` 权重）；切片内恒定为常数的列会先置 0，因为 `pybanksy` 的 z-score 会把零方差列变成 NaN/inf。使用 `pip install pybanksy` 安装（导入名为 `banksy`）。
+- 多切片数据集必须按切片（`sample` / `library_id`）隔离空间近邻图，避免重叠的玻片坐标跨切片连边。
+- 生态位划分反映局部微环境组成；条件水平差异表达断言仍必须以切片/供体作为生物学重复。
+benchmark:
+  banksy_planted_niche: 由局部邻域组成定义的多细胞混合组织区域必须能被准确还原
+  banksy_section_isolation_trap: 不同组织切片上相同的 (x, y) 坐标绝不能跨切片泄漏邻域信号；缺失 `markers` 时除非设置 `allow_unlabelled=True`，否则必须拒绝执行
+preview_caption: 左：空间图按区域着色；右：同样的结果在 UMAP 上。
+params:
+  lambda_param: 邻居信息的权重，0 = 只看自己（像普通聚类），越大越看重周围
+  k_geom: 每个点看多少个邻居
+  resolution: 分区细度
+  markers: 给区域命名用的标志基因；不想命名就设 `allow_unlabelled=True`

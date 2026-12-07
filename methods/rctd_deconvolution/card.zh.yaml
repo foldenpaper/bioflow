@@ -1,0 +1,15 @@
+source_hash: 1a73ef100839
+title: RCTD 与平台校正线性 CP10K 空间位点去卷积
+when_to_use: 配合同物种、同组织已注释单细胞或单细胞核参考的多细胞空间转录组位点（10x Visium、Slide-seq、Stereo-seq bins）。通过原生 R 包 `spacexr::RCTD`（带平台效应标准化的泊松-对数正态混合模型）或组成匹配平台校正的线性 CP10K 加权 NNLS（当 `spacexr` 不可用或需要融合异质 snRNA+scRNA 参考时的 CPU 快速回退方案），校正跨平台基因特异捕获差异（如 snRNA 对 Visium 胞质 RNA）。
+when_not_to_use: 单细胞分辨率空间平台（Xenium、MERFISH、CosMx），这类数据应直接进行细胞注释；经对数转换或缩放的位点或参考矩阵（严格要求线性原始整数计数——`log1p` 会破坏加性混合去卷积）；跨组织、跨物种或缺少主要常驻细胞类型的参考集。
+pitfalls:
+- 默认后端为 `spacexr::RCTD`，缺少 R/`spacexr` 时会中止；`linear_wls_nnls` 近似方案仅在显式请求（`backend='linear_wls_nnls'` 或 `'auto'`）时运行。
+- 务必在线性计数/CP10K 空间进行去卷积，绝不在 `log1p` 空间去卷积：对数转换后线性 mRNA 混合失去可加性，会放大误差并把比例渗漏到组织中本不存在的细胞类型（Avila Cobos et al. 2020; Cable et al. 2022）。
+- 跨平台参考（尤其是 snRNA-seq 对 Visium）存在强烈的基因特异捕获偏移（核内 lncRNA vs 胞质 mRNA）；平台效应校正（RCTD `fitBulk` 或按组成匹配后的 bulk gamma 缩放）至关重要，且必须在匹配细胞类型组成之后再估计。
+- "`spacexr::Reference` 禁止细胞类型标签中含有 `'/'` 且要求每种类型至少 >= 25 个细胞（`CELL_MIN_INSTANCE`）；本方法卡会自动清洗标签并将被剔除的稀有类型记入 `uns`。"
+- 55 um 多细胞 Visium 位点（每点 3-10+ 个细胞）应设 `doublet_mode='full'`；仅在接近单细胞分辨率的 Slide-seq 或 Visium HD bins 上使用 `doublet_mode='doublet'`。
+benchmark:
+  spatial_rctd_planted_cross_platform: 具有已知比例真值并模拟跨平台 snRNA->Visium 基因捕获偏移的合成 Visium 位点；验证 Pearson r、RMSE 与 JSD
+  spatial_rctd_absent_type_and_log1p_trap: 空间位点中缺失的细胞类型渗漏必须 `<= 0.03`；线性/RCTD 必须严格优于朴素 `log1p` NNLS；对数 `log1p` 计数输入必须拒绝执行
+  spatial_rctd_acute_phase_burst_trap: 复现 #20 P3 急性期表达暴发稀释陷阱：向真实肝脏伪位点注入占点总 UMI 20-30% 的 `Saa1`/`Saa2`/`Mt1`/`Mt2` 并用 Sham 参考去卷积，要求细胞比例偏移 `<= 0.03`
+  public_liver_paired_and_visium_landmarks: 真实小鼠肝脏配对 snRNA（PRJCA023120）+ scRNA（GSE315482）合成已知混合比例 Visium 伪位点，以及真实 GSE315482 Visium 中 `Glul` 中央区与 `Krt19`/`Hal` 汇管区解剖标志的一致性验证

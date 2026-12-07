@@ -1,0 +1,273 @@
+tiers:
+  toy: 预埋信号
+  trap: 陷阱
+  public: 公开数据
+
+grades:
+  pass: 通过
+  fail: 未通过
+  partial: 部分运行
+  untested: 未测
+
+statuses:
+  draft: 仅想法（无代码）
+  contract: 已写代码未验证
+  verified: 已验证（通过玩具数据基准）
+
+slots:
+  01_qc_preprocessing: 质控、环境 RNA、双细胞、标准化
+  02_integration: 批次校正与数据整合
+  03_annotation: 聚类与细胞类型注释
+  04_differential: 条件水平差异表达与组成分析
+  05_cell_communication: 配体-受体与细胞通讯
+  06_spatial_domain: 空间区域与微环境划分
+  07_spatial_deconvolution: 空间转录组细胞类型去卷积
+  08_trajectory: 轨迹、拟时序与 RNA 速率
+  09_figures: 出版级统计图形绘制
+  11_enrichment: 基因集富集、通路与转录因子活性
+  12_composition: 批量样本细胞比例去卷积
+  13_targets: 多证据融合候选靶点排序（假设非验证）
+  14_survival: 临床生存、事件时间与预后建模
+  15_spatial_genes: 空间可变基因检测
+  16_subtyping: 分子分型：共识聚类与模板预测
+  17_phenotype_link: 批量表型或临床结局关联单细胞亚群
+  23_multiomics: 多组学与多模态整合
+  24_docking: 分子对接与基于结构的虚拟筛选
+
+metrics:
+  absent_type_leakage: 缺失类型错误渗漏比例
+  accuracy: 准确率
+  ari: 调整兰德指数（ARI）
+  assoc_recall: 轨迹关联基因召回率
+  aucell_auroc: AUCell 评分 AUROC
+  auprc: 精确率-召回率曲线下面积（AUPRC）
+  auprc_3pct: 3% 双细胞比例下 AUPRC
+  auprc_8pct: 8% 双细胞比例下 AUPRC
+  auroc: ROC 曲线下面积（AUROC）
+  auroc_3pct: 3% 双细胞比例下 AUROC
+  auroc_8pct: 8% 双细胞比例下 AUROC
+  auroc_delta_vs_scrublet: 相对 Scrublet 的 AUROC 增量
+  b_set_down_fdr_ok: B 细胞基因集下调 FDR 达标
+  b_vs_t_ucell_auroc: B 与 T 细胞 UCell 区分 AUROC
+  background_false_positive_share: 背景假阳性比例
+  background_fp: 背景假阳性比例
+  background_fp_share: 背景假阳性比例
+  baell_pains_recall: Baell PAINS 警戒结构召回率
+  beats_or_matches_scrublet_auroc: AUROC 不低于 Scrublet
+  best_k_is_3: 最优聚类数判定为 3
+  camera_correlated_null_fp: CAMERA 相关基因集阴性假阳性率
+  camera_planted_recall: CAMERA 预埋信号召回率
+  canonical_driver_found: 经典驱动因子检出
+  cell_type_silhouette: 细胞类型轮廓系数
+  chr10_loss_detected: chr10 缺失检出
+  chr7_gain_detected: chr7 扩增检出
+  clean_drug_pass_rate: 洁净上市药通过率
+  cluster_ari: 聚类调整兰德指数（ARI）
+  coloc_detected: 空间共定位检出
+  counts_layer_kept: 原始计数层 counts 保留
+  cross_lineage_soup_drop: 跨谱系游离 RNA 降低幅度
+  cross_section_artifact: 跨切片伪影信号数
+  cross_section_leakage: 跨切片信号渗漏数
+  cross_section_zero_flow: 跨切片通讯零流通
+  cross_species_read_reduction: 跨物种污染读数降幅
+  cross_species_rho_pearson_r: 跨物种污染比例估计 Pearson r
+  deconv_expr_corr: 去卷积重构表达相关系数
+  detected: 预埋变化检出
+  dilution_spread_after: 校正后稀释样本离散度
+  diploid_false_malignant_rate: 二倍体误判恶性比例
+  direction_match: 变化方向一致性
+  discovery_ari: 发现队列聚类 ARI
+  distant_decoy_zero_flow: 远距离诱饵配受体零通讯
+  domain_purity: 空间区域纯度
+  down_set_found: 预埋下调基因集检出
+  empty_droplet_fdr: 空液滴误入细胞 FDR
+  empty_droplet_rejection_rate: 空液滴剔除率
+  empty_lr_refused: 空配受体库拒绝执行
+  empty_pool_fpr: 纯空液滴池假阳性率
+  erythroid_myeloid_markers_divergent: 红系与髓系标志基因轨迹分化度
+  exact_formula: KSEA 精确 z 分数公式一致性
+  exact_weightedmean: NetBID2 加权均值公式一致性
+  exclusion_detected: 空间排斥界面检出
+  f1: F1 分数
+  f1_3pct: 3% 双细胞比例下 F1 分数
+  f1_8pct: 8% 双细胞比例下 F1 分数
+  false_flags: 正常样本误报离群数
+  false_positive_q05_share: q < 0.05 假阳性比例
+  false_positive_rate: 假阳性率
+  false_positive_share: 假阳性比例
+  false_positives: 假阳性数
+  fda_clean_pass_rate: FDA 洁净药物通过率
+  filtered_matrix_refused: 已过滤矩阵拒绝执行
+  flagged: 检出率
+  flat_population_detected: 均一低分化差异群体识别
+  fraction_correlation: 细胞比例相关系数
+  fraction_mae: 细胞比例平均绝对误差（MAE）
+  fraction_mean_abs_error: 细胞比例平均绝对误差（MAE）
+  fry_correlated_null_fp: Fry 相关基因集阴性假阳性率
+  fry_planted_recall: Fry 预埋信号召回率
+  gene_order_invariant: 基因顺序不变性
+  good_cells_kept: 正常细胞保留率
+  gradient_recall: 空间梯度信号召回率
+  gradient_sign_match: 空间梯度方向一致性
+  healthy_diploid_fp: 健康二倍体细胞假阳性率
+  hidden_driver_found: 隐性驱动因子检出
+  hit: 预埋靶点命中
+  imputed_below_sample_median: 填补值低于样本中位数比例
+  interface_zones_valid: 生态位界面区域有效性
+  invalid_input_refused: 无效输入拒绝执行
+  invalid_refused: 无效输入拒绝执行
+  invalid_smiles_rejected: 无效 SMILES 拒绝执行
+  knee_above_plateau: 拐点阈值高于平台背景
+  known_answer: 已知标准答案匹配
+  known_types_accuracy: 已知细胞类型注释准确率
+  label_accuracy: 标签准确率
+  large_cell_recall: 大细胞召回率
+  lineage_auroc: 谱系区分 AUROC
+  lineages: 检出免疫谱系数
+  linear_beats_log1p_rmse: 线性计数优于 log1p 输入 RMSE
+  lipinski_fail_recall: Lipinski 规则违例召回率
+  log1p_input_refused: log1p 输入拒绝执行
+  log_input_refused: 对数化输入拒绝执行
+  log_transformed: 对数转换状态正常
+  low_overlap_refused: 基因低重叠拒绝执行
+  low_umi_cells_recovered_vs_knee: 较硬拐点多找回的低 UMI 真实细胞数
+  malignant_auroc: 恶性细胞识别 AUROC
+  marker_purity: 标志基因纯度
+  markers_in_hvg: 标志基因进入高变基因比例
+  max_abs_decont_shift: 最大绝对去污染偏移
+  max_celltype_prop_shift: 最大细胞类型比例偏移
+  max_lfc_error: 最大 log2FC 误差
+  max_sample_loss: 单样本最大细胞损失比例
+  max_spot_mae: 单点最大比例 MAE
+  max_subset_drift: 子集评分最大漂移
+  max_zero_type_shift: 无变化细胞类型最大偏移
+  mean_jsd: 平均 Jensen-Shannon 散度（JSD）
+  median_estimated_rho: 估计游离 RNA 比例中位数
+  median_lfc_error: 中位 log2FC 误差
+  median_spread_after: 校正后样本中位数离散度
+  merged_rogue_lower: 混合簇 ROGUE 纯度显著更低
+  merged_vs_separated_drop: 合并簇相对独立簇纯度降幅
+  min_branch_spearman: 分支拟时序最小 Spearman 相关
+  min_type_recall: 最低细胞类型召回率
+  missing_contrast_refused: 缺失对比组拒绝执行
+  missing_coords_refused: 缺失基因组坐标拒绝执行
+  missing_ref_refused: 缺失二倍体参考拒绝执行
+  missing_smiles_refused: 缺失 SMILES 拒绝执行
+  missing_spatial_refused: 缺失空间坐标拒绝执行
+  missing_start_refused: 缺失起点群拒绝执行
+  missing_type_mislabelled: 缺失类型被误标比例
+  mixing: 批次混合度
+  modelled: 协变量纳入模型建模
+  n_called_cells: 检出有效细胞数
+  n_lineages_ge_2: 检出谱系分支数 ≥ 2
+  n_lineages_is_2: 检出谱系分支数等于 2
+  n_sig_lr_pairs: 显著配体-受体对数量
+  n_significant_gradients: 显著空间梯度特征数
+  n_svgs_detected: 检出空间可变基因数
+  native_marker_preservation: 原生标志基因保留率
+  native_marker_retention: 原生标志基因保留率
+  native_species_retention: 本物种读数保留率
+  neg_myeloid_purity: 负向关联髓系纯度
+  negative_matrix_refused: 含负值矩阵拒绝执行
+  neutrophil_shift_found: 中性粒细胞比例变化检出
+  no_missing_left: 无残留缺失值
+  non_expressing_fp_reduction: 非表达基因假阳性降幅
+  non_integer_refused: 非整数矩阵拒绝执行
+  noncanonical_equiv: 非标准 SMILES 规范化等价性
+  normal_epi_fp: 正常上皮假阳性率
+  ntp_transfer_accuracy: NTP 模板迁移准确率
+  null_assoc_fp: 零假设轨迹关联假阳性率
+  null_false_exclusion: 零假设排斥误检率
+  null_false_positive_share: 零假设假阳性比例
+  null_fp_share: 零假设假阳性比例
+  null_marked_unreliable: 零假设排列检验标为不可靠
+  null_not_sig: 阴性对照不显著
+  null_rejection_rate: 零假设拒绝率
+  null_structure_flagged: 无结构阴性数据识别报警
+  null_tf_called: 零假设非目标转录因子误报数
+  ood_unassigned_share: 分布外样本保留未分配比例
+  outlier_flagged: 离群样本检出
+  oversplit_pure_flag: 过度分群纯度报警
+  pains_recall: PAINS 结构警戒召回率
+  pattern_branch_recall: 分支表达模式基因召回率
+  pearson_r: Pearson 相关系数
+  pericentral_auroc: 肝小叶中央静脉区识别 AUROC
+  periportal_auroc: 肝小叶汇管区识别 AUROC
+  permuted_null_fp: 空间置换阴性对照假阳性率
+  ph_violation_detected: 比例风险假设违例检出
+  planted_down_auroc: 预埋下调基因集 AUROC
+  planted_moran_i: 预埋空间区 Moran's I 自相关
+  planted_pathway_top: 预埋通路居首位
+  planted_rank: 预埋配体-受体对排名居首
+  planted_recall: 预埋信号召回率
+  planted_removed: 预埋低质量细胞剔除率
+  planted_svg_recall: 预埋空间可变基因召回率
+  planted_tf_found: 预埋转录因子检出
+  planted_up_auroc: 预埋上调基因集 AUROC
+  plateau_empty_fdr: 高背景平台空液滴 FDR
+  pos_t_purity: 正向关联 T 细胞纯度
+  potency_spearman: 发育潜能排序 Spearman 相关
+  progenitor_higher_mean: 祖细胞平均潜能更高
+  progenitor_vs_mature_auroc: 祖细胞与成熟细胞潜能 AUROC
+  proximal_detected: 近距空间通讯检出
+  pure_median_rogue: 纯细胞簇 ROGUE 纯度中位数
+  purity_gap: 纯簇与混合簇纯度差值
+  qc_injections_out: QC 质控进样识别剔除
+  random_hvg_decoy_fp: 随机高变诱饵基因假阳性率
+  random_pathway_called: 随机通路误报数
+  random_set_called: 随机基因集误报数
+  random_set_q05_rate: 随机基因集 q < 0.05 误报率
+  real_pseudospot_jsd: 真实数据伪 Spot 平均 JSD
+  real_pseudospot_pearson_r: 真实数据伪 Spot 相关系数
+  real_pseudospot_rmse: 真实数据伪 Spot RMSE
+  recall: 召回率
+  recovered_immune_platelet_enrichment: 找回小免疫/血小板细胞富集倍数
+  refused: 拒绝执行
+  refused_missing_markers: 缺失标志基因时拒绝执行
+  reliability_sig: 可靠性检验显著
+  removal_ratio_ir_vs_sham_max: IR 与 Sham 去除率比值上限
+  removal_ratio_ir_vs_sham_min: IR 与 Sham 去除率比值下限
+  retained: 正常细胞保留率
+  reverse_reported: 反向配受体误报数
+  reversed: 符号反转检测通过
+  reversed_effects_followed: 标签反转后效应方向随之反转比例
+  rho_mae: 污染比例估计 MAE
+  rho_pearson_r: 污染比例估计 Pearson r
+  rmse: 均方根误差（RMSE）
+  root_cluster_top_potency: 根簇发育潜能居首
+  root_flip_spearman: 起点反转时拟时序反向 Spearman 相关
+  scissor_neg_precision: Scissor 负关联细胞精确率
+  scissor_pos_precision: Scissor 正关联细胞精确率
+  separated_median_rogue: 分离簇 ROGUE 纯度中位数
+  sign_match: 方向一致性
+  signed_separation: 双向基因集打分区分度
+  singlets_flagged: 单细胞误判为双细胞比例
+  small_cell_recall: 小体积细胞召回率
+  small_cell_recall_gain_vs_umi2000: 相对 UMI=2000 阈值的小细胞召回增量
+  sparse_sc_refused: 稀疏单细胞输入拒绝执行
+  spearman: Spearman 相关系数
+  species_mismatch_refused: 物种不匹配拒绝执行
+  specific_share: 假阳性特异性比例
+  spiked_malignant_auroc: 掺入恶性细胞识别 AUROC
+  ssgsea_lineage_auroc: ssGSEA 谱系识别 AUROC
+  strong_false_changes: 显著假阳性变化数
+  subset_pearson_r: 细胞子集评分 Pearson r
+  t_set_up_fdr_ok: T 细胞基因集上调 FDR 达标
+  t_vs_b_ucell_auroc: T 与 B 细胞 UCell 区分 AUROC
+  target_fdr: 目标基因 FDR
+  target_log2fc: 目标基因 log2FC
+  too_few_samples_refused: 样本过少拒绝执行
+  type_purity: 细胞类型邻域纯度
+  ucell_auroc: UCell 评分 AUROC
+  unstable_removed: 不稳定特征剔除率
+  up_direction_correct: 上调方向正确
+  up_set_found: 预埋上调基因集检出
+  visium_glul_central_r: Visium 中央区 Glul 标志相关系数
+  visium_hal_portal_r: Visium 汇管区 Hal 标志相关系数
+  visium_krt19_chol_r: Visium 胆管细胞 Krt19 标志相关系数
+  weightedmean_beats_mean: 加权均值优于普通均值
+  worst_auroc: 多种子最低 AUROC
+  worst_recall: 多种子最低召回率
+  worst_singlets_flagged: 多种子最高单细胞误判率
+  zero_radius_blocks_paracrine: 零半径阻断旁分泌通讯
+  zonation_genes_in_top8_moran: 分带基因进入 Moran's I 前 8 比例

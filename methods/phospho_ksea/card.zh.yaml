@@ -1,0 +1,13 @@
+source_hash: f01da16a5d16
+title: 激酶-底物富集分析（Wiredja 等 KSEA 精确 z 分数）
+when_to_use: 带有生物学重复的磷酸化蛋白组差异丰度表，位点已精确定位到单一残基标识符（`GENE_S123`），并配合整理好的激酶-底物网络（如 PhosphoSitePlus / NetworKIN）。
+when_not_to_use: 未定位到单残基的肽段表、多位点歧义磷酸化肽段、蛋白水平丰度表，或无重复实验（`n=1`）。
+pitfalls:
+- 2026-12-06 切换为官方 `KSEAapp::KSEA.Scores`：z 分数与公式完全吻合，但 `KSEAapp` 汇报的 `p = pnorm(-|z|)` 是双侧检验的单尾概率，导致零假设陷阱下在 0.05 阈值拒真 12.5% 的激酶（超过 10% 上限）。因此退回 `contract` 状态；旧版 BioFlow 使用的是双侧 p 值。
+- 亲缘激酶（如 `AKT1`/`AKT2`）共享底物会产生高度相关的 z 分数；将效应归因于单一亚型前务必核查 `substrates` 列。
+- 磷酸化位点坐标在磷酸化蛋白组表与激酶-底物数据库之间必须对应同一物种和同源异构体（isoform）编号。
+benchmark:
+  phospho_ksea_planted: 预埋的活化激酶底物必须还原精确的 Wiredja et al. z 分数且 BH FDR < 0.05
+  phospho_ksea_null: 40 个随机种子的零假设磷酸化蛋白组在 BH 校正后必须保持校准
+  phospho_ksea_reversed: 对全部磷酸化位点 `log2FoldChange` 取反必须使每个激酶的 z 分数严格等值反号
+  phospho_ksea_mismatch: 无重叠底物、未定位基因符号、多位点歧义字符串以及 `n=1` 表必须拒绝执行

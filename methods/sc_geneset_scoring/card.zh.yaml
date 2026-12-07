@@ -1,0 +1,12 @@
+source_hash: ef7bc0f3b5f9
+title: 基于细胞内基因排序的单细胞基因签名打分（UCell 与 AUCell）
+when_to_use: 独立于数据集细胞组成构成，按单细胞或空间位点对功能基因签名、细胞状态程序或代谢基因集打分（UCell Mann-Whitney U 秩统计量或 AUCell 顶部排序恢复 AUC）。在跨子集或跨实验条件比较打分时优于 Seurat `AddModuleScore`。
+when_not_to_use: 仅含少量样本的 bulk RNA-seq 队列（请改用 `sample_gsva_ssgsea`）；变量基因列表里仅检出不足 2 个签名基因的超稀疏面板。
+pitfalls:
+- 不同于 `AddModuleScore`（会在整个队列背景池按表达均值分箱），UCell 和 AUCell 严格在每个细胞内部对基因排序，因此剔除其它细胞簇绝不会使目标细胞的得分发生漂移。
+- 必须将输出型签名（配体、分泌酶，如 `CD274`/`IDO1`/`CCL18`）与细胞内在状态签名（如 T 细胞中的 `PDCD1`/`TOX`）分开打分；绝不能拿 T 细胞耗竭标志去给树突状细胞或巨噬细胞打分。
+- 当 `var_names` 中覆盖的签名基因比例低于 `min_coverage`（默认 0.3）时，应拒绝或跳过该签名，避免报出误导性的近零得分。
+benchmark:
+  sc_geneset_ucell_planted: 预埋细胞类型基因集与双向 `+/-` 基因签名必须通过 UCell 与 AUCell 清晰分离目标细胞
+  sc_geneset_composition_invariance_trap: 删去 50% 背景细胞后目标细胞打分必须保持不变（`r >= 0.99`），打乱基因顺序必须保持不变，空集或低覆盖度集合必须拒绝执行
+  public_pbmc3k_geneset_scoring: 标准 10x PBMC3k 数据集用经典 T 细胞（`CD3D`/`CD3E`/`CD2`）与 B 细胞（`MS4A1`/`CD79A`/`CD79B`）签名打分必须清晰分离 T 细胞与 B 细胞谱系

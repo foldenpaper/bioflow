@@ -1,0 +1,13 @@
+source_hash: b9548d029a66
+title: 批量表型关联单细胞亚群识别（Scissor）
+when_to_use: 将单细胞转录组与 bulk RNA-seq 临床表型（二分类响应、连续表型或 Cox 生存结局）通过网络正则化稀疏回归及置换检验可靠性评估进行整合，识别与表型正相关或负相关的单细胞亚群（Scissor+ 与 Scissor- 细胞）。
+when_not_to_use: bulk 与单细胞共享基因少于 50 个或物种/基因 ID 不匹配且未做同源转换；以及置换可靠性检验未通过（`p >= 0.05`）时绝不能采信 Scissor 判定结果。
+pitfalls:
+- 直接在传入矩阵上运行作者官方 R 包 `Scissor`（按其教程需为对数标准化矩阵）；Scissor 会自行构建 SNN 网络。当 Scissor 未选中任何细胞时，`reliability.test` 会把所有 AUC 判为平局 0.5 而报错或报 `p = 0`，因此封装脚本会跳过该检验并将结果标为不可靠。
+- 可靠性检验耗时较长（`n_perm × cv_folds` 次 `APML1` 拟合；400 细胞的玩具数据约耗时 ~5 分钟）：真实大数据集请上 Colab 运行。
+- 在做出任何生物学解释前，务必核查 `uns['scissor']['is_reliable']`（置换可靠性 `p < 0.05`）；不匹配或零假设 bulk 表型不会通过可靠性检验。
+- 使用 `cutoff`（默认 0.20）限制被选中细胞比例上限，保持 L1 稀疏性与图拉普拉斯平滑之间的平衡。
+benchmark:
+  sc_scissor_planted_phenotype: 预埋二分类 bulk 表型（由 Hepatocyte 对 Kupffer 细胞偏移驱动）必须准确选出 Hepatocyte/Kupffer 作为 `Scissor+`/`Scissor-`，并通过置换可靠性检验
+  sc_scissor_null_permutation_trap: 与单细胞无关联的随机 bulk 表型标签必须无法通过 Scissor 可靠性显著性检验（`is_reliable=False`），且空输入或不匹配 bulk 输入必须拒绝执行
+  public_pbmc3k_scissor_lineage: 将 10x PBMC3k 单细胞与独立留出的 T 细胞 vs 髓系伪 bulk 表型关联，必须以可靠 `p < 0.05` 选择性找回 T 细胞（`Scissor+`）与髓系细胞（`Scissor-`）

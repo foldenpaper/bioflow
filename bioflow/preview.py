@@ -10,7 +10,7 @@ A card declares what it looks like in card.yaml:
         args: {label_top: 6}              # optional keyword arguments for that function
 
 `bioflow methods --preview <card|all>` writes methods/<id>/preview.png (figures side by side, drawn with the
-active style.json, never with colours or fonts of its own). The image and methods/<id>/README.zh.md are for the
+active style.json, never with colours or fonts of its own). The image and methods/<id>/card.zh.yaml are for the
 user; agents read card.yaml and never need either.
 """
 from __future__ import annotations
@@ -83,24 +83,26 @@ def render(card_id: str, out: Path | None = None, workdir: Path | None = None) -
 
 
 def gallery_markdown() -> str:
-    """methods/GALLERY.zh.md: per slot, each card's Chinese name, one line and preview (cards with README.zh.md)."""
+    """methods/GALLERY.zh.md: per slot, each card's Chinese name, summary and preview (cards with card.zh.yaml)."""
+    from . import i18n
     rows = ["# 方法卡图库（给人看的中文版）", "",
-            "每张卡的中文说明在 `methods/<id>/README.zh.md`，预览图用该卡基准里的玩具数据画出，样式来自 style.json。",
+            "每张卡的中文说明在 `methods/<id>/card.zh.yaml`，预览图用该卡基准里的玩具数据画出，样式来自 style.json。",
             "agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery` 生成，不要手改。", ""]
-    by_slot: dict[str, list[dict]] = {}
+    by_slot: dict[str, list[tuple[dict, dict]]] = {}
     for c in M.load_cards():
-        by_slot.setdefault(c.get("slot", "?"), []).append(c)
+        zh = i18n.load_zh(c)
+        if zh:
+            by_slot.setdefault(c.get("slot", "?"), []).append((c, zh))
     for slot in sorted(by_slot):
-        cards = [c for c in by_slot[slot] if (c["_dir"] / "README.zh.md").exists()]
-        if not cards:
-            continue
-        rows += [f"## {slot}", ""]
-        for c in sorted(cards, key=lambda c: c["id"]):
-            text = (c["_dir"] / "README.zh.md").read_text(encoding="utf-8").splitlines()
-            title = next((t.lstrip("# ").strip() for t in text if t.startswith("# ")), c["id"])
-            line = next((t.strip() for t in text[1:] if t.strip() and not t.startswith(("#", "!", "|", "-", ">"))), "")
+        rows += [f"## {slot} · {i18n.slot_zh(slot)}", ""]
+        for c, zh in sorted(by_slot[slot], key=lambda pair: (not pair[0].get("default"), pair[0]["id"])):
+            title = str(zh.get("title") or c.get("title") or c["id"]).strip()
+            line = str(zh.get("summary") or zh.get("when_to_use") or c.get("when_to_use") or "").strip()
             status = c.get("status", "")
-            rows += [f"### [{title}]({c['id']}/README.zh.md) · `{c['id']}` · {status}", "", line, ""]
+            rows += [f"### [{title}]({c['id']}/card.zh.yaml) · `{c['id']}` · {status}", "", line, ""]
             if (c["_dir"] / "preview.png").exists():
                 rows += [f"![{c['id']}]({c['id']}/preview.png)", ""]
+                cap = str(zh.get("preview_caption") or "").strip()
+                if cap:
+                    rows += [cap, ""]
     return "\n".join(rows).rstrip() + "\n"

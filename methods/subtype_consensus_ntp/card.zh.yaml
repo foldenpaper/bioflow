@@ -1,0 +1,12 @@
+source_hash: cf1e8707acf4
+title: 共识聚类分子分型与最近模板预测（NTP）
+when_to_use: 通过基于自助法的共识聚类与 PAC 最优 K 选择（Wilkerson & Hayes 2010）发现稳健分子分型，并通过置换校准的最近模板预测（NTP，Hoshida 2010）将分型标签迁移到跨队列或跨平台的独立验证样本。
+when_not_to_use: 用于无监督分型发现时样本数少于 12 例的队列；或当 NTP `FDR >= 0.05` 时强行把未归类外部样本分配进某个分型（此时必须保持未分配 unassigned）。
+pitfalls:
+- "`ConsensusClusterPlus` 需按默认路径运行（层次聚类 + Pearson 距离）；在 `R >= 4.2`（包括 1.78）下若启用带特征重采样（`pFeature < 1`）的 `k-means` 路径会直接报错中止。"
+- 如果强行聚类，共识聚类对纯随机噪声也会强行分区；宣称发现新分子亚型前务必核查 PAC 与轮廓系数（`null_structure_flag=True`）。
+- 绝不降低 NTP 置换 FDR 阈值去强行归类低置信度样本；应如实报告为未分配（unassigned）。
+benchmark:
+  subtype_consensus_ntp_planted: 预埋 3 种分子亚型必须在 `K=3` 被准确发现（`ARI >= 0.90`）并通过 NTP 精准迁移到存在平台偏移的独立验证队列
+  subtype_null_and_unassigned_trap: 无结构纯噪声队列必须触发 `null_structure_flag=True`，不相关的分布外样本必须被 NTP 标为未分配（`FDR >= 0.05`），且极小或空输入必须拒绝执行
+  public_pbmc3k_pseudobulk_ntp: 真实 10x PBMC3k 谱系伪 bulk 重复拆分为发现集与带平台偏移的验证集，必须还原谱系并通过 NTP 精准迁移

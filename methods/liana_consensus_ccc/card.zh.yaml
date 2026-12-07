@@ -1,0 +1,12 @@
+source_hash: dfb5b49f523a
+title: LIANA 多方法共识配体-受体细胞通讯推断
+when_to_use: 默认的细胞间通讯分析方法：汇总多种算法（CellPhoneDB、类 CellChat、NATMI 等）得出稳健的共识排序。
+when_not_to_use: 带有生物学重复的条件组间比较：应按样本分别运行并使用 LIANA 的多样本路线（tensor 或 MOFA），而不是直接合并池化。非空间方法；空间共定位请改用槽位 06（`06_spatial_domain`）。
+pitfalls:
+- 互作打分仅为提出假设，不能直接等同于信号激活证据；需结合空间邻近性或扰动实验佐证。
+- "`specificity_rank` 是排名聚合指标，不是 p 值。在无细胞类型特异性配体或受体的基准测试中，仍有 1/3 的互作 `specificity_rank <= 0.05`（2026-12-05）。不要将其当作 p 值过滤；请结合置换 p 值（`cellphone_pvals`）以及配体、受体双方的真实表达来筛选。"
+- 必须显式传入 `resource_name` 或 `organism`（人类为 `'consensus'`，小鼠为 `'mouseconsensus'`；不隐式默认人类）。
+benchmark:
+  ccc_planted_pair: 仅在 Sender 表达配体且仅在 Receiver 表达受体的预埋通讯对必须排在第一位，且仅报出该正确方向
+  ccc_no_specific_pair: 在没有细胞类型特异性配体或受体的零假设数据下，仅允许极少数互作看似特异
+  ccc_requires_resource: 既不传 `resource_name` 也不传 `organism` 时必须拒绝执行，绝不默认人类数据库

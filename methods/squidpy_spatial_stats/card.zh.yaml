@@ -1,0 +1,8 @@
+source_hash: 0e357d74a2e5
+title: Squidpy 空间近邻、空间可变基因与邻域富集分析
+when_to_use: 任意位点或单细胞分辨率空间数据集：计算空间可变基因（Moran's I）并识别哪些细胞簇/区域彼此相邻聚集。
+when_not_to_use: 每组仅一张切片就做条件组间比较；邻域 z 分数是按切片计算的，得出条件结论前必须跨切片重复聚合。
+pitfalls:
+- Visium 每个 spot 包含多个混合细胞；除非经过去卷积，否则应按组织区域（domain）而非单个细胞类型来解读。
+benchmark:
+  spatial_domains_and_svg: 类 Visium 网格划分为中央静脉区与汇管区两半，并预埋 8 个分带（zonation）基因

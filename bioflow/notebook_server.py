@@ -377,6 +377,14 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                     from . import knowledge
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
                     return self._send(200, knowledge.method(base, q["id"]))
+                if path == "/api/method/preview":
+                    from . import knowledge
+                    q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
+                    cid = (q.get("id") or "").strip()
+                    fp = knowledge.preview_file(cid) if cid else None
+                    if fp is None:
+                        return self._send(404, {"error": "not found"})
+                    return self._send(200, fp.read_bytes(), "image/png", headers={"X-Content-Type-Options": "nosniff"})
                 if path == "/api/memory/search":
                     from . import memory
                     q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}

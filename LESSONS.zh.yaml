@@ -1,0 +1,23 @@
+header: |
+  # 经验教训
+
+  agent 开工前读 `LESSONS.md`（英文真源）。本页仅用于项目笔记本中文显示。
+items:
+- hash: 3775d45664c7
+  zh: "[2026-12-03 · agent] BioFlow 任务分两档路由：基于现有结果表或 plot_data 的轻量纯 CPU 下游任务（使用离线 `_library/_msigdb_cache` 的 GSEA/ORA、重画图、基因汇总；< 2 分钟、< 6 GB 内存）直接在本地 Python/`.venv` 运行；重算力任务（完整 PyDESeq2、scRNA/空间流程、大文件下载）上 Colab `v5e1` TPU（优先复用在线命名会话，绝不自动停机）。原因：计时审计显示本地 32.5 秒的 GSEA + 重画图在 Colab TPU 上因排队和传输花了 >20 分钟，用户批准方案 1。适用：`AGENTS.md`、`skills/colab.md`、所有 BioFlow 运行。来源：`AGENTS.md:27-48`。验证：2026-12-03。"
+- hash: c0122fdee66d
+  zh: "[2026-12-03 · human_crc_liver_metastasis_bulk] 所有双向发散配色（热图与 GSEA 排序条）必须使用 `style.json` 中克制的 5 阶 Mineral 发散色板（`#2B4C7E` -> `#7FA3C8` -> `#F3F0EA` -> `#D9967A` -> `#8C3B4A`），严禁使用 `RdYlBu_r`；任何对图形样式、色板、色阶或 `style.json` / `styles/` 的修改都必须先经用户审核并批准。原因：`v0.34.0` 全局加入了 `diverging_cmap: \"RdYlBu_r\"`，意外替换了酒红/暖灰白/深蓝 GSEA 排序条并降低了白色文字对比度；用户在 GSEA 和热图上均否决了 `RdYlBu_r` 并要求改样式前先审。适用：`style.json`、`styles/arial8_minimal.json`、`bioflow/figures.py`、`bioflow/plots.py`、`AGENTS.md`、`skills/figures.md`。来源：`style.json:149-155`。验证：2026-12-03。"
+- hash: 2b29408a8864
+  zh: "[2026-12-03 · agent] 申请 Colab 运行时时直接优先申请 `v5e1` TPU，不要在 G4 GPU 上白等 3 分钟；若 `v5e1` 不可用，先询问用户再切换到 T4/L4 或 CPU。原因：分配台账记录 G4 成功率为 0/15（全部 180 秒超时），且用户明确要求优先 `v5` TPU。适用：`AGENTS.md`、`skills/colab.md`、`bioflow/colab_monitor.py`。来源：`bioflow/colab_monitor.py:299-306`。验证：2026-12-03。"
+- hash: 1ce715adefa7
+  zh: "[2026-12-03 · agent] 严禁在运行完成或出错后自动停止或释放命名 Colab 运行时（省略 `--stop` 并避免自动停机陷阱）；保持虚拟机在线直到用户明确决定删除。原因：用户明确指示在确认删除前保持 Colab 机器存活；运行后传输失败时自动停机清空虚拟机上的产出并迫使整套重跑。适用：`AGENTS.md`、`skills/colab.md`、`bioflow-colab` 技能、所有 Colab 启动脚本。来源：`skills/colab.md:114`。验证：2026-12-03。"
+- hash: 470c5d5e5362
+  zh: "[2026-12-03 · agent] Colab 运行必须始终通过虚拟机内的 rclone（`--transfer rclone` / `auto`）在 VM 与 Google Drive 之间直传输入和结果；当本地 Mac rclone 遇到代理 TLS 错误时绝不回退到经 Mac 的 `--transfer upload`。原因：rclone 在 Google 网络下的 Colab VM 内执行（拷贝仅数秒），不走 Mac 代理；回退到 `--transfer upload` 会把大文件在 Mac 宽带上绕行两次并在 `drive_sync.py:234` 触发 30 秒空闲超时。适用：`skills/colab.md`、`bioflow/colab_monitor.py`、`bioflow/drive_sync.py`、所有 Colab 运行。来源：`bioflow/drive_sync.py:233-234`。验证：2026-12-03。"
+- hash: 09ba9da05676
+  zh: "[2026-11-28 · IR liver GSE315482] 高密度散点图（UMAP、火山图）使用小尺寸、微半透明的点；绝不用大圆点团。原因：用户审阅 Figure 1 后要求更细腻的质感。适用：所有散点图；保持使用 `style.json` 的 `point_size(n, ax)` 和 `point_alpha(n)`，仅给带标注的点加描边。"
+- hash: 153038dbb035
+  zh: "[2026-11-28 · IR liver GSE315482] 点图（dotplot）加上虚线参考线：组间加水平虚线、每组标志基因区块之间加垂直虚线。原因：用户要求加上以便一眼看清标志基因对角线。适用：`plots.dotplot(grid=True)`；plot_data 需携带 `marker_of`。"
+- hash: 3706c2851555
+  zh: "[2026-11-28 · IR liver GSE315482] 同一行的面板应宽且紧凑；标签较长的宽面板（如点图）独占一行以免挤压其它面板。原因：用户觉得原先面板太窄且间距过大。适用：`layout(rows=\"independent\")`（默认）；保存后检查是否有空白缝隙并修正布局拼版或宽比。"
+- hash: 949990d964ea
+  zh: "[2026-11-28 · IR liver GSE315482] 配色只改 `style.json`（全局课题）或课题的 `palette_lock.json`（单个课题），然后直接基于 `plot_data` 重画，不要重新计算。原因：用户希望后续能方便地调整配色。适用：所有图；严禁在画图代码里硬编码颜色。"
