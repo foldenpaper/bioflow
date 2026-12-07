@@ -20,7 +20,24 @@ def _summary(c: dict) -> dict:
             "status": c.get("status"), "default": bool(c.get("default")), "language": c.get("language"),
             "when_to_use": c.get("when_to_use"), "citation": src.get("citation"), "doi": src.get("doi"),
             "from_literature": (c.get("review") or {}).get("state") == "accepted",
-            "bench": _bench(c)}
+            "bench": _bench(c), "title_zh": _zh(c)[0], "summary_zh": next((ln for ln in _zh(c)[1].splitlines() if ln.strip()), ""), "has_preview": (c["_dir"] / "preview.png").is_file()}
+
+
+def _zh(c: dict) -> tuple[str, str]:
+    """Chinese title and body from methods/<id>/README.zh.md (for people; agents read card.yaml)."""
+    f = c["_dir"] / "README.zh.md"
+    if not f.is_file():
+        return "", ""
+    lines = f.read_text(encoding="utf-8").splitlines()
+    title = lines[0].lstrip("# ").strip() if lines and lines[0].startswith("#") else ""
+    body = [ln for ln in (lines[1:] if title else lines) if not ln.strip().startswith("![")]
+    return title, "\n".join(body).strip()
+
+
+def preview_file(card_id: str):
+    """methods/<id>/preview.png of a known card, or None."""
+    f = M.get(card_id)["_dir"] / "preview.png"
+    return f if f.is_file() else None
 
 
 def _bench(c: dict) -> dict:
@@ -95,7 +112,7 @@ def method(base, card_id: str) -> dict:
               "default_notes": notes, "code": code,
               "code_path": str(code_f.relative_to(ROOT)) if code_f.exists() else "",
               "card_yaml": (c["_dir"] / "card.yaml").read_text(encoding="utf-8"),
-              "used": None, "tables": [], "usage": usage(base, card_id)})
+              "used": None, "tables": [], "usage": usage(base, card_id), "readme_zh": _zh(c)[1]})
     return d
 
 

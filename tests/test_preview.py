@@ -31,3 +31,12 @@ def test_gallery_lists_cards_with_chinese_readme():
     for c in methods.load_cards():
         if (c["_dir"] / "README.zh.md").exists():
             assert f"`{c['id']}`" in md
+
+
+def test_notebook_shows_chinese_readme_and_preview():
+    from bioflow import knowledge, methods as M
+    s = knowledge._summary(M.get("bulk_deseq2"))
+    assert s["title_zh"] and s["summary_zh"] and s["has_preview"]
+    title, body = knowledge._zh(M.get("bulk_deseq2"))
+    assert "![" not in body and title not in body
+    assert knowledge.preview_file("bulk_deseq2").name == "preview.png"

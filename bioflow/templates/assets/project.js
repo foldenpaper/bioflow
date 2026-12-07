@@ -1286,8 +1286,8 @@ function kbMethods(){
       <a class="card mtile" href="#/kb/m/${encodeURIComponent(c.id)}">
         <div class="row" style="gap:6px;flex-wrap:wrap"><span class="badge ${esc(c.status)}" style="margin:0">${STATUS_ZH[c.status]||c.status}</span>${c.default?`<span class="badge" style="margin:0;background:var(--ink)">默认</span>`:""}${c.from_literature?`<span class="badge lit" style="margin:0">文献新增</span>`:""}${benchBadge(c.bench)}
           ${c.language==="r"?`<span class="badge" style="margin:0;background:var(--lav);color:var(--ink-deep)">R</span>`:""}</div>
-        <h3>${esc(c.title)}</h3><div class="idl">${esc(c.id)}</div>
-        <p>${esc(c.when_to_use||"")}</p>
+        <h3>${esc(c.title_zh||c.title)}</h3><div class="idl">${c.title_zh?`${esc(c.title)} · `:""}${esc(c.id)}</div>
+        <p>${esc(c.summary_zh||c.when_to_use||"")}</p>
         <div class="meta" style="margin-top:auto">${c.modalities.map(m=>`<span class="mod ${modClass(m)}">${esc(m)}</span>`).join("")}
           <span style="margin-left:auto">${c.n_projects?`用于 <b>${c.n_projects}</b> 个课题`:"未用过"}</span></div></a>`).join("")}</div>`).join("");
 }
@@ -1478,6 +1478,9 @@ async function kbMethod(id){
       <h1>${esc(c.title)}<span class="badge ${esc(c.status)}">${STATUS_ZH[c.status]||c.status}</span>${c.default?`<span class="badge" style="background:var(--ink)">默认</span>`:""}</h1>
       <div class="links"><span class="chip" style="font-family:ui-monospace,Menlo,monospace">${esc(c.id)}</span>${c.modalities.map(m=>`<span class="mod ${modClass(m)}">${esc(m)}</span>`).join("")}
         <span class="chip">${c.language==="r"?"R":"Python"}</span><span class="chip">用于 ${new Set(c.usage.map(u=>u.project)).size} 个课题</span></div></div></section>
+    ${(c.readme_zh||c.has_preview)?`<section class="card sec"><div class="hd"><h2>${esc(c.title_zh||"中文说明")} <small>中文说明和预览图只给人看；agent 读 card.yaml</small></h2></div>
+      ${c.has_preview&&!STATIC?`<img src="/api/method/preview?id=${encodeURIComponent(c.id)}" alt="预览" style="max-width:100%;display:block;margin:4px 0 14px">`:""}
+      ${c.readme_zh?`${md(c.readme_zh)}`:""}</section>`:""}
     ${cardBlock(c, "kb")}`;
 }
 document.addEventListener("click", e => {
