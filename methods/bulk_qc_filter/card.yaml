@@ -50,3 +50,11 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bul
     pass:
       outlier_flagged: "== 1"
       false_flags: "== 0"
+preview:
+  case: bulk_outlier_sample
+  figures:
+  - fn: pca
+    data: pca
+  - fn: heatmap
+    data: sample_correlation
+    args: {center: null, label: Pearson r}

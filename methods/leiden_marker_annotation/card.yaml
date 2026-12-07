@@ -60,3 +60,11 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench lei
     pass:
       lineages: "== 4"
       marker_purity: "== 1"
+preview:
+  case: sc_annotation_accuracy
+  figures:
+  - fn: embedding
+    data: umap
+    args: {color: cell_type}
+  - fn: dotplot
+    data: marker_dotplot

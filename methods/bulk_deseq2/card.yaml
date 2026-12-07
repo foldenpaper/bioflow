@@ -66,3 +66,10 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bul
     pass:
       target_log2fc: "< 0"
       target_fdr: "<= 0.05"
+preview:
+  case: bulk_planted_de
+  figures:
+  - fn: volcano
+    data: volcano
+  - fn: sample_expression
+    data: top_genes

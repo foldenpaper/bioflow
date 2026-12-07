@@ -48,3 +48,10 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench gse
       up_set_found: "== 1"
       down_set_found: "== 1"
       random_set_called: "== 0"
+preview:
+  case: gsea_planted_sets
+  figures:
+  - fn: enrichment
+    data: gsea
+  - fn: gsea_running_curves
+    args: {prefix: gsea}

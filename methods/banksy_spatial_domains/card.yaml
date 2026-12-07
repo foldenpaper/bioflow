@@ -65,3 +65,12 @@ benchmark:
   pass:
     cross_section_leakage: '== 0'
     refused_missing_markers: '== 1'
+preview:
+  case: banksy_planted_niche
+  figures:
+  - fn: spatial
+    data: spatial_domains
+    args: {color: domain}
+  - fn: embedding
+    data: umap
+    args: {color: domain}

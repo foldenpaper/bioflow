@@ -1297,28 +1297,32 @@ def qc_violin(project, data, metrics=None, sample="sample", thresholds=None, ax=
 
 
 def forest(project, data, effect="log2FoldChange", ci_low="ci_low", ci_high="ci_high",
-           label="label", ax=None, name=None):
-    """Effect-size and confidence-interval forest plot kept strictly inside axes bounds."""
+           label="label", ax=None, name=None, null=0.0, log=False, xlabel=None):
+    """Effect-size and confidence-interval forest plot kept strictly inside axes bounds.
+
+    null is the no-effect value (0 for log fold changes, 1 for hazard or odds ratios, with log=True so that
+    HR 0.5 and 2 sit at the same distance from 1); colour follows the side of null, not the sign."""
     df = load_plot_data(project, data).dropna(subset=[effect, ci_low, ci_high])
     h_mm = max(50, 20 + 6.5 * len(df))
     fig, ax, own = _start(ax, "double", h_mm)
     pal = palette_lock(project, "regulation", ["Up", "Down", "NS"])
+    null = float(null)
+    tr = (lambda v: np.log2(np.asarray(v, dtype=float))) if log else (lambda v: np.asarray(v, dtype=float))
+    e, lo_v, hi_v, z = tr(df[effect]), tr(df[ci_low]), tr(df[ci_high]), float(tr([null])[0])
     y = np.arange(len(df))
     row_cols = []
-    for _, r in df.iterrows():
-        sig = (float(r["padj"]) < 0.05) if "padj" in df and pd.notna(r["padj"]) else (
-            float(r[ci_low]) > 0 or float(r[ci_high]) < 0
-        )
-        row_cols.append(pal["Up"] if sig and float(r[effect]) > 0 else pal["Down"] if sig and float(r[effect]) < 0 else pal["NS"])
-    for idx, (_, r) in enumerate(df.iterrows()):
-        ax.hlines(idx, float(r[ci_low]), float(r[ci_high]), color=row_cols[idx], lw=lock()["lines"]["data_line_pt"])
-    ax.scatter(df[effect], y, color=row_cols, s=22, linewidths=0, zorder=3)
+    for i, (_, r) in enumerate(df.iterrows()):
+        sig = (float(r["padj"]) < 0.05) if "padj" in df and pd.notna(r["padj"]) else (lo_v[i] > z or hi_v[i] < z)
+        row_cols.append(pal["Up"] if sig and e[i] > z else pal["Down"] if sig and e[i] < z else pal["NS"])
+    for idx in range(len(df)):
+        ax.hlines(idx, lo_v[idx], hi_v[idx], color=row_cols[idx], lw=lock()["lines"]["data_line_pt"])
+    ax.scatter(e, y, color=row_cols, s=22, linewidths=0, zorder=3)
     ax.set_yticks(y, df[label].astype(str))
     ax.invert_yaxis()
-    ax.set_xlabel(effect)
-    _ref_line(ax, "v", 0)
-    lo = min(float(df[ci_low].min()), 0.0) if len(df) else -1.0
-    hi = max(float(df[ci_high].max()), 0.0) if len(df) else 1.0
+    ax.set_xlabel(xlabel or (f"{effect} (log$_2$ scale)" if log else effect))
+    _ref_line(ax, "v", z)
+    lo = min(float(lo_v.min()), z) if len(df) else z - 1.0
+    hi = max(float(hi_v.max()), z) if len(df) else z + 1.0
     span = max(hi - lo, 0.5)
     if "padj" in df and len(df):
         x_right = hi + 0.34 * span
@@ -1328,6 +1332,9 @@ def forest(project, data, effect="log2FoldChange", ci_low="ci_low", ci_high="ci_
                     fontsize=lock()["fonts"]["size_pt"]["annotation"])
     else:
         ax.set_xlim(lo - 0.08 * span, hi + 0.08 * span)
+    if log:  # label the ticks in ratio units
+        ticks = [t for t in ax.get_xticks() if lo - 0.08 * span <= t <= hi + 0.04 * span and float(t).is_integer()]
+        ax.set_xticks(ticks, [f"{2.0 ** t:g}" for t in ticks])
     return _finish(fig, ax, own, project, name or data)
 
 
