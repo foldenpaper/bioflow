@@ -1,5 +1,5 @@
 id: multiomics_joint_pca
-title: Multiple Factor Analysis (block-balanced joint PCA + RV permutation test)
+title: Multiple Factor Analysis (FactoMineR MFA + RV test)
 slot: 23_multiomics
 modalities:
 - bulk RNA-seq
@@ -9,21 +9,29 @@ status: verified
 default: false
 language: python
 implementation:
-  kind: generic
+  kind: wrapper
+  package: R FactoMineR MFA, coeffRV (CRAN)
 when_to_use: Matched biological samples assayed across two or more omics layers with complete log-scale measurements.
 when_not_to_use: Unmatched cohorts, < 3 shared biological samples, or causal claims from cross-block correlation.
 requires:
   packages:
-  - scikit-learn>=1.3
   - scipy>=1.10
+  r_packages:
+  - FactoMineR
+  r_install: install.packages("FactoMineR")
 inputs:
 - "Primary AnnData and `blocks` dict {name: AnnData} sharing biological sample IDs in obs_names"
 outputs:
 - results/tables/joint_pca.csv, results/tables/joint_rv.csv, results/tables/joint_variance.csv, plot data joint_pca
+pitfalls:
+- Sample scores, per-block coordinates (Lg) and the RV test come from FactoMineR via official.R; blocks are standardized groups (type "s").
+- The RV p value is FactoMineR coeffRV's analytical test; before v0.56 it was a 199-permutation test (floored at 0.005). `permutations` and `seed` are accepted and ignored.
+- Constant features are dropped before MFA.
 source:
   citation: "Abdi H, Williams LJ, Valentin D. Multiple factor analysis: principal component analysis for multitable and multiblock data sets. WIREs Comput Stat 5(2):149-179 (2013)"
   doi: 10.1002/wics.1246
-  repo: https://scikit-learn.org/
+  software: Le, Josse & Husson, J Stat Softw 25(1), 2008 (FactoMineR), doi 10.18637/jss.v025.i01
+  repo: https://cran.r-project.org/package=FactoMineR
 benchmark:
 - case: multiomics_joint_pca_toy
   tier: toy
