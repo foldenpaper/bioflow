@@ -38,7 +38,7 @@ outputs:
 - uns['bayesprism'] (cell_types, fractions_df, Z_deconvolved, updated_psi)
 - results/tables/bayesprism_fractions.csv and plot_data/bayesprism_fractions.csv (when project is provided)
 pitfalls:
-- 2026-12-06 switched to the official R BayesPrism: the toy benchmark fails (fraction r 0.73 < 0.95) because new.prism's default outlier filter (genes over 1% of reads in over 10% of mixtures) removes the marker genes of the 275-gene toy; with outlier_cut=1 r = 0.99. Kept the official defaults and moved the card back to contract; a realistic-size benchmark is needed to re-verify.
+- 2026-12-06 switched to the official R BayesPrism: the toy benchmark fails (fraction r 0.42 with the case's short chain, 0.73 with the default 1000-step chain; needs 0.95; same on Colab 2026-12-07) because new.prism's default outlier filter (genes over 1% of reads in over 10% of mixtures) removes the marker genes of the 275-gene toy; with outlier_cut=1 r = 0.99. Kept the official defaults and moved the card back to contract; a realistic-size benchmark is needed to re-verify.
 - Never pass log-normalized bulk or reference matrices to BayesPrism; the multinomial observation likelihood strictly assumes additive linear mRNA proportions.
 - Reference cell types must cover all major populations in the bulk tissue; inspect bayesprism_theta_cv for posterior uncertainty.
 source:
