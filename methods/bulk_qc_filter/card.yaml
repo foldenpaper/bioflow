@@ -7,7 +7,8 @@ status: verified
 default: true
 language: python
 implementation:
-  kind: generic
+  kind: wrapper
+  package: R edgeR filterByExpr + DESeq2 vst/plotPCA (Bioconductor)
 when_to_use: Every bulk RNA-seq count matrix (samples x genes, raw integer counts) before differential
   expression. Flags samples with low depth or poor correlation to the rest and drops genes too low to test.
 when_not_to_use: 'Normalized values only (FPKM, TPM, log values): DESeq2 needs raw counts; find the raw
@@ -19,27 +20,34 @@ requires:
   - sample
   - condition
   packages:
-  - decoupler>=2.0
+  - anndata
+  r_packages:
+  - edgeR
+  - DESeq2
+  r_install: BiocManager::install(c("edgeR", "DESeq2"))
 inputs:
 - AnnData, one row per biological sample, .X raw counts, obs['sample'], obs['condition']
 outputs:
-- layers['counts'] (filtered raw counts), layers['log_cpm'], obsm['X_pca'], obs flags
+- layers['counts'] (filtered raw counts), layers['log_cpm'], layers['vst'], obsm['X_pca'], obs flags
 - results/tables/qc_summary.csv (one row per sample, with a flag column)
 - plot data pca, sample_correlation
 pitfalls:
 - Flagged samples are kept; the recipe raises a notify decision so the user can drop them. Never drop a
   sample silently because it does not fit the hypothesis.
-- PCA on the 500 most variable log-CPM genes, like DESeq2 plotPCA; a strong PC1 split by batch means the
-  batch must enter the DE design.
-- The expression filter follows edgeR filterByExpr (CPM in at least the smallest group's size).
+- PCA is DESeq2 plotPCA (blind VST, 500 most variable genes, prcomp) computed in R; sample correlations use
+  the same VST. A strong PC1 split by batch means the batch must enter the DE design.
+- The expression filter is edgeR::filterByExpr itself (group = condition).
+- Before v0.56 the PCA and correlations used log2(CPM+1); on weak, small cohorts (an 11-sample real cohort)
+  PC1 correlated only 0.66 with plotPCA and one sample was flagged that the VST does not flag. Re-check
+  any sample dropped on an old flag.
 source:
   citation: Chen, Lun & Smyth, F1000Research, 2016 (filterByExpr, edgeR QL pipeline); Love, Huber & Anders,
     Genome Biol, 2014 (DESeq2 PCA QC)
   doi: 10.12688/f1000research.8987.2
   pmid: ''
-  repo: https://github.com/saezlab/decoupler-py
+  repo: https://bioconductor.org/packages/edgeR ; https://bioconductor.org/packages/DESeq2
 receipts:
-  test: tests/test_bulk.py::test_bulk_qc_flags_planted_outlier
+  test: tests/test_bulk.py::test_bulk_qc_flags_planted_outlier; tests/test_bulk_official.py
   verified_on: '2026-11-29: Python 3.13 (anndata 0.12, decoupler 2.3, pydeseq2 0.7), toy data with a planted
     outlier'
   versions: {}
