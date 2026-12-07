@@ -183,6 +183,7 @@ def main(argv=None):
     a.add_argument("--resume", action="store_true", help="resume from the deepest matching stage checkpoint")
     a.add_argument("--checkpoint", action="store_true", help="save per-stage checkpoints during prefix execution")
     a.add_argument("--no-reflect", action="store_true", help="skip post-run reflection and auto-retry")
+    a.add_argument("--probe", action="store_true", help="run Phase-0 fatal-flaw plan probe without full compute")
 
     a = sub.add_parser("reflect", help="independent post-run reflection, quality review, and recurring-lesson proposals")
     a.add_argument("project", nargs="?", help="project folder (omit when using --propose across --base)")
@@ -997,6 +998,11 @@ def main(argv=None):
         return
     if args.cmd == "run":
         from . import plan as pl, recipes
+        if args.probe:
+            from . import probe
+            res = probe.probe_plan(pl.load(args.project), args.project)
+            print(probe.format_text(res))
+            sys.exit(1 if res["status"] == "block" else 0)
         res = recipes.run_plan(args.project, pl.load(args.project), args.data, args.only,
                                args.quick, args.force, reflect=not args.no_reflect,
                                checkpoint=args.checkpoint, resume=args.resume)
