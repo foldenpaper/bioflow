@@ -84,6 +84,41 @@ def test_tf_activity_finds_planted_regulator(bulk):
     assert t.loc["TF_NULL", "padj"] > 0.05
 
 
+def test_tf_activity_no_double_bh(tmp_path):
+    """decoupler>=2.0 dc.mt.ulm() already returns BH FDR; verify raw pvalue and single-pass padj."""
+    import anndata as ad
+    from bioflow import enrich
+
+    rng = np.random.default_rng(123)
+    n_genes = 520
+    genes = [f"G{i}" for i in range(n_genes)]
+    stat_vals = rng.normal(size=n_genes)
+    # Include exact-zero entries so empty=True column dropping inside decoupler is exercised
+    stat_vals[-20:] = 0.0
+    net_dict = {}
+    # 5 moderately enriched regulators + 15 null regulators (20 total)
+    for r in range(20):
+        targets = genes[r * 20 : r * 20 + 20]
+        if r < 5:
+            stat_vals[r * 20 : r * 20 + 20] += 1.05
+        net_dict[f"TF_{r:02d}"] = {g: 1.0 for g in targets}
+
+    a = ad.AnnData(X=np.zeros((2, n_genes)))
+    a.uns["bulk_de"] = pd.DataFrame({"gene": genes, "stat": stat_vals})
+    a = methods.run("tf_pathway_activity", a, tf_net=net_dict, pathway_net=None, tmin=5)
+    t = a.uns["tf_activity"].set_index("source")
+
+    # 1. padj must match single-pass BH of raw pvalue (no double-BH distortion)
+    single_bh = enrich.bh(t["pvalue"].to_numpy())
+    assert np.allclose(t["padj"].to_numpy(), single_bh, atol=1e-5)
+    # 2. Raw pvalue must be strictly smaller than BH padj for the top regulator
+    assert t.iloc[0]["pvalue"] < t.iloc[0]["padj"]
+    # 3. Planted moderate regulators survive single-pass BH (< 0.05) and would have been inflated by double-BH
+    planted_padj = t.loc[[f"TF_{r:02d}" for r in range(5)], "padj"]
+    assert (planted_padj < 0.05).all()
+    assert (enrich.bh(t["padj"].to_numpy()) > t["padj"].to_numpy() + 1e-4).any()
+
+
 def test_deconvolution_recovers_fractions(bulk):
     proj, a = bulk
     ref = toydata.make_sc(cells_per_sample=150)

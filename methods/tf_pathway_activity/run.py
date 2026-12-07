@@ -1,7 +1,9 @@
 """Univariate linear model (decoupler ULM) of the DE statistic on weighted regulons / footprints."""
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
+from scipy import stats
 
 from bioflow import enrich
 from bioflow.figures import save_plot_data
@@ -29,9 +31,20 @@ def run(adata, project=None, **params):
             net = enrich.match_case(net0, v.columns)
             if "weight" not in net:
                 net["weight"] = 1.0
-            es, pv = dc.mt.ulm(v, net, tmin=p["tmin"])
-            t = pd.DataFrame({"source": es.columns, "score": es.iloc[0].values, "pvalue": pv.iloc[0].values})
-            t["padj"] = enrich.bh(t["pvalue"])
+            es, padj_df = dc.mt.ulm(v, net, tmin=p["tmin"])
+            scores = es.iloc[0].to_numpy(dtype=float)
+            # decoupler>=2.0 dc.mt.ulm() drops all-zero columns (empty=True) and already applies
+            # single-pass BH FDR to its second return value; reconstruct exact two-sided raw
+            # Student-t p-values and never apply BH a second time.
+            n_var = int(np.count_nonzero(v.iloc[0].to_numpy(dtype=float)))
+            df = max(n_var - 2, 1)
+            raw_p = 2.0 * stats.t.sf(np.abs(scores), df=df)
+            t = pd.DataFrame({
+                "source": es.columns,
+                "score": scores,
+                "pvalue": raw_p,
+                "padj": padj_df.iloc[0].to_numpy(dtype=float),
+            })
             t = t.assign(_a=-t["score"].abs()).sort_values(["padj", "pvalue", "_a"]).drop(columns="_a").reset_index(drop=True)
             res.setdefault(kind, {})[group] = t
             if project is not None:

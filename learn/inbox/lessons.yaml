@@ -20,3 +20,20 @@
   state: pending
   proposed: '2026-11-29'
   proposed_by: agent
+- id: in_decoupler_2_0_dc_mt_ulm_and_all_non_m
+  text: In decoupler>=2.0, dc.mt.ulm() (and all non-mlm methods via _Method._run) already returns BH-adjusted
+    FDR as its second output; never apply a second BH correction on top of it, and reconstruct raw ULM
+    two-sided p-values from Student-t with df = n_nonzero_genes - 2
+  why: decoupler 2.3.1 applies _fdr_bh_axis1_numba inside _Method._run() for every method except mlm and
+    drops all-zero columns under empty=True. Applying enrich.bh() or multipletests(..., method='fdr_bh')
+    a second time on dc.mt.ulm() output caused double-BH distortion, inflating CollecTRI TF FDRs and falsely
+    suppressing 27/29 genuinely significant TFs (e.g., SP1, FOXF1, STAT5A, SP3, RUNX1, PPARGC1A, NFKB)
+    in the merged 21-sample guinea pig sclera analysis
+  applies_to: tf_pathway_activity, gsea_prerank, decoupler>=2.0 enrichment/activity scripts
+  source: methods/tf_pathway_activity/run.py:32-34; guinea_pig_myopia_violet_light_bulk/topics/merged_guinea_pig_cohort
+    run 20261206T145441Z-7a54
+  found_by: antigravity
+  origin: agent
+  state: pending
+  proposed: '2026-12-07'
+  proposed_by: agent

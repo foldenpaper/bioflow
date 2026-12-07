@@ -31,6 +31,7 @@ outputs:
 pitfalls:
 - PROGENy uses the top 500 footprint genes per pathway by default (decoupler); the score is a t-value.
 - Activity is inferred from targets, not measured; a TF up by activity may be flat at mRNA level.
+- In decoupler>=2.0, dc.mt.ulm() returns BH-adjusted FDR as its second output (padj); never apply BH a second time. Raw two-sided p-values are reconstructed from the ULM t-statistic (df = n_nonzero_genes - 2).
 source:
   citation: Badia-i-Mompel et al., Bioinform Adv, 2022 (decoupler); Müller-Dott et al., Nucleic Acids Res,
     2023 (CollecTRI); Schubert et al., Nat Commun, 2018 (PROGENy)
