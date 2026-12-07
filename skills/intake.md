@@ -21,24 +21,15 @@ rather than a single file. This is always step 1.
    ```
    This creates `projects/<slug>/` with `literature/papers.json`,
    `data/datasets.csv` and a drafted `plan.md`.
-3. **Read the literature.** For the top reviews and recent studies, read abstracts and,
-   where possible, full text. Use literature plugins first (PubMed, bioRxiv, Consensus MCP
-   or Antigravity extensions); add any important paper they find that intake missed to
-   `papers.json` with `found_by`. Fall back to `python -m bioflow pubmed` without plugins. Fill section 1 of the plan.
-   Every mechanism bullet carries a PMID that is in `papers.json`.
-4. **Screen datasets.** Open each candidate GEO page or its summary and keep only those with:
-   the right model or tissue, at least 2 biological replicates per group where a
-   condition comparison is planned, and downloadable counts (or raw reads if the user
-   accepts realignment). Fill "Selected datasets" and "Exclusion notes".
-   Profile every shortlisted series instead of judging by eye:
-   `python -m bioflow profile GSE… GSE… --organism "Mus musculus"`. It reads the full GEO
-   record and reports per modality the condition and batch factors, biological replicates
-   with usable files, which `bioflow.io` reader opens them, and a 0–100 score with reasons.
-   Samples without per-sample files (series-only archives, SRA reads only) are listed.
+3. **Read the literature and build the 5 + 20 genealogy.** Start by anchoring **≤5 Genesis** mainline papers (any year, not limited to the last 5 years—trace foundational citations from reviews or textbooks to capture *What / Why / How / biological invariant*) plus **~10–20 Spark** branch papers (each adding a new dimension or leaving an explicit gap). Then inspect abstracts and full texts of the recent studies using literature plugins first (`PubMed`, `bioRxiv`, `Consensus` MCP or Antigravity extensions); add any important missed paper to `papers.json` with `found_by`. Fall back to `python -m bioflow pubmed` without plugins. Fill Sections 1 and 2 of `plan.md`, declaring `Objective function`, `Gap design` (Type A Capability vs Type B Cognitive switches across the 9 dimensions), and `Ideal-to-feasible downgrade`. Every mechanism bullet carries a PMID in `papers.json`.
+4. **Screen datasets in 2D (`Readiness × Scientific Leverage`).** Profile every shortlisted series instead of judging by eye:
+   `python -m bioflow profile GSE… GSE… --organism "Mus musculus"`. It reports both the technical readiness `score` (0–100: files, replicates, batch) and `scientific_leverage` (`timecourse`, `perturbation`, `multimodal_paired`, `spatial_structure`, `clinical_extreme` + quadrant).
+   - Keep datasets with the right model/tissue and `>= 2` biological replicates per comparison group (plus downloadable counts or raw reads if the user accepts realignment).
+   - Prioritize `primary_high_leverage` and `high_leverage_needs_prep` (do NOT drop multi-batch/timecourse/perturbation/paired spatial series solely because technical readiness is below 70—use clean single-timepoint `validation_clean` datasets as external validation cohorts rather than the primary discovery core). Fill "Selected datasets" and "Exclusion notes".
 5. **Draft the executable plan.**
    `python -m bioflow plan <project> --gse <chosen GSEs> --organism "<organism>" --topic "<topic>"`
    writes `plan.yaml`: one block per dataset with its sample sheet, contrast, recipe
-   (`sc_condition`, `spatial_condition`, `bulk_condition`, `omics_condition`) and default parameters. Then fill what only you can
+   (`sc_condition`, `spatial_condition`, `bulk_condition`, `omics_condition`) and default parameters. Record optional `design` metadata (`objective_tier`, `cognitive_dims`, `ideal_to_feasible`, `genesis_papers`) in `plan.yaml` when planning a mechanism/high-impact study; `python -m bioflow plan <project> --check` prints non-blocking `advisories` (such as `mechanical_scan_risk` if `tier_a` has zero cognitive switches and zero leverage tags). Then fill what only you can
    judge: `annotation.markers` / `domains.markers` for this tissue (a dict or a built-in set),
    condition labels if the short ones are unclear, `de.exclude` for contaminant cell types,
    a spatial `gradient` if the tissue has one (liver zonation, cortex layers, crypt–villus).
