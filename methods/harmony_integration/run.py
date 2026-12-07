@@ -12,7 +12,13 @@ def _harmony(adata, key: str, seed: int) -> None:
         from anndata.acc import A
         sc.pp.harmony_integrate(adata, A.obs[key], use=A.obsm["X_pca"], out=A.obsm["X_pca_harmony"], rng=seed)
     else:
-        sc.external.pp.harmony_integrate(adata, key=key, random_state=seed)
+        # same call as sc.external.pp.harmony_integrate, which transposes Z_corr; harmonypy >= 2 already
+        # returns it cells x PCs, so orient it by shape instead
+        import harmonypy
+        import numpy as np
+        z = np.asarray(harmonypy.run_harmony(adata.obsm["X_pca"].astype(np.float64), adata.obs, key,
+                                             random_state=seed).Z_corr)
+        adata.obsm["X_pca_harmony"] = z if z.shape[0] == adata.n_obs else z.T
 
 
 def run(adata, project=None, **params):
