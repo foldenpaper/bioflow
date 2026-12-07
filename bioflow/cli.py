@@ -74,6 +74,9 @@ def main(argv=None):
     a.add_argument("--keyword")
     a.add_argument("--status", choices=["draft", "contract", "verified"])
     a.add_argument("--check", action="store_true", help="validate all cards")
+    a.add_argument("--index", action="store_true", help="rewrite methods/INDEX.md (one line per card)")
+    a.add_argument("--preview", metavar="CARD", help="draw methods/<id>/preview.png from the card's toy case ('all')")
+    a.add_argument("--gallery", action="store_true", help="rewrite methods/GALLERY.zh.md (Chinese, for people)")
 
     a = sub.add_parser("adhoc", help="temporary ad-hoc code (<topic>/adhoc/<step>/run.py) and card promotion")
     asub = a.add_subparsers(dest="acmd", required=True)
@@ -1067,6 +1070,25 @@ def main(argv=None):
             problems = methods.check_all()
             print(json.dumps(problems or {"ok": len(methods.load_cards())}, indent=2))
             sys.exit(1 if problems else 0)
+        if args.index:
+            out = methods.CARDS / "INDEX.md"
+            out.write_text(methods.index_markdown(), encoding="utf-8")
+            print(f"wrote {out}")
+            return
+        if args.preview or args.gallery:
+            from . import preview
+            ids = ([c["id"] for c in methods.load_cards() if preview.spec(c)] if args.preview == "all"
+                   else [args.preview] if args.preview else [])
+            for cid in ids:
+                try:
+                    print(f"wrote {preview.render(cid)}")
+                except Exception as e:  # one broken preview must not stop the rest
+                    print(f"{cid}: preview failed: {type(e).__name__}: {e}", file=sys.stderr)
+            if args.gallery:
+                out = methods.CARDS / "GALLERY.zh.md"
+                out.write_text(preview.gallery_markdown(), encoding="utf-8")
+                print(f"wrote {out}")
+            return
         for c in methods.search(args.modality, args.slot, args.keyword, args.status):
             star = "*" if c.get("default") else " "
             print(f"{c['slot']}\t{star} {c['id']}\t{c['status']}\t{c['title']}")

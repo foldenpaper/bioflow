@@ -102,6 +102,12 @@ def run_case(card: dict, spec: dict, workdir: Path, cache: dict) -> dict:
         if r_miss:
             out["skipped"] = "; ".join(r_miss)
             return out
+    elif (card.get("requires") or {}).get("r_packages") and (card.get("implementation") or {}).get("kind") == "wrapper":
+        from . import rcall
+        r_miss = rcall.missing(card["requires"]["r_packages"])
+        if r_miss:
+            out["skipped"] = "missing R packages: " + ", ".join(r_miss)
+            return out
     t0 = time.time()
     try:
         values = bench_cases.REGISTRY[name]["fn"](dict(spec.get("params") or {}), workdir, cache)

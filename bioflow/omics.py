@@ -111,38 +111,40 @@ def moderated_t(
     *,
     max_total_df: float | None = None,
 ) -> pd.DataFrame:
-    """Y: samples x features (NaN allowed; such features are fit on their observed samples).
+    """limma lmFit + eBayes (the authors' R package, through bioflow/r/limma_de.R).
 
-    Returns coef (log2 fold change), t, p, df_total, AveExpr per feature."""
+    Y: samples x features (NaN allowed; limma fits such features on their observed samples).
+    Returns log2FoldChange (the coefficient), moderated t, p, BH padj, AveExpr, df, s2_prior, d0.
+    `max_total_df` caps the total degrees of freedom used for the p-value (BioFlow's guard for
+    compositional data, where features are not independent); limma's t is unchanged."""
+    from pathlib import Path
+
+    from . import rcall
+    Y = np.asarray(Y, dtype=float)
+    design = np.asarray(design, dtype=float)
     n, m = Y.shape
-    beta = np.full(m, np.nan)
-    s2 = np.full(m, np.nan)
-    dfr = np.zeros(m)
-    unscaled = np.full(m, np.nan)
-    patterns = pd.Series([tuple(np.isnan(Y[:, j])) for j in range(m)])
-    for pat, idx in patterns.groupby(patterns).groups.items():
-        obs = ~np.asarray(pat)
-        Xd = design[obs]
-        if obs.sum() <= np.linalg.matrix_rank(Xd) or np.linalg.matrix_rank(Xd) < design.shape[1]:
-            continue
-        cols = np.asarray(list(idx))
-        Yo = Y[np.ix_(obs, cols)]
-        XtXi = np.linalg.pinv(Xd.T @ Xd)
-        B = XtXi @ Xd.T @ Yo
-        res = Yo - Xd @ B
-        d = obs.sum() - design.shape[1]
-        beta[cols] = B[coef]
-        s2[cols] = (res ** 2).sum(axis=0) / d
-        dfr[cols] = d
-        unscaled[cols] = np.sqrt(XtXi[coef, coef])
-    d0, s0 = fit_f_dist(s2, dfr)
-    post = s0 if np.isinf(d0) else (d0 * s0 + dfr * s2) / (d0 + dfr)
-    t = beta / (unscaled * np.sqrt(post))
-    cap = float(max_total_df) if max_total_df is not None else float(dfr[dfr > 0].sum())
-    df_total = np.minimum(dfr + d0, cap) if np.isfinite(d0) else np.full(m, cap)
-    p = 2 * stats.t.sf(np.abs(t), df_total)
-    return pd.DataFrame({"log2FoldChange": beta, "stat": t, "pvalue": p, "padj": bh(p),
-                         "AveExpr": np.nanmean(Y, axis=0), "df": df_total, "s2_prior": s0, "d0": d0})
+    rows = [f"s{i}" for i in range(n)]
+    feats = [f"f{j}" for j in range(m)]
+    r_coef = design.shape[1] if coef == -1 else (coef % design.shape[1]) + 1
+    Yz = np.where(np.isnan(Y), 0.0, Y)  # NaN goes through a separate mask (Matrix Market has no NA)
+    res = rcall.run_script(Path(__file__).parent / "r" / "limma_de.R",
+                           {"Y": rcall.matrix(Yz, rows, feats, dense=True),
+                            "mask": np.isnan(Y).astype(int).tolist(),
+                            "design": pd.DataFrame(design, index=rows,
+                                                   columns=[f"c{i}" for i in range(design.shape[1])])},
+                           {"coef": int(r_coef)}, packages=("limma",), tag="limma")
+    tt = res["tables"]["tt"].reindex(feats)
+    t = tt["t"].to_numpy(dtype=float)
+    df_total = tt["df_total"].to_numpy(dtype=float)
+    p = tt["P.Value"].to_numpy(dtype=float)
+    if max_total_df is not None:
+        df_total = np.minimum(df_total, float(max_total_df))
+        p = 2 * stats.t.sf(np.abs(t), df_total)
+    s0 = float(tt["s2_prior"].iloc[0]) if len(tt) else float("nan")
+    d0 = float(tt["df_prior"].iloc[0]) if len(tt) else float("nan")
+    return pd.DataFrame({"log2FoldChange": tt["logFC"].to_numpy(dtype=float), "stat": t, "pvalue": p,
+                         "padj": bh(p), "AveExpr": np.nanmean(Y, axis=0), "df": df_total,
+                         "s2_prior": s0, "d0": d0})
 
 
 def de_outputs(adata, res: pd.DataFrame, project, sample_key="sample", condition_key="condition",

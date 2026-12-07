@@ -8,6 +8,8 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: generic
 when_to_use: Compare replicate-backed feature-level differential tables from two matched-contrast omics layers (e.g. RNA vs protein).
 when_not_to_use: Unmatched contrasts, single-replicate summaries, or causal claims from cross-layer correlation.
 requires:

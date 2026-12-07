@@ -6,6 +6,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R spacexr (RCTD); linear_wls_nnls backend is a BioFlow reimplementation
 when_to_use: >
   Multi-cell spatial transcriptomics spots (10x Visium, Slide-seq, Stereo-seq bins) paired
   with an annotated same-species, same-tissue scRNA-seq or snRNA-seq reference. Accounts for
@@ -37,6 +40,7 @@ outputs:
 - uns['rctd_deconvolution'] (backend_used, cell_types, n_genes, platform_gamma/RCTD metadata)
 - results/tables/spatial_deconvolution.csv (when project is provided)
 pitfalls:
+- The default backend is spacexr::RCTD and stops when R/spacexr is missing; the linear_wls_nnls approximation runs only when asked for (backend='linear_wls_nnls' or 'auto').
 - ALWAYS deconvolve in linear count/CP10K space, NEVER in log1p space: linear mRNA mixing is non-additive after log transformation, inflating error and bleeding into absent cell types (Avila Cobos et al. 2020; Cable et al. 2022).
 - Cross-platform references (especially snRNA-seq vs Visium) suffer strong gene-specific capture shifts (nuclear lncRNAs vs cytoplasmic mRNAs); platform-effect correction (RCTD fitBulk or composition-matched bulk gamma scaling) is essential and must be estimated after matching cell-type composition.
 - spacexr::Reference prohibits '/' in cell-type labels and requires >= 25 cells per type (CELL_MIN_INSTANCE); this card sanitizes labels automatically and records any dropped rare types in uns.

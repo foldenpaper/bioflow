@@ -1,6 +1,6 @@
 id: scissor_phenotype_cells
 title: Bulk phenotype-to-single-cell subpopulation mapping (Scissor)
-slot: 12_composition
+slot: 17_phenotype_link
 modalities:
 - scRNA-seq
 - snRNA-seq
@@ -9,6 +9,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R Scissor (sunduanchen/Scissor)
+origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Identifying phenotype-associated single-cell subpopulations (Scissor+ and Scissor- cells) by
   integrating single-cell transcriptomes with bulk RNA-seq clinical phenotypes (binary response,
@@ -28,6 +32,10 @@ requires:
   - scipy
   - sklearn
   - anndata
+  r_packages:
+  - Scissor
+  - Seurat
+  - preprocessCore
 inputs:
 - Single-cell AnnData, bulk expression matrix (AnnData or samples x genes DataFrame), and phenotype vector/Surv array
 outputs:
@@ -35,6 +43,8 @@ outputs:
 - uns['scissor'] (summary, alpha, lam, reliability_stat, reliability_p, is_reliable)
 - results/tables/scissor_cells.csv, scissor_summary.csv, and plot_data/scissor_cells.csv (when project is provided)
 pitfalls:
+- Runs the authors' R Scissor on the matrix as given (log-normalized, as in its tutorial); Scissor builds the SNN network itself. When Scissor selects no cell, reliability.test would report p = 0 (every AUC ties at 0.5), so the wrapper skips it and marks the result unreliable.
+- The reliability test is slow (n_perm x cv_folds APML1 fits; about 5 min for 400 cells on the toy): run on Colab for real data.
 - Always check uns['scissor']['is_reliable'] (permutation reliability p < 0.05) before biological interpretation; mismatched or null bulk phenotypes fail reliability testing.
 - Use cutoff (default 0.20) to bound the selected cell share so L1 sparsity and graph Laplacian smoothing remain balanced.
 source:

@@ -25,7 +25,7 @@ POTENCY_LABELS = [
 
 DEFAULTS = dict(
     species="human",        # "human" | "mouse"
-    backend="auto",         # "auto" | "cytotrace2" | "gcs"
+    backend="cytotrace2",   # "cytotrace2" (official weights) | "gcs" (BioFlow) | "auto" (opt-in fallback to gcs)
     group_key=None,
     layer=None,
     min_gene_overlap=500,

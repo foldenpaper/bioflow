@@ -10,6 +10,9 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: generic
+  package: statsmodels
 when_to_use: >
   Clinical cohorts (e.g., TCGA, immunotherapy trials, longitudinal follow-up) with right-censored
   time-to-event outcomes (overall survival, progression-free survival) comparing categorical groups
@@ -67,3 +70,9 @@ benchmark:
     false_positive_share: '<= 0.05'
     ph_violation_detected: '== 1'
     invalid_refused: '== 1'
+preview:
+  case: survival_planted_hazard
+  figures:
+  - fn: forest
+    data: survival_hr
+    args: {effect: hr, label: feature, 'null': 1, log: true, xlabel: Hazard ratio (log scale)}

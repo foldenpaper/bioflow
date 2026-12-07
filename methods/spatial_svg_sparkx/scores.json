@@ -23,10 +23,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.2,
+   "seconds": 3.8,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T11:44:52+00:00"
+   "date": "2026-12-06T15:02:55+00:00"
   },
   "spatial_sparkx_null_and_section_trap": {
    "case": "spatial_sparkx_null_and_section_trap",
@@ -50,10 +50,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.5,
+   "seconds": 6.0,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T11:44:52+00:00"
+   "date": "2026-12-06T15:02:55+00:00"
   },
   "public_visium_sparkx_svg": {
    "case": "public_visium_sparkx_svg",
@@ -79,6 +79,15 @@
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T15:02:55+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "spatial_sparkx_planted_svg": "pass",
+    "spatial_sparkx_null_and_section_trap": "pass"
+   }
+  },
   {
    "date": "2026-12-06T11:44:52+00:00",
    "bioflow": "0.50.0",

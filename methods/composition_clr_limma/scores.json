@@ -18,10 +18,10 @@
     }
    },
    "ok": true,
-   "seconds": 1.0,
+   "seconds": 2.6,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:00:49+08:00"
+   "date": "2026-12-06T14:50:19+00:00"
   },
   "composition_absolute_shift": {
    "case": "composition_absolute_shift",
@@ -40,10 +40,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.0,
+   "seconds": 2.7,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:00:49+08:00"
+   "date": "2026-12-06T14:50:19+00:00"
   },
   "composition_one_replicate": {
    "case": "composition_one_replicate",
@@ -57,10 +57,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.0,
+   "seconds": 0.2,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:00:49+08:00"
+   "date": "2026-12-06T14:50:19+00:00"
   },
   "composition_null": {
    "case": "composition_null",
@@ -74,10 +74,10 @@
     }
    },
    "ok": true,
-   "seconds": 1.4,
+   "seconds": 107.7,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:00:49+08:00"
+   "date": "2026-12-06T14:50:19+00:00"
   },
   "composition_depth_confounded_null": {
    "case": "composition_depth_confounded_null",
@@ -96,13 +96,25 @@
     }
    },
    "ok": true,
-   "seconds": 0.1,
+   "seconds": 5.3,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:00:49+08:00"
+   "date": "2026-12-06T14:50:19+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T14:50:19+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "composition_expansion": "pass",
+    "composition_absolute_shift": "pass",
+    "composition_one_replicate": "pass",
+    "composition_null": "pass",
+    "composition_depth_confounded_null": "pass"
+   }
+  },
   {
    "date": "2026-12-02T18:00:49+08:00",
    "bioflow": "0.37.0",

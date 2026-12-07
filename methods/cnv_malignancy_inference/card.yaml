@@ -7,6 +7,9 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: generic
+origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Inferring large-scale chromosomal copy-number gains and losses across scRNA-seq cells relative
   to diploid non-malignant reference populations (using chromosome-ordered moving-window gene

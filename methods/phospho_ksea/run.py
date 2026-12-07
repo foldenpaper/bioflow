@@ -1,4 +1,4 @@
-"""Pure-Python exact Wiredja et al. (2017, Bioinformatics 33:3489) KSEA z-score + BH FDR."""
+"""KSEA kinase activity (Casado 2013; Wiredja et al. 2017) through the authors' R package KSEAapp (official.R)."""
 from __future__ import annotations
 
 import re
@@ -6,9 +6,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 
-from bioflow import enrich, provenance
+from bioflow import methods, provenance, rcall
 from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
@@ -127,35 +126,28 @@ def run(
     if net.empty:
         raise ValueError("no kinase substrates overlap measured phosphosites")
 
-    rows = []
-    for kinase, grp in net.groupby("kinase", sort=True):
-        sites = grp["site"].tolist()
-        m = len(sites)
-        if m < min_substrates:
-            continue
-        vals = x.loc[sites].to_numpy(dtype=float)
-        mean_s = float(np.mean(vals))
-        enr = mean_s - mean_p
-        z = float(enr * np.sqrt(m) / sd_p)
-        pval = float(2.0 * stats.norm.sf(abs(z)))
-        rows.append(
-            {
-                "kinase": str(kinase),
-                "term": str(kinase),
-                "set": str(kinase),
-                "n_substrates": int(m),
-                "mean_substrate_lfc": mean_s,
-                "enrichment": enr,
-                "score": z,
-                "pvalue": pval,
-                "substrates": ";".join(sorted(sites)),
-            }
-        )
-    if not rows:
+    px = pd.DataFrame({"gene": [i.split("_")[0] for i in x.index], "residue": [i.split("_")[1] for i in x.index],
+                       "lfc": x.to_numpy(dtype=float)})
+    net_in = pd.DataFrame({"kinase": net["kinase"].to_numpy(), "gene": [i.split("_")[0] for i in net["site"]],
+                           "residue": [i.split("_")[1] for i in net["site"]]})
+    res = rcall.call(methods.get("phospho_ksea"), {"net": net_in, "px": px}, {})
+    sc = res["tables"]["scores"]
+    sc = sc[sc["m"] >= int(min_substrates)]
+    if sc.empty:
         raise ValueError(f"no kinases have >= {min_substrates} measured substrates")
-
-    scores = pd.DataFrame(rows)
-    scores["padj"] = enrich.bh(scores["pvalue"])
+    subs = net.groupby("kinase")["site"].apply(lambda v: ";".join(sorted(set(v))))
+    scores = pd.DataFrame({
+        "kinase": sc["kinase"].astype(str).to_numpy(),
+        "n_substrates": sc["m"].astype(int).to_numpy(),
+        "mean_substrate_lfc": sc["mS"].to_numpy(dtype=float),
+        "enrichment": sc["mS"].to_numpy(dtype=float) - mean_p,
+        "score": sc["z.score"].to_numpy(dtype=float),
+        "pvalue": sc["p.value"].to_numpy(dtype=float),   # KSEAapp: one-sided pnorm(-|z|)
+        "padj": sc["FDR"].to_numpy(dtype=float),          # KSEAapp: p.adjust(method = "fdr")
+    })
+    scores["term"] = scores["kinase"]
+    scores["set"] = scores["kinase"]
+    scores["substrates"] = scores["kinase"].map(subs).fillna("")
     scores = (
         scores.assign(_abs=-scores["score"].abs())
         .sort_values(["padj", "pvalue", "_abs"])

@@ -7,26 +7,26 @@
    "why": "Planted bulk mixtures with simulated platform gene-scaling bias must recover true cell-type fractions (r >= 0.95, MAE <= 0.04) and deconvolved cell-type expression (r >= 0.90)",
    "metrics": {
     "fraction_correlation": {
-     "value": 0.9929,
+     "value": 0.4186,
      "rule": ">= 0.95",
-     "ok": true
+     "ok": false
     },
     "fraction_mae": {
-     "value": 0.0141,
+     "value": 0.126,
      "rule": "<= 0.04",
-     "ok": true
+     "ok": false
     },
     "deconv_expr_corr": {
-     "value": 0.9947,
+     "value": 0.9838,
      "rule": ">= 0.90",
      "ok": true
     }
    },
-   "ok": true,
-   "seconds": 0.6,
+   "ok": false,
+   "seconds": 59.7,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T12:24:44+00:00"
+   "date": "2026-12-06T15:04:40+00:00"
   },
   "bulk_bayesprism_input_trap": {
    "case": "bulk_bayesprism_input_trap",
@@ -48,7 +48,7 @@
    "seconds": 0.4,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T12:24:44+00:00"
+   "date": "2026-12-06T15:04:40+00:00"
   },
   "public_pbmc3k_bayesprism": {
    "case": "public_pbmc3k_bayesprism",
@@ -74,6 +74,15 @@
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T15:04:40+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "bulk_bayesprism_planted_and_bias": "fail",
+    "bulk_bayesprism_input_trap": "pass"
+   }
+  },
   {
    "date": "2026-12-06T12:24:44+00:00",
    "bioflow": "0.50.0",

@@ -55,7 +55,7 @@ def _null(params, workdir, cache):
 
 CARD = {
     "id": "arena_toy", "title": "Arena toy", "slot": "01_qc_preprocessing", "modalities": ["scRNA-seq"],
-    "status": "contract", "default": False, "language": "python", "when_to_use": "tests", "when_not_to_use": "real data",
+    "status": "contract", "default": False, "language": "python", "implementation": {"kind": "generic"}, "when_to_use": "tests", "when_not_to_use": "real data",
     "requires": {}, "inputs": ["toy"], "outputs": ["obs['hit']"], "source": {"repo": "https://example.org/toy"},
     "benchmark": [
         {"case": "arena_planted", "tier": "toy", "why": "find the planted cells", "pass": {"recall": ">= 0.8"}},

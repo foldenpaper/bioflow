@@ -1,7 +1,7 @@
 """NetBID2 sample-level hidden driver activity inference and differential activity testing.
 
-Pure-Python faithful implementation of the NetBID2 core workflow (Dong et al.,
-Nature Communications 14:2581, 2023; doi:10.1038/s41467-023-38335-6):
+NetBID2 core workflow (Dong et al., Nature Communications 14:2581, 2023; doi:10.1038/s41467-023-38335-6);
+activity comes from the authors' R package (NetBID2::cal.Activity via official.R), DA from limma:
   1. Load context-specific TF and/or SIG interactomes (SJARACNe consensus_network_ncol_.txt,
      generic signed weighted edge tables, dicts, or BioFlow library resources) and merge
      TF/SIG drivers with NetBID2's `_TF` / `_SIG` suffixes (`merge_TF_SIG.network`).
@@ -24,7 +24,7 @@ import numpy as np
 import pandas as pd
 from scipy import sparse, stats
 
-from bioflow import enrich, methods, omics, provenance
+from bioflow import enrich, methods, omics, provenance, rcall
 from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
@@ -386,7 +386,7 @@ def calculate_activity(
     min_targets: int = 5,
     max_targets: int | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Exact pure-Python equivalent of NetBID2 `cal.Activity()`.
+    """Driver activity with NetBID2 `cal.Activity()` (R package, official.R); overlap filters stay in Python.
 
     Args:
         X: expression matrix (samples x genes), log-normalized (NaN allowed).
@@ -411,18 +411,13 @@ def calculate_activity(
     if var_str.duplicated().any():
         raise ValueError("expression matrix contains duplicate gene identifiers")
 
-    # Match NetBID2 cal.Activity: column-wise (per-sample) z-standardization BEFORE target subsetting
+    # NetBID2 cal.Activity z-standardizes each sample across all measured genes (do.std); check that it can
     if std:
-        n_obs_valid = np.sum(np.isfinite(X), axis=1)
-        if np.any(n_obs_valid < 2):
+        if np.any(np.sum(np.isfinite(X), axis=1) < 2):
             raise ValueError("each sample must have at least two finite measured genes for z-standardization")
-        means = np.nanmean(X, axis=1)
         sds = np.nanstd(X, axis=1, ddof=1)
         if not np.all(np.isfinite(sds) & (sds > 0.0)):
             raise ValueError("each sample must have positive finite expression variance for z-standardization")
-        Z = (X - means[:, None]) / sds[:, None]
-    else:
-        Z = X.copy()
 
     # Align network target gene names against measured var_names (exact first, then case-insensitive fallback)
     exact_set = set(var_str)
@@ -455,41 +450,16 @@ def calculate_activity(
     cols_j = net["target"].map(gene_to_idx).to_numpy(dtype=int)
     n_drv, n_ov = len(drivers), len(ov_genes)
 
-    B = sparse.csr_matrix((np.ones(len(net), dtype=float), (rows_i, cols_j)), shape=(n_drv, n_ov))
-    if es_method == "weightedmean":
-        w_vals = net["weight"].to_numpy(dtype=float)
-        W = sparse.csr_matrix((w_vals, (rows_i, cols_j)), shape=(n_drv, n_ov))
-    else:
-        W = B
-
-    col_pos = var_str.get_indexer(ov_genes)
-    Z_ov = Z[:, col_pos]  # samples x n_ov
-    has_nan = bool(np.isnan(Z_ov).any())
-
-    if has_nan:
-        valid = (~np.isnan(Z_ov)).astype(float)
-        Z_fill = np.where(np.isnan(Z_ov), 0.0, Z_ov)
-        denom = valid @ B.T  # samples x n_drv
-    else:
-        Z_fill = Z_ov
-        denom = np.broadcast_to(np.asarray(B.sum(axis=1)).ravel()[None, :], (Z_ov.shape[0], n_drv))
-
-    with np.errstate(invalid="ignore", divide="ignore"):
-        if es_method in ("weightedmean", "mean"):
-            num = Z_fill @ W.T
-            act = np.where(denom > 0.0, num / denom, np.nan)
-        elif es_method == "absmean":
-            num = np.abs(Z_fill) @ W.T
-            act = np.where(denom > 0.0, num / denom, np.nan)
-        else:  # maxmean (NetBID2 lines 1769-1780)
-            Z_pos = np.where(Z_fill > 0.0, Z_fill, 0.0)
-            Z_neg = np.where(Z_fill < 0.0, Z_fill, 0.0)
-            m_pos = np.where(denom > 0.0, (Z_pos @ W.T) / denom, np.nan)
-            m_neg = np.where(denom > 0.0, (Z_neg @ W.T) / denom, np.nan)
-            diff_abs = np.abs(m_pos) - np.abs(m_neg)
-            act = np.where(diff_abs > 0.0, m_pos, np.where(diff_abs < 0.0, m_neg, 0.0))
-            act = np.where(denom > 0.0, act, np.nan)
-
+    _ = rows_i, cols_j, n_drv, n_ov
+    if np.isnan(X).any():
+        raise ValueError("NetBID2 cal.Activity cannot take missing values (its do.std drops them); impute or filter first")
+    w = net["weight"].to_numpy(dtype=float)
+    edges = pd.DataFrame({"driver": net["driver"].astype(str).to_numpy(), "target": net["target"].astype(str).to_numpy(),
+                          "MI": np.abs(w), "spearman": np.where(w < 0, -1.0, 1.0)})
+    expr = pd.DataFrame(X, index=obs_names.astype(str), columns=var_str)
+    res = rcall.call(methods.get("netbid2_driver_activity"), {"net": edges, "expr": expr},
+                     {"es_method": es_method, "std": bool(std)})
+    act = res["tables"]["activity"].reindex(index=obs_names.astype(str), columns=drivers).to_numpy(dtype=float)
     act_df = pd.DataFrame(act, index=obs_names.astype(str), columns=drivers)
     return act_df, net
 

@@ -1,21 +1,18 @@
 """Consensus clustering molecular subtyping and Nearest Template Prediction (NTP).
 
-Discovery: bootstrap consensus clustering (Wilkerson & Hayes, Bioinformatics 2010)
-with Proportion of Ambiguous Clustering (PAC) and consensus silhouette k-selection,
-plus marker template extraction.
-Prediction: Hoshida (PLoS ONE 2010) scale/shift-invariant cosine Nearest Template
-Prediction with per-sample gene-label permutation p-values and BH FDR filtering.
+Discovery: consensus clustering by the authors' Bioconductor package ConsensusClusterPlus (hierarchical, Pearson;
+Wilkerson & Hayes 2010), then BioFlow's K choice (PAC + consensus silhouette) and marker templates.
+Prediction: Nearest Template Prediction (Hoshida 2010) by CMScaller::ntp (cosine, permutation p, FDR).
 """
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
 from scipy import sparse, stats
-from sklearn.cluster import KMeans
-from sklearn.metrics import adjusted_rand_score, silhouette_score
-from statsmodels.stats.multitest import multipletests
+from sklearn.metrics import silhouette_score
 
 from bioflow import genes as G
+from bioflow import methods, rcall
 from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
@@ -60,11 +57,17 @@ def _consensus_discover(X: np.ndarray, var_names: pd.Index, p: dict):
     sig = np.where(sig > 1e-8, sig, 1.0)
     Z = (X_top - mu) / sig
 
-    rng = np.random.default_rng(int(p["seed"]))
     n_reps = max(10, int(p["n_reps"]))
     m_item = max(4, int(round(float(p["p_item"]) * n_obs)))
-    m_feat = max(4, int(round(float(p["p_feature"]) * n_top)))
     lo_b, hi_b = float(p["pac_bounds"][0]), float(p["pac_bounds"][1])
+    k_values = [int(k) for k in p["k_range"] if 2 <= int(k) < m_item]
+    if not k_values:
+        raise ValueError("no valid K in k_range for consensus clustering")
+    sample_ids = [f"s{i}" for i in range(n_obs)]
+    ccp = rcall.call(methods.get("subtype_consensus_ntp"),
+                     {"Z": pd.DataFrame(Z, index=sample_ids)},
+                     {"step": "consensus", "max_k": max(k_values), "k_values": k_values, "reps": n_reps,
+                      "p_item": float(p["p_item"]), "p_feature": float(p["p_feature"]), "seed": int(p["seed"])})
 
     k_rows = []
     best_k = None
@@ -72,28 +75,12 @@ def _consensus_discover(X: np.ndarray, var_names: pd.Index, p: dict):
     best_labels = None
     best_consensus = None
 
-    for k in p["k_range"]:
-        k_int = int(k)
-        if k_int < 2 or k_int >= m_item:
-            continue
-        co_assign = np.zeros((n_obs, n_obs), dtype=float)
-        co_count = np.zeros((n_obs, n_obs), dtype=float)
-        for rep in range(n_reps):
-            items = np.sort(rng.choice(n_obs, size=m_item, replace=False))
-            feats = np.sort(rng.choice(n_top, size=m_feat, replace=False))
-            sub = Z[np.ix_(items, feats)]
-            km = KMeans(n_clusters=k_int, n_init=5, random_state=int(p["seed"]) + rep * 17 + k_int)
-            cl = km.fit_predict(sub)
-            same = (cl[:, None] == cl[None, :]).astype(float)
-            co_assign[np.ix_(items, items)] += same
-            co_count[np.ix_(items, items)] += 1.0
-
-        M = np.divide(co_assign, np.maximum(co_count, 1.0))
-        np.fill_diagonal(M, 1.0)
+    for k_int in k_values:
+        M = ccp["tables"][f"cm{k_int}"].to_numpy(dtype=float)
         tri = M[np.triu_indices(n_obs, k=1)]
         pac = float(np.mean((tri > lo_b) & (tri < hi_b)))
-        # Final labels from consensus matrix rows
-        final_cl = KMeans(n_clusters=k_int, n_init=10, random_state=int(p["seed"]) + k_int).fit_predict(1.0 - M)
+        # ConsensusClusterPlus's own final classes (hierarchical clustering of the consensus matrix)
+        final_cl = ccp["tables"][f"cl{k_int}"].reindex(sample_ids)["cluster"].to_numpy(dtype=int) - 1
         sil_c = float(silhouette_score(1.0 - M, final_cl, metric="precomputed")) if len(np.unique(final_cl)) > 1 else 0.0
         # Silhouette on z-scored expression for biological separation check
         sil_expr = float(silhouette_score(Z, final_cl)) if len(np.unique(final_cl)) > 1 else 0.0
@@ -176,54 +163,35 @@ def _ntp_predict(X: np.ndarray, var_names: pd.Index, obs_names: pd.Index, templa
     if len(union_idx) < 4:
         raise ValueError("fewer than 4 template genes matched adata.var_names")
 
-    pos_in_union = {g_idx: pos for pos, g_idx in enumerate(union_idx)}
-    G_u = len(union_idx)
-    K_c = len(classes)
-    T_mat = np.zeros((G_u, K_c), dtype=float)
-    for c_i, cls in enumerate(classes):
-        for g_idx in class_indices[cls]:
-            T_mat[pos_in_union[g_idx], c_i] = 1.0
-    t_norms = np.linalg.norm(T_mat, axis=0, keepdims=True)
-    if np.any(t_norms <= 1e-12):
-        raise ValueError("at least one subtype template had zero matched genes in adata.var_names")
-    T_unit = T_mat / t_norms
-
-    # Cross-cohort standardization: if >= 10 samples, standardize features then standardize each sample;
-    # for small/single-sample input, standardize per sample across template genes.
+    # CMScaller::ntp expects row-wise centred and scaled features: standardize genes across samples when
+    # there are enough samples (>= 10); a small cohort goes in as given.
     X_u = X[:, union_idx].astype(float)
     if X_u.shape[0] >= 10:
         g_mu = X_u.mean(axis=0, keepdims=True)
         g_sd = np.where(X_u.std(axis=0, keepdims=True) > 1e-8, X_u.std(axis=0, keepdims=True), 1.0)
         X_u = (X_u - g_mu) / g_sd
-
-    # Per-sample row normalization makes cosine similarity invariant to affine platform shifts!
-    s_mu = X_u.mean(axis=1, keepdims=True)
-    X_c = X_u - s_mu
-    s_norm = np.linalg.norm(X_c, axis=1, keepdims=True)
-    X_unit = np.divide(X_c, np.where(s_norm > 1e-12, s_norm, 1.0))
-
-    cos_sim = X_unit @ T_unit
-    cos_dist = 1.0 - cos_sim
-    best_c_idx = np.argmin(cos_dist, axis=1)
-    min_dist = cos_dist[np.arange(len(X_u)), best_c_idx]
-
-    rng = np.random.default_rng(int(seed))
-    n_p = max(100, int(n_perm))
-    perm_min_dists = np.empty((len(X_u), n_p), dtype=float)
-    for b in range(n_p):
-        perm = rng.permutation(G_u)
-        sim_b = X_unit[:, perm] @ T_unit
-        dist_b = 1.0 - sim_b
-        perm_min_dists[:, b] = np.min(dist_b, axis=1)
-
-    pvals = (1.0 + np.sum(perm_min_dists <= min_dist[:, None] + 1e-12, axis=1)) / (1.0 + n_p)
-    fdr = multipletests(pvals, method="fdr_bh")[1]
-    pred = np.where(fdr < float(fdr_thresh), np.asarray([classes[i] for i in best_c_idx], dtype=object), "unassigned")
+    vn = var_names.astype(str)
+    u_genes = [str(vn[j]) for j in union_idx]
+    tmpl_class = [c for c in classes for _ in class_indices[c]]
+    tmpl_probe = [str(vn[j]) for c in classes for j in class_indices[c]]
+    if any(not class_indices[c] for c in classes):
+        raise ValueError("at least one subtype template had zero matched genes in adata.var_names")
+    sids = [str(o) for o in obs_names]
+    r = rcall.call(methods.get("subtype_consensus_ntp"),
+                   {"X": pd.DataFrame(X_u, index=sids, columns=u_genes), "tmpl_class": tmpl_class,
+                    "tmpl_probe": tmpl_probe},
+                   {"step": "ntp", "n_perm": max(100, int(n_perm)), "seed": int(seed)})["tables"]["ntp"].reindex(sids)
+    nearest = r["prediction"].astype(str).to_numpy()
+    dist_cols = [f"d.{c}" for c in classes]
+    min_dist = r[dist_cols].min(axis=1).to_numpy(dtype=float)
+    pvals = r["p.value"].to_numpy(dtype=float)
+    fdr = r["FDR"].to_numpy(dtype=float)
+    pred = np.where(fdr < float(fdr_thresh), nearest.astype(object), "unassigned")
 
     df = pd.DataFrame({
         "sample_id": obs_names.astype(str),
         "predicted_subtype": pred,
-        "nearest_subtype": [classes[i] for i in best_c_idx],
+        "nearest_subtype": nearest,
         "cosine_distance": np.round(min_dist, 4),
         "pval": pvals,
         "fdr": fdr,

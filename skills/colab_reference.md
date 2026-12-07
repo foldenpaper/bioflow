@@ -88,3 +88,26 @@ pkill -f "tail -f $W/dm.in"
 ```
 Then set `BIOFLOW_PROJECTS=/content/drive/MyDrive/bioflow_projects` and run with `--transfer none` (nothing to move). The mount lasts only for that VM.
 
+
+## Official packages the method cards call (install once per VM)
+
+Since v0.53.0 the rewritten cards call the authors' own packages (`implementation.kind: wrapper` in card.yaml);
+a card whose R package is missing is skipped by `bioflow bench` with "missing R packages", never silently
+replaced. Colab's Ubuntu image ships R; the Debian/Ubuntu `r-bioc-*` / `r-cran-*` binaries are the fastest route.
+
+```bash
+apt-get install -y -q r-base-core r-cran-matrix r-cran-jsonlite r-cran-remotes liblapack-dev libblas-dev gfortran \
+  r-bioc-limma r-bioc-gsva r-bioc-aucell r-bioc-slingshot r-bioc-consensusclusterplus r-bioc-preprocesscore \
+  r-bioc-biocneighbors r-cran-seurat
+Rscript -e 'BiocManager::install(c("UCell","tradeSeq","KSEAapp"), update=FALSE, ask=FALSE)'
+# GitHub-only packages: clone and install_local (the GitHub API may be rate limited on the VM)
+for r in xzhoulab/SPARK PaulingLiu/ROGUE sunduanchen/Scissor Danko-Lab/BayesPrism Lothelab/CMScaller jyyulab/NetBID; do
+  git clone -q --depth 1 https://github.com/$r.git /tmp/gh_$(basename $r)
+done
+Rscript -e 'for (d in c("/tmp/gh_SPARK","/tmp/gh_ROGUE","/tmp/gh_Scissor","/tmp/gh_BayesPrism/BayesPrism","/tmp/gh_CMScaller","/tmp/gh_NetBID")) remotes::install_local(d, upgrade="never")'
+pip install commot pybanksy cytotrace2-py   # Python packages used by spatial_ccc_commot, banksy_spatial_domains, cytotrace2_potency
+```
+
+NetBID2 depends on about 30 Bioconductor/CRAN packages (DESeq2, GEOquery, biomaRt, ComplexHeatmap, MCMCglmm,
+msigdbr, …); install those first with apt or BiocManager. Check what a card still lacks with
+`python -c "from bioflow import rcall, methods; print(rcall.missing(methods.get('<card>')['requires']['r_packages']))"`.

@@ -18,10 +18,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.9,
+   "seconds": 3.6,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:42:23+08:00"
+   "date": "2026-12-06T15:49:54+00:00"
   },
   "phospho_ksea_null": {
    "case": "phospho_ksea_null",
@@ -29,16 +29,16 @@
    "why": "null phosphoproteome across 40 seeds stays calibrated after BH correction",
    "metrics": {
     "null_rejection_rate": {
-     "value": 0.075,
+     "value": 0.125,
      "rule": "<= 0.10",
-     "ok": true
+     "ok": false
     }
    },
-   "ok": true,
-   "seconds": 1.3,
+   "ok": false,
+   "seconds": 110.6,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:42:23+08:00"
+   "date": "2026-12-06T15:49:54+00:00"
   },
   "phospho_ksea_reversed": {
    "case": "phospho_ksea_reversed",
@@ -52,10 +52,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.1,
+   "seconds": 5.7,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:42:23+08:00"
+   "date": "2026-12-06T15:49:54+00:00"
   },
   "phospho_ksea_mismatch": {
    "case": "phospho_ksea_mismatch",
@@ -69,13 +69,24 @@
     }
    },
    "ok": true,
-   "seconds": 0.1,
+   "seconds": 0.5,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:42:23+08:00"
+   "date": "2026-12-06T15:49:54+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T15:49:54+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "phospho_ksea_planted": "pass",
+    "phospho_ksea_null": "fail",
+    "phospho_ksea_reversed": "pass",
+    "phospho_ksea_mismatch": "pass"
+   }
+  },
   {
    "date": "2026-12-02T18:42:23+08:00",
    "bioflow": "0.38.0",

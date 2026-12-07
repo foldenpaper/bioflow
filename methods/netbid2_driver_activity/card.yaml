@@ -8,6 +8,9 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R NetBID2 (jyyulab/NetBID)
 when_to_use: >
   Bulk RNA-seq, proteomics, or matched multi-omics cohorts when you want sample-level regulatory
   activity scores and replicate-level Differential Activity (DA) for both transcription factors (TF)
@@ -32,6 +35,8 @@ requires:
   min_reps_per_group: 2
   packages:
   - scipy>=1.10
+  r_packages:
+  - NetBID2
 inputs:
 - AnnData with log-normalized expression (layers['log_cpm'] or continuous log-scale .X), obs['sample'], obs['condition'], and optional covariates (e.g. batch, pair_patient)
 - "Context-specific interactome: `tf_network` and/or `sig_network` (merged with _TF / _SIG suffixes), or unified `network` — SJARACNe `consensus_network_ncol_.txt` (source, target, MI, spearman), generic signed weighted CSV/TSV/DataFrame, dict, or library:<id>"
@@ -45,7 +50,7 @@ pitfalls:
 - "In-sample circularity (double-dipping): reconstructing SJARACNe on the pooled case+control cohort and then testing case vs control DA on the same samples inflates MI and DA significance. Prefer an external context-matched network (e.g. NetBID2's prebuilt TCGA/GTEx networks, such as TCGA COADREAD.T n=568 for CRC) or reconstruct within a single homogeneous tissue state (N > 20 recommended; ideally >= 100)."
 - "Bulk tissue/organ composition confounding: NetBID2's curated SIG list (~10,586 genes) includes secreted plasma/metabolic/tissue-specific proteins (e.g. ALB, FGA, APOB). Comparing bulk tumors from different host organs (e.g. liver metastasis vs primary colon tumor) produces massive parenchyma-driven false driver hits unless paired with tumor-purity / deconvolution checks."
 - "Multiple testing: NetBID2's R default plots display unadjusted P.Value across 2,000-10,000+ TF/SIG drivers; BioFlow always ranks and gates by BH FDR (padj) and enforces covariate/paired linear designs (e.g. ~ batch + condition or ~ pair_patient + condition)."
-- "Pure-Python faithful implementation of NetBID2 cal.Activity (weightedmean/mean/absmean/maxmean, per-sample ddof=1 z-standardization), limma empirical Bayes DA (bioflow.omics.moderated_t), and Stouffer/Fisher combineDE; SJARACNe network reconstruction itself remains an external/Colab Tier-2 step (jyyulab/SJARACNe), and MCMCglmm BID ordinal models are not replicated here."
+- "Activity comes from the authors' R NetBID2::cal.Activity (official.R; weightedmean = MI x sign(spearman)); DA from limma (bioflow.omics.moderated_t); Stouffer/Fisher combineDE stays in Python. NetBID2 loads about 30 packages, so each call costs ~15 s of R start-up; it refuses missing values (its do.std drops them). SJARACNe network reconstruction itself remains an external/Colab Tier-2 step (jyyulab/SJARACNe), and MCMCglmm BID ordinal models are not replicated here."
 - "Activity aggregates indirect as well as direct co-regulated targets and assumes driver expression varied in the network-building cohort; individual targets are secondary results and candidate hidden drivers require experimental validation."
 source:
   citation: "Dong X, Ding L, Thrasher A, et al. NetBID2 provides comprehensive hidden driver analysis. Nat Commun 14:2581 (2023); Khatamian A, Paull EO, Califano A, Yu J. SJARACNe: a scalable software tool for gene network reverse engineering from big data. Bioinformatics 35(12):2165-2166 (2019)"

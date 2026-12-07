@@ -1,11 +1,8 @@
-"""BANKSY spatially informed domain segmentation (Singhal et al., Nature Genetics 2024).
+"""BANKSY spatial domains (Singhal et al., Nature Genetics 2024) with the authors' pybanksy package.
 
-Constructs the per-section augmented cell-microenvironment feature matrix combining:
-  - scaled intrinsic expression Z (weight sqrt(1 - lambda_param)),
-  - Gaussian distance-weighted neighborhood mean M0 (m = 0 harmonic),
-  - Azimuthal Gabor Filter local gradient magnitude M1 (m = 1 harmonic),
-strictly isolated within each spatial section (`library_id` / `sample`), followed by PCA,
-Leiden clustering, and marker-program domain naming compatible with `spatial_condition`.
+pybanksy builds the BANKSY matrix (own expression, neighbourhood mean m=0, azimuthal Gabor filter m=1) separately
+for each section (`library_id` / `sample`), so no neighbourhood crosses sections; BioFlow then runs PCA, Leiden and
+marker-program domain naming compatible with `spatial_condition`.
 """
 from __future__ import annotations
 
@@ -23,7 +20,7 @@ from bioflow.project import table_path
 DEFAULTS = dict(
     lambda_param=0.8,
     k_geom=15,
-    agf_weight=0.5,
+    nbr_weight_decay="scaled_gaussian",  # pybanksy default; max_m = 1 (AGF), weights 1-lambda : 2/3 lambda : 1/3 lambda
     n_pcs=20,
     resolution=0.5,
     n_neighbors=15,
@@ -56,51 +53,38 @@ def _resolve_library_key(adata, library_key: str | None) -> str | None:
     return None
 
 
-def _section_banksy_blocks(Z_sec: np.ndarray, coords: np.ndarray, k_geom: int) -> tuple[np.ndarray, np.ndarray]:
-    """Compute Gaussian-weighted neighborhood mean (m=0) and azimuthal Gabor magnitude (m=1) for one section."""
-    from sklearn.neighbors import NearestNeighbors
+def _section_banksy(X_sec: np.ndarray, coords: np.ndarray, genes: list[str], k_geom: int, lam: float,
+                    decay: str) -> tuple[np.ndarray, np.ndarray]:
+    """pybanksy (prabhakarlab/Banksy_py) on one section: returns the lambda-weighted BANKSY matrix and M0 (m=0)."""
+    import contextlib
+    import io
 
-    n = Z_sec.shape[0]
-    if n <= 1:
-        zeros = np.zeros_like(Z_sec, dtype=np.float32)
-        return zeros, zeros
-    k = min(max(int(k_geom), 1), n - 1)
-    nn = NearestNeighbors(n_neighbors=k + 1, metric="euclidean")
-    nn.fit(coords)
-    dists, idx = nn.kneighbors(coords)
-    nbr_dists = dists[:, 1:]
-    nbr_idx = idx[:, 1:]
+    import anndata as ad
+    from banksy.embed_banksy import generate_banksy_matrix
+    from banksy.initialize_banksy import initialize_banksy
 
-    med_d = float(np.median(nbr_dists[:, 0]))
-    sigma = med_d if med_d > 1e-8 else float(np.mean(nbr_dists) + 1e-6)
-    raw_w = np.exp(-0.5 * (nbr_dists / sigma) ** 2)
-    row_sums = raw_w.sum(axis=1, keepdims=True)
-    row_sums = np.where(row_sums > 0, row_sums, 1.0)
-    w_norm = raw_w / row_sums
-
-    rows = np.repeat(np.arange(n), k)
-    cols = nbr_idx.ravel()
-    W0 = sparse.csr_matrix((w_norm.ravel(), (rows, cols)), shape=(n, n))
-    M0 = np.asarray(W0 @ Z_sec, dtype=np.float32)
-
-    dx = coords[nbr_idx, 0] - coords[:, [0]]
-    dy = coords[nbr_idx, 1] - coords[:, [1]]
-    theta = np.arctan2(dy, dx)
-    w_cos = (w_norm * np.cos(theta)).ravel()
-    w_sin = (w_norm * np.sin(theta)).ravel()
-    W_cos = sparse.csr_matrix((w_cos, (rows, cols)), shape=(n, n))
-    W_sin = sparse.csr_matrix((w_sin, (rows, cols)), shape=(n, n))
-    g_cos = np.asarray(W_cos @ Z_sec, dtype=np.float32)
-    g_sin = np.asarray(W_sin @ Z_sec, dtype=np.float32)
-    M1 = np.sqrt(g_cos * g_cos + g_sin * g_sin, dtype=np.float32)
-    return M0, M1
+    sub = ad.AnnData(X_sec.astype(np.float64), var=pd.DataFrame(index=genes))
+    sub.obs["x"], sub.obs["y"] = coords[:, 0], coords[:, 1]
+    sub.obsm["coord_xy"] = coords
+    k = min(max(int(k_geom), 1), sub.n_obs - 1)
+    with contextlib.redirect_stdout(io.StringIO()):
+        bd = initialize_banksy(sub, ("x", "y", "coord_xy"), num_neighbours=k, nbr_weight_decay=decay, max_m=1,
+                               plt_edge_hist=False, plt_nbr_weights=False, plt_agf_angles=False, plt_theta=False)
+        bd, bm = generate_banksy_matrix(sub, bd, [lam], max_m=1, verbose=False)
+    G = len(genes)
+    raw = np.asarray(bd[decay]["norm_counts_concatenated"], dtype=np.float64)
+    M = np.asarray(bm.X, dtype=np.float64)
+    # pybanksy z-scores every column; a constant column (sd 0 up to rounding) comes out NaN/inf/huge: set it to 0
+    const = raw.std(axis=0) <= 1e-9 * np.maximum(1.0, np.abs(raw).max(axis=0))
+    M[:, const] = 0.0
+    M = np.where(np.isfinite(M), M, 0.0).astype(np.float32)
+    return M, raw[:, G:2 * G]
 
 
-def _scale_block(block: np.ndarray) -> np.ndarray:
-    mean = block.mean(axis=0, keepdims=True)
-    sd = block.std(axis=0, keepdims=True)
-    sd = np.where(sd > 1e-8, sd, 1.0)
-    return ((block - mean) / sd).astype(np.float32)
+def _pybanksy_version() -> str:
+    from importlib.metadata import version
+
+    return version("pybanksy")
 
 
 def run(adata, project=None, **params):
@@ -132,36 +116,26 @@ def run(adata, project=None, **params):
     var_mask = adata.var["highly_variable"].to_numpy(dtype=bool) if use_hvg else np.ones(adata.n_vars, dtype=bool)
     X_sub = adata.X[:, var_mask]
     X_dense = X_sub.toarray().astype(np.float32) if sparse.issparse(X_sub) else np.asarray(X_sub, dtype=np.float32)
-    Z = _scale_block(X_dense)
 
     lib_col = _resolve_library_key(adata, p["library_key"])
-    M0 = np.zeros_like(Z, dtype=np.float32)
-    M1 = np.zeros_like(Z, dtype=np.float32)
-    if lib_col is None:
-        M0, M1 = _section_banksy_blocks(Z, coords_2d, int(p["k_geom"]))
-    else:
-        sec_vals = adata.obs[lib_col].astype(str).to_numpy()
-        for sec in dict.fromkeys(sec_vals):
-            mask = sec_vals == sec
-            m0_s, m1_s = _section_banksy_blocks(Z[mask], coords_2d[mask], int(p["k_geom"]))
-            M0[mask] = m0_s
-            M1[mask] = m1_s
-
-    M0_scaled = _scale_block(M0) if lam > 0 else M0
-    M1_scaled = _scale_block(M1) if (lam > 0 and float(p["agf_weight"]) > 0) else M1
-    agf_w = max(0.0, float(p["agf_weight"]))
-    w_self = float(np.sqrt(max(0.0, 1.0 - lam)))
-    w_m0 = float(np.sqrt(lam / (1.0 + agf_w))) if lam > 0 else 0.0
-    w_m1 = float(np.sqrt(lam * agf_w / (1.0 + agf_w))) if (lam > 0 and agf_w > 0) else 0.0
-
-    augmented = np.hstack([w_self * Z, w_m0 * M0_scaled, w_m1 * M1_scaled]).astype(np.float32)
+    genes = [str(g) for g in adata.var_names[var_mask]]
+    sec_vals = adata.obs[lib_col].astype(str).to_numpy() if lib_col else np.array(["_all"] * adata.n_obs)
+    augmented = np.zeros((adata.n_obs, 3 * len(genes)), dtype=np.float32)
+    M0 = np.zeros((adata.n_obs, len(genes)), dtype=np.float64)
+    for sec in dict.fromkeys(sec_vals):
+        mask = sec_vals == sec
+        if mask.sum() < 2:
+            continue
+        augmented[mask], M0[mask] = _section_banksy(X_dense[mask], coords_2d[mask], genes, int(p["k_geom"]), lam,
+                                                    str(p["nbr_weight_decay"]))
     n_comps = max(2, min(int(p["n_pcs"]), augmented.shape[0] - 1, augmented.shape[1]))
     pca = PCA(n_components=n_comps, random_state=int(p["seed"]))
     adata.obsm["X_banksy_pca"] = pca.fit_transform(augmented).astype(np.float32)
     adata.uns["banksy"] = {
         "lambda_param": lam,
         "k_geom": int(p["k_geom"]),
-        "agf_weight": agf_w,
+        "nbr_weight_decay": str(p["nbr_weight_decay"]),
+        "backend": "pybanksy " + _pybanksy_version(),
         "library_key": lib_col,
         "m0_l2_by_obs": np.linalg.norm(M0, axis=1).astype(float).tolist(),
     }

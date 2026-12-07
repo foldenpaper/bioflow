@@ -6,6 +6,9 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: pybanksy (prabhakarlab/Banksy_py)
 when_to_use: >
   Visium, Visium HD, Xenium, CosMx, or Stereo-seq spatial transcriptomics where tissue domains or
   cellular niches depend on both a spot/cell's own transcriptome and its local spatial microenvironment
@@ -25,11 +28,13 @@ requires:
   packages:
   - scanpy
   - scikit-learn
+  - banksy
 inputs:
 - log-normalized spatial AnnData with obsm['spatial'] (and obs['sample'] or obs['library_id'] for multi-section datasets)
 outputs:
 - obsm['X_banksy_pca'], obsm['X_umap'], obs['leiden'], obs[key] ('cell_type' or 'domain'); tables cluster_markers.csv, cluster_annotation.csv; plot_data umap.csv, marker_dotplot.csv, spatial_domains.csv
 pitfalls:
+- Runs pybanksy (initialize_banksy + generate_banksy_matrix, max_m = 1, scaled_gaussian weights) once per section; columns that are constant within a section are set to 0 because pybanksy's z-score turns them into NaN/inf. Install with pip install pybanksy (imports as banksy).
 - Multi-section datasets must isolate spatial neighbor graphs per section (sample / library_id) so overlapping slide coordinates never share edges.
 - Niche segmentation reflects local microenvironment composition; condition-level DE claims still require sections/donors as biological replicates.
 source:
@@ -60,3 +65,12 @@ benchmark:
   pass:
     cross_section_leakage: '== 0'
     refused_missing_markers: '== 1'
+preview:
+  case: banksy_planted_niche
+  figures:
+  - fn: spatial
+    data: spatial_domains
+    args: {color: domain}
+  - fn: embedding
+    data: umap
+    args: {color: domain}

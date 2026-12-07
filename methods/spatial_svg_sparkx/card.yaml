@@ -1,11 +1,15 @@
 id: spatial_svg_sparkx
 title: Non-parametric spatially variable gene detection (SPARK-X)
-slot: 06_spatial_domain
+slot: 15_spatial_genes
 modalities:
 - spatial
 status: verified
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R SPARK (sparkx; github xzhoulab/SPARK)
+origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
   Identifying true spatially variable genes (SVGs) across Visium, Visium HD, Xenium, CosMx, or
   Stereo-seq slides with O(N) scalability, distinguishing spatial patterns from high-variance
@@ -24,6 +28,8 @@ requires:
   - scipy
   - statsmodels
   - anndata
+  r_packages:
+  - SPARK
 inputs:
 - Spatial AnnData with obsm['spatial'] (and optional obs['library_id'] / obs['sample'] for multi-section isolation and covariates)
 outputs:

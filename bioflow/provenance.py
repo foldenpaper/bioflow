@@ -532,6 +532,9 @@ def record_output(project, path, kind: str | None = None, dataset_id: str | None
 def sweep(project, since: float, dataset_id: str | None = None, step: str | None = None) -> int:
     """Record every result file written at or after `since` that is not recorded yet."""
     project, n = Path(project), 0
+    # file mtimes come from the kernel's coarse clock, up to one tick (~10 ms) behind time.time():
+    # a file written right after `since` can carry an earlier mtime (test_compare_runs failed on CI from this)
+    since -= 0.05
     for w in WATCH:
         root = project / w
         if not root.exists():

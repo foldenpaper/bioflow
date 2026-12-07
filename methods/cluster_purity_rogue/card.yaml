@@ -7,6 +7,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R ROGUE (github PaulingLiu/ROGUE)
+origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
   Quantifying single-cell cluster homogeneity (0-1 purity score) to justify clustering resolution
   and detect over-clustering (ROGUE >= 0.90 indicates a pure cluster that should not be split
@@ -25,6 +29,8 @@ requires:
   - scipy
   - statsmodels
   - anndata
+  r_packages:
+  - ROGUE
 inputs:
 - AnnData with raw integer counts in .X (or layers['counts'] / layers['raw_counts']) and obs[cluster_key]
 outputs:

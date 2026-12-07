@@ -31,7 +31,7 @@ re-reading BioFlow internals or whole clinical tables.
 | --- | --- | --- |
 | Anything on an analysis: the six steps, compute routing, sub-topics, notebook files, provenance, decisions | `skills/workflow.md` (the section you need) | `status`, `run`, `decisions`, `review`, `origin` |
 | 1 Intake: literature + datasets -> `plan.md`, `plan.yaml`. **Stop for user approval.** | `skills/intake.md` | `intake`, `profile`, `plan` |
-| 2 Methods: one card per step from `bioflow/rules.py`; switch only to an offered alternative | `methods/<id>/card.yaml`, `skills/workflow.md` | `methods`, `method`, `bench`, `learn challenge` |
+| 2 Methods: one card per step from `bioflow/rules.py`; switch only to an offered alternative | `methods/INDEX.md` (all cards, one line each), then the one `methods/<id>/card.yaml`; `skills/workflow.md` | `methods`, `method`, `bench`, `learn challenge` |
 | 3 Analysis on Colab or locally | `skills/colab.md` (short), `skills/colab_reference.md` (setup, troubleshooting) | `run <project> --report`, `colab_monitor run --detach` |
 | 4 Figures | `skills/figures.md`, `style.json` | `gate`, `fig` |
 | 5 Report, 5b paper, 5c citations | `skills/report.md`, `skills/paper.md` | `report draft/conclude/check/export`, `paper`, `refs` |

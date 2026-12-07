@@ -10,6 +10,9 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: official
+  package: decoupler
 when_to_use: After any condition-level DE (bulk, pseudobulk per cell type, proteomics), ranking all tested
   genes by the Wald / t statistic and tests gene sets (MSigDB Hallmark by default, or sets from the plan).
 when_not_to_use: 'Cell-level marker lists or cell-level p values (the ranking must come from a replicate-level
@@ -45,3 +48,10 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench gse
       up_set_found: "== 1"
       down_set_found: "== 1"
       random_set_called: "== 0"
+preview:
+  case: gsea_planted_sets
+  figures:
+  - fn: enrichment
+    data: gsea
+  - fn: gsea_running_curves
+    args: {prefix: gsea}

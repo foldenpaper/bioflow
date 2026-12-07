@@ -6,6 +6,9 @@ modalities: [scRNA-seq]            # scRNA-seq, snRNA-seq, spatial, bulk, proteo
 status: draft                      # draft: idea only | contract: run.py written against the real API, not run | verified: passes a toy-data test
 default: false                     # true if this is the default choice for its slot
 language: python                   # python | r (run.R via bioflow/r_runner.R: run(X, obs, var, params) -> list(tables, obs, uns); needs Rscript + Matrix, jsonlite; requires.r_packages)
+implementation:
+  kind: official                   # official | wrapper (R package via Rscript) | port | reimplementation (our own code from the paper) | generic
+  package: name of the package that does the work (not needed for generic)
 when_to_use: >
   Situations where this method is the right choice.
 when_not_to_use: >
@@ -37,3 +40,10 @@ benchmark: []                      # data with a known answer, run by `python -m
 #    why: what the data tests
 #    params: {}                         # card parameters for this case, as a recipe passes them
 #    pass: {some_metric: ">= 0.9"}      # every rule must hold; never loosen a rule to make a card pass
+preview:                           # optional, for people: `bioflow methods --preview <id>` -> methods/<id>/preview.png
+#  case: name_of_a_toy_case         # reuses that benchmark case (and its params) to make the data
+#  figures:
+#  - fn: volcano                    # a function in bioflow/plots.py; colours and fonts come from style.json
+#    data: volcano                  # the plot_data name the card writes
+#    args: {}                       # extra keyword arguments for that function
+# methods/<id>/README.zh.md: optional Chinese description for the user (agents do not read it)

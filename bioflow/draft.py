@@ -92,7 +92,11 @@ def _cite(card_id: str) -> str:
     except KeyError:
         return ""
     ref = s.get("doi") and f"doi:{s['doi']}" or s.get("pmid") and f"PMID {s['pmid']}" or ""
-    return f" ({s.get('citation', '')}{'; ' + ref if ref else ''})" if s.get("citation") else ""
+    if not s.get("citation"):
+        return ""
+    impl = methods.get(card_id).get("implementation") or {}
+    how = "BioFlow re-implementation of the method of " if impl.get("kind") == "reimplementation" else ""
+    return f" ({how}{s['citation']}{'; ' + ref if ref else ''})"
 
 
 def _fmt(x) -> str:

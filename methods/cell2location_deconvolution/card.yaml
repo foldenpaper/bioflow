@@ -6,6 +6,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: official
+  package: cell2location
 when_to_use: Visium or other multi-cell spot data with a matched single-cell reference of the same tissue
   and species; GPU runtime.
 when_not_to_use: 'Single-cell resolved platforms (Xenium, MERFISH, CosMx): annotate cells directly. No

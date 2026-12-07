@@ -5,9 +5,13 @@ modalities:
 - bulk
 - bulk RNA-seq
 - scRNA-seq
-status: verified
+status: contract
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R BayesPrism (Danko-Lab/BayesPrism)
+origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Deconvolving bulk RNA-seq raw or linear counts against a single-cell reference using a two-stage
   Bayesian multinomial-Dirichlet Gibbs sampler (initial cell-type inference followed by empirical Bayes
@@ -25,6 +29,8 @@ requires:
   packages:
   - scipy
   - anndata
+  r_packages:
+  - BayesPrism
 inputs:
 - Bulk AnnData with non-negative linear counts/expression in .X (or layers['counts']) and reference scRNA-seq AnnData (or genes x cell_types DataFrame)
 outputs:
@@ -32,6 +38,7 @@ outputs:
 - uns['bayesprism'] (cell_types, fractions_df, Z_deconvolved, updated_psi)
 - results/tables/bayesprism_fractions.csv and plot_data/bayesprism_fractions.csv (when project is provided)
 pitfalls:
+- 2026-12-06 switched to the official R BayesPrism: the toy benchmark fails (fraction r 0.73 < 0.95) because new.prism's default outlier filter (genes over 1% of reads in over 10% of mixtures) removes the marker genes of the 275-gene toy; with outlier_cut=1 r = 0.99. Kept the official defaults and moved the card back to contract; a realistic-size benchmark is needed to re-verify.
 - Never pass log-normalized bulk or reference matrices to BayesPrism; the multinomial observation likelihood strictly assumes additive linear mRNA proportions.
 - Reference cell types must cover all major populations in the bulk tissue; inspect bayesprism_theta_cv for posterior uncertainty.
 source:

@@ -7,6 +7,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: official
+  package: scanpy pp.scrublet
 when_to_use: Droplet data, after QC, run per sample (batch_key) before integration.
 when_not_to_use: Plate-based data with one cell per well; already demultiplexed hashtag data where genetic
   or HTO doublet calls exist.

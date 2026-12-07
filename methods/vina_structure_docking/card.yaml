@@ -8,6 +8,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: official
+  package: AutoDock Vina / smina binary
 when_to_use: Prepared local small-molecule ligand and receptor PDBQT structures with an explicit 3D binding-pocket box.
 when_not_to_use: Blind whole-protein searches without pocket coordinates, unprotonated raw PDBs, or claiming binding affinity without orthogonal validation.
 requires: {}

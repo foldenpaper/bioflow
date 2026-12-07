@@ -9,8 +9,10 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from bioflow import bench, methods, rules
+from bioflow import bench, methods, rcall, rules
 from bioflow.project import init_project
+
+needs_netbid2 = pytest.mark.skipif(bool(rcall.missing(["NetBID2"])), reason="R package NetBID2 not installed")
 
 
 def _load_netbid2_mod():
@@ -49,6 +51,7 @@ def test_netbid2_defaults_generic_and_rule_alternative():
     assert "netbid2_driver_activity" not in sc_alts
 
 
+@needs_netbid2
 def test_netbid2_planted_hidden_driver_and_exact_formula(tmp_path):
     """End-to-end test with SJARACNe TSV files, paired covariates, multi-omics Stouffer, and all es_methods."""
     mod = _load_netbid2_mod()
@@ -158,16 +161,20 @@ def test_netbid2_planted_hidden_driver_and_exact_formula(tmp_path):
     assert comb.loc["MYC_TF", "direction_concordance"] == 1.0
     assert comb.loc["NULL1_TF", "padj"] >= 0.05
 
-    # Verify all 4 es_methods (weightedmean, mean, absmean, maxmean) execute cleanly and handle NaN expression
-    X_nan = X.copy()
-    X_nan[0, 3] = np.nan
+    # All 4 es_methods (weightedmean, mean, absmean, maxmean) run through NetBID2::cal.Activity; missing values,
+    # which NetBID2's do.std cannot take, are refused instead of silently misaligned
     net_all = mod.load_interactome(a.var_names, tf_network=tf_tsv, sig_network=sig_tsv)
     for es_m in ("weightedmean", "mean", "absmean", "maxmean"):
-        act_df, _ = mod.calculate_activity(X_nan, a.var_names, a.obs_names, net_all, es_method=es_m)
+        act_df, _ = mod.calculate_activity(X, a.var_names, a.obs_names, net_all, es_method=es_m)
         assert act_df.shape == (len(samples), 5)
         assert np.isfinite(act_df.to_numpy()).all()
+    X_nan = X.copy()
+    X_nan[0, 3] = np.nan
+    with pytest.raises(ValueError, match="missing values"):
+        mod.calculate_activity(X_nan, a.var_names, a.obs_names, net_all)
 
 
+@needs_netbid2
 def test_netbid2_benchmarks_pass():
     cases = bench.run(["netbid2_driver_activity"], tiers=("toy", "trap"), write=False, log=lambda *_: None)
     assert len(cases) == 4

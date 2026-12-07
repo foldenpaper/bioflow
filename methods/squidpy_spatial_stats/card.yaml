@@ -6,6 +6,9 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: official
+  package: squidpy
 when_to_use: 'Any spot or cell-resolved spatial dataset: spatially variable genes (Moran''s I) and which
   clusters sit next to each other.'
 when_not_to_use: Comparing conditions from a single section per group; neighborhood z-scores are per section,

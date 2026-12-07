@@ -23,10 +23,10 @@
     }
    },
    "ok": true,
-   "seconds": 1.0,
+   "seconds": 10.3,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T11:44:52+00:00"
+   "date": "2026-12-06T15:02:28+00:00"
   },
   "subtype_null_and_unassigned_trap": {
    "case": "subtype_null_and_unassigned_trap",
@@ -39,7 +39,7 @@
      "ok": true
     },
     "ood_unassigned_share": {
-     "value": 0.95,
+     "value": 1.0,
      "rule": ">= 0.90",
      "ok": true
     },
@@ -50,10 +50,10 @@
     }
    },
    "ok": true,
-   "seconds": 1.4,
+   "seconds": 9.5,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T11:44:52+00:00"
+   "date": "2026-12-06T15:02:28+00:00"
   },
   "public_pbmc3k_pseudobulk_ntp": {
    "case": "public_pbmc3k_pseudobulk_ntp",
@@ -79,6 +79,24 @@
   }
  },
  "history": [
+  {
+   "date": "2026-12-06T15:02:28+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "subtype_consensus_ntp_planted": "pass",
+    "subtype_null_and_unassigned_trap": "pass"
+   }
+  },
+  {
+   "date": "2026-12-06T15:01:58+00:00",
+   "bioflow": "0.52.0",
+   "commit": "cfcfca42a4c55a583507ff5974ce61c27503d0f9",
+   "cases": {
+    "subtype_consensus_ntp_planted": "fail",
+    "subtype_null_and_unassigned_trap": "fail"
+   }
+  },
   {
    "date": "2026-12-06T11:44:52+00:00",
    "bioflow": "0.50.0",

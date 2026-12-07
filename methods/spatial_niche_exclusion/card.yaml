@@ -6,6 +6,9 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: generic
+origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
   Testing spatial tissue interfaces (core vs boundary vs distal), distance-dependent expression or
   pathway gradients from a reference domain, first-ring neighborhood composition, and permutation-calibrated

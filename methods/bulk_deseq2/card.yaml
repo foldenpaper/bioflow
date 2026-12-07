@@ -6,6 +6,9 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: official
+  package: pydeseq2
 when_to_use: Condition comparison of bulk RNA-seq raw counts with at least 3 biological replicates per
   group (2 is exploratory). Batches that hold both conditions enter the design as a covariate (~ batch + condition).
 when_not_to_use: 'Normalized values (FPKM/TPM/log); one sample per group; batch fully confounded with
@@ -63,3 +66,10 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bul
     pass:
       target_log2fc: "< 0"
       target_fdr: "<= 0.05"
+preview:
+  case: bulk_planted_de
+  figures:
+  - fn: volcano
+    data: volcano
+  - fn: sample_expression
+    data: top_genes

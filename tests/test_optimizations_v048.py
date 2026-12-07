@@ -259,6 +259,7 @@ def test_figure_check_flags_edge_clipping_and_legend_overlap():
 def test_banksy_spatial_domains_niche_and_section_isolation(tmp_path):
     pytest.importorskip("scanpy")
     pytest.importorskip("sklearn")
+    pytest.importorskip("banksy")  # pybanksy, the authors' package the card calls
 
     planted = bench_cases.banksy_planted_niche({}, tmp_path / "b_planted", {})
     assert planted["ari"] >= 0.85

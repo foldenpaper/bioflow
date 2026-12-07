@@ -6,6 +6,8 @@ modalities:
 status: verified
 default: true
 language: python
+implementation:
+  kind: generic
 when_to_use: "Untargeted or targeted LC-MS / GC-MS / NMR peak tables (samples x metabolites, linear peak
   areas or heights), with or without pooled QC injections (obs sample_type = QC)."
 when_not_to_use: "Concentrations already normalized to tissue weight or creatinine by the lab (skip PQN:

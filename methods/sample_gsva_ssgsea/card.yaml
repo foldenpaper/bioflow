@@ -10,6 +10,10 @@ modalities:
 status: verified
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R GSVA (Bioconductor)
+origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
   Bulk RNA-seq, pseudobulk, proteomics, or metabolomics sample matrices where per-sample pathway
   activity scores are needed for condition comparisons, survival modeling, or molecular subtyping.
@@ -27,6 +31,8 @@ requires:
   - scipy
   - statsmodels
   - anndata
+  r_packages:
+  - GSVA
 inputs:
 - Sample-level AnnData (bulk or pseudobulk) and gene_sets dict (name -> gene list)
 outputs:

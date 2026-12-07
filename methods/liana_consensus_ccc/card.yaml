@@ -7,6 +7,9 @@ modalities:
 status: contract
 default: false
 language: python
+implementation:
+  kind: official
+  package: liana
 when_to_use: 'Default cell-cell communication: aggregates several methods (CellPhoneDB, CellChat-like,
   NATMI, etc.) into one robust ranking.'
 when_not_to_use: 'Comparing conditions with replicates: run per sample and use liana''s multi-sample (tensor

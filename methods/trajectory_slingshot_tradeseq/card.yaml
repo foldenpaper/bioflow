@@ -4,9 +4,13 @@ slot: 08_trajectory
 modalities:
 - scRNA-seq
 - snRNA-seq
-status: verified
+status: contract
 default: false
 language: python
+implementation:
+  kind: wrapper
+  package: R slingshot, tradeSeq (Bioconductor)
+origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Reconstructing branching multi-lineage differentiation trajectories (Slingshot MST + simultaneous
   principal curves) from an explicit start_cluster root and testing trajectory-associated and
@@ -27,6 +31,9 @@ requires:
   - statsmodels
   - sklearn
   - anndata
+  r_packages:
+  - slingshot
+  - tradeSeq
 inputs:
 - AnnData with expression matrix, cluster labels in obs[cluster_key], explicit start_cluster, and embedding in obsm[use_rep] (or PCA computed automatically)
 outputs:
@@ -35,6 +42,7 @@ outputs:
 - uns['slingshot_tradeseq'] (lineages, association_test, pattern_test DataFrames)
 - results/tables/tradeseq_association.csv, tradeseq_pattern.csv, and plot_data/tradeseq_association.csv (when project is provided)
 pitfalls:
+- 2026-12-06 switched to the official slingshot + tradeSeq: tradeSeq refuses the Gaussian (negative-valued) toy expression ('All values of the count matrix should be non-negative'), so the toy benchmark cannot run; moved back to contract until a counts-based benchmark exists.
 - Never pick a trajectory root silently; reversing start_cluster must reverse inferred pseudotime order.
 - When testing lineage divergence (patternTest), distinguish pseudotime-driven branch divergence from static cluster mean offsets without dynamic shape differences.
 source:
