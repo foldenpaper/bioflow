@@ -11,8 +11,8 @@ status: verified
 default: true
 language: python
 implementation:
-  kind: official
-  package: decoupler
+  kind: wrapper
+  package: R fgsea (Bioconductor) multilevel
 when_to_use: After any condition-level DE (bulk, pseudobulk per cell type, proteomics), ranking all tested
   genes by the Wald / t statistic and tests gene sets (MSigDB Hallmark by default, or sets from the plan).
 when_not_to_use: 'Cell-level marker lists or cell-level p values (the ranking must come from a replicate-level
@@ -20,7 +20,10 @@ when_not_to_use: 'Cell-level marker lists or cell-level p values (the ranking mu
   report overlap sizes).'
 requires:
   packages:
-  - decoupler>=2.0
+  - pandas
+  r_packages:
+  - fgsea
+  r_install: BiocManager::install("fgsea")
 inputs:
 - AnnData whose uns[de_key] holds a DE table (gene, stat) or a dict of them (pseudobulk per cell type)
 - "gene_sets: 'hallmark' (decoupler/OmniPath download, human or mouse via orthologs) or {set: [genes]}"
@@ -30,12 +33,13 @@ outputs:
 pitfalls:
 - The Hallmark download needs internet (OmniPath); on Colab it works, offline pass a dict.
 - Mouse gene sets are translated from human orthologs; say so in the methods.
-- P values are permutation-based and BH-adjusted once across sets of one contrast (decoupler>=2.0 dc.mt.gsea() returns BH-adjusted FDR internally, so raw permutation p-values are read from dc.mt.gsea.func to prevent double-BH distortion).
+- NES, p (fgsea multilevel, eps = 0, so small p values are estimated, not floored at 1/permutations), BH padj over the sets of one contrast and leading edges all come from fgsea via official.R. The running-sum curves in the figures are redrawn from the same ranking and are not statistics.
+- Before v0.56 this card used decoupler's GSEA with 1000 permutations: NES agreed with fgsea (r = 0.9999) but p values were floored at about 1/1000, so padj of strong sets differ.
 source:
-  citation: Subramanian et al., PNAS, 2005 (GSEA); Badia-i-Mompel et al., Bioinform Adv, 2022 (decoupler)
+  citation: Subramanian et al., PNAS, 2005 (GSEA); Korotkevich, ..., Sergushichev, bioRxiv 060012 (fgsea)
   doi: 10.1073/pnas.0506580102
   pmid: ''
-  repo: https://github.com/saezlab/decoupler-py
+  repo: https://bioconductor.org/packages/fgsea
 receipts:
   test: tests/test_bulk.py::test_gsea_finds_planted_set
   verified_on: '2026-11-29: Python 3.13 (decoupler 2.3), toy bulk DE with planted up and down gene sets'

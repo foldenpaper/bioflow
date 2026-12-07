@@ -419,11 +419,11 @@ def _bulk_de(workdir, cache):
     return cache["bulk_de"].copy()
 
 
-@case("gsea_planted_sets", packages=("decoupler", "pydeseq2"))
+@case("gsea_planted_sets", packages=("pydeseq2",))
 def gsea_planted_sets(params, workdir, cache):
     """Ranked bulk DE with one set up, one set down and one random set."""
     a = _run("gsea_prerank", _bulk_de(workdir, cache), workdir,
-             **{"gene_sets": toydata.BULK_SETS, "tmin": 5, "times": 500, **params})
+             **{"gene_sets": toydata.BULK_SETS, "tmin": 5, **params})
     t = pd.read_csv(_project(workdir) / "results/tables/gsea.csv").set_index("set")
     return {"up_set_found": float(t.loc["IR_RESPONSE", "score"] > 0 and t.loc["IR_RESPONSE", "padj"] < 0.05),
             "down_set_found": float(t.loc["IR_REPRESSED", "score"] < 0 and t.loc["IR_REPRESSED", "padj"] < 0.05),

@@ -1,4 +1,4 @@
-source_hash: fea4bd0970cd
+source_hash: 8fdbb7f7eaa1
 title: 预排序基因集富集（GSEA）
 summary: 把差异分析的统计量从高到低排好，看某个通路的基因是集中在顶端（上调）还是底端（下调）。
 when_to_use: 在任何条件水平差异表达分析（bulk、按细胞类型的伪 bulk、蛋白组）之后，按 Wald 或 t 统计量对全部已检验基因排序并检验基因集（默认 MSigDB Hallmark 或方案指定基因集）。
@@ -6,7 +6,8 @@ when_not_to_use: 基于细胞级 marker 列表或细胞级 p 值的排序（排�
 pitfalls:
 - 在线拉取 Hallmark 需要网络（OmniPath）；在 Colab 可正常获取，离线时请直接传入基因集字典。
 - 小鼠基因集由人类同源基因转换而来；撰写方法部分时需明确说明。
-- P 值基于置换检验并对同一次对比内的所有基因集做一次 BH 校正（`decoupler>=2.0` 的 `dc.mt.gsea()` 内部已返回 BH 校正后 FDR，因此必须从 `dc.mt.gsea.func` 读取原始置换 p 值以防双重 BH 畸变）。
+- NES、p 值（fgsea multilevel，eps = 0，小 p 值是估计出来的，不会卡在 1/置换次数）、同一对比内所有基因集上的 BH padj 和 leading edge 都由 official.R 调用 fgsea 得到。图里的 running-sum 曲线是用同一排序重新画的，不是统计量。
+- v0.56 之前这张卡用 decoupler 的 GSEA（1000 次置换）：NES 和 fgsea 一致（r = 0.9999），但 p 值下限约为 1/1000，所以强信号基因集的 padj 会不同。
 benchmark:
   gsea_planted_sets: 预排序 bulk 差异表含 1 个上调基因集、1 个下调基因集和 1 个绝不能报出显著的随机基因集
 preview_caption: 左：富集得分（红上调、蓝下调、灰色不显著）；右：GSEA 跑分曲线和每个基因在排序里的位置。

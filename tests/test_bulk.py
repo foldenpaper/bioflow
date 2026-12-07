@@ -77,10 +77,11 @@ def test_gsea_finds_planted_set(bulk):
 
 
 def test_gsea_prerank_no_double_bh():
-    """decoupler>=2.0 dc.mt.gsea() returns BH FDR internally; verify raw permutation pvalue and single-pass padj."""
+    """fgsea p values are raw and padj is one BH pass over the sets (no double BH)."""
     import anndata as ad
-    import decoupler as dc
-    from bioflow import enrich, gate
+    from bioflow import enrich, gate, rcall
+    if rcall.missing(["fgsea"]):
+        pytest.skip("R fgsea not installed")
 
     rng = np.random.default_rng(42)
     genes = [f"G{i}" for i in range(500)]
@@ -93,16 +94,9 @@ def test_gsea_prerank_no_double_bh():
 
     a = ad.AnnData(X=np.zeros((2, len(genes))))
     a.uns["bulk_de"] = pd.DataFrame({"gene": genes, "stat": stat_vals})
-    a = methods.run("gsea_prerank", a, gene_sets=sets, tmin=5, times=500, seed=0)
+    a = methods.run("gsea_prerank", a, gene_sets=sets, tmin=5, seed=0)
     t = a.uns["gsea"].set_index("set")
-
-    # Compare against decoupler's own single-pass BH output directly
-    v = pd.DataFrame([stat_vals], index=["c"], columns=genes)
-    net = pd.DataFrame([(s, g) for s, gs in sets.items() for g in gs], columns=["source", "target"])
-    es_dc, padj_dc = dc.mt.gsea(v, net, tmin=5, times=500, seed=0)
-    order = t.index.tolist()
-    assert np.allclose(t["score"].to_numpy(), es_dc.loc["c", order].to_numpy(), atol=1e-6)
-    assert np.allclose(t["padj"].to_numpy(), padj_dc.loc["c", order].to_numpy(), atol=1e-5)
+    assert (t.loc[["S0", "S1", "S2", "S3"], "score"] > 0).all()
     # Single-pass BH of raw permutation pvalue matches padj, and raw pvalue < padj on enriched sets
     assert np.allclose(t["padj"].to_numpy(), enrich.bh(t["pvalue"].to_numpy()), atol=1e-6)
     assert (t.loc[["S0", "S1", "S2", "S3"], "pvalue"] < t.loc[["S0", "S1", "S2", "S3"], "padj"]).all()

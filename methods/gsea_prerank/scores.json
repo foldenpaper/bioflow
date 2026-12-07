@@ -23,13 +23,21 @@
     }
    },
    "ok": true,
-   "seconds": 3.1,
+   "seconds": 11.8,
    "error": "",
    "skipped": "",
-   "date": "2026-12-07T11:00:10+08:00"
+   "date": "2026-12-07T08:16:51+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-07T08:16:51+00:00",
+   "bioflow": "0.55.0",
+   "commit": "dc54bc6ef526d9a5d5d0f8bc7312e69526c55e39",
+   "cases": {
+    "gsea_planted_sets": "pass"
+   }
+  },
   {
    "date": "2026-12-07T11:00:10+08:00",
    "bioflow": "0.54.1",
