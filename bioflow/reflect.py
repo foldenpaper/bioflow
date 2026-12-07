@@ -25,6 +25,68 @@ ATTEMPTS_FILE = "results/attempts.jsonl"
 REFLECTION_FILE = "reflection.json"
 CORE_STEPS = {"qc", "normalize"}
 
+HIDDEN_VARIABLES = (
+    {
+        "id": "information_markers",
+        "en": "Information & Marker Drift",
+        "zh": "信息与先验 Marker 漂移",
+        "question": "Do cell-type/domain markers hold for this species, disease state, and injury stage?",
+    },
+    {
+        "id": "measurement_process",
+        "en": "Measurement & Ambient Contamination",
+        "zh": "测量过程与环境 RNA 污染",
+        "question": "Are observed DE/signatures driven by sequencing depth, imputation, or ambient RNA spillover?",
+    },
+    {
+        "id": "boundary_conditions",
+        "en": "Anatomical & Sampling Boundaries",
+        "zh": "解剖边界与取材窗口条件",
+        "question": "Do spatial zonation, anatomical compartments, or ischemic/harvest boundaries confound group labels?",
+    },
+    {
+        "id": "initial_conditions",
+        "en": "Baseline & Covariate Coupling",
+        "zh": "初始基线与隐性协变量耦合",
+        "question": "Are baseline age, sex, donor comorbidity, or batch secretly coupled with condition?",
+    },
+    {
+        "id": "observer_sampling_bias",
+        "en": "Dissociation & Denominator Selection Bias",
+        "zh": "解离捕获偏好与分母效应",
+        "question": "Could selective parenchymal fragility vs immune recovery create artificial composition shifts?",
+    },
+    {
+        "id": "scale_choice",
+        "en": "Analytical Scale Choice",
+        "zh": "分析尺度选择（细胞 vs 样本 vs 邻域）",
+        "question": "Are conclusions drawn at the valid replicate/spatial niche scale rather than pseudoreplicated cells?",
+    },
+    {
+        "id": "history_path",
+        "en": "Lagrangian Trajectory & Prior Waves",
+        "zh": "历史路径与被遗漏的先发波次",
+        "question": "Does a static endpoint miss earlier irreversible necrosis, proliferation, or treatment waves?",
+    },
+    {
+        "id": "nonlocal_effects",
+        "en": "Non-Local & Niche Paracrine Effects",
+        "zh": "非局域微环境与外周招募效应",
+        "question": "Do changes reflect cell-intrinsic regulation or peripheral recruitment / paracrine spillover?",
+    },
+)
+
+AUDIT_TRIGGER_CAUSES = frozenset({
+    "hypothesis_contradicted",
+    "zero_de_genes",
+    "gate:too_many_de",
+    "gate:domains_follow_condition",
+    "gate:imputed_hits",
+    "gate:batch_confounded",
+    "high_unassigned",
+    "batch_drives_clusters",
+})
+
 
 def _now() -> str:
     return _dt.datetime.now().astimezone().isoformat(timespec="seconds")
@@ -149,7 +211,8 @@ def load_reflection(project, run_id: str | None = None) -> dict | None:
 
 
 def write_reflection(project, run_id: str, entries: list[dict], reviewer: str = "bioflow.reflect",
-                     attempts: list[dict] | None = None) -> Path:
+                     attempts: list[dict] | None = None,
+                     dialectical_audits: dict | None = None) -> Path:
     """Write or merge reflection entries for one run into results/runs/<run_id>/reflection.json."""
     f = _reflection_path(project, run_id)
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -168,6 +231,7 @@ def write_reflection(project, run_id: str, entries: list[dict], reviewer: str = 
     all_attempts = attempts if attempts is not None else [
         a for a in load_attempts(project) if a.get("run_id") == run_id
     ]
+    merged_audits = {**(existing.get("dialectical_audits") or {}), **(dialectical_audits or {})}
     payload = {
         "run_id": run_id,
         "project": topic_id(Path(project)),
@@ -176,6 +240,8 @@ def write_reflection(project, run_id: str, entries: list[dict], reviewer: str = 
         "entries": merged,
         "attempts": all_attempts,
     }
+    if merged_audits:
+        payload["dialectical_audits"] = merged_audits
     f.write_text(json.dumps(payload, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     return f
 
@@ -465,6 +531,187 @@ def _persist_effective_block(project: Path, plan: dict, cur_d: dict, run_id: str
                         pass
 
 
+def dialectical_audit(project, d: dict, summary: dict | None, entries: list[dict]) -> dict | None:
+    """Run Pro/Con adversarial critique + 8-hidden-variable diagnostics when scientific conflicts or flags occur."""
+    ds = str(d.get("id") or "")
+    ds_entries = [e for e in entries if e.get("dataset") in (ds, "", None)]
+    triggers = [
+        e for e in ds_entries
+        if e.get("category") == "scientific" or str(e.get("cause_key") or "") in AUDIT_TRIGGER_CAUSES
+    ]
+    if not triggers:
+        return None
+
+    project = Path(project)
+    summary = summary if isinstance(summary, dict) else _load_summary(project, ds)
+    causes = {str(e.get("cause_key") or "") for e in ds_entries}
+    steps = d.get("steps") or []
+    step_cards = {str(s.get("step") or ""): s.get("card") for s in steps}
+    all_cards = {str(s.get("card") or "") for s in steps}
+    recipe = str(d.get("recipe") or "")
+    contrast = contrast_label(d)
+
+    unassigned_share = 0.0
+    cts = summary.get("cell_types") or {}
+    if isinstance(cts, dict) and sum(cts.values()) > 0:
+        unassigned_share = float(cts.get("Unassigned", 0)) / float(sum(cts.values()))
+
+    max_comp_shift = 0.0
+    fr = summary.get("mean_fraction") or {}
+    ref = (d.get("contrast") or {}).get("reference")
+    trt = (d.get("contrast") or {}).get("treated")
+    if isinstance(fr, dict) and ref in fr and trt in fr:
+        for ct in set(fr[ref]) | set(fr[trt]):
+            max_comp_shift = max(max_comp_shift, abs(float(fr[trt].get(ct, 0.0)) - float(fr[ref].get(ct, 0.0))))
+
+    high_qc_loss = False
+    qc_f = project / "results" / "tables" / ds / "qc_summary.csv"
+    if qc_f.is_file():
+        try:
+            qdf = pd.read_csv(qc_f)
+            if {"n_removed", "n_cells_before"} <= set(qdf.columns):
+                loss = qdf["n_removed"].astype(float) / qdf["n_cells_before"].astype(float).clip(lower=1.0)
+                high_qc_loss = bool((loss > 0.30).any())
+        except Exception:
+            pass
+
+    comp_test_sig = False
+    ct_f = project / "results" / "tables" / ds / "composition_test.csv"
+    if ct_f.is_file():
+        try:
+            ctdf = pd.read_csv(ct_f)
+            padj_col = next((c for c in ("padj", "fdr", "FDR") if c in ctdf.columns), None)
+            if padj_col:
+                comp_test_sig = bool((pd.to_numeric(ctdf[padj_col], errors="coerce") < 0.05).any())
+        except Exception:
+            pass
+
+    pro_args: list[str] = []
+    if (d.get("features") or {}).get("min_reps", 0) >= 2:
+        pro_args.append(f"Biological-replicate inference enforced for {contrast} (min_reps >= 2).")
+    _de_ran, tested, sig = _de_totals(d, summary)
+    if sig > 0:
+        pro_args.append(f"Detected {sig} significant DE feature(s) across {tested} tested genes.")
+    if comp_test_sig:
+        pro_args.append("Sample-level composition_test.csv shows statistically tested population shifts.")
+    if not pro_args:
+        pro_args.append("Standardized preprocessing and provenance checks ran under approved plan.")
+
+    con_args = [f"{e.get('cause_key')}: {e.get('issue')}" for e in triggers]
+    if "hypothesis_contradicted" in causes:
+        con_args.append("Observed direction contradicts pre-registered hypothesis; beware post-hoc narrative overfitting.")
+    if recipe == "sc_condition" and "ambient_decontx" not in all_cards and "ambient_decont" not in all_cards:
+        con_args.append("Single-cell workflow ran without explicit ambient RNA decontamination (ambient_decontx).")
+
+    statuses: dict[str, tuple[str, str]] = {}
+    statuses["information_markers"] = (
+        ("flagged", f"high_unassigned or Unassigned={unassigned_share:.1%} (>15%)")
+        if ("high_unassigned" in causes or unassigned_share > 0.15)
+        else ("low_risk", f"Unassigned share {unassigned_share:.1%}")
+    )
+    has_decont = ("ambient_decontx" in all_cards) or ("ambient_decont" in all_cards)
+    if ({"gate:too_many_de", "gate:imputed_hits", "qc_fixed_mt_high_loss"} & causes) or (
+        recipe == "sc_condition" and "hypothesis_contradicted" in causes and not has_decont
+    ):
+        statuses["measurement_process"] = (
+            "flagged",
+            "Technical DE saturation, imputed share, fixed-MT loss, or missing ambient_decontx on conflicted scRNA-seq.",
+        )
+    else:
+        statuses["measurement_process"] = ("low_risk", "No severe technical saturation or ambient flag detected.")
+
+    if ("gate:domains_follow_condition" in causes) or (
+        recipe == "spatial_condition" and not (d.get("params") or {}).get("gradient")
+    ):
+        statuses["boundary_conditions"] = (
+            "flagged",
+            "Clusters follow condition or spatial dataset lacks an anatomical gradient specification.",
+        )
+    else:
+        statuses["boundary_conditions"] = ("low_risk", "No anatomical boundary drift flag triggered.")
+
+    covs = ((d.get("params") or {}).get("de") or {}).get("covariates") or []
+    multi_batch = (d.get("features") or {}).get("n_batches", 1) > 1
+    if ({"gate:batch_confounded", "batch_not_modelled"} & causes) or (multi_batch and "batch" not in covs and not step_cards.get("integration")):
+        statuses["initial_conditions"] = (
+            "flagged",
+            "Batch/condition confounding or unmodelled multi-batch baseline detected.",
+        )
+    else:
+        statuses["initial_conditions"] = ("low_risk", "Batches/covariates accounted for.")
+
+    if recipe == "sc_condition" and (max_comp_shift > 0.15 or comp_test_sig or high_qc_loss):
+        statuses["observer_sampling_bias"] = (
+            "flagged",
+            f"Large cell-fraction shift ({max_comp_shift:.1%}) or >30% QC cell loss risks dissociation denominator bias.",
+        )
+    else:
+        statuses["observer_sampling_bias"] = ("low_risk", "No severe cell-loss or fraction swing detected.")
+
+    if {"gate:domains_follow_condition", "gate:cell_level_de", "gate:unit_mismatch"} & causes:
+        statuses["scale_choice"] = (
+            "flagged",
+            "Scale mismatch (domains follow condition or unit/pseudoreplication warning).",
+        )
+    else:
+        statuses["scale_choice"] = ("low_risk", "Inference anchored at biological-replicate pseudobulk/sample scale.")
+
+    has_time_cov = any("time" in str(c).lower() or "stage" in str(c).lower() for c in covs)
+    if "hypothesis_contradicted" in causes and not has_time_cov:
+        statuses["history_path"] = (
+            "flagged",
+            "Contradicted hypothesis without time-course/stage covariate; check prior necrosis/repair wave.",
+        )
+    elif not has_time_cov:
+        statuses["history_path"] = ("check", "Single static comparison without longitudinal covariate; verify timing window.")
+    else:
+        statuses["history_path"] = ("low_risk", "Temporal/stage factor included in covariates.")
+
+    if "hypothesis_contradicted" in causes or recipe == "sc_condition":
+        statuses["nonlocal_effects"] = (
+            "check",
+            "Distinguish cell-intrinsic transcriptional shift from immune recruitment or niche paracrine signaling.",
+        )
+    else:
+        statuses["nonlocal_effects"] = ("low_risk", "No acute cell-extrinsic conflict flagged.")
+
+    hv_rows = []
+    for hv in HIDDEN_VARIABLES:
+        st, ev = statuses[hv["id"]]
+        hv_rows.append({**hv, "status": st, "evidence": ev})
+
+    return {
+        "dataset": ds,
+        "contrast": contrast,
+        "triggers": [e.get("cause_key") for e in triggers],
+        "pro_arguments": pro_args,
+        "con_arguments": con_args,
+        "hidden_variables": hv_rows,
+        "flagged_hidden_variables": [h["id"] for h in hv_rows if h["status"] == "flagged"],
+    }
+
+
+def format_dialectical_md(audit: dict) -> str:
+    lines = [
+        f"## Dialectical Audit: {audit.get('dataset', '')} ({audit.get('contrast', '')})",
+        "",
+        "Triggers: " + ", ".join(str(t) for t in (audit.get("triggers") or [])),
+        "",
+        "### Pro (supports current signal)",
+        *[f"- {p}" for p in (audit.get("pro_arguments") or [])],
+        "",
+        "### Con (adversarial counterarguments)",
+        *[f"- {c}" for c in (audit.get("con_arguments") or [])],
+        "",
+        "### 8 Hidden-Variable Diagnostics",
+        "| Variable | Status | Question & Evidence |",
+        "|---|---|---|",
+    ]
+    for h in audit.get("hidden_variables") or []:
+        lines.append(f"| {h['en']} ({h['zh']}) | `{h['status']}` | {h['evidence']} ({h['question']}) |")
+    return "\n".join(lines)
+
+
 def review_project(project, dataset: str | None = None, run_id: str | None = None,
                    reviewer: str = "bioflow.reflect", write: bool = True) -> dict:
     """Run independent reflection over a finished project (from disk) and optionally write reflection.json."""
@@ -476,19 +723,25 @@ def review_project(project, dataset: str | None = None, run_id: str | None = Non
         runs = pv.list_runs(project, limit=1)
         run_id = runs[0]["id"] if runs else "manual"
     entries: list[dict] = []
+    audits: dict[str, dict] = {}
     for d in pl.contrast_blocks(plan):
         if dataset and d.get("id") != dataset:
             continue
         eff_d = effective_dataset(project, d)
-        entries.extend(review_dataset(project, eff_d, summary=None, run_id=run_id, reviewer=reviewer))
+        ds_entries = review_dataset(project, eff_d, summary=None, run_id=run_id, reviewer=reviewer)
+        entries.extend(ds_entries)
+        audit = dialectical_audit(project, eff_d, summary=None, entries=ds_entries)
+        if audit is not None:
+            audits[eff_d["id"]] = audit
     path = None
     if write:
-        path = write_reflection(project, run_id, entries, reviewer=reviewer)
+        path = write_reflection(project, run_id, entries, reviewer=reviewer, dialectical_audits=audits or None)
     return {
         "run_id": run_id,
         "project": topic_id(project),
         "reviewer": reviewer,
         "entries": [{k: v for k, v in e.items() if k != "repair"} for e in entries],
+        **({"dialectical_audits": audits} if audits else {}),
         "path": str(path) if path else None,
     }
 
@@ -653,6 +906,10 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
     entries: list[dict] = []
     pending_changes: list[str] = []
 
+    def _flush(block: dict, summ: dict | None) -> None:
+        audit = dialectical_audit(project, block, summary=summ, entries=entries)
+        write_reflection(project, run_id, entries, dialectical_audits={ds: audit} if audit else None)
+
     while True:
         prev_failed = _failed_snapshot(project, ds)
         try:
@@ -662,7 +919,7 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
             record_attempt(project, run_id, ds, contrast, "error_retry" if pending_changes else "initial",
                            pending_changes, "paused")
             recipes._paused(project, ds, e.decision)
-            write_reflection(project, run_id, entries)
+            _flush(cur_d, None)
             return None
         except Exception as exc:
             err_txt = f"{type(exc).__name__}: {exc}"[:240]
@@ -705,7 +962,7 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
                 "Escalated to user decision (ask)",
                 card=None, outcome="escalated_ask", retry_used=error_retries, helped=False,
             ))
-            write_reflection(project, run_id, entries)
+            _flush(cur_d, None)
             q = decisions.record(
                 project, f"{ds}:reflect:error", "ask",
                 f"Run failed after {error_retries} auto-retry(s)",
@@ -732,7 +989,7 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
                        pending_changes, outcome)
         found = review_dataset(project, cur_d, summary={}, run_id=run_id)
         entries.extend(found)
-        write_reflection(project, run_id, entries)
+        _flush(cur_d, {})
         return res
 
     record_attempt(project, run_id, ds, contrast, "error_retry" if error_retries else "initial",
@@ -766,7 +1023,7 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
             q_repair_entry["helped"] = False
             q_repair_entry["outcome"] = "paused"
             entries.extend(found)
-            write_reflection(project, run_id, entries)
+            _flush(cur_d2, None)
             recipes._paused(project, ds, e.decision)
             return None
         except Exception as exc:
@@ -777,7 +1034,7 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
             q_repair_entry["helped"] = False
             q_repair_entry["outcome"] = "escalated_ask"
             entries.extend(found)
-            write_reflection(project, run_id, entries)
+            _flush(cur_d2, None)
             q = decisions.record(
                 project, f"{ds}:reflect:quality_retry_error", "ask",
                 "Quality auto-retry failed",
@@ -800,7 +1057,7 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
             q_repair_entry["helped"] = False
             q_repair_entry["outcome"] = outcome2
             entries.extend(found)
-            write_reflection(project, run_id, entries)
+            _flush(cur_d2, res2)
             return res2
 
         _persist_effective_block(project, plan, cur_d2, run_id)
@@ -817,12 +1074,12 @@ def run_block_with_reflection(project, plan: dict, d: dict, ctx: dict, runner, r
             if x["cause_key"] not in seen_keys:
                 seen_keys.add(x["cause_key"])
                 entries.append(x)
-        write_reflection(project, run_id, entries)
+        _flush(cur_d2, res2)
         return res2
 
     _persist_effective_block(project, plan, cur_d, run_id)
     entries.extend(found)
-    write_reflection(project, run_id, entries)
+    _flush(cur_d, res)
     return res
 
 
