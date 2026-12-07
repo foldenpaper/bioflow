@@ -1,0 +1,10 @@
+source_hash: 8cf9ce8730a2
+title: 代谢组质控（混合 QC RSD、80% 规则）、PQN 标准化与 log2 转换
+when_to_use: 非靶向或靶向 LC-MS / GC-MS / NMR 峰表（样本 × 代谢物，线性峰面积或峰高），支持有或无混合 QC 质控进样（`obs` 中 `sample_type = QC`）。
+when_not_to_use: 实验室已按组织重量或肌酐校正过的浓度表（此时设置 `normalize=null` 跳过 PQN）；同位素示踪流数据（比例值而非丰度值）。
+pitfalls:
+- 在混合 QC 进样中 RSD > 30% 的特征会被剔除（需要 >= 3 个 QC 进样）。
+- 按组应用 80% 检出规则（Bijlsma et al. 2006）；PQN 参考谱优先取 QC 进样的中位数，无 QC 时取全部样本中位数。
+- 此处不做跨批次或进样顺序漂移校正（基于 QC 的 LOESS）；若跨越多个进样批次，请直接使用实验室校正后的表格。
+benchmark:
+  metab_unstable_and_dilution: 20 个在混合 QC 进样中信号不稳定的特征；样本经 0.5-2 倍稀释扰动（校正前 log2 离散度约 ~1.7）

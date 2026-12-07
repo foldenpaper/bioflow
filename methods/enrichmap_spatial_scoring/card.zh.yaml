@@ -1,0 +1,14 @@
+source_hash: 73c2c830dbea
+title: EnrichMap 空间信息加权基因集富集打分
+when_to_use: 空间分辨转录组（Visium、Visium HD、Xenium、MERFISH）中，当通路或基因特征在空间上形成连续功能域或微环境时使用；通过 kNN/Delaunay 邻域平滑建模局部空间连续性、批次内 CV 基因权重（或带正负号的上下调权重）以及表达量与 CV 匹配的随机基因集零模型来计算经验 BH q 值。
+when_not_to_use: 不含 `obsm['spatial']` 的非空间数据集；未做对数标准化的原始整数 UMI 计数；用点级（spot-level）p 值做动物或供体水平的条件组比较（空间平滑会增大相邻 spot 间自相关——断言条件效应必须按生物学重复聚合或用伪 bulk GSEA 验证）；基因数少于 ~200 个的低通量靶向面板配大基因集时对照集高度重叠（`control_overlap > 0.1`）。
+pitfalls:
+- 预印本方法（Celik & Secrier, bioRxiv 2025, DOI 10.1101/2025.05.30.656960; GPL-3.0），尚待同行评议。
+- 空间平滑会聚合局部邻居（默认 `n_neighbors=6`、`n_rings=1`），有意提高空间自相关（Moran's I）；点级区域检验仅属于同一切片内的探索性对比。
+- 多玻片 AnnData 对象必须指定 `batch_key`（若存在 `sample`/`library_id` 会自动检测），防止跨不同组织切片做空间平滑。
+- 当 `null_model=True` 时保持 `correct_spatial_covariates=False`；GAM 去趋势会把签名自身较宽的空间域当作空间混杂效应抹掉，并在紧凑结构域周围产生负值光晕。
+- 按位点判定显著性请使用校准的经验 `q < 0.05`（`compute_q_vals=True`），不要用 `z > 1.96`，并检查 `<prefix>_summary.csv` 中的 `control_overlap` 与 `level_offset_ratio` 诊断指标。
+- 跨物种基因集（如小鼠组织用人类基因集）依赖大小写不敏感的基因符号匹配；需报告基因覆盖度及未映射别名。
+benchmark:
+  enrichmap_spatial_planted_domain: 30x30 类 Visium 六边形网格，预埋中央静脉区（pericentral）与汇管区（periportal）功能域外加 1 个随机背景基因集
+  enrichmap_spatial_null_trap: 无空间功能域信号的空间均一零假设网格；经验 q 值必须保持校准

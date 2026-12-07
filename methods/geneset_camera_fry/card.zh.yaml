@@ -1,0 +1,11 @@
+source_hash: ebbda866bfea
+title: 校正基因间相关的基因集检验（CAMERA 与 fry）
+when_to_use: 在两个条件之间检验预定义基因集是否整体差异调控，同时显式校正共表达基因间的相关性（CAMERA 使用方差膨胀因子 VIF 做竞争性检验，fry 使用快速旋转检验做自洽检验）。
+when_not_to_use: 无重复或重复不足的比较（每组少于 2 个重复）；无条件对比的单样本打分（应改用 `sample_gsva_ssgsea` 或 `sc_geneset_scoring`）。
+pitfalls:
+- 标准 ORA 与基因置换 GSEA 假设基因彼此独立，通路成员共表达时会严重膨胀假阳性；CAMERA 通过残差相关性估计方差膨胀因子（`VIF = 1 + (m - 1) * rho`）。
+- 务必在生物学重复（样本/供体）水平运行，绝不能把单个细胞当作重复样本。
+benchmark:
+  geneset_camera_planted: 预埋差异表达基因集必须按正确方向检出并保持背景基因集 FDR 受控
+  geneset_camera_correlated_null_trap: 基因间强共表达相关（`rho=0.6`）但真实条件效应为零的阴性基因集必须保持校准（不得爆发假阳性），缺失对比组时必须拒绝执行
+  public_camera_pbmc3k_lineage: 10x PBMC3k T 细胞对比 B/髓系伪 bulk 重复必须准确识别 T 细胞与 B 细胞特征通路方向

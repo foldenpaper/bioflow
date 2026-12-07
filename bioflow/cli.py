@@ -502,6 +502,15 @@ def main(argv=None):
     b = libsub.add_parser("remove", help="delete a resource from _library/")
     b.add_argument("id"); b.add_argument("--base", default=None)
 
+    a = sub.add_parser("zh", help="Chinese display sidecars for notebook (cards, lessons)")
+    zhsub = a.add_subparsers(dest="zcmd", required=True)
+    b = zhsub.add_parser("status", help="list missing or stale card.zh.yaml and LESSONS.zh.yaml entries")
+    b.add_argument("--json", action="store_true")
+    b = zhsub.add_parser("stub", help="generate or update card.zh.yaml template(s)")
+    b.add_argument("card_id", nargs="?", default=None, help="method card id (omit when using --all)")
+    b.add_argument("--all", action="store_true", help="generate/update templates for all cards")
+    zhsub.add_parser("lessons-stub", help="append untranslated LESSONS.md bullets into LESSONS.zh.yaml")
+
     args = ap.parse_args(argv)
     if args.cmd == "status":
         from . import status
@@ -537,6 +546,9 @@ def main(argv=None):
         return
     if args.cmd == "library" or args.cmd == "lib":
         _library_cmd(args)
+        return
+    if args.cmd == "zh":
+        _zh_cmd(args)
         return
     if args.cmd in ("fig", "figures") and args.fcmd == "archive":
         return _archive_cmd(args)
@@ -1179,6 +1191,39 @@ def main(argv=None):
                     print("  " + b)
             sys.exit(1 if any(v for k, v in res.items() if k != "warnings") else 0)
         print(report.new_report(args.project, args.title or "Analysis report"))
+
+
+def _zh_cmd(args) -> None:
+    from . import i18n
+    if args.zcmd == "status":
+        st = i18n.status()
+        if args.json:
+            print(json.dumps(st, indent=2, ensure_ascii=False))
+            return
+        cards = st["cards"]
+        missing = [c["id"] for c in cards if c["state"] == "missing"]
+        stale = [c["id"] for c in cards if c["state"] == "stale"]
+        todos = [c for c in cards if c["todos"] > 0]
+        ok_n = sum(1 for c in cards if c["state"] == "ok" and c["todos"] == 0)
+        print(f"cards: {ok_n}/{len(cards)} ok · {len(missing)} missing · {len(stale)} stale · {len(todos)} with TODO")
+        for c in cards:
+            if c["state"] != "ok" or c["todos"]:
+                extra = f" ({c['todos']} TODO)" if c["todos"] else ""
+                print(f"  {c['state']:<8} {c['id']}{extra}")
+        ls = st["lessons"]
+        print(f"lessons: {ls['ok']}/{ls['total']} ok · {ls['missing']} missing · {ls['stale']} stale")
+        return
+    if args.zcmd == "stub":
+        if not args.all and not args.card_id:
+            sys.exit("specify a card id or pass --all")
+        ids = [c["id"] for c in methods.load_cards()] if args.all else [args.card_id]
+        for cid in ids:
+            print(f"wrote {i18n.stub(cid)}")
+        return
+    if args.zcmd == "lessons-stub":
+        fp, added = i18n.lessons_stub()
+        print(f"wrote {fp} ({added} new stub(s))")
+        return
 
 
 def _fig_cmd(args) -> None:

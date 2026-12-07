@@ -1,0 +1,12 @@
+source_hash: 944524cfefbc
+title: 贝叶斯细胞类型比例与表达谱去卷积（BayesPrism）
+when_to_use: 以单细胞图谱为参考，利用两阶段贝叶斯多项式-Dirichlet 吉布斯采样（先推断细胞类型组成，再用经验贝叶斯队列参考更新来校正平台尺度差异并推断细胞类型特异性表达）对 bulk RNA-seq 原始或线性计数矩阵进行去卷积。
+when_not_to_use: 经对数转换的 bulk 或参考表达矩阵（BayesPrism 建模对象为线性计数或线性表达率）；来自无关组织或物种且重叠基因极少的单细胞参考。
+pitfalls:
+- 2026-12-06 切换为官方 R 包 `BayesPrism`：在 275 个基因的小型玩具基准上测试失败（用短链时比例 `r` 为 0.42，默认 1000 步链为 0.73，未达 0.95；2026-12-07 Colab 复测同），原因是 `new.prism` 默认异常基因过滤（在 >10% 混合样本中占比超 1% 的基因）误删了玩具数据标志基因；设 `outlier_cut=1` 后 `r = 0.99`。保留官方默认参数并将方法卡退回 `contract` 状态，需建立接近真实规模的基准重新验证。
+- 绝不向 BayesPrism 传入经对数标准化（log-normalized）的 bulk 或参考矩阵；多项式观测似然严格假设线性可加的 mRNA 比例。
+- 参考数据集的细胞类型必须覆盖 bulk 组织中的全部主要细胞群；需检查 `bayesprism_theta_cv` 评估后验不确定性。
+benchmark:
+  bulk_bayesprism_planted_and_bias: 含模拟平台基因缩放偏倚的预埋 bulk 混合数据必须还原真实细胞类型比例（`r >= 0.95`，`MAE <= 0.04`）和去卷积后的细胞类型表达（`r >= 0.90`）
+  bulk_bayesprism_input_trap: 经对数标准化的表达矩阵以及 bulk 与参考重叠基因不足的输入必须拒绝执行
+  public_pbmc3k_bayesprism: 将 10x PBMC3k 单细胞参考与独立预埋谱系伪 bulk 混合样本对半拆分，必须准确还原各谱系比例

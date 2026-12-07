@@ -1,0 +1,11 @@
+source_hash: d85971d8528e
+title: 空间界面检测、距离梯度与免疫排斥分析
+when_to_use: 检验空间组织界面（核心 vs 边界 vs 远端）、相对于参考功能域的距离依赖性表达或通路梯度、第一环邻域组成，以及由置换校准的细胞类型间空间共定位或相互排斥关系（例如 CAF/TAM 屏障对 CD8+ T 细胞）。
+when_not_to_use: 不含空间坐标的解离 scRNA-seq；仅凭位点（spot）级空间共定位就直接推断物理分子结合，而缺乏配体-受体通讯证据。
+pitfalls:
+- 多切片数据集必须按组织切片分别隔离 kNN 图、边界距离计算和空间置换检验，防止重叠玻片坐标跨切片泄漏。
+- 位点分辨率数据中的空间共定位或排斥反映的是区域关联，而非因果排斥或直接物理细胞接触；汇报时需使用潜在关联/相关性表述。
+benchmark:
+  spatial_niche_planted_gradient_exclusion: 预埋的边界梯度特征与相互排斥细胞类型对必须以一致方向和显著性被找回
+  spatial_niche_null_and_section_trap: 随机空间丰度下必须保持校准（排斥误检率 `<= 5%`），重叠坐标多切片必须严格隔离，缺失空间坐标必须拒绝执行
+  public_visium_niche_interface: 真实 10x Visium 小鼠脑切片（Squidpy `visium_hne_adata`）聚类区域必须产生有效界面区与非平凡空间距离梯度

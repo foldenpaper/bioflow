@@ -1,0 +1,13 @@
+source_hash: 3ae4b6c7add1
+title: scDblFinder 按样本双细胞检测
+when_to_use: 液滴式 scRNA-seq 或 snRNA-seq 数据集（10x Chromium、DNBelab C4、Drop-seq）在细胞识别后、批次整合前，严格按样本（独立捕获通道）在原始整数计数上运行。在复杂多谱系组织中优于 Scrublet，因为梯度提升树结合了 kNN 双细胞密度、来源簇特征与文库大小动态，具有更高精确率/召回率及更稳健的自动阈值。
+when_not_to_use: 基于孔板的单细胞测序（每孔 1 个细胞）；已通过抗体标签（HTO）或遗传位点解码获得实验性供体间双细胞真值的文库（但 scDblFinder 仍可补充识别供体内异型双细胞）；已完成标准化或对数转换的矩阵（严格要求原始整数计数）。
+pitfalls:
+- 务必按捕获通道（`sample_key`）分别运行——绝不把多个通道合并成一次 scDblFinder 调用，因为真实双细胞只能在同一捕获反应内形成，且预期双细胞率（`dbr`）随每通道捕获细胞数增加而上升（10x 上约为每 1,000 个细胞 0.8%）。若对象已先筛选为小谱系子集（例如从 10,000 细胞通道取出的 `<2,000` 细胞）或超高上样，必须传入原始通道的预期 `dbr`（或放宽 `dbr_sd`），防止自动阈值漏判双细胞。
+- 必须在激进的环境 RNA 去污染或 MAD 裁剪之前直接对原始整数计数运行，保留双细胞的文库大小和混合表达特征。
+- 计算型双细胞工具对异型双细胞（两种不同细胞类型）的检出能力远高于同型双细胞；在受损组织中应辅以互斥谱系共表达核查。
+- 极小样本（`<200` 细胞）或集群模式下的极小簇（`<10` 细胞）会破坏人工双细胞生成稳定性；调用 scDblFinder 前会自动合并微小簇。
+benchmark:
+  sc_scdblfinder_planted_3pct_8pct: 多样本玩具肝脏 scRNA 中预埋 3% 和 8% 异型双细胞；验证 AUROC、AUPRC、F1 及相对 `doublet_scrublet` 的正面优势
+  sc_scdblfinder_singlets_null: 纯单细胞阴性对照（0% 双细胞）假阳性率必须 `<= 0.02`；非整数 `log1p` 输入必须拒绝执行
+  public_hto_pbmc_doublets: 真实实验 Cell Hashing / HTO 真值 PBMC 基准（Stoeckius et al. 2018 GSE108313 / Xi & Li 2021 pbmc-ch）；验证实测 AUROC、AUPRC、F1 对比 Scrublet

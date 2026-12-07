@@ -787,7 +787,7 @@ def step_detail(project, dataset: str, step: str) -> dict:
     """Everything behind one cell of the progress matrix: the row, each method card (thresholds,
     when (not) to use, pitfalls, source), the exact parameters of its runs, the code, and the
     result tables the card says it writes."""
-    from . import methods as M
+    from . import i18n, methods as M
     project = Path(project)
     step = STEP_BY_NUM.get(str(step)[:2], step)
     rows = read_progress(project)["datasets"].get(dataset, [])
@@ -818,17 +818,18 @@ def step_detail(project, dataset: str, step: str) -> dict:
         outs = " ".join(map(str, c.get("outputs") or []))
         tables = [_table_preview(t) for t in sorted(tdir.glob("*.csv"))
                   if t.name in outs or t.stem.split("_")[0] + "_" in outs][:4]
-        out_cards.append({
+        out_cards.append(i18n.localize_card({
             "id": cid, "title": c.get("title"), "status": c.get("status"), "default": c.get("default", False),
             "when_to_use": c.get("when_to_use"), "when_not_to_use": c.get("when_not_to_use"),
             "pitfalls": c.get("pitfalls") or [], "requires": c.get("requires") or {},
             "inputs": c.get("inputs") or [], "outputs": c.get("outputs") or [], "source": c.get("source") or {},
             "receipts": c.get("receipts") or {}, "benchmark": _bench_detail(c), "defaults": defaults,
             "default_notes": notes,
+            "has_preview": (c["_dir"] / "preview.png").is_file(),
             "used": (last or {}).get("params"), "used_time": (last or {}).get("time"),
             "code": code, "code_path": str(code_f.relative_to(M.ROOT)) if code_f.exists() else "",
             "tables": tables,
-        })
+        }, c))
     others = [n for n in names if n not in cards]
     from . import provenance
     try:
@@ -856,9 +857,9 @@ def step_detail(project, dataset: str, step: str) -> dict:
 
 def _bench_detail(c: dict) -> dict:
     """A card's benchmark cases and latest scores (bioflow.bench) for the step page."""
-    from . import bench
+    from . import bench, i18n
     try:
-        return bench.detail(c)
+        return i18n.localize_bench(bench.detail(c), c)
     except Exception:
         return {"grade": "untested", "cases": []}
 

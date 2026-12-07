@@ -1,0 +1,14 @@
+source_hash: 41c595536603
+title: 基于 EmptyDrops 的原始液滴真细胞识别
+when_to_use: 在质控过滤前对未过滤的原始液滴计数矩阵（如 10x Cell Ranger `raw_feature_bc_matrix` 或 DNBelab C4 原始条形码矩阵）识别真实细胞，尤其适合同时包含高 UMI 大实质细胞（肝细胞、心肌细胞、上皮细胞）和低 UMI 小免疫细胞（T/NK 细胞、中性粒细胞、血小板）的组织，避免固定 UMI 阈值或拐点（knee）过滤丢弃小细胞。同时从未过滤空液滴估计经验环境 RNA 谱，供下游 `ambient_decontx` 使用。
+when_not_to_use: 已过滤、不再包含空液滴的特征-条形码矩阵（`emptyDrops` 需要总 UMI <= `lower` 的真实空液滴背景池来估计环境 RNA 谱）；孔板测序（Smart-seq2/3）；空间转录组（Visium）。
+pitfalls:
+- 绝不在已过滤的 Cell Ranger 矩阵上运行 `emptyDrops`（`lower=100` 以下已无空液滴；方法卡会拒绝背景条形码少于 `min_bg_barcodes` 的矩阵）。
+- 在纯空液滴或建库失败文库上，`DropletUtils` 默认的 `retain=knee` 会把虚假样条拐点以上的条形码全部强制赋为 FDR=0；`retain='auto'` 仅在 `knee >= max(min_retain_umi, 5 * lower)` 时启用拐点保留，从而防止空液滴池出现假阳性。
+- 检查 `emptydrops_limited` 列：若大量不显著条形码出现 `Limited=TRUE`，说明蒙特卡洛 p 值受下界限制未能低于 BH FDR 阈值，应增大 `niters`（如 20000-50000）。
+- 在高环境背景平台（如 DNBelab C4 或在 150-300 UMI 形成抬高背景平台的受损肝脏）上，务必检查条形码排序曲线并将 `lower` 提高到环境平台上限，避免把空液滴当作细胞检验。
+benchmark:
+  sc_emptydrops_bimodal_small_immune: 双峰原始液滴池（高 UMI 大肝细胞 + 300-1400 UMI 小免疫细胞 + 5% Alb 游离空液滴）；验证相比 `UMI>=2000` 硬阈值的小细胞召回率提升且空液滴 FDR <= 0.01
+  sc_emptydrops_pure_empty_null: 不含任何真实细胞的纯空液滴池必须保持校准（假阳性率 FPR <= 0.01）；缺少空液滴的已过滤矩阵必须拒绝执行
+  sc_emptydrops_high_ambient_plateau_trap: 高环境 RNA 平台陷阱（模拟 GSE349785 / DNBelab C4 的 300-500 UMI 空液滴平台）；验证 `lower=500` 与拐点保护能拒绝平台空液滴（FDR <= 0.01）同时找回小免疫细胞与大实质细胞
+  public_pbmc4k_emptydrops: 官方 10x Genomics PBMC 4k 原始未过滤矩阵（Lun et al. 2019 标准基准）；验证找回拐点以下的低 UMI T/NK/血小板/免疫细胞且空液滴剔除率 >= 99%

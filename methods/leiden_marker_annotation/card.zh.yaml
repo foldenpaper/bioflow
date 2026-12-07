@@ -1,0 +1,18 @@
+source_hash: 6b1751256337
+title: 单细胞聚类 + 标志基因注释
+summary: 先用 Leiden 把细胞分群，再按你给的标志基因给每个群起细胞类型名；匹配不上的群标成 Unassigned。
+when_to_use: 始终作为透明、可核查的基准注释方法；当存在合适参考图谱时可与 `celltypist_reference_annotation` 联用。
+when_not_to_use: 绝不凭单一标志基因注释；不要过度分群并在没有标志基因支撑时把每个小簇都命名为新细胞状态。
+pitfalls:
+- 必须针对组织和物种显式传入 `markers`（无内置默认组织列表）；基因符号按大小写不敏感匹配。
+- 为每个注释标签汇报所用标志基因的点图。
+benchmark:
+  sc_annotation_accuracy: 5 种预埋肝细胞类型，最稀有的占 10%
+  sc_annotation_missing_type: 标志基因列表故意缺少 Stellate 细胞；它们必须保持 Unassigned，不能被强行贴上别的细胞名
+  public_pbmc3k_qc_cluster: 10x PBMC3k 公开数据必须还原全部 4 大免疫谱系并由留出标志基因验证
+preview_caption: 左：UMAP 按细胞类型着色；右：标志基因点图（点大小 = 表达比例，颜色 = 平均表达）。
+params:
+  resolution: 分群细度，越大群越多
+  n_neighbors: 近邻图的邻居数
+  markers: 标志基因字典（类型 -> 基因列表）
+  min_score: 低于这个打分的群不命名，标 Unassigned

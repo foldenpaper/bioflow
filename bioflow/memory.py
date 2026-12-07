@@ -1644,6 +1644,7 @@ def lesson_usage(base=None, root: Path = ROOT, hits_path=None, stale_days: int =
     today_dt = _dt.date.fromisoformat(today) if today else _dt.date.today()
 
     lessons = parse_lessons(root)
+    from . import i18n
     hits_by_id = _read_hits(hp)
     mdir = root / "methods"
     card_ids = {f.parent.name for f in mdir.glob("*/card.yaml")} if mdir.exists() else set()
@@ -1724,6 +1725,7 @@ def lesson_usage(base=None, root: Path = ROOT, hits_path=None, stale_days: int =
         unused_days = max(0, (today_dt - _dt.date.fromisoformat(last_used)).days)
         out.append({
             **ls,
+            "text_zh": i18n.lesson_text_zh(ls["raw"], root=root),
             "age_days": age_days,
             "hits": len(hit_dates),
             "static_refs": len(static_dates),

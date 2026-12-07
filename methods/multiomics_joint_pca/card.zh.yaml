@@ -1,0 +1,8 @@
+source_hash: 3cb43418e2c5
+title: 多因子联合主成分分析（MFA 块平衡联合 PCA + RV 置换检验）
+when_to_use: 具有完整对数尺度测定、跨越两个或更多组学层且生物学样本相互匹配的联合降维分析。
+when_not_to_use: 非配对独立队列、共享生物学样本少于 3 例，或将跨模块相关性直接表述为因果作用。
+pitfalls: []
+benchmark:
+  multiomics_joint_pca_toy: 配对多组学矩阵应检出显著跨层结构相关性（`rv > 0.35`，`pvalue < 0.05`）
+  multiomics_joint_pca_trap: 组学块间样本无法匹配对齐时必须拒绝执行

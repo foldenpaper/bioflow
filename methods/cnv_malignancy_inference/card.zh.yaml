@@ -1,0 +1,11 @@
+source_hash: de9b68cb9a55
+title: 单细胞染色体拷贝数变异（CNV）推断与二倍体校准恶性细胞识别
+when_to_use: 相对于二倍体非恶性参考细胞群，跨单细胞转录组推断大尺度染色体拷贝数扩增与缺失（使用按染色体排序的滑动窗口基因表达残差；安装时优先 `infercnvpy` 后端，并做二倍体校准的 z-score 判别）。
+when_not_to_use: "`adata.var` 缺少基因组坐标（`chromosome` 和 `start`）的基因矩阵；缺乏二倍体参考细胞群（`reference_cat`）的数据集；不伴随明显 CNV 的近二倍体白血病或肿瘤。"
+pitfalls:
+- "`adata.var` 中的基因组坐标（`chromosome` 和 `start`）为严格必填项；绝不按任意未排序的基因索引推断 CNV 谱。"
+- 务必依据实证二倍体参考分布校准 CNV 恶性判定阈值（z-score + 最小 CNV 幅度门槛），避免正常二倍体组织出现假阳性恶性判定。
+benchmark:
+  sc_cnv_planted_arm_aneuploidy: 恶性上皮细胞中预埋的 chr7 扩增与 chr10 缺失必须与二倍体正常上皮及免疫参考细胞准确区分（`AUROC >= 0.95`），且染色体臂变化方向一致
+  sc_cnv_diploid_null_and_coords_trap: 健康全二倍体队列必须将假恶性率控制在 `<= 5%`；缺失基因组坐标或缺失二倍体参考时必须拒绝执行
+  public_pbmc3k_cnv_diploid_and_spike: 健康人类 10x PBMC3k 细胞（附染色体注释）必须主要判为二倍体（假恶性 `<= 5%`），同时人工掺入的 chr7 非整倍体细胞必须被准确识别（`AUROC >= 0.95`）

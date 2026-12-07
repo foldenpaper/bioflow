@@ -1,0 +1,8 @@
+source_hash: 48986a7f5b4d
+title: 对数标准化、高变基因（HVG）选择与 PCA 降维
+when_to_use: 在构建近邻图、聚类和可视化之前的标准预处理步骤。
+when_not_to_use: 绝不把对数标准化（log-normalized）后的数值直接作为伪 bulk 差异表达或 `scVI` 的输入；这两者都需要原始整数计数。
+pitfalls:
+- 选择 `seurat_v3` 方法计算 HVG 时必须提供原始计数（`layer='counts'`）。
+benchmark:
+  sc_hvg_pca_keeps_biology: 标志基因必须保留在 HVG 选择结果中，且 PCA 必须能够把真实细胞类型区分开

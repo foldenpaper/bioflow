@@ -1,0 +1,20 @@
+source_hash: f6722bc4bc43
+title: 生存分析（KM 曲线、log-rank、Cox 回归）
+summary: 看基因表达或分组和病人生存时间的关系：Cox 回归给每个基因一个风险比（HR），可以同时校正年龄、分期等临床因素。
+when_to_use: 具有右删失事件时间结局（总生存期 OS、无进展生存期 PFS）的临床队列（如 TCGA、免疫治疗队列、纵向随访），用于比较分类分组或校正临床协变量后筛选连续基因/特征预测因子。
+when_not_to_use: 观察到的事件数少于 5 例的队列、随访时间未经核实的队列，或未先聚合到每名患者/供体一行的单细胞级观测（否则构成伪重复）。
+pitfalls:
+- 连续型预测因子在标准化 1-SD 尺度上建模并做 BH 校正；绝不扫描截断点去最小化 P 值（Altman et al., JNCI 1994）。
+- 检验比例风险假设（`ph_pvalue < 0.05` 提示随时间变化的风险比或曲线交叉）。
+- 确保时间起点与样本采集一致，避免永生时间偏倚（immortal-time bias）。
+benchmark:
+  survival_planted_hazard: 校正临床年龄后，预埋的风险基因与保护基因必须以一致的 HR 方向和受控的 FDR 被找回
+  survival_null_and_trap: 零假设预测因子必须维持低假阳性；交叉风险的比例风险假设违例必须被标记；缺失或功效不足的输入必须拒绝执行
+preview_caption: 森林图：HR > 1（红）= 风险基因，HR < 1（蓝）= 保护基因，灰色不显著；横轴是对数刻度。
+params:
+  time_col: 生存时间列名
+  event_col: 事件列名（1 = 发生）
+  covariates: 一起校正的临床变量
+  group_col: 画 KM 曲线用的分组
+  min_events: 事件太少就不做
+  top_features: 森林图画几个

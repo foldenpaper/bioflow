@@ -1,0 +1,15 @@
+source_hash: 95d5eb454d3b
+title: 基于 PyDESeq2 的伪 bulk 差异表达分析
+when_to_use: 在某一细胞类型内对任意两组实验条件（`treated` vs `reference`）做比较，且每组至少有 2 个（更好 3 个以上）生物学重复。
+when_not_to_use: 每个条件仅有 1 个样本：无法进行有效统计推断，只能报告描述性倍数变化。绝不把细胞级 Wilcoxon 检验 p 值用于条件水平差异断言。
+pitfalls:
+- "`decoupler` 1.x 使用的是 `dc.get_pseudobulk`；需在环境清单中锁定版本。"
+- 旧版 PyDESeq2 使用 `design_factors` 而非 `design`。
+- 必须显式传入 `treated` 和 `reference`（不采用隐式组名默认值）。
+benchmark:
+  sc_pseudobulk_planted_de: 3 对 3 只动物，4 个预埋 IR 效应；检验召回率、效应大小精度及背景假阳性
+  sc_pseudobulk_null: 完全无条件效应的零假设对照，任何 `padj < 0.05` 均为假阳性
+  sc_pseudobulk_one_replicate: 每个条件仅 1 只动物；方法卡必须拒绝执行，绝不把细胞当作重复
+  sc_pseudobulk_reversed: 条件标签互换；所有预埋效应必须反转正负号（证据反转检验）
+  sc_pseudobulk_batch_covariate: 带批次协变量的预埋差异分析必须正确建立含 `batch` 的设计矩阵并完整找回信号
+  sc_pseudobulk_confounded_covariate: 批次与条件完全混杂时必须拒绝执行

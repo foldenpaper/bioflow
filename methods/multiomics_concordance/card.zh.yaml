@@ -1,0 +1,8 @@
+source_hash: f07c2c94b564
+title: 跨组学差异方向一致性与相关性分析
+when_to_use: 比较来自同一实验对比的两层组学（如转录组 RNA 与蛋白组）基于生物学重复算出的特征级差异表达表。
+when_not_to_use: 实验对比条件不匹配、仅有单重复汇总结果，或试图把跨组学相关性直接说成因果调控关系。
+pitfalls: []
+benchmark:
+  multiomics_concordance_toy: 匹配的 RNA 与蛋白组差异表必须准确划分全部 4 个方向一致性象限并正确标识不一致基因
+  multiomics_concordance_trap: 当两个组学层缺失匹配基因时必须拒绝执行

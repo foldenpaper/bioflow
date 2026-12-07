@@ -46,4 +46,4 @@ preview:                           # optional, for people: `bioflow methods --pr
 #  - fn: volcano                    # a function in bioflow/plots.py; colours and fonts come from style.json
 #    data: volcano                  # the plot_data name the card writes
 #    args: {}                       # extra keyword arguments for that function
-# methods/<id>/README.zh.md: optional Chinese description for the user (agents do not read it)
+# methods/<id>/card.zh.yaml: Chinese display sidecar for the notebook (`python -m bioflow zh stub <id>`; agents never read it)

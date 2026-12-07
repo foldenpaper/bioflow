@@ -1,0 +1,11 @@
+source_hash: 2f21c8653c93
+title: 非参数空间可变基因检测（SPARK-X）
+when_to_use: 在 Visium、Visium HD、Xenium、CosMx 或 Stereo-seq 玻片中以 `O(N)` 复杂度高效识别真实空间可变基因（SVG），区分真正的空间表达模式与高方差但空间随机分布的 HVG，并支持可选校正空间区域或文库大小协变量。
+when_not_to_use: "`obsm['spatial']` 缺失空间坐标的解离 scRNA-seq 数据。"
+pitfalls:
+- 普通 HVG 可以表达方差很大但在空间上完全随机分布；SPARK-X 在线性核、高斯核与余弦核上检验非随机空间协方差并通过 ACAT 组合。
+- 多切片空间数据集在运行空间投影检验前必须按切片隔离，防止重叠玻片坐标相互泄漏或制造跨切片均值伪影。
+benchmark:
+  spatial_sparkx_planted_svg: 预埋空间梯度基因与局部岛状 SVG 必须被召回，同时空间打乱的高方差 HVG 诱饵基因假阳性率保持在 `<= 5%`
+  spatial_sparkx_null_and_section_trap: 空间坐标置换后假阳性必须校准至 `<= 5%`；多切片重叠坐标不得跨切片泄漏；缺失空间坐标必须拒绝执行
+  public_visium_sparkx_svg: 真实 10x Visium 小鼠脑切片（Squidpy `visium_hne_adata`）必须检出经典脑区空间标志基因并在坐标置换下保持校准

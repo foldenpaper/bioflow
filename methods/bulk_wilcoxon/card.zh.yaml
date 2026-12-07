@@ -1,0 +1,11 @@
+source_hash: 6d53233e7e62
+title: 大样本量批量队列的 Wilcoxon 秩和差异检验
+when_to_use: 每组至少 8 例样本的人群规模人类队列；此时样本异质性远高于实验动物，参数计数模型（DESeq2、edgeR）会膨胀假阳性。
+when_not_to_use: 每组少于 8 个样本（该检验缺乏统计功效且最小 P 值受样本数下限限制）；含协变量的设计（秩和检验无法校正批次）；每组 3-6 个重复的动物实验（应使用 `bulk_deseq2`）。
+pitfalls:
+- 排序前数值先转为 CPM（文库大小标准化）；`log2FoldChange` 为两组平均 CPM 的对数比值。
+- 对全部已检验基因做 Benjamini-Hochberg 多重检验校正。
+benchmark:
+  bulk_wilcoxon_large_cohort: 10 对 10 样本队列，含 60 个预埋差异基因
+  bulk_wilcoxon_null: 10 对 10 零假设对照，无任何预埋变化且细胞比例一致；任何显著检出均为假阳性
+  bulk_wilcoxon_small_cohort: 4 对 4 样本量太小，秩检验无法达到显著；方法卡必须拒绝执行

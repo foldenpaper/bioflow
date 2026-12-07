@@ -1,0 +1,12 @@
+source_hash: 45e33b7a7717
+title: 单细胞发育潜能与干性评估（CytoTRACE 2 / GCS）
+when_to_use: 在不预先指定轨迹起点的情况下，利用 CytoTRACE 2 预训练基因集集成模型（人/鼠全转录组 scRNA-seq）或基因计数签名（GCS）扩散平滑，预测每个细胞的发育潜能得分（0 = 终末分化至 1 = 全能性）及潜能分级，从而辅助识别下游拟时序分析的根祖细胞簇。
+when_not_to_use: 经过 z-score 标准化或包含负值的归一化矩阵（要求非负原始计数、CPM/TPM 或 log2+1）；使用 CytoTRACE 2 时物种基因符号不匹配，或重叠基因数低于 `min_gene_overlap` 的小型靶向基因面板。
+pitfalls:
+- 默认后端为官方 CytoTRACE 2（需要 `cytotrace2_py` 和 `torch`），缺少依赖时会直接报错停止；必须显式请求 `backend='auto'`（回退至 BioFlow GCS 近似实现）或 `'gcs'`。玩具基准主要验证 GCS 后端；CytoTRACE 2 本体由陷阱和公开数据用例检验。报告中需读取 `uns['cytotrace_potency']['backend']` 并写明实际使用的后端。
+- CytoTRACE 2 预训练权重将人/鼠转录组映射到 14,271 个基因的小鼠模型空间；务必准确传入 `species='human'` 或 `'mouse'` 并保证广覆盖全转录组（建议 >= 5,000 个以上基因以获得完整精度）。
+- 均质的成熟细胞群体天然潜能跨度很窄（`is_flat_population=True`）；绝不能把簇内微小得分噪声过度解读为发育层级。
+benchmark:
+  sc_potency_planted_hierarchy: 表达基因多样性递减的预埋分化层级（Progenitor -> Intermediate -> Terminal）必须还原潜能相关性 `>= 0.90` 并把 Progenitor 排在最高
+  sc_potency_species_and_flat_trap: 在 `cytotrace2` 后端下物种不匹配或缺乏同源基因、以及含负值 z-score 矩阵必须拒绝执行；同时均一非发育群体必须标记 `is_flat_population=True`
+  public_pancreas_cytotrace2: E15.5 小鼠胰腺内分泌发育全转录组 scRNA-seq（Bastidas-Ponce 2019，CytoTRACE 2 官方 Vignette 1）中，导管/内分泌祖细胞得分必须显著高于成熟的 Alpha/Beta/Delta/Epsilon 细胞

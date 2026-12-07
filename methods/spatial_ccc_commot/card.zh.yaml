@@ -1,0 +1,13 @@
+source_hash: 6759aed3e76d
+title: 基于最优传输的距离约束空间细胞通讯分析（COMMOT）
+when_to_use: 利用非平衡 Sinkhorn 最优传输（optimal transport）在显式扩散距离阈值（`dis_thr`）约束下，推断 Visium、Xenium 或 Stereo-seq 位点/细胞间受空间距离限制的旁分泌配体-受体信号流，并严格按组织切片隔离计算。
+when_not_to_use: "`obsm['spatial']` 缺失空间坐标的解离单细胞 scRNA-seq；超越组织扩散距离范围的位点共表达推断（务必按位点坐标单位显式设定 `dis_thr`）。"
+pitfalls:
+- 按切片分别调用 `commot.tl.spatial_communication`（集合最优传输，COMMOT 默认参数）；配体-受体对水平 p 值是 BioFlow 扩展功能，会在随机打乱空间坐标后重跑 COMMOT，因此需要耗时 `n_perm` 次 COMMOT 运行（196 个位点 × 3 对配受体 × 49 次置换约 ~7 分钟）：真实组织切片请上 Colab 运行。
+- "`commot 0.0.3` 使用已在 NumPy 2 移除的 `np.Inf` 以及 pandas 3 已取消位置回退的 `df_ligrec.iloc[i][0]`；本方法卡会设置 `np.Inf = np.inf` 并以整数列标签传入 LR 表。"
+- 多切片空间玻片必须按 `section_key`（`'library_id'` 或 `'sample'`）隔离，绝不让重叠坐标系把配体传输到另一张玻片上的受体。
+- "`dis_thr` 设得过大会放行不符合生物学的长程信号；保持 `dis_thr` 为有限值并按组织尺度校准（`dis_thr=0` 严格阻断旁分泌传输）。"
+benchmark:
+  spatial_commot_planted_distance_constraint: 在 `dis_thr` 范围内的相邻配体-受体对必须检出显著 OT 信号流，而超出 `dis_thr` 的远距离诱饵对传输流必须为零，且随机空间表达不显著
+  spatial_commot_section_and_input_trap: "`Section_1` 上的配体与重叠坐标位置仅在 `Section_2` 上的受体跨切片传输流必须为零；缺失空间坐标或空 LR 配受体列表必须拒绝执行"
+  public_visium_commot_brain: 真实 10x Visium 小鼠脑切片配合神经/胶质 LR 对必须检出多条显著空间受限信号流，且 `dis_thr=0` 时阻断旁分泌流

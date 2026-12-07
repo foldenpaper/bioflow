@@ -1,0 +1,10 @@
+source_hash: 8fdcec2c4273
+title: 基于差异统计量的转录因子与通路活性推断（decoupler ULM）
+when_to_use: 条件水平差异表达之后的默认方案，适用于任何样本规模：利用单变量线性模型（ULM）将数千个基因的差异浓缩为带正负方向的转录因子活性（CollecTRI regulons）与信号通路活性（PROGENy footprints）。因为仅依赖差异统计量，所以 3 对 3 即可运行且无需外部构网。仅当每组约 20 例以上样本、拥有上下文匹配互作网络且需要样本级活性或自身表达不变的驱动因子时，才改用 `netbid2_driver_activity`。
+when_not_to_use: 蛋白组或代谢组表（调控子与足迹基因集属于转录调控层面）；缺乏人/鼠同源基因映射的物种；或来自细胞级检验的差异分析结果。
+pitfalls:
+- PROGENy 默认使用每条通路最显著的前 500 个足迹基因（`decoupler`）；输出得分为 t 值。
+- 活性是从下游靶基因推断出来的，并非直接测定；活性升高的转录因子在 mRNA 水平可能并无明显变化。
+- 在 `decoupler>=2.0` 中，`dc.mt.ulm()` 的第二个返回值（`padj`）已经是 BH 校正后的 FDR，绝不能再做第二次 BH 校正；原始双侧 p 值直接由 ULM t 统计量（`df = n_nonzero_genes - 2`）重建。
+benchmark:
+  tf_activity_planted_regulator: 包含 1 个靶基因全部预埋变化的调控因子，以及 1 个靶基因无关的对照调控因子

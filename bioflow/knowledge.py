@@ -9,18 +9,32 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from . import i18n
 from . import methods as M
 from . import notebook as nb
 from .project import ROOT
 
 
+def preview_file(card_id: str) -> Path | None:
+    """methods/<id>/preview.png of a known card, or None."""
+    try:
+        f = M.get(card_id)["_dir"] / "preview.png"
+    except KeyError:
+        return None
+    return f if f.is_file() else None
+
+
 def _summary(c: dict) -> dict:
     src = c.get("source") or {}
-    return {"id": c["id"], "title": c.get("title"), "slot": c.get("slot"), "modalities": c.get("modalities") or [],
-            "status": c.get("status"), "default": bool(c.get("default")), "language": c.get("language"),
-            "when_to_use": c.get("when_to_use"), "citation": src.get("citation"), "doi": src.get("doi"),
-            "from_literature": (c.get("review") or {}).get("state") == "accepted",
-            "bench": _bench(c)}
+    d = {"id": c["id"], "title": c.get("title"), "slot": c.get("slot"),
+         "slot_zh": i18n.slot_zh(c.get("slot")),
+         "modalities": c.get("modalities") or [],
+         "status": c.get("status"), "default": bool(c.get("default")), "language": c.get("language"),
+         "when_to_use": c.get("when_to_use"), "citation": src.get("citation"), "doi": src.get("doi"),
+         "from_literature": (c.get("review") or {}).get("state") == "accepted",
+         "has_preview": (c["_dir"] / "preview.png").is_file(),
+         "bench": _bench(c)}
+    return i18n.localize_card(d, c)
 
 
 def _bench(c: dict) -> dict:
@@ -79,7 +93,12 @@ def index(base) -> dict:
     read = lambda n: (ROOT / n).read_text(encoding="utf-8") if (ROOT / n).exists() else ""
     from . import learn
     ib = learn.inbox()
-    return {"cards": items, "slots": M.SLOTS, "inbox_count": len(ib["cards"]) + len(ib["lessons"]) + len(ib.get("checks") or []), "statuses": M.STATUSES, "lessons": read("LESSONS.md"),
+    lessons_en = read("LESSONS.md")
+    return {"cards": items, "slots": M.SLOTS, "slots_zh": {k: i18n.slot_zh(k) for k in M.SLOTS},
+            "glossary": i18n.glossary(),
+            "inbox_count": len(ib["cards"]) + len(ib["lessons"]) + len(ib.get("checks") or []),
+            "statuses": M.STATUSES, "lessons": lessons_en,
+            "lessons_zh": i18n.localize_lessons_md(lessons_en),
             "agents": read("AGENTS.md"), "skills": skills, "style": style}
 
 
@@ -96,12 +115,12 @@ def method(base, card_id: str) -> dict:
               "code_path": str(code_f.relative_to(ROOT)) if code_f.exists() else "",
               "card_yaml": (c["_dir"] / "card.yaml").read_text(encoding="utf-8"),
               "used": None, "tables": [], "usage": usage(base, card_id)})
-    return d
+    return i18n.localize_card(d, c)
 
 
 def _bench_detail(c: dict) -> dict:
     from . import bench
     try:
-        return bench.detail(c)
+        return i18n.localize_bench(bench.detail(c), c)
     except Exception:
         return {"grade": "untested", "cases": []}

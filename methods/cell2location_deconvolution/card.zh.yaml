@@ -1,0 +1,8 @@
+source_hash: 651add8754a4
+title: cell2location 空间位点细胞类型去卷积
+when_to_use: 具有同组织、同物种匹配单细胞参考的 Visium 或其它多细胞位点（spot）空间数据；需要 Colab GPU 运行时。
+when_not_to_use: 单细胞分辨率空间平台（Xenium、MERFISH、CosMx）：直接注释单细胞即可。缺乏匹配单细胞参考：结果不可靠。
+pitfalls:
+- "`N_cells_per_location` 应依据组织学图像估计（不同组织细胞密度差异极大，从大型实质细胞到致密免疫浸润各不相同）。"
+- 需检查训练损失（training loss）是否收敛。
+- 尚未完成基准测试，因为需要 GPU 及彼此兼容安装的 `cell2location` / `pyro` 版本组合（2026-12-05 最新版 `cell2location` 与最新版 `pyro` 无法共同导入）。在 Colab 上通过预埋比例基准前不设为默认方法。

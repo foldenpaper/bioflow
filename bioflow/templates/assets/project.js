@@ -426,6 +426,7 @@ function renderSide(){
   const k = $("#navK"); if (k) k.classList.toggle("on", /^#\/(kb|lib)/.test(location.hash));
   const kc = $("#kbCount"); if (kc) kc.textContent = KB && KB.inbox_count ? `${KB.inbox_count} 待审核` : "";
   colabChip();
+  syncLangBtn();
 }
 document.addEventListener("click", e => {
   const f = e.target.closest("[data-fold]"); if (!f) return;
@@ -1040,7 +1041,25 @@ async function tracePage(p, file){
 }
 
 /* ---------------- benchmark: scores on data with a known answer (bioflow.bench) ---------------- */
-const TIER_ZH = {toy:"玩具数据", trap:"陷阱数据", public:"公开数据"};
+const TIER_ZH = {toy:"预埋信号", trap:"陷阱", public:"公开数据"};
+let uiLang = localStorage.getItem("bf.lang") || "zh";
+const isEn = () => uiLang === "en";
+const cardField = (c, k) => (isEn() && c && c.en && c.en[k] !== undefined) ? c.en[k] : (c && c[k]);
+function zhTag(c){
+  if (isEn() || !c) return "";
+  if (c.zh_state === "missing") return '<span class="tag mute">未翻译</span>';
+  if (c.zh_state === "stale") return '<span class="tag warn" title="英文原文已更新">中文已过期</span>';
+  return "";
+}
+function syncLangBtn(){
+  document.querySelectorAll("#langToggle [data-lang]").forEach(b=>b.classList.toggle("on", b.dataset.lang===uiLang));
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("#langToggle [data-lang]"); if (!b) return;
+  uiLang = b.dataset.lang === "en" ? "en" : "zh";
+  localStorage.setItem("bf.lang", uiLang);
+  syncLangBtn(); render();
+});
 function benchBadge(b){
   if (!b || !b.total) return "";
   const bg = b.grade==="pass" ? "var(--ok)" : b.grade==="fail" ? "var(--bad)" : "var(--na)";
@@ -1051,10 +1070,16 @@ function benchBox(b){
   if (!b || !(b.cases||[]).length) return `<div class="box"><h4>基准评分</h4><div class="sub s125">这张卡片还没有基准用例。用例写在 card.yaml 的 benchmark 里，代码在 bioflow/bench_cases.py。</div></div>`;
   const rows = b.cases.map(x=>{
     const st = x.ok===true ? `<span style="color:var(--ok)">通过</span>` : x.ok===false ? `<span class="c-bad">未通过</span>` : `<span class="sub">未跑</span>`;
-    const ms = Object.entries(x.pass||{}).map(([k,rule])=>{ const m = (x.metrics||{})[k];
-      return `<div><code>${esc(k)}</code> ${m?`<b>${esc(m.value)}</b>`:"—"} <span class="sub">要求 ${esc(rule)}</span>${m&&!m.ok?` <span class="c-bad">✗</span>`:""}</div>`;}).join("");
-    return `<tr><td><b>${esc(x.case)}</b><div class="sub xs">${esc(x.why||"")}</div>${x.error?`<div style="color:var(--bad);font-size:12px">${esc(x.error)}</div>`:""}</td>
-      <td>${esc(TIER_ZH[x.tier]||x.tier)}</td><td style="font-size:12.5px">${ms}</td><td>${st}<div class="sub xs">${esc(x.date||"")}</div></td></tr>`;}).join("");
+    const ms = Object.entries(x.pass||{}).map(([k,rule])=>{
+      const m = (x.metrics||{})[k];
+      const lbl = (m && m.label_zh) || (x.pass_labels && x.pass_labels[k]) || (KB && KB.glossary && KB.glossary.metrics && KB.glossary.metrics[k]) || "";
+      const metricHtml = (!isEn() && lbl) ? `<span>${esc(lbl)}</span> <code class="sub xs">${esc(k)}</code>` : `<code>${esc(k)}</code>`;
+      return `<div>${metricHtml} ${m?`<b>${esc(m.value)}</b>`:"—"} <span class="sub">要求 ${esc(rule)}</span>${m&&!m.ok?` <span class="c-bad">✗</span>`:""}</div>`;
+    }).join("");
+    const why = isEn() ? (x.why_en || x.why || "") : (x.why || "");
+    const tier = isEn() ? (x.tier || "") : (x.tier_zh || TIER_ZH[x.tier] || x.tier || "");
+    return `<tr><td><b>${esc(x.case)}</b><div class="sub xs" title="${esc(x.why_en||"")}">${esc(why)}</div>${x.error?`<div style="color:var(--bad);font-size:12px">${esc(x.error)}</div>`:""}</td>
+      <td>${esc(tier)}</td><td style="font-size:12.5px">${ms}</td><td>${st}<div class="sub xs">${esc(x.date||"")}</div></td></tr>`;}).join("");
   return `<div class="box"><h4>基准评分 ${benchBadge(b)}</h4>
     <table class="ptab"><thead><tr><th>用例</th><th>层级</th><th>指标</th><th>结果</th></tr></thead><tbody>${rows}</tbody></table>
     <div class="sub note6">玩具数据有预埋答案；陷阱数据专门检查卡片会不会拒绝、报警或保持校准（例如没有真实差异时不应报出显著基因）。重跑：python -m bioflow bench ${esc(b.card||"")}</div></div>`;
@@ -1067,14 +1092,16 @@ function cardBlock(c, mode){
   const keys = [...new Set([...Object.keys(c.defaults||{}), ...Object.keys(c.used||{})])];
   const params = keys.length ? `<table class="ptab"><thead><tr><th>参数</th><th>默认</th>${step?"<th>本次使用</th>":""}<th>含义</th></tr></thead><tbody>
     ${keys.map(k=>{ const dv = fmtV(c.defaults?.[k]), uv = c.used ? fmtV(c.used[k]) : "—", chg = c.used && dv !== uv;
-      return `<tr class="${chg?"chg":""}"><td class="k">${esc(k)}</td><td class="v">${esc(dv)}</td>${step?`<td class="v used">${esc(uv)}${chg?" ●":""}</td>`:""}<td class="zh">${esc(PARAM_ZH[c.id+"."+k]||PARAM_ZH[k]||"")}</td></tr>`;}).join("")}</tbody></table>
+      return `<tr class="${chg?"chg":""}"><td class="k">${esc(k)}</td><td class="v">${esc(dv)}</td>${step?`<td class="v used">${esc(uv)}${chg?" ●":""}</td>`:""}<td class="zh">${esc((!isEn()&&c.params_zh&&c.params_zh[k])||PARAM_ZH[c.id+"."+k]||PARAM_ZH[k]||"")}</td></tr>`;}).join("")}</tbody></table>
     ${c.default_notes.length?`<div class="sub" style="font-size:12.5px;margin-top:8px">${c.default_notes.map(esc).join("<br>")}</div>`:""}
     ${step?`<div class="sub note">${c.used?`“本次使用”来自 ${esc(c.used_time)} 的运行记录；● 表示改过默认值。`:"还没有这张卡片的参数记录（升级前跑的步骤只记了方法名），表中为默认值。"}</div>`
           :`<div class="sub note">各课题实际用的值见“用过的课题”。调用时传同名参数即可覆盖默认值：methods.run("${esc(c.id)}", adata, project, 参数=值)。</div>`}`
     : `<div class="empty">这张卡片没有可调参数。</div>`;
   const src = c.source||{};
-  const info = `<div class="two"><div class="box ok"><h4>什么时候用</h4>${esc(c.when_to_use||"—")}</div><div class="box no"><h4>什么时候不能用</h4>${esc(c.when_not_to_use||"—")}</div></div>
-    ${c.pitfalls.length?`<div class="box"><h4>注意事项</h4><ul class="pit" style="margin:0;padding-left:18px">${c.pitfalls.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`:""}
+  const wtu = cardField(c, "when_to_use") || "—", wntu = cardField(c, "when_not_to_use") || "—";
+  const pits = cardField(c, "pitfalls") || [], enPits = (c.en && c.en.pitfalls) || [];
+  const info = `<div class="two"><div class="box ok" title="${esc(c.en?.when_to_use||"")}"><h4>什么时候用</h4>${esc(wtu)}</div><div class="box no" title="${esc(c.en?.when_not_to_use||"")}"><h4>什么时候不能用</h4>${esc(wntu)}</div></div>
+    ${pits.length?`<div class="box"><h4>注意事项</h4><ul class="pit" style="margin:0;padding-left:18px">${pits.map((x,i)=>`<li title="${esc(enPits[i]||"")}">${esc(x)}</li>`).join("")}</ul></div>`:""}
     <div class="two"><div class="box"><h4>输入 / 前提</h4>${(c.inputs||[]).map(esc).join("<br>")}${Object.keys(c.requires).length?`<div class="sub note6">运行前自动检查：${esc(JSON.stringify(c.requires))}</div>`:""}</div>
       <div class="box"><h4>输出</h4>${(c.outputs||[]).map(esc).join("<br>")}</div></div>
     <div class="box"><h4>出处与验证</h4>${esc(src.citation||"")}${src.doi?` · <a href="https://doi.org/${esc(src.doi)}" target="_blank">doi:${esc(src.doi)}</a>`:""}${src.repo?` · <a href="${esc(src.repo)}" target="_blank">代码仓库</a>`:""}
@@ -1099,7 +1126,7 @@ function cardBlock(c, mode){
   const tabs = step ? [["params","阈值与参数"],["info","技术说明"],["tables","结果表"],["written",`产出与溯源 · ${(c.outputs_written||[]).length}`],["code","代码"]]
                     : [["params","参数与默认值"],["info","技术说明"],["usage",`用过的课题 · ${(c.usage||[]).length}`],["code","代码与卡片"]];
   const body = {params, info, tables, usage, code, written}[tab] || params;
-  return `<section class="card mcard">${step?`<h2>${esc(c.title)}<span class="badge ${esc(c.status)}">${esc(c.status)}</span>${c.default?`<span class="badge" style="background:var(--ink)">默认</span>`:""}</h2>
+  return `<section class="card mcard">${step?`<h2 title="${esc(c.en?.title||"")}">${esc(cardField(c,"title"))}<span class="badge ${esc(c.status)}">${STATUS_ZH[c.status]||c.status}</span>${c.default?`<span class="badge" style="background:var(--ink)">默认</span>`:""}${zhTag(c)}</h2>
     <div class="idl"><a href="#/kb/m/${encodeURIComponent(c.id)}" style="color:inherit">${esc(c.id)} · 在方法库中查看 →</a></div>`:""}
     <div class="tabs" style="${step?"":"margin-top:0"}">${tabs.map(([k,l])=>`<button data-tab="${k}" data-card="${esc(c.id)}" class="${k===tab?"on":""}">${l}</button>`).join("")}</div>${body}</section>`;
 }
@@ -1268,7 +1295,7 @@ async function kbPage(){
       try { const rr = await fetch("/api/learn"); if (!rr.ok) throw new Error(rr.status); LR = await rr.json(); if (!LR.cards) throw new Error("bad data"); }
       catch(e){ LR = null; $("#app").innerHTML = h + `<div class="card sec empty">读不到待审核内容（${esc(String(e.message||e))}）。<br>多半是笔记本服务还是更新代码之前启动的：在运行它的终端按 Ctrl+C 关掉，再执行 <code>python -m bioflow notebook</code> 重新打开。</div>`; return; } }
     try { h += kbReview(); } catch(e){ h += `<div class="card sec empty">待审核页出错：${esc(String(e.message||e))}</div>`; } }
-  else if (r.tab === "lessons") h += `<section class="card sec">${md(KB.lessons)}</section>`;
+  else if (r.tab === "lessons") h += `<section class="card sec">${md(isEn() ? KB.lessons : (KB.lessons_zh || KB.lessons))}</section>`;
   else if (r.tab === "skills") h += kbSkills();
   else if (r.tab === "style") h += kbStyle();
   $("#app").innerHTML = h;
@@ -1281,13 +1308,13 @@ function kbMethods(){
     <span class="sub" style="margin-left:14px">状态</span>${["","verified","contract","draft"].map(s=>`<button class="fchip ${kbFilter.status===s?"on":""}" data-fstatus="${s}">${s?`${STATUS_ZH[s]} ${vc(s)}`:"全部"}</button>`).join("")}</div>`;
   const slots = Object.keys(KB.slots).filter(s=>cards.some(c=>c.slot===s));
   if (!slots.length) return h + `<div class="card sec empty">没有符合条件的卡片</div>`;
-  return h + slots.map(s=>`<div class="slothd"><span class="num">${s.slice(0,2)}</span><b>${esc(slotLabel(s))}</b><span class="sub">${esc(KB.slots[s])}</span></div>
+  return h + slots.map(s=>`<div class="slothd"><span class="num">${s.slice(0,2)}</span><b>${esc(slotLabel(s))}</b><span class="sub" title="${esc(KB.slots[s]||"")}">${esc(isEn()?(KB.slots[s]||s):((KB.slots_zh&&KB.slots_zh[s])||KB.slots[s]||s))}</span></div>
     <div class="mgrid">${cards.filter(c=>c.slot===s).sort((a,b)=>(b.default-a.default)||a.id.localeCompare(b.id)).map(c=>`
       <a class="card mtile" href="#/kb/m/${encodeURIComponent(c.id)}">
         <div class="row" style="gap:6px;flex-wrap:wrap"><span class="badge ${esc(c.status)}" style="margin:0">${STATUS_ZH[c.status]||c.status}</span>${c.default?`<span class="badge" style="margin:0;background:var(--ink)">默认</span>`:""}${c.from_literature?`<span class="badge lit" style="margin:0">文献新增</span>`:""}${benchBadge(c.bench)}
           ${c.language==="r"?`<span class="badge" style="margin:0;background:var(--lav);color:var(--ink-deep)">R</span>`:""}</div>
-        <h3>${esc(c.title)}</h3><div class="idl">${esc(c.id)}</div>
-        <p>${esc(c.when_to_use||"")}</p>
+        <h3 title="${esc(c.en?.title||"")}">${esc(cardField(c,"title"))}${zhTag(c)}</h3><div class="idl">${esc(c.id)}</div>
+        <p title="${esc(c.en?.when_to_use||"")}">${esc(isEn()?(c.en?.when_to_use||c.when_to_use||""):(c.summary_zh||c.when_to_use||""))}</p>
         <div class="meta" style="margin-top:auto">${c.modalities.map(m=>`<span class="mod ${modClass(m)}">${esc(m)}</span>`).join("")}
           <span style="margin-left:auto">${c.n_projects?`用于 <b>${c.n_projects}</b> 个课题`:"未用过"}</span></div></a>`).join("")}</div>`).join("");
 }
@@ -1333,7 +1360,7 @@ function renderMemLessons(){
   if (!MEM.lessons) return `<div class="sub">加载经验使用统计…</div>`;
   if (!MEM.lessons.length) return `<div class="empty">LESSONS.md 暂无条目</div>`;
   return `<table class="ptab"><thead><tr><th>经验</th><th>未用天数</th><th>命中/引用</th><th>状态</th></tr></thead><tbody>
-    ${MEM.lessons.map(l=>`<tr><td><b>${esc(l.text)}</b><div class="sub xxs"><code>LESSONS.md:${l.line}</code> · ${esc(l.date)} · ${esc(l.applies_to)}</div></td>
+    ${MEM.lessons.map(l=>`<tr><td><b title="${esc(l.text||"")}">${esc(isEn()?l.text:(l.text_zh||l.text))}</b><div class="sub xxs"><code>LESSONS.md:${l.line}</code> · ${esc(l.date)} · ${esc(l.applies_to)}</div></td>
       <td class="v">${l.unused_days} 天</td><td class="v">${l.hits} / ${l.static_refs}</td>
       <td><span class="badge ${l.stale?"pend":"verified"}" style="margin:0">${l.stale?"长期未用":"活跃"}</span></td></tr>`).join("")}
   </tbody></table>`;
@@ -1472,12 +1499,16 @@ async function kbMethod(id){
   if (!KBM[id]){ $("#app").innerHTML = `<section class="hero"><h1>加载中…</h1></section>`; KBM[id] = await (await fetch(`/api/method?id=${encodeURIComponent(id)}`)).json(); }
   const c = KBM[id];
   $("#crumb").innerHTML = `/ <a href="#/kb">知识库</a> / <a href="#/kb/methods">方法库</a> / ${esc(c.id)}`;
-  document.title = `${c.title} · 方法库`;
+  document.title = `${cardField(c,"title")} · 方法库`;
   $("#app").innerHTML = `<section class="phead"><div style="flex:1"><a class="back" href="#/kb/methods">← 方法库</a>
       <div class="eyebrow" style="margin-top:14px">${esc(c.slot.slice(0,2))} · ${esc(slotLabel(c.slot))}</div>
-      <h1>${esc(c.title)}<span class="badge ${esc(c.status)}">${STATUS_ZH[c.status]||c.status}</span>${c.default?`<span class="badge" style="background:var(--ink)">默认</span>`:""}</h1>
+      <h1 title="${esc(c.en?.title||"")}">${esc(cardField(c,"title"))}<span class="badge ${esc(c.status)}">${STATUS_ZH[c.status]||c.status}</span>${c.default?`<span class="badge" style="background:var(--ink)">默认</span>`:""}${zhTag(c)}</h1>
+      ${!isEn()&&c.summary_zh?`<p class="sub" style="margin:6px 0 10px">${esc(c.summary_zh)}</p>`:""}
       <div class="links"><span class="chip" style="font-family:ui-monospace,Menlo,monospace">${esc(c.id)}</span>${c.modalities.map(m=>`<span class="mod ${modClass(m)}">${esc(m)}</span>`).join("")}
         <span class="chip">${c.language==="r"?"R":"Python"}</span><span class="chip">用于 ${new Set(c.usage.map(u=>u.project)).size} 个课题</span></div></div></section>
+    ${c.has_preview&&!STATIC?`<section class="card sec"><div class="hd"><h2>效果预览 <small>由基准玩具数据按 style.json 绘制</small></h2></div>
+      <img class="mprev" src="/api/method/preview?id=${encodeURIComponent(c.id)}" alt="预览">
+      ${c.preview_caption?`<div class="sub note">${esc(c.preview_caption)}</div>`:""}</section>`:""}
     ${cardBlock(c, "kb")}`;
 }
 document.addEventListener("click", e => {

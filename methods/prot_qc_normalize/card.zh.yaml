@@ -1,0 +1,10 @@
+source_hash: df6c12d4be22
+title: 蛋白组强度质控、有效值过滤与中位数标准化
+when_to_use: 蛋白或肽段水平的非标记定量强度矩阵（MaxQuant LFQ、DIA-NN `pg_matrix`、Spectronaut 或任意样本 × 蛋白表），在缺失值填补与差异丰度检验前使用。
+when_not_to_use: 跨多个批次（plex）的 TMT/iTRAQ 报告离子比值（需先做桥接通道或 IRS 标准化）；谱图计数（应改用计数模型）；或上游已完成填补的矩阵（需核对原始来源的处理方法）。
+pitfalls:
+- 有效值过滤规则：至少在一组中有 >= 70% 的样本定量到才保留（Perseus 惯例）；过严的过滤会丢失组间开关型（on/off）蛋白。
+- 中位数中心化假设绝大多数蛋白表达不变；不适用于富集/下拉（pull-down）实验。
+- 被标记的异常样本默认保留，并生成 `notify` 决策告知用户。
+benchmark:
+  prot_loading_offsets: 各样本上样量存在系统性偏差；中位数标准化必须消除该上样量偏移

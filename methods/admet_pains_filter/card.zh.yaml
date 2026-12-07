@@ -1,0 +1,11 @@
+source_hash: f2034c855a35
+title: 对接前 ADMET 理化性质分析与 PAINS/Brenk 结构警戒过滤
+when_to_use: 在分子对接或实验验证前从 SMILES 预筛选小分子候选物：脱盐、规范化 SMILES、计算 Lipinski 五规则（Rule-of-5）、Veber、QED 与 CNS MPO 成药性评分，并通过 RDKit PAINS 与 Brenk 过滤器标记高频假阳性化合物。
+when_not_to_use: 大环肽或共价抑制剂等本就预期违反五规则的分子（此时应放宽 `max_lipinski_violations` 或仅将 Lipinski 作参考）；无效或缺失的 SMILES 输入。
+pitfalls:
+- PAINS 与 Brenk 警戒表示生化实验中的测定干扰或高反应活性结构风险；应正交验证作用机制，而不是把警戒直接当作毒性证明。
+- Lipinski 五规则仅适用于口服小分子化学空间；天然产物大环或 PROTAC 分子量常超过 500，但这并不排除其靶点结合能力。
+benchmark:
+  docking_admet_pains_planted: 洁净口服 FDA 药物必须全部通过过滤，同时预埋信号中的 Baell PAINS 干扰物与高分子量违反 Lipinski 的大环分子必须被准确标出
+  docking_admet_invalid_smiles_trap: 无效 SMILES 必须安全拒绝（或在 `strict_smiles=True` 时报错），缺失 SMILES 列或列表必须拒绝执行，且等价的非标准 SMILES 必须得到完全一致的描述符
+  public_fda_and_baell_pains_panel: 经典已批准口服小分子药物与基准 Baell & Holloway (2010) PAINS 结构库必须被清晰区分

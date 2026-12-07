@@ -1,0 +1,12 @@
+source_hash: 0d1af7bedfc6
+title: Slingshot 多分支拟时序曲线与 tradeSeq B 样条动态差异检验
+when_to_use: 从显式指定的起始簇 `start_cluster` 出发，重构分支状多谱系分化轨迹（Slingshot 最小生成树 MST + 同步主曲线），并利用 tradeSeq B 样条 GAM Wald 检验（`associationTest` 与 `patternTest`）检测轨迹关联基因及谱系分支间动态表达差异基因。
+when_not_to_use: 缺少连续过渡状态的离散无关细胞群；未指定有明确生物学依据的 `start_cluster` 起点；或在缺少样本重复时检验实验条件间效应。
+pitfalls:
+- 2026-12-06 切换为官方 `slingshot + tradeSeq`：由于 `tradeSeq` 拒收含负值的高斯分布玩具表达矩阵（报错 `'All values of the count matrix should be non-negative'`），现有玩具基准无法直接运行，因此退回 `contract` 状态直至补齐基于非负计数的基准。
+- 绝不静默自选轨迹起点；把 `start_cluster` 改为终点簇必须使推断出的拟时序方向反转。
+- 用 `patternTest` 检验谱系分支分化时，需注意区分受拟时序驱动的分支动态分化与不随拟时序形状改变的静态簇均值偏移。
+benchmark:
+  sc_slingshot_bifurcation_planted: 预埋干祖 -> `Branch_A` / `Branch_B` 二分叉轨迹必须还原 2 条谱系、每分支拟时序 Spearman `>= 0.90`、轨迹关联基因及 `patternTest` 分支差异基因
+  sc_slingshot_root_and_null_trap: 缺失 `start_cluster` 必须拒绝执行；将末端簇设为起点必须使拟时序反转（`r <= -0.85`）；纯噪声基因的关联检验 FDR 必须保持 `<= 5%`
+  public_paul15_slingshot_tradeseq: 真实 Paul et al. 小鼠髓系/红系祖细胞 scRNA-seq（`scanpy.datasets.paul15`，以 `7MEP` 为起点）必须产出 `>= 2` 条谱系并分离红系（`Klf1`/`Gata1`）与髓系（`Elane`/`Mpo`）动态变化

@@ -1,0 +1,12 @@
+source_hash: 45deb0a1ac78
+title: 基于熵的单细胞簇纯度评估与过度聚类检验（ROGUE）
+when_to_use: 量化单细胞聚类簇内同质性（0-1 纯度得分），用于论证聚类分辨率选择的合理性，区分无需继续拆分的纯簇（ROGUE >= 0.90）与需要更细亚群聚类的混合簇。
+when_not_to_use: 已做过对数标准化或缩放的表达矩阵（S-E 熵基线严格要求原始整数 UMI/read 计数）；细胞数少于 15 个的极小簇。
+pitfalls:
+- 绝不向 ROGUE 传入对数标准化浮点数；S-E（熵对对数均值）期望曲线基于原始计数分布建立。
+- 10x/液滴数据设置 `platform='UMI'`（`K=45`），Smart-seq2 数据设置 `platform='full-length'`（`K=500`）。
+- 默认 `K=45`（`UMI`）和 `K=500`（`full-length`）是针对全转录组 scRNA-seq（>= 1,000 个表达基因，涵盖看家基因基线）校准的；小型靶向基因面板需传入针对面板校准的 `k_const`。
+benchmark:
+  sc_rogue_purity_ordering: 纯细胞类型簇必须获得高 ROGUE 分数（`>= 0.88`），而被故意合并的异质簇分数必须严格更低
+  sc_rogue_oversplit_and_input_trap: 过度拆分同质簇时仍必须给出纯簇 ROGUE `>= 0.88`（并标记 `recommend_split=False`），对数标准化浮点输入必须拒绝执行
+  public_pbmc3k_rogue_purity: 真实 10x PBMC3k 原始计数中，合并 PBMC 的 ROGUE 纯度必须明显低于分离的 T/B/单核/NK 谱系
