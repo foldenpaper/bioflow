@@ -28,10 +28,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.3,
+   "seconds": 6.5,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T12:24:44+00:00"
+   "date": "2026-12-07T08:23:26+00:00"
   },
   "sc_cnv_diploid_null_and_coords_trap": {
    "case": "sc_cnv_diploid_null_and_coords_trap",
@@ -55,10 +55,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.6,
+   "seconds": 0.4,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T12:24:44+00:00"
+   "date": "2026-12-07T08:23:26+00:00"
   },
   "public_pbmc3k_cnv_diploid_and_spike": {
    "case": "public_pbmc3k_cnv_diploid_and_spike",
@@ -66,7 +66,7 @@
    "why": "Healthy human 10x PBMC3k cells (chromosome-annotated) must stay predominantly diploid (<= 5% false malignant) while planted chr7-aneuploidy cells are accurately separated (AUROC >= 0.95)",
    "metrics": {
     "diploid_false_malignant_rate": {
-     "value": 0.0433,
+     "value": 0.0167,
      "rule": "<= 0.05",
      "ok": true
     },
@@ -77,13 +77,30 @@
     }
    },
    "ok": true,
-   "seconds": 0.6,
+   "seconds": 8.5,
    "error": "",
    "skipped": "",
-   "date": "2026-12-06T12:24:44+00:00"
+   "date": "2026-12-07T08:23:37+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-07T08:23:37+00:00",
+   "bioflow": "0.55.0",
+   "commit": "81f35e9a11d327962d99846b51e3564c39e0862e",
+   "cases": {
+    "public_pbmc3k_cnv_diploid_and_spike": "pass"
+   }
+  },
+  {
+   "date": "2026-12-07T08:23:26+00:00",
+   "bioflow": "0.55.0",
+   "commit": "81f35e9a11d327962d99846b51e3564c39e0862e",
+   "cases": {
+    "sc_cnv_planted_arm_aneuploidy": "pass",
+    "sc_cnv_diploid_null_and_coords_trap": "pass"
+   }
+  },
   {
    "date": "2026-12-06T12:24:44+00:00",
    "bioflow": "0.50.0",

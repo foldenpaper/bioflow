@@ -10,7 +10,7 @@ paper = ["python-docx>=1", "openpyxl>=3"]
 sc = ["scanpy>=1.10", "anndata>=0.10", "igraph", "leidenalg", "scikit-misc", "scikit-image", "decoupler>=2.0", "pydeseq2>=0.5"]
 spatial = ["squidpy>=1.4"]
 multiomics = ["statsmodels>=0.14", "scikit-learn>=1.3", "h5py>=3.8", "pyarrow>=14"]
-extras = ["liana>=1.2", "celltypist", "harmonypy", "scvi-tools", "cell2location", "enrichmap>=0.3"]
+extras = ["liana>=1.2", "infercnvpy>=0.5", "celltypist", "harmonypy", "scvi-tools", "cell2location", "enrichmap>=0.3"]
 dev = ["pytest>=7"]
 
 [build-system]

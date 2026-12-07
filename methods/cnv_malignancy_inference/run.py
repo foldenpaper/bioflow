@@ -1,4 +1,8 @@
-"""Single-cell chromosomal CNV inference and diploid-calibrated malignancy calling."""
+"""Single-cell CNV inference with infercnvpy (inferCNV algorithm) and diploid-calibrated malignancy calling.
+
+infercnvpy.tl.infercnv computes the smoothed copy-number profile (X_cnv) against the diploid reference cells;
+BioFlow then scores each cell (mean squared CNV signal), calibrates it against the reference cells (robust z)
+and summarises chromosome-level gains and losses. Those two steps are BioFlow's own and are documented as such."""
 from __future__ import annotations
 
 import numpy as np
@@ -14,10 +18,11 @@ DEFAULTS = dict(
     window_size=51,
     step=5,
     clip=3.0,
+    dynamic_threshold=1.5,
+    exclude_chromosomes=("chrX", "chrY"),
     z_thresh=3.5,
     min_cnv_score=0.04,
     arm_fc_thresh=0.20,
-    use_infercnvpy=True,
     layer=None,
     seed=0,
 )
@@ -33,58 +38,31 @@ def _chr_sort_key(chrom: str) -> tuple[int, str]:
     return (order.get(c.upper(), 99), c)
 
 
-def _moving_window_cnv(
-    X: np.ndarray,
-    chroms: np.ndarray,
-    ref_mask: np.ndarray,
-    window_size: int,
-    step: int,
-    clip: float,
-    ref_group_labels: np.ndarray | None = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Per-chromosome centered sliding-window moving average with official inferCNV multi-ref envelope denoising."""
-    if ref_group_labels is not None:
-        ref_cats_present = [c for c in dict.fromkeys(ref_group_labels[ref_mask].tolist()) if int((ref_group_labels == c).sum()) >= 5]
-    else:
-        ref_cats_present = []
+def _infercnvpy(adata, ord_idx, chroms_ord, starts, p, ref_cats):
+    """Run infercnvpy on the coordinate-sorted genes; returns (X_cnv dense, chromosome of each window)."""
+    import anndata as ad
+    import infercnvpy as cnv
 
-    if len(ref_cats_present) >= 2:
-        cat_means = np.vstack([X[ref_group_labels == c].mean(axis=0) for c in ref_cats_present])
-        ref_min = cat_means.min(axis=0)[None, :]
-        ref_max = cat_means.max(axis=0)[None, :]
-        raw_resid = np.where(X > ref_max, X - ref_max, np.where(X < ref_min, X - ref_min, 0.0))
-        resid = np.clip(raw_resid, -float(clip), float(clip))
-    else:
-        ref_mean = X[ref_mask].mean(axis=0)
-        resid = np.clip(X - ref_mean[None, :], -float(clip), float(clip))
-
-    win_blocks = []
-    win_chroms = []
-    uniq_chrs = sorted(dict.fromkeys(chroms.tolist()), key=_chr_sort_key)
-    w = max(5, int(window_size))
-    st = max(1, int(step))
-    half = w // 2
-
-    for ch in uniq_chrs:
-        idx = np.where(chroms == ch)[0]
-        if len(idx) < 5:
-            continue
-        sub = resid[:, idx]  # (n_cells, n_chr_genes)
-        # Fast cumulative-sum sliding mean within chromosome boundary
-        cs = np.pad(np.cumsum(sub, axis=1), ((0, 0), (1, 0)), mode="constant")
-        centers = np.arange(0, len(idx), st)
-        lefts = np.maximum(centers - half, 0)
-        rights = np.minimum(centers + half + 1, len(idx))
-        block = (cs[:, rights] - cs[:, lefts]) / np.maximum((rights - lefts)[None, :], 1)
-        win_blocks.append(block)
-        win_chroms.extend([ch] * len(centers))
-
-    if not win_blocks:
-        raise ValueError("No chromosomes contain at least 5 ordered genes for CNV smoothing")
-    X_cnv = np.hstack(win_blocks)
-    # Center each cell around its genome-wide median residual to suppress library scaling artifacts
-    X_cnv = X_cnv - np.median(X_cnv, axis=1, keepdims=True)
-    return X_cnv, np.asarray(win_chroms, dtype=object)
+    X = adata.layers[p["layer"]] if (p["layer"] and p["layer"] in adata.layers) else adata.X
+    sub = ad.AnnData(X=X[:, ord_idx], obs=adata.obs[[p["reference_key"]]].copy())
+    chrom = np.array([c if str(c).lower().startswith("chr") else f"chr{c}" for c in chroms_ord], dtype=object)
+    st = starts[ord_idx]
+    end = pd.to_numeric(adata.var["end"], errors="coerce").to_numpy(dtype=float)[ord_idx] \
+        if "end" in adata.var.columns else st + 1
+    sub.var = pd.DataFrame({"chromosome": chrom, "start": st.astype(np.int64), "end": np.asarray(end).astype(np.int64)},
+                           index=adata.var_names[ord_idx])
+    cnv.tl.infercnv(sub, reference_key=p["reference_key"], reference_cat=list(ref_cats),
+                    window_size=int(p["window_size"]), step=int(p["step"]), lfc_clip=float(p["clip"]),
+                    dynamic_threshold=p["dynamic_threshold"],
+                    exclude_chromosomes=list(p["exclude_chromosomes"]) if p["exclude_chromosomes"] else None)
+    X_cnv = sub.obsm["X_cnv"]
+    X_cnv = np.asarray(X_cnv.toarray() if sparse.issparse(X_cnv) else X_cnv, dtype=np.float64)
+    pos = sorted(sub.uns["cnv"]["chr_pos"].items(), key=lambda kv: kv[1])
+    win_chroms = np.empty(X_cnv.shape[1], dtype=object)
+    for i, (ch, start) in enumerate(pos):
+        stop = pos[i + 1][1] if i + 1 < len(pos) else X_cnv.shape[1]
+        win_chroms[start:stop] = ch
+    return X_cnv, win_chroms
 
 
 def run(adata, project=None, **params):
@@ -116,29 +94,10 @@ def run(adata, project=None, **params):
     sort_keys.sort()
     ord_idx = np.array([k[2] for k in sort_keys], dtype=int)
 
-    X_raw = adata.layers[p["layer"]] if (p["layer"] and p["layer"] in adata.layers) else adata.X
     if p["layer"] is not None and p["layer"] not in adata.layers:
         raise ValueError(f"layer {p['layer']!r} not found")
-    X_ord = (X_raw[:, ord_idx].toarray() if sparse.issparse(X_raw) else np.asarray(X_raw[:, ord_idx])).astype(np.float64)
-    chroms_ord = chrom_raw[ord_idx]
-
-    backend = "moving_window"
-    if p["use_infercnvpy"]:
-        try:
-            import infercnvpy as cnv  # noqa: F401
-            backend = "infercnvpy_calibrated"
-        except Exception:
-            backend = "moving_window"
-
-    X_cnv, win_chroms = _moving_window_cnv(
-        X_ord,
-        chroms_ord,
-        ref_mask,
-        window_size=int(p["window_size"]),
-        step=int(p["step"]),
-        clip=float(p["clip"]),
-        ref_group_labels=obs_labels,
-    )
+    backend = "infercnvpy"
+    X_cnv, win_chroms = _infercnvpy(adata, ord_idx, chrom_raw[ord_idx], starts, p, ref_cats)
 
     cnv_score = np.mean(X_cnv ** 2, axis=1)
     ref_scores = cnv_score[ref_mask]
@@ -188,6 +147,7 @@ def run(adata, project=None, **params):
     adata.obs["cnv_status"] = pd.Categorical(status, categories=["diploid", "malignant"])
     adata.uns["cnv_malignancy"] = {
         "backend": backend,
+        "infercnvpy_version": __import__("infercnvpy").__version__,
         "reference_key": rkey,
         "reference_cat": ref_cats,
         "diploid_ref_median": ref_med,

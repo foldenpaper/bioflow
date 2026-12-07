@@ -1,9 +1,10 @@
-source_hash: 67a50914a0c5
+source_hash: 7bbc9fd6e79b
 title: 左删失缺失值填补（MinProb 或半最小值）
 when_to_use: 在有效值过滤之后，当缺失主要发生在检测限以下（低丰度区间更常缺失）时使用；这是非标记定量蛋白组（label-free proteomics）和 LC-MS 代谢组的典型情形。
 when_not_to_use: 在全强度范围内随机缺失（请改用 kNN 或跳过填补仅检验完整特征）；整体缺失率超过约 ~30% 时（此时检验主要在比较填补噪声）。
 pitfalls:
 - "`MinProb` 抽样具有随机性：随机种子已固定并记录，结果对种子存在轻微依赖。"
+- "MinProb 就是在 R 里调用 imputeLCMD::impute.MinProb（width = tune.sigma，默认 1，与 imputeLCMD 相同；sd 取超过一半样本有观测值的特征的 sd 中位数）。v0.56 之前是 Python 重写版，width 为 0.3，sd 取全部特征。"
 - 填补值会压缩仅在某一组缺失特征的方差；需报告有多少显著结果依赖了填补值。
 benchmark:
   impute_left_censored_low: 检测限以下缺失的数值必须被填补到低丰度区间，而非填补到样本均值

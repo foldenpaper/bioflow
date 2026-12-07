@@ -8,7 +8,8 @@ status: verified
 default: false
 language: python
 implementation:
-  kind: generic
+  kind: official
+  package: infercnvpy tl.infercnv (scverse); malignancy calling is BioFlow's own
 origin: WeChat 医学僧的科研日记 screening, batch 2 (PR #43, 2026-12-06)
 when_to_use: >
   Inferring large-scale chromosomal copy-number gains and losses across scRNA-seq cells relative
@@ -26,8 +27,8 @@ requires:
   gpu: false
   packages:
   - scipy
-  - sklearn
   - anndata
+  - infercnvpy
 inputs:
 - Log-normalized AnnData with genomic coordinates ('chromosome', 'start' in adata.var) and obs[reference_key] containing diploid reference_cat populations
 outputs:
@@ -37,6 +38,7 @@ outputs:
 - results/tables/cnv_malignancy_cells.csv, cnv_arm_summary.csv, and plot_data/cnv_malignancy_cells.csv (when project is provided)
 pitfalls:
 - Genomic coordinates ('chromosome' and 'start') in adata.var are strictly mandatory; never infer CNV profiles over arbitrary unsorted gene indices.
+- The CNV profile (obsm X_cnv) is infercnvpy.tl.infercnv (window_size, step, lfc_clip = clip, dynamic_threshold, chrX/chrY excluded by default). Before v0.56 the card said it used infercnvpy but ran its own moving average; the per-cell score, reference z and chromosome calls on top are BioFlow logic.
 - Always calibrate CNV malignancy thresholds against the empirical diploid reference distribution (z-score + minimum CNV magnitude guard) to avoid false malignant calls in normal diploid tissues.
 source:
   citation: Gao et al., Nature Biotechnology, 2021; De Falco et al., Nature Communications, 2023; CNV Benchmark, Nature Communications, 2025
