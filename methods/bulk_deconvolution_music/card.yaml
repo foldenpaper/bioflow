@@ -1,0 +1,64 @@
+id: bulk_deconvolution_music
+title: Bulk cell-type composition with MuSiC (multi-subject single-cell reference)
+slot: 12_composition
+modalities:
+- bulk
+status: verified
+default: true
+language: python
+implementation:
+  kind: wrapper
+  package: R MuSiC (github xuranw/MuSiC) music_prop
+origin: user decision 2026-12-07 (bulk deconvolution must call an official package)
+when_to_use: Bulk RNA-seq of a tissue for which the plan also holds a same-organism, same-tissue annotated
+  single-cell dataset from at least two subjects (samples), to estimate each bulk sample's cell-type fractions
+  so a bulk DE signal can be told apart from a shift in composition.
+when_not_to_use: 'No matched single-cell reference, or a reference from a single subject (MuSiC weights genes
+  by cross-subject consistency); cell types absent from the reference; claims about absolute cell numbers.'
+requires:
+  layers:
+  - counts
+  obs:
+  - sample
+  - condition
+  packages:
+  - scipy>=1.10
+  r_packages:
+  - MuSiC
+  - SingleCellExperiment
+  r_install: BiocManager::install(c("TOAST", "SingleCellExperiment")); remotes::install_github("xuranw/MuSiC")
+inputs:
+- bulk AnnData from bulk_qc_filter (layers['counts']); reference = annotated sc AnnData with raw counts
+  (layers['counts'] or .X), obs cell_type and obs sample (subject)
+outputs:
+- obsm['cell_fractions'], results/tables/deconvolution.csv (sample, condition, cell_type, fraction)
+- plot data deconvolution
+pitfalls:
+- Fractions are MuSiC's Est.prop.weighted from music_prop run in R (official.R) on raw counts of the genes shared
+  by bulk and reference; genes are matched case-insensitively.
+- The reference needs cells from at least two subjects (min_ref_subjects); a signature table is refused.
+- Fractions are compared descriptively between conditions (one value per sample); no cell-level test.
+- Install MuSiC from a git clone when the GitHub API is rate-limited (remotes::install_local), as in
+  skills/colab_reference.md.
+source:
+  citation: Wang, Park, Susztak, Zhang & Li, Nat Commun 10:380, 2019 (MuSiC)
+  doi: 10.1038/s41467-018-08023-x
+  pmid: '30670690'
+  repo: https://github.com/xuranw/MuSiC
+receipts:
+  test: tests/test_bulk_official.py::test_music_recovers_planted_fractions
+  verified_on: '2026-12-07: R 4.3.3, MuSiC 1.0.0, toy bulk mixtures (r = 0.99, MAE 0.014) and one-subject trap'
+  versions: {}
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bulk_deconvolution_music
+- case: bulk_music_planted_fractions
+  tier: toy
+  why: bulk samples mixed from the toy cell types with known fractions; IR gains neutrophils
+  pass:
+    fraction_correlation: ">= 0.95"
+    fraction_mean_abs_error: "<= 0.03"
+    neutrophil_shift_found: "== 1"
+- case: bulk_music_single_subject_refused
+  tier: trap
+  why: a reference from one subject gives MuSiC no cross-subject weights and must be refused
+  pass:
+    refused: "== 1"

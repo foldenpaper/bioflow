@@ -66,6 +66,9 @@ METHOD_TEXT = {
                                "activities were inferred with NetBID2 weighted-mean aggregation on a "
                                "context-specific interactome, followed by replicate-level empirical-Bayes "
                                "moderated-t differential activity (BH FDR) and DE-vs-DA hidden driver classification",
+    "bulk_deconvolution_music": "Cell-type fractions per bulk sample were estimated with MuSiC (weighted "
+                                "non-negative least squares across reference subjects) using the annotated "
+                                "single-cell dataset {reference}",
     "bulk_deconvolution_nnls": "Cell-type mRNA fractions per bulk sample were estimated by non-negative least "
                                "squares on CPM against a signature of marker genes from the annotated "
                                "single-cell dataset {reference}",

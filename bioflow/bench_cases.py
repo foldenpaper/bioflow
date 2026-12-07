@@ -410,6 +410,41 @@ def bulk_deconvolution_planted_fractions(params, workdir, cache):
             "neutrophil_shift_found": float(shift > 0.1)}
 
 
+@case("bulk_music_planted_fractions", packages=("scipy", "anndata"))
+def bulk_music_planted_fractions(params, workdir, cache):
+    """Same planted mixtures as the NNLS case, deconvolved with R MuSiC on the multi-sample toy reference."""
+    a = toydata.make_bulk(n_per_group=4)
+    a = _run("bulk_qc_filter", a, workdir)
+    ref = toydata.make_sc(cells_per_sample=150)
+    ref.obs["cell_type"] = ref.obs["true_cell_type"]
+    ref.layers["counts"] = ref.X.copy()
+    a = _run("bulk_deconvolution_music", a, workdir, **{"reference": ref, **params})
+    F = a.obsm["cell_fractions"]
+    truth = a.obs[[f"frac_{c}" for c in F.columns]].values
+    est = np.asarray(F.values, dtype=float)
+    cond = a.obs["condition"].astype(str).values
+    nidx = list(F.columns).index("Neutrophil")
+    shift = est[cond == "IR", nidx].mean() - est[cond == "Sham", nidx].mean()
+    return {"fraction_correlation": float(np.corrcoef(truth.ravel(), est.ravel())[0, 1]),
+            "fraction_mean_abs_error": float(np.abs(truth - est).mean()),
+            "neutrophil_shift_found": float(shift > 0.1)}
+
+
+@case("bulk_music_single_subject_refused", packages=("scipy", "anndata"))
+def bulk_music_single_subject_refused(params, workdir, cache):
+    """A one-subject reference must be refused before MuSiC runs."""
+    a = toydata.make_bulk(n_per_group=3)
+    a.layers["counts"] = a.X.copy()
+    ref = toydata.make_sc(cells_per_sample=60)
+    ref.obs["cell_type"] = ref.obs["true_cell_type"]
+    ref = ref[ref.obs["sample"] == ref.obs["sample"].iloc[0]].copy()
+    try:
+        _run("bulk_deconvolution_music", a, workdir, reference=ref, **params)
+    except ValueError as err:
+        return {"refused": float("subjects" in str(err))}
+    return {"refused": 0.0}
+
+
 # ---------------------------------------------------------------- enrichment and activity
 def _bulk_de(workdir, cache):
     if "bulk_de" not in cache:

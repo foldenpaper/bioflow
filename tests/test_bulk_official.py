@@ -68,3 +68,42 @@ def test_pydeseq2_matches_r_deseq2(tmp_path, n, seed, lfc):
     assert np.abs(j["log2FoldChange"] - j["log2FoldChange_R"]).max() < 0.05
     assert np.corrcoef(np.log10(j["pvalue"]), np.log10(j["pvalue_R"]))[0, 1] > 0.99
     assert ((j["padj"] < 0.05) == (j["padj_R"] < 0.05)).mean() > 0.98
+
+
+def test_music_recovers_planted_fractions():
+    _need("MuSiC", "SingleCellExperiment")
+    a = methods.run("bulk_qc_filter", toydata.make_bulk(n_per_group=4), None)
+    ref = toydata.make_sc(cells_per_sample=150)
+    ref.obs["cell_type"] = ref.obs["true_cell_type"]
+    out = methods.run("bulk_deconvolution_music", a, None, reference=ref)
+    F = out.obsm["cell_fractions"]
+    truth = out.obs[[f"frac_{c}" for c in F.columns]].to_numpy()
+    assert np.corrcoef(truth.ravel(), F.to_numpy().ravel())[0, 1] > 0.95
+    assert np.allclose(F.sum(axis=1), 1.0, atol=1e-6)
+    one = ref[ref.obs["sample"] == ref.obs["sample"].iloc[0]].copy()
+    with pytest.raises(ValueError, match="subjects"):
+        methods.run("bulk_deconvolution_music", a, None, reference=one)
+
+
+def test_ora_scipy_fallback_matches_clusterprofiler():
+    """Without clusterProfiler the ORA card falls back to the same test with enricher's conventions; both must agree."""
+    _need("clusterProfiler")
+    import importlib.util
+    import pandas as pd
+    spec = importlib.util.spec_from_file_location("ora_run", methods.get("ora_hypergeom")["_dir"] / "run.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    rng = np.random.default_rng(3)
+    universe = [f"g{i}" for i in range(400)]
+    net = pd.DataFrame([(f"S{j}", g) for j in range(25) for g in rng.choice(universe[:300], 4 + j * 3, replace=False)],
+                       columns=["source", "target"]).drop_duplicates()
+    hits = {"up": sorted(rng.choice(universe[:120], 40, replace=False)), "down": sorted(rng.choice(universe, 15, replace=False))}
+    r, used = m._enricher(net, universe, hits, 3, "clusterProfiler")
+    py = m._enricher_scipy(net, universe, hits, 3)
+    assert used == "clusterProfiler"
+    key = ["ID", "direction"]
+    j = py.merge(r, on=key, suffixes=("", "_R"))
+    assert len(j) == len(py) == len(r)
+    for c in ("Count", "GeneRatio", "BgRatio"):
+        assert (j[c].astype(str) == j[f"{c}_R"].astype(str)).all(), c
+    assert np.allclose(j["pvalue"], j["pvalue_R"], rtol=1e-6) and np.allclose(j["p.adjust"], j["p.adjust_R"], rtol=1e-6)

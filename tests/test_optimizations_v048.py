@@ -125,11 +125,12 @@ def test_gene_harmonization_orthologs_ora_effect_size_and_synthesis_auto(tmp_pat
     methods.run("ora_hypergeom", obj, sets=sets, deduplicate_jaccard=0.8)
     ora = obj.uns["ora"]
     up_rows = ora[ora["direction"] == "up"]
-    # Near-duplicate pathway collapsed into Pathway_Main
-    assert len(up_rows) == 2
+    # Near-duplicate pathway collapsed into Pathway_Main; Pathway_Other has no hit, so enricher does not list it
+    assert len(up_rows) == 1
     top = up_rows.iloc[0]
-    assert top["n_background"] == 100
-    assert top["fold_enrichment"] > 10.0
+    # clusterProfiler background: tested features in at least one set (Hit0-3, Bg0, Bg10-13)
+    assert top["n_background"] == 9 and top["n_hits"] == 4
+    assert top["fold_enrichment"] == pytest.approx((4 / 4) / (5 / 9))
     assert top["odds_ratio"] > 20.0
     assert "Pathway_NearDup" in str(top["collapsed_sets"])
 

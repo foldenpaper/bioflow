@@ -45,7 +45,8 @@ def test_metabolite_aliases_stereochemistry_and_dedup_ora():
         min_size=3,
     )
     ora = a.uns["ora"]
-    assert len(ora) == 2 and ora.iloc[0]["direction"] == "up"
+    # no significant down hit, so enricher returns only the up row
+    assert len(ora) == 1 and ora.iloc[0]["direction"] == "up"
     assert ora.iloc[0]["overlap"] == 3 and ora.iloc[0]["set_size"] == 4
 
 

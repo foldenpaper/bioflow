@@ -101,12 +101,12 @@ apt-get install -y -q r-base-core r-cran-matrix r-cran-jsonlite r-cran-remotes l
   r-bioc-biocneighbors r-cran-seurat \
   r-bioc-edger r-bioc-deseq2 r-cran-survival r-cran-factominer r-cran-matrixstats r-bioc-fgsea r-bioc-clusterprofiler \
   r-bioc-pcamethods r-cran-imputelcmd
-Rscript -e 'BiocManager::install(c("UCell","tradeSeq","KSEAapp"), update=FALSE, ask=FALSE)'
+Rscript -e 'BiocManager::install(c("UCell","tradeSeq","KSEAapp","TOAST","SingleCellExperiment"), update=FALSE, ask=FALSE)'
 # GitHub-only packages: clone and install_local (the GitHub API may be rate limited on the VM)
-for r in xzhoulab/SPARK PaulingLiu/ROGUE sunduanchen/Scissor Danko-Lab/BayesPrism Lothelab/CMScaller jyyulab/NetBID; do
+for r in xzhoulab/SPARK PaulingLiu/ROGUE sunduanchen/Scissor Danko-Lab/BayesPrism Lothelab/CMScaller jyyulab/NetBID xuranw/MuSiC; do
   git clone -q --depth 1 https://github.com/$r.git /tmp/gh_$(basename $r)
 done
-Rscript -e 'for (d in c("/tmp/gh_SPARK","/tmp/gh_ROGUE","/tmp/gh_Scissor","/tmp/gh_BayesPrism/BayesPrism","/tmp/gh_CMScaller","/tmp/gh_NetBID")) remotes::install_local(d, upgrade="never")'
+Rscript -e 'for (d in c("/tmp/gh_SPARK","/tmp/gh_ROGUE","/tmp/gh_Scissor","/tmp/gh_BayesPrism/BayesPrism","/tmp/gh_CMScaller","/tmp/gh_NetBID","/tmp/gh_MuSiC")) remotes::install_local(d, upgrade="never")'
 pip install commot pybanksy cytotrace2-py infercnvpy   # Python packages used by spatial_ccc_commot, banksy_spatial_domains, cytotrace2_potency, cnv_malignancy_inference
 ```
 

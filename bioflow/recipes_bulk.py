@@ -134,7 +134,7 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
     if deconv_card:
         ref = ctx.get("adata", {}).get(ref_id)
         if ref is None and deconv_card != "adhoc":
-            _step(project, ds, "12", "skip", "bulk_deconvolution_nnls", f"reference {ref_id} not run in this session")
+            _step(project, ds, "12", "skip", deconv_card, f"reference {ref_id} not run in this session")
         else:
             dkw = dict(p.get("deconvolution") or {})
             if deconv_card != "adhoc":
