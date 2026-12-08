@@ -13,3 +13,6 @@ projects/
 .env
 *.zip
 Rplots.pdf
+harness/antigravity/skills/*
+!harness/antigravity/skills/.gitkeep
+harness/antigravity/bioflow_dir.txt

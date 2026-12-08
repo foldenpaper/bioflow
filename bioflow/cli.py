@@ -511,7 +511,22 @@ def main(argv=None):
     b.add_argument("--all", action="store_true", help="generate/update templates for all cards")
     zhsub.add_parser("lessons-stub", help="append untranslated LESSONS.md bullets into LESSONS.zh.yaml")
 
+    a = sub.add_parser("install-agent", help="install BioFlow into Antigravity (desktop App, IDE, agy CLI) as a plugin")
+    a.add_argument("--uninstall", action="store_true", help="remove the plugin")
+    a.add_argument("--check", action="store_true", help="read-only: what agy has loaded (plugin, MCP, skills, models)")
+    sub.add_parser("mcp", help="run BioFlow's MCP server on stdio (for any agent harness that speaks MCP)")
+
     args = ap.parse_args(argv)
+    if args.cmd == "install-agent":
+        from . import agent_install
+        if args.check:
+            sys.exit(agent_install.check())
+        agent_install.uninstall() if args.uninstall else agent_install.install()
+        return
+    if args.cmd == "mcp":
+        from . import agent_install
+        agent_install.serve_mcp()
+        return
     if args.cmd == "status":
         from . import status
         try:

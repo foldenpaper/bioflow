@@ -37,6 +37,7 @@ re-reading BioFlow internals or whole clinical tables.
 | 5 Report, 5b paper, 5c citations | `skills/report.md`, `skills/paper.md` | `report draft/conclude/check/export`, `paper`, `refs` |
 | 6 Learn: literature watch, weekly `learn dream`, lessons, arena, new checks | `skills/learn.md` | `learn` |
 | Baidu Netdisk, importing an old project | `skills/baidu.md`, `skills/import.md` | `baidu` |
+| Changing the Antigravity plugin (hooks, MCP tools, cockpit) | `docs/harness.md` | `install-agent`, `mcp` |
 | Where a module or file lives | `docs/map.md` | |
 
 ## Chinese display layer (do not read)

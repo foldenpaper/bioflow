@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioFlow 驾驶舱</title>
+<style>
+/* 版式仿 ClawsGo：顶部任务气泡 → 步骤清单 → 工作过程时间线（带耗时）→ 产出文件卡片 → 底部输入框。
+   颜色在拿到数据后按 BioFlow 的 style.json 调色板填入（和完整笔记本一致）；这里只是后备值。
+   跟随 Antigravity 的深浅色。 */
+:root{
+  --ink:#2B3F5C; --accent:#C08552; --ok:#6B8F4E; --info:#8DA9C4; --bad:#8C3B4A; --gold:#D8B76A;
+  --paper:#F7F6F3; --card:#FFFFFF; --line:color-mix(in srgb,var(--ink) 12%,transparent);
+  --muted:color-mix(in srgb,var(--ink) 55%,var(--paper)); --soft:color-mix(in srgb,var(--ink) 5%,var(--paper));
+  --serif:"Songti SC","Source Han Serif SC","Noto Serif CJK SC",Georgia,serif;
+  --sans:-apple-system,"PingFang SC","Hiragino Sans GB","Helvetica Neue",Arial,sans-serif;
+}
+:root.dark{--ink:#E6E8EC;--paper:#16181C;--card:#1F2228;--soft:#24272E;--line:#30343C;--muted:#8E95A1}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font:13.5px/1.6 var(--sans)}
+button,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.bar{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--paper);z-index:3}
+.bar select{flex:1;min-width:0;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:4px 6px;font-size:13px}
+.ic{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:3px 9px;font-size:12px;white-space:nowrap}
+.ic:hover{background:var(--soft)}
+.ic.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+main{padding:14px 14px 120px;max-width:760px;margin:0 auto}
+.bubble{background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin:2px 0 10px auto;max-width:92%;width:fit-content}
+.bubble .q{font-size:14px}
+.who{display:flex;align-items:center;gap:6px;font-weight:600;margin:6px 0 2px}
+.who .dot{width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.lead{margin:2px 0 8px;color:var(--ink)}
+.meta{color:var(--muted);font-size:12px}
+.sec{margin:16px 0 6px;font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;letter-spacing:.02em}
+.sec b{color:var(--ink);font-weight:600}
+/* 需要你决定 */
+.decide{border:1px solid color-mix(in srgb,var(--accent) 45%,transparent);background:color-mix(in srgb,var(--accent) 7%,var(--card));border-radius:12px;padding:10px 12px;margin:8px 0}
+.decide h4{margin:0 0 2px;font-size:13.5px}
+.opt{display:flex;gap:8px;align-items:flex-start;margin:6px 0}
+.opt .c{flex:1;font-size:12.5px}
+.opt .c i{color:var(--muted);font-style:normal}
+.rec{font-size:10.5px;color:var(--accent);border:1px solid var(--accent);border-radius:5px;padding:0 4px;margin-left:4px}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:2px 10px;font-size:12px;white-space:nowrap}
+.btn:hover{background:var(--soft)}
+.btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+/* 步骤清单 */
+.steps{list-style:none;margin:0;padding:0}
+.steps li{display:flex;gap:9px;align-items:baseline;padding:3px 0;font-size:13px}
+.steps li .m{color:var(--muted);font-size:11.5px;margin-left:auto;white-space:nowrap;padding-left:8px}
+.steps li.todo .t{color:var(--muted)}
+.mk{width:15px;flex:none;text-align:center;font-size:12px}
+.mk.done{color:var(--ok)} .mk.failed{color:var(--bad)} .mk.waiting{color:var(--accent)} .mk.todo{color:var(--muted)}
+.spin{display:inline-block;width:10px;height:10px;border:1.6px solid var(--info);border-right-color:transparent;border-radius:50%;animation:r 1s linear infinite}
+@keyframes r{to{transform:rotate(360deg)}}
+.dsname{font-size:12px;color:var(--muted);margin:8px 0 2px}
+/* 工作过程 */
+.worked{display:flex;align-items:center;gap:6px;color:var(--muted);cursor:pointer;font-size:13px;margin:4px 0;user-select:none}
+.worked:hover{color:var(--ink)}
+.tl{list-style:none;margin:0;padding:0}
+.tl li{display:flex;gap:9px;align-items:baseline;padding:4px 0;font-size:13px;border-bottom:1px dashed var(--line)}
+.tl li:last-child{border-bottom:0}
+.tl .x{flex:1;min-width:0}
+.tl .tm{color:var(--muted);font-size:11.5px;white-space:nowrap}
+/* 审稿 */
+.rv{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:9px 12px;margin:8px 0}
+.rv.block{border-color:color-mix(in srgb,var(--bad) 55%,transparent)}
+.rv.warn{border-color:color-mix(in srgb,var(--gold) 70%,transparent)}
+.rv .hd{display:flex;align-items:center;gap:8px;font-size:13px}
+.rv .hd .v{font-weight:600}
+.rv .hd .acts{margin-left:auto}
+.rv ul{list-style:none;margin:6px 0 0;padding:0}
+.rv li{display:flex;gap:7px;font-size:12.5px;padding:2px 0;align-items:baseline}
+.rv li .lv{flex:none;width:14px;text-align:center}
+.rv li .lv.block{color:var(--bad)} .rv li .lv.warn{color:var(--gold)} .rv li .lv.note{color:var(--muted)}
+.rv li .fx{color:var(--muted)}
+.rv .grp{font-size:11.5px;color:var(--muted);margin-top:6px}
+/* 产出文件卡片 */
+.file{display:flex;align-items:center;gap:10px;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:9px 11px;margin:7px 0}
+.file .fi{width:30px;height:34px;border-radius:6px;flex:none;display:grid;place-items:center;font-size:10px;font-weight:700;color:#fff;background:var(--info)}
+.file .fi.pdf{background:var(--bad)} .file .fi.md{background:var(--ok)}
+.file .nm{flex:1;min-width:0}
+.file .nm b{display:block;font-family:var(--serif);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag{font-size:11px;border-radius:5px;padding:0 5px;margin-left:4px}
+.tag.ok{background:color-mix(in srgb,var(--ok) 20%,transparent)}
+.tag.bad{background:color-mix(in srgb,var(--bad) 18%,transparent)}
+.tag.warn{background:color-mix(in srgb,var(--gold) 35%,transparent)}
+.acts{display:flex;gap:5px}
+.todo{display:flex;gap:8px;align-items:center;padding:4px 0;font-size:13px}
+.todo .x{flex:1}
+.imp{color:var(--accent);font-weight:700}
+.empty{color:var(--muted);font-size:12.5px}
+.note{font-size:12px;border:1px dashed var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:8px;padding:7px 10px;margin:8px 0;word-break:break-all}
+.note.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 7%,transparent)}
+.note pre{white-space:pre-wrap;margin:6px 0 0;font-size:11.5px;user-select:all}
+/* 底部输入框 */
+.composer{position:fixed;left:0;right:0;bottom:0;padding:8px 12px 10px;background:linear-gradient(transparent,var(--paper) 22%)}
+.composer .box{max-width:760px;margin:0 auto;border:1px solid var(--line);background:var(--card);border-radius:14px;padding:7px 9px;box-shadow:0 2px 10px color-mix(in srgb,var(--ink) 8%,transparent)}
+.composer textarea{width:100%;border:0;outline:0;background:transparent;resize:none;min-height:38px;font-size:13.5px}
+.composer .row{display:flex;align-items:center;gap:6px}
+.composer select{border:1px solid var(--line);background:var(--paper);border-radius:7px;font-size:12px;padding:1px 4px}
+.composer .sp{flex:1}
+#copybox .note{max-width:760px;margin:0 auto 6px;max-height:40vh;overflow:auto;background:var(--card)}
+.toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:6px 14px;border-radius:9px;font-size:12.5px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:5}
+.toast.on{opacity:.95}
+a{color:var(--accent)}
+/* 新任务首页（仿 ClawsGo）：示例任务卡片，点一下把完整任务描述填进输入框 */
+.home h1{font-family:var(--serif);font-size:19px;line-height:1.4;margin:6px 0 4px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-top:12px}
+.ex{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:0;text-align:left;overflow:hidden}
+.ex:hover{border-color:var(--accent)}
+.ex .th{height:54px;display:flex;align-items:flex-end;gap:3px;padding:8px 10px;background:var(--soft)}
+.ex .th i{display:block;width:9px;border-radius:2px 2px 0 0;background:var(--c)}
+.ex .tx{padding:8px 10px}
+.ex .tx b{display:block;font-size:13px}
+.ex .tx span{color:var(--muted);font-size:11.5px;line-height:1.45}
+.chips{display:flex;gap:6px;margin-bottom:4px;flex-wrap:wrap}
+.chips select{border:1px solid var(--line);background:var(--soft);border-radius:999px;font-size:11.5px;padding:1px 8px}
+</style>
+</head>
+<body>
+<div class="bar"><button class="ic" id="home" title="新任务：示例任务和立项">＋ 新任务</button><select id="pick" title="选择课题"></select>
+  <button class="ic" id="refresh" title="重新读取项目文件">刷新</button>
+  <button class="ic" id="full" title="在内置浏览器里打开完整笔记本">笔记本 ↗</button></div>
+<main id="app"><div class="empty">正在读取 BioFlow 项目…</div></main>
+<div class="composer"><div id="copybox"></div><div class="box">
+  <div class="chips"><select id="proj" title="这条任务属于哪个课题"></select>
+    <select id="env" title="在哪里跑（按 AGENTS.md 的算力分级，重活才上 Colab）"><option value="auto">运行环境：自动</option><option value="local">本机</option><option value="colab-tpu">Colab TPU v5e1</option><option value="colab-gpu">Colab GPU</option></select></div>
+  <textarea id="ask" rows="2" placeholder="让 agent 在这个课题上做什么？（空着就是看状态、给下一步）⌘↩ 发送"></textarea>
+  <div class="row"><span class="meta" id="sendstate"></span><span class="meta" id="sub" style="display:none">连接中…</span><span class="sp"></span>
+    <select id="where" title="发到哪里"><option value="current">发到最近的对话</option><option value="new">新开对话</option></select>
+    <button class="btn pri" data-go="topic">交给 agent</button></div>
+</div></div>
+<div class="toast" id="toast"></div>
+<script>
+/* 和 Antigravity 宿主之间是 MCP Apps 协议：window.postMessage 上的 JSON-RPC 2.0，不用任何库。
+   宿主把 tools/call 转给插件的 MCP 服务（bioflow_mcp.py）；按钮用 ui/message 把任务交给 agent。 */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let D = null, sel = null, nextId = 1, lastErr = "", openWorked = false, openReview = false, home = false;
+const EXAMPLES = [
+  {t: "Bulk 转录组全流程", d: "从 GEO 下载计数表，DESeq2 差异、GSEA，出火山图和通路图", c: ["--info", "--ok", "--accent"],
+   q: "围绕「<填你的问题，如 小鼠 APAP 肝损伤 24h vs 0h>」做 bulk RNA-seq 全流程：检索 GEO 公共数据并打分，选重复数够的数据集，写 plan.yaml（DESeq2 差异、预排序 GSEA），我确认方案后运行，出火山图、通路富集图和报告。"},
+  {t: "单细胞 + 空间转录组", d: "质控、整合、注释、伪 bulk 差异，空间按区域比较", c: ["--accent", "--info", "--gold"],
+   q: "围绕「<填你的问题，如 肝缺血再灌注后 Kupffer 细胞的变化>」做 scRNA-seq + Visium 联合分析：找公共数据，按重复数和批次选方法卡（质控、Harmony/scVI 整合、注释、伪 bulk DESeq2），空间按分区比较，出组图和报告；方案先给我确认。"},
+  {t: "多数据集 meta 分析", d: "跨队列合并差异结果，找稳健基因", c: ["--ok", "--ok", "--info"],
+   q: "把「<填课题>」里已有的几个数据集的差异结果做跨队列 meta 分析（bioflow synthesize），找方向一致、效应稳健的基因，列候选靶点和证据强度。"},
+  {t: "文献综述 + 新数据", d: "检索近三年文献和公共数据集，给研究方向", c: ["--gold", "--accent", "--ok"],
+   q: "围绕「<填主题>」检索近三年 PubMed / bioRxiv 文献和 GEO/PRIDE 公共数据，按方向归类，指出空白和可做的分析，产出结构化综述（带可核实引用）和候选数据集清单。"},
+  {t: "出图与改图", d: "按期刊尺寸组图，过检查，按批注出新版本", c: ["--accent", "--accent", "--info"],
+   q: "把「<填课题>」现有的结果按 skills/figures.md 组成期刊组图：先规划故事线，只从 plot_data 画，修完 .check.json 的所有问题，看过 PNG 再给我；不改科学数值。"},
+  {t: "写报告 / 论文", d: "从运行结果起草报告，核对数字和引用", c: ["--info", "--gold", "--gold"],
+   q: "为「<填课题>」起草报告（bioflow report draft），补全所有 AGENT 项，确保 report check 的数字、方向和统计单位全部通过，引用用 refs 核实；然后说说能否进入论文初稿。"},
+];
+const pending = new Map();
+
+function rpc(method, params){
+  const id = nextId++;
+  return new Promise((ok, bad) => {
+    pending.set(id, {ok, bad});
+    window.parent.postMessage({jsonrpc:"2.0", id, method, params: params || {}}, "*");
+    setTimeout(() => { if (pending.has(id)){ pending.delete(id); bad(new Error("宿主没有回应：" + method)); } }, 60000);
+  });
+}
+function notify(method, params){ window.parent.postMessage({jsonrpc:"2.0", method, params: params || {}}, "*"); }
+window.addEventListener("message", e => {
+  if (e.source !== window.parent) return;
+  const m = e.data; if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id != null && pending.has(m.id) && !m.method){
+    const p = pending.get(m.id); pending.delete(m.id);
+    return m.error ? p.bad(Object.assign(new Error(m.error.message || "错误"), {code: m.error.code})) : p.ok(m.result);
+  }
+  if (m.method === "ui/notifications/tool-input"){ const a = (m.params||{}).arguments || {}; if (a.project){ sel = a.project; if (D) render(); } }
+  else if (m.method === "ui/notifications/tool-result"){ const sc = (m.params||{}).structuredContent; if (sc && sc.topics) setData(sc); }
+  else if (m.method === "ui/notifications/host-context-changed") applyHost(m.params || {});
+  else if ((m.method === "ui/resource-teardown" || m.method === "ping") && m.id != null) window.parent.postMessage({jsonrpc:"2.0", id:m.id, result:{}}, "*");
+});
+function applyHost(ctx){ if (ctx.theme) document.documentElement.classList.toggle("dark", ctx.theme === "dark"); }
+function applyPalette(p){
+  if (document.documentElement.classList.contains("dark")) return;
+  const c = (p && p.categorical) || [], r = (p && p.regulation) || {}, set = (k, v) => v && document.documentElement.style.setProperty(k, v);
+  set("--ink", c[0]); set("--accent", c[1]); set("--ok", c[2]); set("--info", c[5]); set("--gold", c[7]); set("--bad", r.Up || c[8]);
+}
+function toast(t){ const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(el._t); el._t = setTimeout(()=>el.classList.remove("on"), 2200); }
+
+function setData(d){
+  D = d; applyPalette(d.palettes);
+  if (d.focus) sel = d.focus;
+  if (!sel || !D.topics.some(t => t.name === sel))
+    sel = (D.topics.find(t => t.ask.length) || [...D.topics].sort((a, b) => String(b.updated).localeCompare(String(a.updated)))[0] || {}).name || null;
+  lastErr = ""; render();
+}
+async function load(){
+  $("#refresh").disabled = true;
+  try{
+    const r = await rpc("tools/call", {name: "notebook_data", arguments: {}});
+    if (r.isError) throw new Error((r.content || [])[0]?.text || "读取失败");
+    setData(r.structuredContent);
+  }catch(e){ lastErr = e.message; render(); }
+  finally{ $("#refresh").disabled = false; }
+}
+
+/* ---------------- 交给 agent ---------------- */
+async function send(text){
+  /* 先走插件的 handoff 工具（Antigravity 自带的 agentapi：发到最近活跃的 BioFlow 对话，或新开对话）；
+     桌面端侧栏的 ui/message 实测没有送达，只在 handoff 不可用时再试它。 */
+  const target = $("#where").value;
+  const btns = [...document.querySelectorAll("button")]; btns.forEach(b => b.disabled = true);
+  status("正在交给 agent…");
+  let why = "";
+  try{
+    try{
+      const r = await rpc("tools/call", {name: "handoff", arguments: {text, target, title: "BioFlow · " + (text.split(/[：\n]/)[0] || "").slice(0, 30)}});
+      const sc = (r && r.structuredContent) || {};
+      if (sc.ok){ const ok = sc.how === "current" ? "已发到最近的 BioFlow 对话（左栏最上面那个）" : "已新开一个对话：在左栏对话列表最上面"; toast(ok); status(ok); return true; }
+      why = sc.error || ((r.content || [])[0] || {}).text || "handoff 失败";
+    }catch(e){ why = e.message; }
+    const meta = target === "new" ? {"com.google.antigravity/message": {target: "new"}} : undefined;
+    for (const p of [{role:"user", content:{type:"text", text}}, {role:"user", content:[{type:"text", text}]}]){
+      try{
+        await Promise.race([rpc("ui/message", meta ? {...p, _meta: meta} : p),
+          new Promise((_, bad) => setTimeout(() => bad(Object.assign(new Error("宿主 10 秒没有回应"), {code: "timeout"})), 10000))]);
+        const ok = "已用宿主接口发出（如果对话里没出现，就复制下面的文字）"; toast(ok); status(ok); return true;
+      }catch(e){ why += "；ui/message：" + e.message; if (e.code === "timeout") break; }
+    }
+  } finally { btns.forEach(b => b.disabled = false); }
+  showCopy(text, why || "宿主不接受这条消息");
+  return false;
+}
+function status(t){ const el = $("#sendstate"); if (el){ el.textContent = t; } }
+function showCopy(text, why){
+  status("没发出去：" + why);
+  const box = $("#copybox") || $("#app");
+  box.insertAdjacentHTML("afterbegin", `<div class="note bad">没能直接发进对话（${esc(why)}）。把下面这段复制到 Antigravity 的对话框：<pre>${esc(text)}</pre></div>`);
+  box.scrollIntoView({block: "nearest"});
+}
+const T = () => D && D.topics.find(t => t.name === sel);
+const ctx = t => `BioFlow 课题 ${t.name}（${t.topic}）`;
+const P = {
+  topic: (t, extra) => `${ctx(t)}：${extra || "看一下这个课题现在的状态，告诉我卡在哪、下一步该做什么。"}\n按仓库 AGENTS.md 开工：先读 LESSONS.md，用 BioFlow 工具看 status / edits / decisions（课题 id：${t.name}）。中文回答，先给结论。`,
+  pick: (t, d, o) => `${ctx(t)} 的待选决策「${d.title}」（key ${d.key}）：我选「${o.label || o.id}」（id ${o.id}）。\n请用 python -m bioflow decisions ${t.name} --resolve ${d.key} ${o.id} 记录，然后告诉我下一步（要不要重新 bioflow run）。`,
+  discuss: (t, d) => `${ctx(t)} 有一项等我选的决策「${d.title}」（key ${d.key}${d.dataset ? "，数据集 " + d.dataset : ""}）。${d.detail || ""}\n选项：\n${(d.options || []).map(o => `- ${o.label || o.id}（id ${o.id}）：${o.consequence || ""}${o.id === d.recommended ? "【推荐】" : ""}`).join("\n")}\n帮我解释每个选项对结果的影响，给出你的建议。先不要记录，等我确认。`,
+  todo: (t, td) => `${ctx(t)} 的待办：「${td.text}」${td.due ? `（截止 ${td.due}）` : ""}。帮我处理；要改文件或跑命令前先告诉我，做完用 note 命令把这条待办打勾。`,
+  run: (t, id) => `${ctx(t)} 的运行 ${id}：用 python -m bioflow repro show ${t.name} ${id} 看这次运行做了什么、和上一次比有什么变化、有没有失败的步骤或警告，再告诉我下一步。中文、先给结论。`,
+  fix: (t, f) => `${ctx(t)} 的图 ${f.name}（${f.path}）检查没过或没有检查结果。请按 skills/figures.md 从 plot_data 重画，用 save_figure(check=True) 保存，直到 .check.json 没有问题，再看一眼 PNG。只改画法，绝不改科学数值、阈值或顺序；要改 style.json 先问我。`,
+  review: t => `给 ${ctx(t)} 跑一次 BioFlow 审稿：调用 review 工具（project 填 ${t.name}），把必须修的和提醒逐条用中文告诉我，先给结论；只看不改。`,
+  rvfix: t => `${ctx(t)} 的审稿有必须修的问题。先调用 review 工具（project 填 ${t.name}）看完整清单，然后逐条处理：能修的修好，回答里说错的向我更正，修不了的说明原因。绝不为了过检查改数值、阈值或顺序；要改 style.json、方法卡或决策先问我。`,
+  trace: (t, f) => `用 python -m bioflow trace ${t.name} "${f.path}" 告诉我这张图（${f.name}）从哪些数据、哪一步、哪个方法卡和参数来的，有没有在运行之后被改过。中文、先给结论。`,
+  step: (t, ds, r) => `${ctx(t)} 数据集 ${ds} 的步骤「${r.label}」现在是 ${STEP_ZH[r.status] || r.status}${r.method ? "（" + r.method + "）" : ""}${r.note ? "：" + r.note : ""}。告诉我这一步具体发生了什么、结果怎么样，${r.status === "failed" ? "为什么失败、怎么修" : "下一步做什么"}。`,
+};
+
+/* ---------------- 画页面（ClawsGo 式时间线） ---------------- */
+const STEP_ZH = {todo:"待做", running:"进行中", waiting:"等你定", done:"完成", failed:"失败", skip:"不做"};
+const mark = s => s === "running" ? `<span class="mk"><span class="spin"></span></span>` :
+  `<span class="mk ${esc(s)}">${{done:"✓", failed:"✕", waiting:"!", todo:"○"}[s] || "○"}</span>`;
+function picker(){
+  const by = {}; D.topics.forEach(t => (by[t.program] = by[t.program] || []).push(t));
+  $("#pick").innerHTML = D.programs.filter(g => by[g.name]).map(g => `<optgroup label="${esc(g.topic || g.name)}">` + by[g.name].map(t =>
+    `<option value="${esc(t.name)}" ${t.name === sel ? "selected" : ""}>${t.ask.length ? "● " : ""}${esc(t.kind === "main" ? (g.topic || t.topic) : t.topic)}</option>`).join("") + `</optgroup>`).join("");
+}
+function parseLog(line){ const m = String(line).match(/^(\d{4}-\d\d-\d\d \d\d:\d\d)\s*·\s*(.*)$/); return m ? {tm: m[1].slice(5), x: m[2]} : {tm: "", x: line}; }
+function page(t){
+  const s = t.stats || {};
+  const plan = !t.plan_status ? "还没有方案" : t.plan_status === "approved" ? "方案已确认" : "方案草稿，待你确认";
+  const runs = t.runs || [], where = runs.length ? (runs[0].colab ? "Colab" : "本机") : "未运行";
+  const hyp = Array.isArray(t.hypothesis) ? t.hypothesis.join("；") : (t.hypothesis || "");
+  let h = `<div class="bubble"><div class="q">${esc(t.topic)}</div>${hyp ? `<div class="meta">假设：${esc(hyp)}</div>` : ""}</div>
+    <div class="who"><span class="dot"></span>BioFlow</div>
+    <div class="lead">${esc(plan)} · ${s.steps_done || 0}/${s.steps_total || 0} 步完成${s.failed ? ` · <b style="color:var(--bad)">${s.failed} 步失败</b>` : ""} · ${where === "未运行" ? "还没运行" : "在 " + where + " 跑"}${t.unread_edits ? ` · ${t.unread_edits} 条你的修改未读` : ""}</div>`;
+  // 需要你决定（最上面，高亮）
+  t.ask.forEach((d, i) => {
+    h += `<div class="decide"><h4>需要你决定：${esc(d.title)}</h4><div class="meta">${esc(d.dataset || "")}${d.step ? " · " + esc(d.step) : ""}${d.detail ? "　" + esc(d.detail) : ""}</div>
+      ${(d.options || []).map((o, j) => `<div class="opt"><div class="c">${esc(o.label || o.id)}${o.id === d.recommended ? `<span class="rec">推荐</span>` : ""}${o.consequence ? ` <i>· ${esc(o.consequence)}</i>` : ""}</div>
+        <button class="btn" data-pick="${i}:${j}">选这个</button></div>`).join("")}
+      <button class="btn" data-discuss="${i}">和 agent 商量</button></div>`;
+  });
+  // 审稿（bioflow review：各项检查 + 对账，插件在每次回答后自动跑）
+  h += reviewCard(t);
+  // 步骤清单
+  const ds = Object.entries(t.steps || {});
+  h += `<div class="sec"><b>Steps</b> 步骤清单</div>`;
+  h += ds.length ? ds.map(([id, rows]) => `${ds.length > 1 ? `<div class="dsname">${esc(id)}</div>` : ""}<ul class="steps">${rows.filter(r => r.status !== "skip").map(r =>
+      `<li class="${esc(r.status)}" data-step="${esc(id)}|${esc(r.step)}" title="点一下让 agent 讲讲这一步">${mark(r.status)}<span class="t">${esc(r.label)}</span><span class="m">${esc(r.method || "")}${r.updated ? " · " + esc(r.updated.slice(5)) : ""}</span></li>`).join("")}</ul>`).join("")
+    : `<div class="empty">还没有数据集步骤。${t.plan_status ? "" : "先在输入框里让 agent 立项（intake）。"}</div>`;
+  // 工作过程（日志 + 运行），默认折叠，像 ClawsGo 的 "Worked through N steps"
+  const items = [...runs.map(r => ({tm: (r.started || "").replace("T", " ").slice(5, 16), x: `运行 ${r.kind || "run"}${r.quick ? "（轻量）" : ""} · ${({ok:"完成",done:"完成",failed:"失败",running:"运行中"})[r.status] || r.status || ""}${r.colab ? " · Colab" : ""}`, dur: r.runtime_min != null ? r.runtime_min + " 分钟" : "", run: r.id})),
+                 ...(t.log || []).map(parseLog)].sort((a, b) => String(b.tm).localeCompare(String(a.tm)));
+  if (items.length){
+    h += `<div class="worked" data-worked="1">⚙︎ 工作过程 ${items.length} 条 ${openWorked ? "⌄" : "›"}</div>`;
+    if (openWorked) h += `<ul class="tl">${items.slice(0, 30).map(it => `<li><span class="x">${esc(it.x)}${it.run ? ` <a href="#" data-run="${esc(it.run)}">解读</a>` : ""}</span><span class="tm">${esc(it.dur || "")} ${esc(it.tm)}</span></li>`).join("")}</ul>`;
+  }
+  // 产出文件
+  const figs = (t.fig_list || []).slice().reverse();
+  h += `<div class="sec"><b>产出</b> ${t.figures > figs.length ? `${t.figures} 张图，显示最新 ${figs.length} 张` : figs.length + " 张图"}${t.has_report ? " · 报告" : ""}${t.paper ? " · 论文" : ""}</div>`;
+  h += figs.map((f, i) => {
+    const chk = f.check_ok === true ? `<span class="tag ok">检查通过</span>` : f.check_ok === false ? `<span class="tag bad">${f.n_issues || ""} 个问题</span>` : `<span class="tag warn">未检查</span>`;
+    return `<div class="file"><span class="fi">PNG</span><span class="nm"><b>${esc(f.name.replace(/\.png$/i, ""))}</b>
+      <span class="meta">${f.versions > 1 ? `v${f.versions} · ` : ""}${f.open_comments ? `${f.open_comments} 条批注待改 · ` : ""}${esc(f.updated || "")}</span>${chk}</span>
+      <span class="acts"><button class="btn" data-open="${i}">打开</button>${f.check_ok === true ? "" : `<button class="btn" data-fix="${i}">修</button>`}<button class="btn" data-trace="${i}">溯源</button></span></div>`;
+  }).join("") || `<div class="empty">还没有图。</div>`;
+  // 待办
+  h += `<div class="sec"><b>待办</b> ${t.todos.length} 条</div>` + (t.todos.map((td, i) =>
+    `<div class="todo"><span class="x">${td.important ? `<span class="imp">! </span>` : ""}${esc(td.text)}${td.due ? ` <span class="meta">@${esc(td.due)}</span>` : ""}</span><button class="btn" data-todo="${i}">交给 agent</button></div>`).join("") || `<div class="empty">没有未完成的待办。</div>`);
+  return h;
+}
+const RV_ZH = {block: "有必须修的问题", warn: "有要告诉你的提醒", pass: "全部通过"};
+const LV_MK = {block: "✕", warn: "!", note: "·"};
+function reviewCard(t){
+  const r = t.review;
+  if (!r) return `<div class="sec"><b>审稿</b></div><div class="rv"><div class="hd"><span class="meta">还没审过。agent 每次回答完会自动审；也可以现在审一次。</span>
+    <span class="acts"><button class="btn" data-review="1">审一次</button></span></div></div>`;
+  const c = r.counts || {}, tm = (r.time || "").replace("T", " ").slice(5, 16);
+  let h = `<div class="sec"><b>审稿</b> 把关 · 图 · 报告 · 引用 · 论文 · 决策 · 对账</div>
+    <div class="rv ${esc(r.verdict)}"><div class="hd"><span class="v">${esc(RV_ZH[r.verdict] || r.verdict)}</span>
+    <span class="meta">必须修 ${c.block || 0} · 提醒 ${c.warn || 0} · ${esc(tm)}${r.reconciled ? " · 已对账" : ""}</span>
+    <span class="acts">${(c.block || 0) ? `<button class="btn pri" data-rvfix="1">让 agent 修</button>` : ""}<button class="btn" data-review="1">重审</button></span></div>`;
+  let cur = null, items = (r.items || []).filter(i => i.level !== "note" || openReview);
+  if (!openReview) items = items.slice(0, 6);
+  h += `<ul>` + items.map(i => {
+    let g = "";
+    if (i.section !== cur){ cur = i.section; g = `<li class="grp">${esc((r.sections || {})[cur] || cur)}</li>`; }
+    return g + `<li><span class="lv ${esc(i.level)}">${LV_MK[i.level] || "·"}</span><span>${esc(i.msg)}${i.fix ? ` <span class="fx">→ ${esc(i.fix)}</span>` : ""}</span></li>`;
+  }).join("") + `</ul>`;
+  const total = (r.items || []).length;
+  if (total > items.length || openReview) h += `<div class="worked" data-rvmore="1">${openReview ? "收起 ⌃" : `全部 ${total} 条 ›`}</div>`;
+  (r.errors || []).forEach(e => { h += `<div class="meta">没跑成：${esc(e)}</div>`; });
+  return h + `</div>`;
+}
+function homePage(){
+  return `<div class="home"><h1>输入一个研究问题，BioFlow 从数据到报告做完</h1>
+    <div class="meta">点一张示例把完整任务描述填进下面的输入框，改成你的问题再交给 agent。方案会先给你确认，确认后才开跑。</div>
+    <div class="cards">${EXAMPLES.map((e, i) => `<button class="ex" data-ex="${i}"><div class="th">${[38, 22, 46, 30, 52, 18, 40, 26].map((h, j) =>
+      `<i style="height:${h}px;--c:var(${e.c[j % 3]})"></i>`).join("")}</div><div class="tx"><b>${esc(e.t)}</b><span>${esc(e.d)}</span></div></button>`).join("")}</div></div>`;
+}
+function fillProj(){
+  $("#proj").innerHTML = `<option value="">课题：新建</option>` + (D ? D.topics.map(t => `<option value="${esc(t.name)}" ${!home && t.name === sel ? "selected" : ""}>课题：${esc(t.topic).slice(0, 24)}</option>`).join("") : "");
+}
+function render(){
+  $("#home").classList.toggle("on", home);
+  $("#sub").textContent = D ? `${D.topics.length} 个课题 · ${D.generated || ""}` : (lastErr ? "读取失败" : "连接中…");
+  if (!D){ $("#app").innerHTML = lastErr ? `<div class="note bad">${esc(lastErr)}</div><div class="empty">检查 BioFlow 仓库在 ~/code/bioflow（或设 BIOFLOW_DIR），再点「刷新」。</div>` : `<div class="empty">正在读取 BioFlow 项目…</div>`; return; }
+  picker(); fillProj();
+  const t = T();
+  $("#app").innerHTML = (lastErr ? `<div class="note bad">${esc(lastErr)}</div>` : "") + (home || !t ? homePage() : page(t));
+}
+
+async function openFile(path){
+  try{ await rpc("com.google.antigravity/toggle-aux-pane", {tabType: "fileView", uri: "file://" + encodeURI(path)}); }
+  catch(e){ toast(e.code === -32601 ? "这个版本的 Antigravity 不支持从侧栏打开文件，请在文件树里点开" : e.message); }
+}
+async function openFull(){
+  const t = T();
+  try{
+    const r = await rpc("tools/call", {name: "open_notebook", arguments: t ? {project: t.name} : {}});
+    const info = r.structuredContent || {};
+    if (!info.ok) throw new Error(info.error || "笔记本没启动");
+    try{ await rpc("ui/open-link", {url: info.url}); } catch(e){ showCopy(info.url, "宿主不支持直接打开链接，请在新标签页里粘贴这个地址"); }
+  }catch(e){ toast(e.message); }
+}
+
+$("#pick").addEventListener("change", e => { sel = e.target.value; home = false; render(); window.scrollTo(0, 0); });
+const ENV = {auto: "", local: "\n运行环境：本机（只做轻量任务；超过 2 分钟或 6 GB 内存的先告诉我）。", "colab-tpu": "\n运行环境：Colab TPU v5e1（按 skills/colab.md 用 colab CLI，不自动停机）。", "colab-gpu": "\n运行环境：Colab GPU（按 skills/colab.md 用 colab CLI，不自动停机）。"};
+document.addEventListener("click", e => {
+  const b = e.target.closest("button, a, [data-worked], [data-step], [data-rvmore]"); if (!b) return;
+  const t = T();
+  if (b.id === "refresh"){ load(); return; }
+  if (b.id === "full"){ openFull(); return; }
+  if (b.dataset.worked){ openWorked = !openWorked; render(); return; }
+  if (b.dataset.rvmore){ openReview = !openReview; render(); return; }
+  if (b.id === "home"){ home = true; render(); window.scrollTo(0, 0); return; }
+  if (b.dataset.ex != null){ $("#ask").value = EXAMPLES[+b.dataset.ex].q; $("#proj").value = ""; $("#ask").focus(); return; }
+  if (b.dataset.go === "topic"){
+    const x = $("#ask").value.trim(), pid = $("#proj").value, env = ENV[$("#env").value] || "";
+    const pt = D && D.topics.find(q => q.name === pid);
+    if (!pt){ if (!x){ toast("先写一个研究问题"); return; } send(`新的 BioFlow 课题：${x}\n按 skills/intake.md 立项：查文献和公共数据，写 plan.md 和 plan.yaml 草稿，然后停下来等我确认方案。${env}`).then(ok => { if (ok) $("#ask").value = ""; }); return; }
+    send(P.topic(pt, x) + env).then(ok => { if (ok) $("#ask").value = ""; }); return;
+  }
+  if (!t) return;
+  const fig = i => (t.fig_list || []).slice().reverse()[+i];
+  if (b.dataset.step){ const [ds, st] = b.dataset.step.split("|"); const r = (t.steps[ds] || []).find(x => x.step === st); if (r) send(P.step(t, ds, r)); return; }
+  if (b.dataset.run){ e.preventDefault(); send(P.run(t, b.dataset.run)); return; }
+  if (b.dataset.open != null){ openFile(fig(b.dataset.open).path); return; }
+  if (b.dataset.review){ send(P.review(t)); return; }
+  if (b.dataset.rvfix){ send(P.rvfix(t)); return; }
+  if (b.dataset.fix != null){ send(P.fix(t, fig(b.dataset.fix))); return; }
+  if (b.dataset.trace != null){ send(P.trace(t, fig(b.dataset.trace))); return; }
+  if (b.dataset.discuss != null){ send(P.discuss(t, t.ask[+b.dataset.discuss])); return; }
+  if (b.dataset.pick){ const [i, j] = b.dataset.pick.split(":").map(Number), d = t.ask[i]; send(P.pick(t, d, d.options[j])); return; }
+  if (b.dataset.todo != null){ send(P.todo(t, t.todos[+b.dataset.todo])); return; }
+});
+document.addEventListener("keydown", e => {
+  if (e.target.id === "ask" && e.key === "Enter" && (e.metaKey || e.ctrlKey)){ e.preventDefault(); $("[data-go=topic]").click(); }
+});
+
+(async function start(){
+  try{
+    const r = await rpc("ui/initialize", {protocolVersion: "2026-01-26",
+      appInfo: {name: "bioflow-cockpit", version: "0.2.0"}, clientInfo: {name: "bioflow-cockpit", version: "0.2.0"},
+      appCapabilities: {availableDisplayModes: ["inline", "fullscreen"]}});
+    applyHost(((r || {}).hostContext) || {});
+  }catch(e){ lastErr = "没连上 Antigravity：" + e.message; }
+  notify("ui/notifications/initialized");
+  if ("ResizeObserver" in window) new ResizeObserver(() => notify("ui/notifications/size-changed",
+    {width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight})).observe(document.body);
+  setTimeout(() => { if (!D) load(); }, 400);   // agent 调用 notebook 打开时，tool-result 会先把数据送来
+  setInterval(() => { if (!document.hidden && document.activeElement !== $("#ask")) load(); }, 60000);
+})();
+</script>
+</body>
+</html>

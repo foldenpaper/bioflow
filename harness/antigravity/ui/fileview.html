@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BioFlow 文件查看器</title>
+<style>
+/* 颜色在拿到数据后按 BioFlow 的 style.json 调色板填入（和完整笔记本一致）；这里只是后备值 */
+:root{
+  --ink:#2B3F5C; --accent:#C08552; --ok:#6B8F4E; --lav:#B4A7CF; --info:#8DA9C4; --bad:#8C3B4A; --gold:#D8B76A;
+  --paper:#F4F1EC; --card:#FFFDF9; --line:color-mix(in srgb,var(--ink) 13%,transparent);
+  --muted:color-mix(in srgb,var(--ink) 58%,var(--paper)); --soft:color-mix(in srgb,var(--ink) 5%,var(--paper));
+  --serif:"Songti SC","Source Han Serif SC","Noto Serif CJK SC",Georgia,serif;
+  --sans:-apple-system,"PingFang SC","Hiragino Sans GB","Helvetica Neue",Arial,sans-serif;
+}
+:root.dark{--ink:#DCE3EE;--paper:#1E2228;--card:#262B33;--soft:#2C323B;--line:#3A414C;--muted:#9AA4B2}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--paper);color:var(--ink);font:13.5px/1.6 var(--sans)}
+button{font:inherit;color:inherit;cursor:pointer}
+.top{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--paper);z-index:2}
+.top b{font-family:var(--serif);font-size:16px}
+.top .sub{color:var(--muted);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:3px 10px;font-size:12.5px;white-space:nowrap}
+.btn:hover{background:var(--soft)}
+.btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn.pri:hover{opacity:.9}
+.btn[disabled]{opacity:.5;cursor:default}
+.wrap{display:grid;grid-template-columns:1fr;gap:12px;padding:12px 14px}
+@media (min-width:760px){.wrap{grid-template-columns:260px minmax(0,1fr)}.list{position:sticky;top:56px;align-self:start;max-height:calc(100vh - 70px);overflow:auto}}
+.grp{font-size:11.5px;color:var(--muted);margin:8px 2px 4px}
+.t{display:flex;gap:8px;align-items:center;width:100%;text-align:left;border:1px solid transparent;background:none;border-radius:9px;padding:6px 8px}
+.t:hover{background:var(--soft)}
+.t.on{background:var(--card);border-color:var(--line)}
+.t .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.t.sub .n{padding-left:12px}
+.tag{font-size:11px;color:var(--muted);white-space:nowrap}
+.tag.acc{color:var(--accent);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:12px}
+h1{font-family:var(--serif);font-size:19px;line-height:1.35;margin:0 0 4px}
+h2{font-family:var(--serif);font-size:15px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+h2 small{font:400 11.5px var(--sans);color:var(--muted)}
+.meta{color:var(--muted);font-size:12px}
+.ds{display:flex;align-items:center;gap:8px;margin:6px 0;flex-wrap:wrap}
+.ds .id{font-weight:600;min-width:90px}
+.steps{display:flex;gap:3px;flex-wrap:wrap}
+.st{font-size:11px;padding:1px 7px;border-radius:6px;border:1px solid var(--line);background:var(--soft);color:var(--muted)}
+.st.done{background:color-mix(in srgb,var(--ok) 22%,var(--card));color:var(--ink);border-color:transparent}
+.st.running{background:color-mix(in srgb,var(--info) 35%,var(--card));color:var(--ink);border-color:transparent}
+.st.failed{background:color-mix(in srgb,var(--bad) 25%,var(--card));color:var(--ink);border-color:transparent}
+.st.waiting{background:color-mix(in srgb,var(--gold) 40%,var(--card));color:var(--ink);border-color:transparent}
+.ask{border-left:3px solid var(--accent);padding:4px 0 4px 10px;margin:8px 0}
+.ask h4{margin:0;font-size:13.5px}
+.opt{display:flex;gap:8px;align-items:flex-start;margin:5px 0}
+.opt .c{flex:1;font-size:12.5px}
+.opt .c i{color:var(--muted);font-style:normal}
+.rec{font-size:10.5px;color:var(--accent);border:1px solid var(--accent);border-radius:5px;padding:0 4px;margin-left:4px}
+.row{display:flex;gap:8px;align-items:center;padding:5px 0;border-top:1px dashed var(--line)}
+.row:first-of-type{border-top:0}
+.row .x{flex:1}
+.imp{color:var(--accent);font-weight:700}
+.ask-box{display:flex;gap:8px;align-items:flex-end;margin-top:8px}
+textarea{flex:1;font:13px/1.55 var(--sans);border:1px solid var(--line);border-radius:9px;padding:7px 9px;background:var(--paper);color:var(--ink);resize:vertical;min-height:38px}
+select{font:12px var(--sans);border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--ink);padding:2px 4px}
+.note{font-size:12px;border:1px dashed var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent);border-radius:8px;padding:7px 10px;margin:8px 0;word-break:break-all}
+.note.bad{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 7%,transparent)}
+.note pre{white-space:pre-wrap;margin:6px 0 0;font-size:11.5px;user-select:all}
+a{color:var(--accent)}
+.empty{color:var(--muted);font-size:12.5px}
+.toast{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--paper);padding:6px 14px;border-radius:9px;font-size:12.5px;opacity:0;transition:opacity .2s;pointer-events:none}
+.toast.on{opacity:.95}
+.fig{display:block;max-width:100%;height:auto;margin:0 auto;background:#fff;border-radius:8px;border:1px solid var(--line)}
+.badge{display:inline-block;font-size:11.5px;border-radius:6px;padding:1px 8px;margin-left:6px;font-weight:600}
+.badge.ok{background:color-mix(in srgb,var(--ok) 22%,var(--card))}
+.badge.bad{background:color-mix(in srgb,var(--bad) 22%,var(--card))}
+.badge.warn{background:color-mix(in srgb,var(--gold) 40%,var(--card))}
+ul.iss{margin:4px 0 0;padding-left:18px;font-size:12.5px}
+ul.iss li.nt{color:var(--muted)}
+.cap{white-space:pre-wrap;font-size:12.5px;background:var(--soft);border-radius:8px;padding:8px 10px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
+th{color:var(--muted);font-weight:500;font-size:11.5px}
+td .why{color:var(--muted);font-size:11.5px}
+pre.raw{white-space:pre-wrap;font:12px/1.5 ui-monospace,Menlo,monospace;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:12px 14px}
+.pad{padding:12px 14px}
+details summary{cursor:pointer;color:var(--muted);font-size:12.5px}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:-2px 0 10px;flex-wrap:wrap}
+.tab{border:0;background:none;padding:5px 10px;font-size:12.5px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab.on{color:var(--ink);border-bottom-color:var(--accent);font-weight:600}
+pre.code{white-space:pre;overflow:auto;max-height:420px;font:11.5px/1.5 ui-monospace,Menlo,monospace;background:var(--soft);border-radius:8px;padding:8px 10px;margin:6px 0}
+.msg{border-radius:9px;padding:7px 10px;margin:6px 0;white-space:pre-wrap;font-size:12.5px;max-height:320px;overflow:auto}
+.msg.u{background:color-mix(in srgb,var(--info) 18%,var(--card))}
+.msg.a{background:var(--soft)}
+.msg b{display:block;font-size:11px;color:var(--muted);font-weight:500}
+.cmd{font:11.5px/1.45 ui-monospace,Menlo,monospace;padding:3px 0;border-top:1px dashed var(--line);word-break:break-all}
+.cmd.this{color:var(--accent);font-weight:600}
+.kv{display:grid;grid-template-columns:110px 1fr;gap:2px 10px;font-size:12.5px}
+.kv span:nth-child(odd){color:var(--muted)}
+.tblwrap{overflow:auto;max-height:520px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+.tblwrap table{font-size:12px}.tblwrap td,.tblwrap th{white-space:nowrap}
+</style>
+</head>
+<body>
+<div class="top"><b id="title">BioFlow</b><span class="sub" id="sub">读取文件…</span><span class="sub" id="sendstate" style="flex:0 1 auto"></span>
+  <select id="where" title="交给 agent 时发到哪里"><option value="current">发到最近的对话</option><option value="new">新开对话</option></select></div>
+<div id="app" class="pad"><div class="empty">正在读取文件…</div></div>
+<div class="toast" id="toast"></div>
+<script>
+/* BioFlow 文件查看器（MCP App，file 入口）：在 Antigravity 桌面端点开 .png / .yaml 时出现。
+   宿主给一个不透露路径的 antigravity-file:// 地址；这里用 resources/read 读出内容，
+   再调插件的 locate_file 工具在 BioFlow 项目目录里认出是哪个文件，显示专用界面。
+   不是 BioFlow 的文件：图就只显示图，YAML 就显示原文。查看器不改任何文件，改动都交给 agent。 */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+let nextId = 1, F = null, INFO = null, RAW = null, started = false, ORIGIN = null, TAB = "conv";
+const pending = new Map();
+function rpc(method, params){
+  const id = nextId++;
+  return new Promise((ok, bad) => {
+    pending.set(id, {ok, bad});
+    window.parent.postMessage({jsonrpc:"2.0", id, method, params: params || {}}, "*");
+    setTimeout(() => { if (pending.has(id)){ pending.delete(id); bad(new Error("宿主没有回应：" + method)); } }, 90000);
+  });
+}
+function notify(method, params){ window.parent.postMessage({jsonrpc:"2.0", method, params: params || {}}, "*"); }
+window.addEventListener("message", e => {
+  if (e.source !== window.parent) return;
+  const m = e.data; if (!m || m.jsonrpc !== "2.0") return;
+  if (m.id != null && pending.has(m.id) && !m.method){
+    const p = pending.get(m.id); pending.delete(m.id);
+    return m.error ? p.bad(Object.assign(new Error(m.error.message || "错误"), {code: m.error.code})) : p.ok(m.result);
+  }
+  if (m.method === "ui/notifications/tool-input") gotFile(((m.params||{}).arguments || {}).file);
+  else if (m.method === "ui/notifications/tool-result") gotFile(((m.params||{}).structuredContent || {}).file);
+  else if (m.method === "ui/notifications/host-context-changed"){ const t = (m.params||{}).theme; if (t) document.documentElement.classList.toggle("dark", t === "dark"); }
+  else if ((m.method === "ui/resource-teardown" || m.method === "ping") && m.id != null) window.parent.postMessage({jsonrpc:"2.0", id:m.id, result:{}}, "*");
+});
+function toast(t){ const el = $("#toast"); el.textContent = t; el.classList.add("on"); clearTimeout(el._t); el._t = setTimeout(()=>el.classList.remove("on"), 2200); }
+
+async function send(text){
+  /* 先走插件的 handoff 工具（Antigravity 自带的 agentapi：发到最近活跃的 BioFlow 对话，或新开对话）；
+     桌面端侧栏的 ui/message 实测没有送达，只在 handoff 不可用时再试它。 */
+  const target = $("#where").value;
+  const btns = [...document.querySelectorAll("button")]; btns.forEach(b => b.disabled = true);
+  status("正在交给 agent…");
+  let why = "";
+  try{
+    try{
+      const r = await rpc("tools/call", {name: "handoff", arguments: {text, target, title: "BioFlow · " + (text.split(/[：\n]/)[0] || "").slice(0, 30)}});
+      const sc = (r && r.structuredContent) || {};
+      if (sc.ok){ const ok = sc.how === "current" ? "已发到最近的 BioFlow 对话（左栏最上面那个）" : "已新开一个对话：在左栏对话列表最上面"; toast(ok); status(ok); return true; }
+      why = sc.error || ((r.content || [])[0] || {}).text || "handoff 失败";
+    }catch(e){ why = e.message; }
+    const meta = target === "new" ? {"com.google.antigravity/message": {target: "new"}} : undefined;
+    for (const p of [{role:"user", content:{type:"text", text}}, {role:"user", content:[{type:"text", text}]}]){
+      try{
+        await Promise.race([rpc("ui/message", meta ? {...p, _meta: meta} : p),
+          new Promise((_, bad) => setTimeout(() => bad(Object.assign(new Error("宿主 10 秒没有回应"), {code: "timeout"})), 10000))]);
+        const ok = "已用宿主接口发出（如果对话里没出现，就复制下面的文字）"; toast(ok); status(ok); return true;
+      }catch(e){ why += "；ui/message：" + e.message; if (e.code === "timeout") break; }
+    }
+  } finally { btns.forEach(b => b.disabled = false); }
+  showCopy(text, why || "宿主不接受这条消息");
+  return false;
+}
+function status(t){ const el = $("#sendstate"); if (el){ el.textContent = t; } }
+function showCopy(text, why){
+  status("没发出去：" + why);
+  const box = $("#copybox") || $("#app");
+  box.insertAdjacentHTML("afterbegin", `<div class="note bad">没能直接发进对话（${esc(why)}）。把下面这段复制到 Antigravity 的对话框：<pre>${esc(text)}</pre></div>`);
+  box.scrollIntoView({block: "nearest"});
+}
+
+/* ---------- 读文件 ---------- */
+function b64bytes(b64){ const s = atob(b64); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+function bytesb64(u){ let s = ""; for (let i = 0; i < u.length; i++) s += String.fromCharCode(u[i]); return btoa(s); }
+async function gotFile(f){
+  if (!f || !f.resourceUri || (F && F.resourceUri === f.resourceUri)) return;
+  F = f; $("#title").textContent = f.name || "文件"; $("#sub").textContent = "读取中…";
+  try{
+    const r = await rpc("resources/read", {uri: f.resourceUri});
+    const c = (r.contents || [])[0] || {};
+    const bytes = c.blob != null ? b64bytes(c.blob) : new TextEncoder().encode(c.text || "");
+    RAW = {bytes, b64: c.blob != null ? c.blob : bytesb64(bytes)};
+  }catch(e){ $("#app").innerHTML = `<div class="note bad">读不了这个文件：${esc(e.message)}</div>`; return; }
+  render();   // 先把图或原文显示出来，再去认文件
+  $("#sub").textContent = "在 BioFlow 项目里查找…";
+  try{
+    const u = RAW.bytes;
+    const r = await rpc("tools/call", {name: "locate_file", arguments: {name: F.name, size: u.length,
+      head: bytesb64(u.subarray(0, 4096)), tail: bytesb64(u.subarray(Math.max(0, u.length - 4096)))}});
+    INFO = r.structuredContent || {};
+  }catch(e){ INFO = {found: false, error: e.message}; }
+  render();
+  if (INFO.found && (INFO.kind === "figure" || INFO.kind === "table")){
+    try{ const r = await rpc("tools/call", {name: "origin_data", arguments: {path: INFO.path}}); ORIGIN = r.structuredContent || {}; }
+    catch(e){ ORIGIN = {ok: false, error: e.message}; }
+    const box = $("#origin"); if (box) box.outerHTML = originCard();
+  }
+}
+const isYaml = () => /\.ya?ml$/i.test(F.name || "");
+const isTable = () => /\.(csv|tsv)$/i.test(F.name || "");
+const text = () => new TextDecoder().decode(RAW.bytes);
+const ctx = () => `BioFlow 课题 ${INFO.project}`;
+
+/* ---------- 画页面 ---------- */
+function render(){
+  const found = INFO && INFO.found;
+  $("#sub").textContent = found ? `${INFO.project} · ${INFO.rel}${INFO.matches > 1 ? `（同名同内容 ${INFO.matches} 个，显示最新的）` : ""}`
+    : INFO ? (INFO.error ? "没认出来：" + INFO.error.slice(0, 120) : "不是 BioFlow 项目里的文件") : "读取完成";
+  if (isTable()){ $("#app").innerHTML = tablePage(); return; }
+  if (!isYaml()){ $("#app").innerHTML = figurePage(); return; }
+  if (found && INFO.kind === "plan") $("#app").innerHTML = planPage();
+  else if (found && INFO.kind === "decisions") $("#app").innerHTML = decisionsPage();
+  else $("#app").innerHTML = `<pre class="raw">${esc(text())}</pre>`;
+}
+function figurePage(){
+  const img = `<img class="fig" alt="${esc(F.name)}" src="data:image/png;base64,${RAW.b64}">`;
+  if (!INFO || !INFO.found || INFO.kind !== "figure") return img;
+  const c = INFO.check;
+  let badge = `<span class="badge warn">没有检查结果</span>`, list = "";
+  if (c && c.error) badge = `<span class="badge warn">${esc(c.error)}</span>`;
+  else if (c){
+    const bad = c.issues.filter(i => !String(i).startsWith("note:"));
+    badge = c.stale ? `<span class="badge warn">检查结果过期</span>` : bad.length ? `<span class="badge bad">${bad.length} 个问题</span>` : `<span class="badge ok">检查通过</span>`;
+    list = c.issues.length ? `<ul class="iss">${c.issues.map(i => `<li class="${String(i).startsWith("note:") ? "nt" : ""}">${esc(i)}</li>`).join("")}</ul>` : "";
+  }
+  const fixable = !c || c.error || c.stale || (c.issues || []).some(i => !String(i).startsWith("note:"));
+  return `${img}<div style="height:12px"></div>
+  <div class="card"><h2>图检查${badge}</h2>${list || `<div class="empty">${c ? "没有问题。" : "这张图不是用 save_figure(check=True) 保存的。"}</div>`}
+    ${fixable ? `<div style="margin-top:8px"><button class="btn pri" data-act="fix">让 agent 修好检查问题</button></div>` : ""}</div>
+  ${INFO.caption ? `<div class="card"><h2>图注</h2><div class="cap">${esc(INFO.caption)}</div></div>` : ""}
+  <div class="card"><h2>要改这张图？ <small>只改画法，不改科学数值</small></h2>
+    <div class="ask-box"><textarea id="req" rows="2" placeholder="例如：B 图的点小一点；图例放到右边；配色和 Figure01 统一"></textarea>
+    <button class="btn pri" data-act="redraw">交给 agent 改图</button></div><div id="copybox"></div>
+    </div>
+  ${originCard()}`;
+}
+
+/* ---------- 结果表 ---------- */
+function parseTable(t, sep, max){
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < t.length && rows.length <= max; i++){
+    const c = t[i];
+    if (q){ if (c === '"'){ if (t[i+1] === '"'){ cell += '"'; i++; } else q = false; } else cell += c; continue; }
+    if (c === '"') q = true; else if (c === sep){ row.push(cell); cell = ""; }
+    else if (c === "\n"){ row.push(cell.replace(/\r$/, "")); rows.push(row); row = []; cell = ""; } else cell += c;
+  }
+  if (cell || row.length) row.push(cell), rows.push(row);
+  return rows;
+}
+function tablePage(){
+  const t = text(), sep = /\.tsv$/i.test(F.name) ? "\t" : ",", MAX = 300;
+  const rows = parseTable(t, sep, MAX + 1), head = rows[0] || [], body = rows.slice(1, MAX + 1);
+  const total = (t.match(/\n/g) || []).length - (t.endsWith("\n") ? 1 : 0);
+  const tbl = `<div class="tblwrap"><table><tr>${head.map(h => `<th>${esc(h)}</th>`).join("")}</tr>${body.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table></div>
+    <div class="meta" style="margin-top:4px">${head.length} 列 · 约 ${Math.max(0, total)} 行${total > MAX ? `，这里只显示前 ${MAX} 行` : ""}</div>`;
+  if (!INFO || !INFO.found) return `<div class="card">${tbl}</div>`;
+  return `<div class="card"><h2>${esc(F.name)} <small>${esc(INFO.rel)}</small></h2>${tbl}<div id="copybox"></div></div>${originCard()}`;
+}
+
+/* ---------- 出处：当时的对话 · 可复现代码 · 执行日志 · 环境包版本 · 审稿结果 ---------- */
+const TABS = [["conv", "当时的对话"], ["code", "可复现代码"], ["log", "执行日志"], ["env", "环境包版本"], ["review", "审稿结果"]];
+function originCard(){
+  if (!INFO || !INFO.found || !(INFO.kind === "figure" || INFO.kind === "table")) return "";
+  if (!ORIGIN) return `<div class="card" id="origin"><h2>出处</h2><div class="empty">正在读运行记录…</div></div>`;
+  if (!ORIGIN.ok) return `<div class="card" id="origin"><h2>出处</h2><div class="note bad">${esc(ORIGIN.error || "读不了")}</div></div>`;
+  const O = ORIGIN, runs = O.runs || [];
+  const sub = O.recorded ? `${runs.length} 次运行 · ${esc((runs[0] || {}).started || "")}` : "没有运行记录";
+  return `<div class="card" id="origin"><h2>出处 <small>${sub}</small></h2>
+    ${!O.recorded ? `<div class="note">${esc(O.note || "这个文件不是 BioFlow 记录过的运行写的（可能是手动复制或旧版本生成的）。")}</div>` : ""}
+    <div class="tabs">${TABS.map(([k, n]) => `<button class="tab${TAB === k ? " on" : ""}" data-tab="${k}">${n}</button>`).join("")}</div>
+    <div id="tabbody">${tabBody()}</div></div>`;
+}
+const kv = pairs => `<div class="kv">${pairs.filter(p => p[1] != null && p[1] !== "").map(([k, v]) => `<span>${esc(k)}</span><span>${v}</span>`).join("")}</div>`;
+function tabBody(){
+  const O = ORIGIN, C = O.conversation || {}, code = O.code || {}, env = O.env || {}, log = O.log || {}, rv = O.review || {};
+  if (TAB === "conv"){
+    if (!C.found) return `<div class="empty">${esc(C.why || "没对上是哪个对话做的。")}</div>`;
+    const how = {time: "按运行开始时间和命令里的脚本名对上的", "time-only": "只按时间猜的（命令里看不出和这次运行的关系），可能不准", wrote: "这个对话直接写了这个文件"}[C.how] || "";
+    return `${kv([["时间", esc(C.time || "")], ["对上的方式", esc(how)], ["命令", `<code>${esc(C.command || "")}</code>`]])}
+      ${C.user ? `<div class="msg u"><b>你说</b>${esc(C.user)}</div>` : ""}
+      ${C.answer ? `<div class="msg a"><b>agent 这一轮最后的回答</b>${esc(C.answer)}</div>` : ""}
+      ${C.why ? `<div class="meta">${esc(C.why)}</div>` : ""}
+      <div style="margin-top:8px"><button class="btn" data-act="ask-origin">在对话里问 agent 这个产出是怎么来的</button></div>`;
+  }
+  if (TAB === "code"){
+    const sc = code.script;
+    return `${kv([["运行方式", esc(code.kind || "")], ["命令", code.argv && code.argv.length ? `<code>${esc(code.argv.join(" "))}</code>` : ""],
+        ["重跑", code.rerun ? `<code>${esc(code.rerun)}</code>` : ""]])}
+      ${sc ? `<h2 style="margin-top:10px">${esc(sc.name)} <small>${sc.kept ? "运行时存下的副本" : "脚本现在的样子"}${sc.changed_since ? " · 运行之后脚本改过" : ""}${sc.truncated ? " · 太长已截断" : ""}</small></h2>
+        ${sc.note ? `<div class="note">${esc(sc.note)}</div>` : ""}<pre class="code">${esc(sc.text)}</pre>` : ""}
+      ${code.plan ? `<details><summary>运行时的 plan.yaml</summary><pre class="code">${esc(code.plan)}</pre></details>` : ""}
+      ${!sc && !code.plan ? `<div class="empty">没有脚本或方案的记录。</div>` : ""}`;
+  }
+  if (TAB === "log"){
+    const runs = (O.runs || []).map(r => `<tr><td>${esc(r.id)}</td><td>${esc(r.kind || "")}</td><td>${esc(r.status || "")}</td><td>${esc(r.started || "")}</td><td>${r.runtime_min != null ? esc(r.runtime_min) + " 分" : ""}${r.colab ? " · Colab" : ""}</td></tr>`).join("");
+    const steps = (log.steps || []).map(s => `<tr><td>${esc(s.dataset || "")}</td><td>${esc(s.slot || s.id || "")}</td><td><b>${esc(s.card || "")}</b>${s.card_status ? ` <span class="meta">${esc(s.card_status)}</span>` : ""}${Object.keys(s.changed || {}).length ? `<div class="why">改过的参数：${esc(JSON.stringify(s.changed))}</div>` : ""}</td><td>${esc(s.status || "")}</td><td>${s.seconds != null ? esc(Math.round(s.seconds)) + " 秒" : ""}</td></tr>`).join("");
+    const ins = (log.inputs || []).map(i => `<tr><td>${esc(i.dataset || "")}</td><td>${esc(i.file || "")}</td><td><code>${esc(i.sha256 || "")}</code></td></tr>`).join("");
+    const chain = (log.chain || []).map(c => `<div class="cmd" style="padding-left:${c.depth * 14}px">${esc(c.path)} <span class="meta">${esc(c.kind || "")}${c.run ? " · " + esc(c.run) : ""}${c.note ? " · " + esc(c.note) : ""}</span></div>`).join("");
+    const C2 = O.conversation || {}, cmds = (C2.commands && C2.commands.length ? C2.commands : (C2.tool_log || []));
+    return `${runs ? `<table><tr><th>运行</th><th>方式</th><th>状态</th><th>开始（UTC）</th><th>用时</th></tr>${runs}</table>` : `<div class="empty">没有运行记录。</div>`}
+      ${steps ? `<h2 style="margin-top:12px">步骤</h2><table><tr><th>数据集</th><th>步骤</th><th>方法卡</th><th>状态</th><th>用时</th></tr>${steps}</table>` : ""}
+      ${chain ? `<h2 style="margin-top:12px">数据从哪来</h2>${chain}` : ""}
+      ${ins ? `<details style="margin-top:10px"><summary>输入文件 ${(log.inputs || []).length} 个（校验和）</summary><table><tr><th>数据集</th><th>文件</th><th>sha256</th></tr>${ins}</table></details>` : ""}
+      ${cmds.length ? `<h2 style="margin-top:12px">agent 执行的命令 <small>${C2.commands ? "那一轮对话里" : "工具日志里，运行前后"}</small></h2>${cmds.map(c => `<div class="cmd${c.this ? " this" : ""}">${esc(c.command)}${c.error ? ` <span class="meta">✗ ${esc(c.error)}</span>` : ""}</div>`).join("")}` : ""}`;
+  }
+  if (TAB === "env"){
+    const acc = env.accelerator || {}, cd = env.code || {}, pk = env.packages || {};
+    const accTxt = typeof acc === "string" ? acc : [acc.kind || acc.type, acc.name || acc.device].filter(Boolean).join(" ");
+    return `${kv([["Python", esc(env.python || "")], ["系统", esc(env.os || "")], ["机器", esc([env.machine, env.cpus ? env.cpus + " 核" : ""].filter(Boolean).join(" · "))],
+        ["加速器", esc(accTxt || (env.colab ? "Colab" : ""))], ["BioFlow", esc([cd.bioflow, cd.commit ? String(cd.commit).slice(0, 10) : "", cd.dirty ? "有未提交改动" : ""].filter(Boolean).join(" · "))],
+        ["随机种子", esc(env.seed ?? (env.seeded === false ? "没设" : ""))]])}
+      ${Object.keys(pk).length ? `<h2 style="margin-top:10px">核心包 <small>完整列表在运行目录 requirements.txt / freeze.txt${env.n_packages ? `（共 ${esc(env.n_packages)} 个）` : ""}</small></h2>
+        <table><tr><th>包</th><th>版本</th></tr>${Object.entries(pk).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>` : `<div class="empty">没有记录环境。</div>`}`;
+  }
+  const items = rv.items || [], g = rv.gate || [], c = rv.check;
+  const lvl = l => l === "block" ? `<span class="badge bad">必须修</span>` : l === "warn" ? `<span class="badge warn">注意</span>` : `<span class="badge">提示</span>`;
+  return `${c ? `<div>图检查：${c.error ? esc(c.error) : c.stale ? "过期" : (c.issues || []).filter(i => !String(i).startsWith("note:")).length ? `${(c.issues || []).length} 条问题` : "通过"}</div>` : ""}
+    ${items.length ? `<h2 style="margin-top:10px">审稿 <small>${esc(rv.review_time || "")}</small></h2><ul class="iss">${items.map(i => `<li>${lvl(i.level)} ${esc(i.msg)}${i.fix ? `<div class="why">${esc(i.fix)}</div>` : ""}</li>`).join("")}</ul>` : `<div class="empty" style="margin-top:6px">最近一次审稿${rv.review_time ? `（${esc(rv.review_time)}）` : ""}没有提到这个文件。</div>`}
+    ${g.length ? `<h2 style="margin-top:10px">结果把关</h2>${g.map(x => `<div class="row"><span class="x"><b>${esc(x.dataset)}</b> · ${esc(x.status)}${(x.issues || []).length ? `<ul class="iss">${x.issues.map(i => `<li>${lvl(i.level)} ${esc(i.zh)}</li>`).join("")}</ul>` : ""}</span></div>`).join("")}` : ""}
+    <div style="margin-top:8px"><button class="btn" data-act="review-file">让 agent 重新审这个产出</button></div>`;
+}
+function planPage(){
+  const st = INFO.status === "approved" ? `<span class="badge ok">已确认</span>` : `<span class="badge warn">${esc(INFO.status || "草稿")}，待确认</span>`;
+  const ds = INFO.datasets.map((d, i) => `<div class="card"><h2>${esc(d.id)} <small>${esc(d.modality || "")} · ${d.n_samples} 个样本${d.excluded ? ` · 排除 ${d.excluded}` : ""}${d.contrast ? ` · ${esc(d.contrast.treated)} vs ${esc(d.contrast.reference)}` : ""}</small></h2>
+    ${d.title ? `<div class="meta" style="margin-bottom:6px">${esc(d.title)}</div>` : ""}
+    ${d.steps.length ? `<table><tr><th>步骤</th><th>方法卡</th><th>换成</th></tr>${d.steps.map((s, j) => `<tr><td>${esc(s.step)}</td>
+      <td><b>${esc(s.card || "不做")}</b><div class="why">${esc(s.why || "")}</div></td>
+      <td>${s.alternatives.length ? `<select data-alt="${i}:${j}"><option value="">—</option>${s.alternatives.map(a => `<option value="${esc(a.card || "none")}">${esc(a.card || "不做")}${a.when ? "：" + esc(a.when) : ""}</option>`).join("")}</select>` : `<span class="meta">无备选</span>`}</td></tr>`).join("")}</table>`
+      : `<div class="empty">这个数据集的方案还没有分步骤的方法卡。</div>`}</div>`).join("");
+  return `<div class="card"><h1>${esc(INFO.topic || "方案")}</h1><div class="meta">方案状态${st}${INFO.organism ? " · " + esc(INFO.organism) : ""}</div>
+    ${INFO.hypothesis ? `<div class="cap" style="margin-top:8px">假设：${esc(typeof INFO.hypothesis === "string" ? INFO.hypothesis : JSON.stringify(INFO.hypothesis))}</div>` : ""}
+    <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+      <button class="btn" data-act="explain">让 agent 讲解这个方案</button>
+      ${INFO.status !== "approved" ? `<button class="btn pri" data-act="approve">我确认这个方案</button>` : `<button class="btn pri" data-act="run">开跑（bioflow run）</button>`}
+    </div><div id="copybox"></div></div>${ds || `<div class="empty">没有数据集。</div>`}`;
+}
+function decisionsPage(){
+  const items = INFO.items, ask = items.filter(d => d.level === "ask" && d.status === "pending"),
+    notify = items.filter(d => d.level === "notify"), done = items.filter(d => !ask.includes(d) && !notify.includes(d));
+  const row = d => `<div class="row"><span class="x">${esc(d.title)}<span class="meta">${d.dataset ? " · " + esc(d.dataset) : ""}${d.chosen ? " · 选了 " + esc(d.chosen) : ""}${d.by ? "（" + esc(d.by) + "）" : ""}</span></span></div>`;
+  return `<div id="copybox"></div>
+  <div class="card"><h2>等你选 <small>${ask.length} 项；选好后对应数据集重新运行就接着跑</small></h2>${ask.length ? ask.map((d, i) => `<div class="ask"><h4>${esc(d.title)}</h4>
+    <div class="meta">${esc(d.dataset || "")}${d.step ? " · " + esc(d.step) : ""}${d.detail ? "　" + esc(d.detail) : ""}</div>
+    ${(d.options || []).map((o, j) => `<div class="opt"><div class="c">${esc(o.label || o.id)}${o.id === d.recommended ? `<span class="rec">推荐</span>` : ""}${o.consequence ? ` <i>· ${esc(o.consequence)}</i>` : ""}</div>
+      <button class="btn" data-pick="${i}:${j}">选这个</button></div>`).join("")}
+    <div style="margin-top:4px"><button class="btn" data-discuss="${i}">和 agent 商量</button></div></div>`).join("") : `<div class="empty">没有等你选的决策。</div>`}</div>
+  <div class="card"><h2>已按推荐处理、告知你的 <small>${notify.length} 项，可以改</small></h2>${notify.map(row).join("") || `<div class="empty">没有。</div>`}</div>
+  <details class="card"><summary>自动决定的 ${done.length} 项</summary>${done.map(row).join("")}</details>`;
+}
+
+/* ---------- 按钮 → 交给 agent ---------- */
+document.addEventListener("click", e => {
+  const tb = e.target.closest("[data-tab]");
+  if (tb){ TAB = tb.dataset.tab; document.querySelectorAll(".tab").forEach(x => x.classList.toggle("on", x.dataset.tab === TAB)); $("#tabbody").innerHTML = tabBody(); return; }
+  const b = e.target.closest("[data-act],[data-pick],[data-discuss]"); if (!b || !INFO) return;
+  e.preventDefault();
+  const a = b.dataset.act, P = INFO.project, rel = INFO.rel;
+  if (a === "fix") send(`${ctx()} 的图 ${rel}（完整路径 ${INFO.path}）检查没过：\n${((INFO.check || {}).issues || []).map(i => "- " + i).join("\n") || "- 没有 .check.json 或检查结果过期"}\n请按 skills/figures.md 从 plot_data 重画并用 save_figure(check=True) 保存，直到 .check.json 没有问题，然后看一眼 PNG。只改画法，绝不改科学数值、阈值或顺序；需要改 style.json 的先问我。`);
+  else if (a === "redraw"){ const t = $("#req").value.trim(); if (!t){ toast("先写要改什么"); return; }
+    send(`${ctx()} 的图 ${rel}（完整路径 ${INFO.path}）要改：${t}\n请按 skills/figures.md 从 plot_data 重画（可用 bioflow fig save 存新版本），用 save_figure(check=True) 保存并修完 .check.json 的问题，再看一眼 PNG 后告诉我改了什么。只改画法，不改科学数值；需要改 style.json 或配色先问我。`).then(ok => { if (ok) $("#req").value = ""; }); }
+  else if (a === "ask-origin") send(`用 python -m bioflow origin ${P} "${INFO.path}" 告诉我 ${rel} 是怎么来的：哪次运行、哪个脚本和参数、输入数据、环境，运行之后有没有被改过。中文、先给结论。`);
+  else if (a === "review-file") send(`对 ${ctx()} 的 ${rel}（完整路径 ${INFO.path}）跑一次 python -m bioflow review ${P}，只看和这个文件有关的问题；能修的按规则修（不改科学数值），修不了的告诉我为什么。`);
+  else if (a === "trace") send(`用 python -m bioflow trace ${P} "${INFO.path}" 告诉我这张图（${rel}）从哪些数据、哪一步、哪个方法卡和参数来的，有没有在运行之后被改过。中文、先给结论。`);
+  else if (a === "explain") send(`${ctx()} 的方案（${rel}）：用中文讲解每个数据集、每一步用的方法卡为什么这样选、有什么备选和风险，结合 LESSONS.md 和 memory_brief 指出我需要确认的地方。先不要改任何文件。`);
+  else if (a === "approve") send(`我确认 ${ctx()} 的方案（${rel}）。请做和笔记本「确认方案」按钮一样的事：先用 bioflow.plan 的 check 确认方案没有问题（有问题先告诉我），再把 plan.yaml 的 status 改为 approved、记录决策 plan:approved（by user），不改别的字段；然后告诉我下一步怎么跑（轻量本地还是上 Colab）。`);
+  else if (a === "run") send(`${ctx()} 的方案已确认。按 AGENTS.md 的算力分级判断这次该本地跑还是上 Colab，告诉我你的判断，我同意后再运行 python -m bioflow run ${P} --report；跑完读 decisions 把需要我选的转告我。`);
+  else if (b.dataset.pick){ const [i, j] = b.dataset.pick.split(":").map(Number); const d = INFO.items.filter(x => x.level === "ask" && x.status === "pending")[i], o = d.options[j];
+    send(`${ctx()} 的待选决策「${d.title}」（key ${d.key}）：我选「${o.label || o.id}」（id ${o.id}）。\n请用 python -m bioflow decisions ${P} --resolve ${d.key} ${o.id} 记录，然后告诉我下一步（要不要重新 bioflow run）。`); }
+  else if (b.dataset.discuss != null){ const d = INFO.items.filter(x => x.level === "ask" && x.status === "pending")[+b.dataset.discuss];
+    send(`${ctx()} 有一项等我选的决策「${d.title}」（key ${d.key}${d.dataset ? "，数据集 " + d.dataset : ""}）。${d.detail || ""}\n选项：\n${(d.options || []).map(o => `- ${o.label || o.id}（id ${o.id}）：${o.consequence || ""}${o.id === d.recommended ? "【推荐】" : ""}`).join("\n")}\n帮我解释每个选项对结果的影响，给出你的建议。先不要记录，等我确认。`); }
+});
+document.addEventListener("change", e => {
+  const s = e.target.closest("select[data-alt]"); if (!s || !s.value || !INFO) return;
+  const [i, j] = s.dataset.alt.split(":").map(Number), d = INFO.datasets[i], st = d.steps[j];
+  send(`${ctx()} 的方案里，数据集 ${d.id} 的步骤 ${st.step} 想从 ${st.card || "不做"} 换成 ${s.value === "none" ? "不做" : s.value}。先用 methods 工具（card 填卡 id）看两张卡的何时用/何时不用和基准分数，告诉我换的利弊；我同意后再运行 python -m bioflow method ${INFO.project} ${d.id} ${st.step} ${s.value}。`);
+  s.value = "";
+});
+
+(async function start(){
+  try{
+    const r = await rpc("ui/initialize", {protocolVersion: "2026-01-26",
+      appInfo: {name: "bioflow-fileview", version: "0.1.0"}, clientInfo: {name: "bioflow-fileview", version: "0.1.0"},
+      appCapabilities: {availableDisplayModes: ["inline", "fullscreen"]}});
+    const hc = (r || {}).hostContext || {};
+    if (hc.theme) document.documentElement.classList.toggle("dark", hc.theme === "dark");
+    gotFile((hc.toolInfo && hc.toolInfo.arguments && hc.toolInfo.arguments.file) || null);
+  }catch(e){ $("#app").innerHTML = `<div class="note bad">没连上 Antigravity：${esc(e.message)}</div>`; }
+  notify("ui/notifications/initialized");
+})();
+</script>
+</body>
+</html>

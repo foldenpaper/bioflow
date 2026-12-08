@@ -1,0 +1,20 @@
+{
+  "name": "bioflow",
+  "displayName": "BioFlow",
+  "description": "把 BioFlow 生信工作台接进 Antigravity：笔记本视图（课题、决策、待办，一键交给 agent）、规则、技能、BioFlow 工具（MCP）、工具调用日志、统一审稿（每次回答后自动对账）、审稿子 agent。",
+  "version": "0.7.2",
+  "author": {
+    "name": "foldenpaper"
+  },
+  "repository": "https://github.com/foldenpaper/bioflow",
+  "license": "UNLICENSED",
+  "keywords": [
+    "bioinformatics",
+    "bioflow"
+  ],
+  "suggestedPrompts": [
+    "打开 BioFlow 笔记本",
+    "看一下 BioFlow 现在的状态，哪些项目有待办或待我选的决策？",
+    "我在笔记本里改了什么？"
+  ]
+}

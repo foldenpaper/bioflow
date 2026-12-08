@@ -5,7 +5,7 @@ Claude、Codex、Antigravity 共用一套规则（[AGENTS.md](AGENTS.md)）；�
 
 ## 日常怎么用（Antigravity 桌面端）
 
-在 Antigravity 里打开 `~/code/bioflow`，新建对话，直接说问题。装了 [BioFlow 插件](https://github.com/foldenpaper/my-harness)
+在 Antigravity 里打开 `~/code/bioflow`，新建对话，直接说问题。装了 BioFlow 插件（`python -m bioflow install-agent`，见 [docs/harness.md](docs/harness.md)）
 之后，对话一开始 agent 就拿到各项目的进度快照，旁边是「BioFlow 驾驶舱」侧栏。你只需要在这 5 个地方出手：
 
 | 步骤 | 你做什么 | agent 和 BioFlow 做什么 |
@@ -45,6 +45,8 @@ python -m bioflow doctor          # 工具和环境有没有问题：依赖、�
 | --- | --- | --- |
 | macOS | `git clone https://github.com/foldenpaper/bioflow.git ~/code/bioflow && cd ~/code/bioflow && python3 -m venv .venv && .venv/bin/pip install -e ".[sc,paper]"` | 自动找 `~/Library/CloudStorage/GoogleDrive-*/.../bioflow_projects` |
 | Windows | 装好 Git、Python 3.12、Google Drive 桌面版后：`git clone https://github.com/foldenpaper/bioflow.git; cd bioflow; python -m venv .venv; .venv\Scripts\pip install -e ".[sc,paper]"` | 自动找 `My Drive\bioflow_projects` 或 `我的云端硬盘\bioflow_projects` |
+
+装好后接进 Antigravity（桌面端、IDE、`agy` 命令行共用）：`.venv/bin/python -m bioflow install-agent`，再完全退出并重开 Antigravity。以后 `git pull` 后插件有变化就再跑一次。
 
 代码不要放进 Google Drive（Drive 同步会弄坏 `.git`）。更新：`git pull`。
 要从本机驱动 Colab，另装 `google-colab-cli`（`uv tool install google-colab-cli`），运行一次 `colab sessions` 登录（见 `skills/colab.md`）。
