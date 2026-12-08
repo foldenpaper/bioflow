@@ -56,7 +56,6 @@ def test_accelerator_routing_and_plan_scoped_uv_install(monkeypatch):
     }
     cmd = methods.colab_install_command("/content/bioflow_src", bulk_plan, accel="tpu")
     assert "uv pip install --system" in cmd
-    assert "inmoose" in cmd
     assert "cell2location" not in cmd
 
     # Rules distinguish TPU (supported by scVI with torch_xla) vs CUDA requirement for cell2location
@@ -126,11 +125,12 @@ def test_gene_harmonization_orthologs_ora_effect_size_and_synthesis_auto(tmp_pat
     methods.run("ora_hypergeom", obj, sets=sets, deduplicate_jaccard=0.8)
     ora = obj.uns["ora"]
     up_rows = ora[ora["direction"] == "up"]
-    # Near-duplicate pathway collapsed into Pathway_Main
-    assert len(up_rows) == 2
+    # Near-duplicate pathway collapsed into Pathway_Main; Pathway_Other has no hit, so enricher does not list it
+    assert len(up_rows) == 1
     top = up_rows.iloc[0]
-    assert top["n_background"] == 100
-    assert top["fold_enrichment"] > 10.0
+    # clusterProfiler background: tested features in at least one set (Hit0-3, Bg0, Bg10-13)
+    assert top["n_background"] == 9 and top["n_hits"] == 4
+    assert top["fold_enrichment"] == pytest.approx((4 / 4) / (5 / 9))
     assert top["odds_ratio"] > 20.0
     assert "Pathway_NearDup" in str(top["collapsed_sets"])
 
@@ -323,37 +323,11 @@ def test_scdblfinder_r_syntax_and_keep_obs_filtering(tmp_path):
     assert out.obs["predicted_doublet"].sum() == 0
 
 
-def test_bulk_edger_qlf_tmm_and_mock_edgepy(tmp_path, monkeypatch):
-    import sys
+def test_bulk_edger_qlf_calls_r_edger(tmp_path):
     ad = pytest.importorskip("anndata")
-    mod = _load_card_py("bulk_edger_qlf")
-
-    # Verify TMM normalization recovers a 2x library composition shift with geometric mean 1
-    rng = np.random.default_rng(9)
-    base = rng.integers(50, 400, size=(80, 4)).astype(float)
-    base[:5, 0] *= 20.0  # extreme composition outlier in library 0, trimmed by 30-70% M-trim
-    nf = mod._tmm_norm_factors(base)
-    assert nf.shape == (4,) and np.isclose(np.exp(np.mean(np.log(nf))), 1.0, atol=1e-6)
-
-    # Verify full bulk_edger_qlf contract pipeline with a lightweight edgepy stub when inmoose isn't installed
-    if importlib.util.find_spec("inmoose") is None:
-        fake_edgepy = SimpleNamespace(
-            DGEList=lambda counts, norm_factors=None: SimpleNamespace(counts=counts, norm_factors=norm_factors),
-            estimateGLMCommonDisp=lambda dge, design=None: 0.05,
-            glmQLFit=lambda dge, design=None, dispersion=None, robust=True: SimpleNamespace(counts=dge.counts, design=design),
-            glmQLFTest=lambda fit, contrast=None: pd.DataFrame(
-                {
-                    "log2FoldChange": [2.2, -1.8, 0.05, -0.02],
-                    "lfcSE": [0.2, 0.25, 0.3, 0.3],
-                    "logCPM": [6.0, 5.5, 4.0, 4.2],
-                    "stat": [36.0, 25.0, 0.04, 0.01],
-                    "pvalue": [1e-6, 1e-5, 0.85, 0.92],
-                },
-                index=fit.counts.index,
-            ),
-        )
-        monkeypatch.setitem(sys.modules, "inmoose", SimpleNamespace(edgepy=fake_edgepy))
-        monkeypatch.setitem(sys.modules, "inmoose.edgepy", fake_edgepy)
+    from bioflow import rcall
+    if rcall.missing(["edgeR"]):
+        pytest.skip("R edgeR not installed")
 
     proj = init_project("edger_test", tmp_path)
     counts = np.array([

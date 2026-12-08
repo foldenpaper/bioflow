@@ -1,0 +1,68 @@
+{
+ "card": "bulk_deconvolution_music",
+ "latest": {
+  "bulk_music_planted_fractions": {
+   "case": "bulk_music_planted_fractions",
+   "tier": "toy",
+   "why": "bulk samples mixed from the toy cell types with known fractions; IR gains neutrophils",
+   "metrics": {
+    "fraction_correlation": {
+     "value": 0.9936,
+     "rule": ">= 0.95",
+     "ok": true
+    },
+    "fraction_mean_abs_error": {
+     "value": 0.0136,
+     "rule": "<= 0.03",
+     "ok": true
+    },
+    "neutrophil_shift_found": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 17.8,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-07T08:46:49+00:00"
+  },
+  "bulk_music_single_subject_refused": {
+   "case": "bulk_music_single_subject_refused",
+   "tier": "trap",
+   "why": "a reference from one subject gives MuSiC no cross-subject weights and must be refused",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-07T08:46:49+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-07T08:46:49+00:00",
+   "bioflow": "0.55.0",
+   "commit": "b79e0dd299c4162d2750348e446af3f3aa11702a",
+   "cases": {
+    "bulk_music_planted_fractions": "pass",
+    "bulk_music_single_subject_refused": "pass"
+   }
+  },
+  {
+   "date": "2026-12-07T08:43:12+00:00",
+   "bioflow": "0.55.0",
+   "commit": "b79e0dd299c4162d2750348e446af3f3aa11702a",
+   "cases": {
+    "bulk_music_single_subject_refused": "skipped"
+   }
+  }
+ ]
+}

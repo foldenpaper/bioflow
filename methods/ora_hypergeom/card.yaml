@@ -5,11 +5,12 @@ modalities:
 - "metabolomics"
 - "proteomics"
 - "bulk"
-status: verified
+status: contract
 default: true
 language: python
 implementation:
-  kind: generic
+  kind: wrapper
+  package: R clusterProfiler enricher (Bioconductor)
 when_to_use: "Metabolomics (pathway sets of measured metabolites), or any omics where only a list of hits is
   meaningful; up and down hits are tested separately against the measured features as background."
 when_not_to_use: "When a full ranking exists and features number in the thousands (gsea_prerank uses more
@@ -17,7 +18,10 @@ when_not_to_use: "When a full ranking exists and features number in the thousand
   (always use the measured background, which this card does)."
 requires:
   packages:
-  - scipy>=1.10
+  - pandas
+  r_packages:
+  - clusterProfiler
+  r_install: BiocManager::install("clusterProfiler")
 inputs:
 - "AnnData with a DE table in uns[de_key]; sets {name: [feature ids]} (e.g. KEGG / SMPDB pathways mapped to the table's metabolite ids)"
 outputs:
@@ -25,13 +29,16 @@ outputs:
 pitfalls:
 - "Metabolite ids must match the sets (name, KEGG, HMDB, RefMet); unmatched features silently shrink the
   sets, so the table reports set_size after matching."
+- "contract since v0.56: the clusterProfiler version has not run yet (it could not be installed in the cloud sandbox); run `bioflow bench ora_hypergeom` and tests/test_bulk_official.py where clusterProfiler is installed before relying on it."
+- "backend auto (default) uses clusterProfiler when installed, else a scipy fallback with enricher's conventions; uns['ora_backend'] records which ran. Report the backend in Methods."
+- "Runs clusterProfiler::enricher per direction in R (official.R): background = tested features that belong to at least one set (enricher's rule), padj = BH within each direction, only sets with at least one hit are returned. Before v0.56 a scipy rewrite used all tested features as background, BH over both directions together, and listed sets with no hit."
 - "Hypergeometric P assumes independent features, which pathway members are not; treat P as a ranking."
 source:
   citation: "Marco-Ramell et al., BMC Bioinformatics, 2018 (enrichment tools for metabolomics); Pang et al.,
     Nucleic Acids Res, 2021 (MetaboAnalyst 5.0, measured background)"
   doi: 10.1186/s12859-017-2006-0
   pmid: ''
-  repo: ''
+  repo: https://bioconductor.org/packages/clusterProfiler
 receipts:
   test: tests/test_omics.py::test_metabolomics_pipeline_recovers_planted
   verified_on: "2026-11-29: Python 3.13 (scipy), toy metabolite sets with one planted pathway"

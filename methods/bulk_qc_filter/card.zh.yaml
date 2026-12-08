@@ -1,12 +1,13 @@
-source_hash: 40f64e216a53
+source_hash: fc907f18f97b
 title: 批量转录组样本质控与 PCA
 summary: 过滤低表达基因，检查测序深度和样本间相关性，找出离群样本，并画 PCA。
 when_to_use: 所有 bulk RNA-seq 原始整数计数矩阵（样本 × 基因）在做差异表达前的第一步质控。标记测序深度过低或与其它样本相关性差的样本，并过滤掉表达量过低而无法检验的基因。
 when_not_to_use: 仅有标准化值（FPKM、TPM、log 值）的数据：DESeq2 需要原始计数，请先查找原始表（如 GEO NCBI-generated counts）或用 `nf-core/rnaseq` 重新定量。芯片强度矩阵请改用 limma 方法卡。
 pitfalls:
 - 被标出的离群样本默认保留；流程会生成 `notify` 决策供用户决定是否剔除，绝不因不符合假设而静默删样本。
-- 使用方差最大的前 500 个 log-CPM 基因画 PCA（与 DESeq2 `plotPCA` 一致）；若 PC1 按批次明显分离，则必须把批次写入差异表达设计矩阵。
-- 表达过滤遵循 edgeR `filterByExpr` 原则（至少在最小分组样本数中达到 CPM 阈值）。
+- PCA 就是 DESeq2 `plotPCA`（blind VST、方差最大的 500 个基因、prcomp），在 R 里计算；样本相关性用同一份 VST。若 PC1 按批次明显分离，则必须把批次写入差异表达设计矩阵。
+- 表达过滤直接调用 edgeR::filterByExpr（group = 分组）。
+- v0.56 之前 PCA 和相关性用的是 log2(CPM+1)：在信号弱、样本少的真实数据上（11 个样本）PC1 和 plotPCA 的相关只有 0.66，还多标了一个 VST 下不会被标的样本。凡是按旧提醒删过的样本都要复核。
 benchmark:
   bulk_outlier_sample: 故意将 1 个 Sham 样本的表达谱打乱；质控必须只标出该样本而不误报其它样本
 preview_caption: 左：PCA（基准里故意放了一个离群样本 Sham_1）；右：样本间相关性热图。

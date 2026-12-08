@@ -1,0 +1,13 @@
+source_hash: 626ebb714a2c
+title: 用 MuSiC 估计 bulk 样本的细胞类型组成（多个体单细胞参考）
+summary: 用同组织、多个个体的单细胞数据作参考，调 R 的 MuSiC 估计每个 bulk 样本里各细胞类型的比例。
+when_to_use: 方案里同时有同物种、同组织、来自至少 2 个个体（样本）的已注释单细胞数据时，用它估计每个 bulk 样本的细胞类型比例，以区分 bulk 差异是表达变化还是细胞组成变化。
+when_not_to_use: 没有匹配的单细胞参考，或参考只来自 1 个个体（MuSiC 按基因在个体间的一致性加权）；参考里缺少的细胞类型；推断细胞绝对数量。
+pitfalls:
+- 比例是在 R 里（official.R）对 bulk 与参考共有基因的原始计数运行 music_prop 得到的 Est.prop.weighted；基因名匹配不区分大小写。
+- 参考至少要有 2 个个体的细胞（min_ref_subjects）；只给签名矩阵会被拒绝。
+- 组间比较比例只做描述（每个样本一个值）；不做细胞水平的检验。
+- GitHub API 被限流时，用 git clone 后 remotes::install_local 安装 MuSiC（见 skills/colab_reference.md）。
+benchmark:
+  bulk_music_planted_fractions: 由玩具细胞类型按已知比例混合成的 bulk 样本；IR 组中性粒细胞增多
+  bulk_music_single_subject_refused: 只来自 1 个个体的参考没有个体间权重，必须拒绝

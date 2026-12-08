@@ -105,7 +105,7 @@ def _bulk_steps(f: dict) -> list[dict]:
     design = "~ batch + condition" if covariate else "~ condition"
     if f["min_reps"] >= MIN_REPS_DE:
         alts = [
-            ("bulk_edger_qlf", "edgeR quasi-likelihood F-test in Python (InMoose)"),
+            ("bulk_edger_qlf", "edgeR quasi-likelihood F-test (R edgeR)"),
             ("bulk_wilcoxon", f"human cohort with >= {LARGE_COHORT} per group (Li et al. 2022)"),
         ]
         why = f"{f['min_reps']}+ samples per group: PyDESeq2, design {design}"
@@ -139,13 +139,14 @@ def _bulk_steps(f: dict) -> list[dict]:
         steps.append(_step("enrichment", None, f"no curated gene sets for {f.get('organism')}",
                            [("gsea_prerank", "with gene sets given in the plan")]))
     if f.get("sc_reference"):
-        steps.append(_step("deconvolution", "bulk_deconvolution_nnls",
-                           f"same-organism single-cell dataset {f['sc_reference']} in the plan: NNLS on its "
-                           "cell-type signature, fractions per sample",
-                           [(None, "skip")]))
+        steps.append(_step("deconvolution", "bulk_deconvolution_music",
+                           f"same-organism single-cell dataset {f['sc_reference']} in the plan: MuSiC on its "
+                           "cells and subjects, fractions per sample",
+                           [("bulk_deconvolution_nnls", "NNLS on a cell-type signature (BioFlow baseline; also takes "
+                             "a signature table or a one-subject reference)"), (None, "skip")]))
     else:
         steps.append(_step("deconvolution", None, "no matched single-cell reference in the plan",
-                           [("bulk_deconvolution_nnls", "after adding an annotated sc dataset of the same tissue")]))
+                           [("bulk_deconvolution_music", "after adding an annotated sc dataset of the same tissue")]))
     if f.get("has_survival"):
         steps.append(_step("survival", "survival_cox_km",
                            "follow-up time and event status available: Kaplan-Meier + multivariable Cox PH",

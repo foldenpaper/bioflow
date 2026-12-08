@@ -289,4 +289,5 @@ def test_notebook_endpoints_and_cli_zh_status(tmp_path, capsys):
 
     cli.main(["zh", "status"])
     out = capsys.readouterr().out
-    assert "cards: 52/52 ok" in out and "lessons: 9/9 ok" in out
+    n = len(M.load_cards())
+    assert f"cards: {n}/{n} ok" in out and "lessons: 9/9 ok" in out

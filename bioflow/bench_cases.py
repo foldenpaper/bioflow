@@ -410,6 +410,41 @@ def bulk_deconvolution_planted_fractions(params, workdir, cache):
             "neutrophil_shift_found": float(shift > 0.1)}
 
 
+@case("bulk_music_planted_fractions", packages=("scipy", "anndata"))
+def bulk_music_planted_fractions(params, workdir, cache):
+    """Same planted mixtures as the NNLS case, deconvolved with R MuSiC on the multi-sample toy reference."""
+    a = toydata.make_bulk(n_per_group=4)
+    a = _run("bulk_qc_filter", a, workdir)
+    ref = toydata.make_sc(cells_per_sample=150)
+    ref.obs["cell_type"] = ref.obs["true_cell_type"]
+    ref.layers["counts"] = ref.X.copy()
+    a = _run("bulk_deconvolution_music", a, workdir, **{"reference": ref, **params})
+    F = a.obsm["cell_fractions"]
+    truth = a.obs[[f"frac_{c}" for c in F.columns]].values
+    est = np.asarray(F.values, dtype=float)
+    cond = a.obs["condition"].astype(str).values
+    nidx = list(F.columns).index("Neutrophil")
+    shift = est[cond == "IR", nidx].mean() - est[cond == "Sham", nidx].mean()
+    return {"fraction_correlation": float(np.corrcoef(truth.ravel(), est.ravel())[0, 1]),
+            "fraction_mean_abs_error": float(np.abs(truth - est).mean()),
+            "neutrophil_shift_found": float(shift > 0.1)}
+
+
+@case("bulk_music_single_subject_refused", packages=("scipy", "anndata"))
+def bulk_music_single_subject_refused(params, workdir, cache):
+    """A one-subject reference must be refused before MuSiC runs."""
+    a = toydata.make_bulk(n_per_group=3)
+    a.layers["counts"] = a.X.copy()
+    ref = toydata.make_sc(cells_per_sample=60)
+    ref.obs["cell_type"] = ref.obs["true_cell_type"]
+    ref = ref[ref.obs["sample"] == ref.obs["sample"].iloc[0]].copy()
+    try:
+        _run("bulk_deconvolution_music", a, workdir, reference=ref, **params)
+    except ValueError as err:
+        return {"refused": float("subjects" in str(err))}
+    return {"refused": 0.0}
+
+
 # ---------------------------------------------------------------- enrichment and activity
 def _bulk_de(workdir, cache):
     if "bulk_de" not in cache:
@@ -419,11 +454,11 @@ def _bulk_de(workdir, cache):
     return cache["bulk_de"].copy()
 
 
-@case("gsea_planted_sets", packages=("decoupler", "pydeseq2"))
+@case("gsea_planted_sets", packages=("pydeseq2",))
 def gsea_planted_sets(params, workdir, cache):
     """Ranked bulk DE with one set up, one set down and one random set."""
     a = _run("gsea_prerank", _bulk_de(workdir, cache), workdir,
-             **{"gene_sets": toydata.BULK_SETS, "tmin": 5, "times": 500, **params})
+             **{"gene_sets": toydata.BULK_SETS, "tmin": 5, **params})
     t = pd.read_csv(_project(workdir) / "results/tables/gsea.csv").set_index("set")
     return {"up_set_found": float(t.loc["IR_RESPONSE", "score"] > 0 and t.loc["IR_RESPONSE", "padj"] < 0.05),
             "down_set_found": float(t.loc["IR_REPRESSED", "score"] < 0 and t.loc["IR_REPRESSED", "padj"] < 0.05),
@@ -2588,7 +2623,7 @@ def _survival_toy(seed: int = 61, n: int = 180, planted: bool = True):
     return ad.AnnData(X=X, obs=obs, var=pd.DataFrame(index=genes))
 
 
-@case("survival_planted_hazard", packages=("statsmodels", "anndata"))
+@case("survival_planted_hazard", packages=("anndata", "scipy"))
 def survival_planted_hazard(params, workdir, cache):
     """Planted Onco1 (HR > 1) and Prot1 (HR < 1) adjusted for clinical age."""
     a = _survival_toy(planted=True)
@@ -2601,7 +2636,7 @@ def survival_planted_hazard(params, workdir, cache):
     return {"planted_recall": recall, "sign_match": sign_ok, "background_false_positive_share": fp}
 
 
-@case("survival_null_and_trap", packages=("statsmodels", "anndata"))
+@case("survival_null_and_trap", packages=("anndata", "scipy"))
 def survival_null_and_trap(params, workdir, cache):
     """Null survival calibration, time-varying PH violation detection, and underpowered/missing refusal."""
     import anndata as ad
@@ -2649,7 +2684,7 @@ def survival_null_and_trap(params, workdir, cache):
     }
 
 
-# ---------------------------------------------------------------- scDblFinder (R) & InMoose edgeR QLF
+# ---------------------------------------------------------------- scDblFinder (R) & edgeR QLF (R)
 @case("sc_scdblfinder_planted", packages=("anndata", "scipy"))
 def sc_scdblfinder_planted(params, workdir, cache):
     """6 toy samples with 8 % planted heterotypic doublets scored by Bioconductor scDblFinder."""
@@ -2664,9 +2699,9 @@ def sc_scdblfinder_none(params, workdir, cache):
     return _doublet_metrics(a)
 
 
-@case("edger_qlf_planted_de", packages=("inmoose", "anndata"))
+@case("edger_qlf_planted_de", packages=("anndata", "scipy"))
 def edger_qlf_planted_de(params, workdir, cache):
-    """4 vs 4 bulk RNA-seq counts with planted up/down genes tested via InMoose edgeR QLF."""
+    """4 vs 4 bulk RNA-seq counts with planted up/down genes tested with R edgeR QLF."""
     a = toydata.make_bulk(n_per_group=4)
     a = _run("bulk_qc_filter", a, workdir)
     a = _run("bulk_edger_qlf", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
@@ -2681,17 +2716,17 @@ def edger_qlf_planted_de(params, workdir, cache):
     }
 
 
-@case("edger_qlf_null", packages=("inmoose", "anndata"))
+@case("edger_qlf_null", packages=("anndata", "scipy"))
 def edger_qlf_null(params, workdir, cache):
     """Null bulk counts: edgeR QLF must maintain calibrated FDR."""
-    a = toydata.make_bulk(n_per_group=4, effect=0.0)
+    a = toydata.make_bulk(n_per_group=4, lfc=0.0, same_composition=True, seed=21)  # same null as bulk_null
     a = _run("bulk_qc_filter", a, workdir)
     a = _run("bulk_edger_qlf", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
     de = a.uns["bulk_de"]
     return {"false_positive_share": float((de["padj"].fillna(1) < 0.05).mean())}
 
 
-@case("edger_qlf_requires_contrast", packages=("inmoose", "anndata"))
+@case("edger_qlf_requires_contrast", packages=("anndata", "scipy"))
 def edger_qlf_requires_contrast(params, workdir, cache):
     """Missing contrast levels must be refused."""
     a = toydata.make_bulk(n_per_group=3)

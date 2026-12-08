@@ -4,10 +4,11 @@ slot: 12_composition
 modalities:
 - bulk
 status: verified
-default: true
+default: false
 language: python
 implementation:
   kind: generic
+  note: BioFlow's own NNLS baseline, not an official package; bulk_deconvolution_music (R MuSiC) is the default
 when_to_use: Bulk RNA-seq of a tissue for which the plan also holds a same-organism, same-tissue single-cell
   dataset (annotated), and estimates each sample's cell-type mRNA fractions, so a bulk DE signal can be told
   apart from a shift in composition.

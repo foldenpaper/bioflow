@@ -18,13 +18,21 @@
     }
    },
    "ok": true,
-   "seconds": 0.1,
+   "seconds": 3.0,
    "error": "",
    "skipped": "",
-   "date": "2026-11-30T01:53:26+00:00"
+   "date": "2026-12-07T08:26:19+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-07T08:26:19+00:00",
+   "bioflow": "0.55.0",
+   "commit": "81f35e9a11d327962d99846b51e3564c39e0862e",
+   "cases": {
+    "impute_left_censored_low": "pass"
+   }
+  },
   {
    "date": "2026-11-30T01:53:26+00:00",
    "bioflow": "0.16.0",

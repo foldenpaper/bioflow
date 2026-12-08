@@ -7,8 +7,8 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
-| *`bulk_qc_filter` | verified | generic | bulk | Bulk RNA-seq sample QC, expression filter and PCA |
-| *`impute_left_censored` | verified | generic | proteomics, metabolomics | Left-censored imputation (MinProb or half-minimum) |
+| *`bulk_qc_filter` | verified | wrapper (R edgeR filterByExpr + DESeq2 vst/plotPCA (Bioconductor)) | bulk | Bulk RNA-seq sample QC, expression filter and PCA |
+| *`impute_left_censored` | verified | wrapper (R imputeLCMD impute.MinProb (CRAN); halfmin is plain arithmetic) | proteomics, metabolomics | Left-censored imputation (MinProb or half-minimum) |
 | *`metab_qc_normalize` | verified | generic | metabolomics | Metabolomics QC (pooled-QC RSD, 80 % rule), PQN normalization and log2 |
 | *`normalize_hvg_pca` | verified | official (scanpy) | scRNA-seq, snRNA-seq, spatial | Log normalization, HVG selection and PCA |
 | *`prot_qc_normalize` | verified | generic | proteomics | Proteomics intensity QC, valid-value filter and median normalization |
@@ -32,7 +32,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | *`leiden_marker_annotation` | verified | official (scanpy) | scRNA-seq, snRNA-seq, spatial | Leiden clustering with marker-based annotation |
 | `celltypist_reference_annotation` | contract | official (celltypist) | scRNA-seq, snRNA-seq | CellTypist automated annotation |
 | `cluster_purity_rogue` | verified | wrapper (R ROGUE (github PaulingLiu/ROGUE)) | scRNA-seq, snRNA-seq | Entropy-based single-cell cluster purity and over-clustering test (ROGUE) |
-| `cnv_malignancy_inference` | verified | generic | scRNA-seq, snRNA-seq | Single-cell chromosomal CNV inference and diploid-calibrated malignancy calling |
+| `cnv_malignancy_inference` | verified | official (infercnvpy tl.infercnv (scverse); malignancy calling is BioFlow's own) | scRNA-seq, snRNA-seq | Single-cell chromosomal CNV inference and diploid-calibrated malignancy calling |
 
 ## 04_differential: Condition-level differential expression and composition
 
@@ -42,7 +42,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | *`composition_clr_limma` | verified | wrapper (R limma (Bioconductor); BioFlow CLR transform and df cap) | scRNA-seq, snRNA-seq, spatial | Sample-level centered log-ratio composition test |
 | *`limma_moderated_t` | verified | wrapper (R limma (Bioconductor)) | proteomics, metabolomics | Differential abundance with limma-style moderated t (empirical Bayes) |
 | *`pseudobulk_deseq2` | verified | official (pydeseq2 + decoupler) | scRNA-seq, snRNA-seq, spatial | Pseudobulk differential expression with PyDESeq2 |
-| `bulk_edger_qlf` | contract | port (InMoose (Python port of edgeR)) | bulk, bulk RNA-seq | InMoose edgeR quasi-likelihood F-test differential expression |
+| `bulk_edger_qlf` | contract | wrapper (R edgeR (Bioconductor) glmQLFit/glmQLFTest) | bulk, bulk RNA-seq | edgeR quasi-likelihood F-test differential expression |
 | `bulk_wilcoxon` | verified | generic | bulk, proteomics, metabolomics | Wilcoxon rank-sum test for large bulk cohorts |
 
 ## 05_cell_communication: Ligand-receptor and cell-cell communication
@@ -79,8 +79,8 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
-| *`gsea_prerank` | verified | official (decoupler) | bulk, scRNA-seq, snRNA-seq, spatial, proteomics | Pre-ranked gene set enrichment (GSEA) on the DE statistic |
-| *`ora_hypergeom` | verified | generic | metabolomics, proteomics, bulk | Over-representation analysis of significant features (hypergeometric) |
+| *`gsea_prerank` | verified | wrapper (R fgsea (Bioconductor) multilevel) | bulk, scRNA-seq, snRNA-seq, spatial, proteomics | Pre-ranked gene set enrichment (GSEA) on the DE statistic |
+| *`ora_hypergeom` | contract | wrapper (R clusterProfiler enricher (Bioconductor)) | metabolomics, proteomics, bulk | Over-representation analysis of significant features (hypergeometric) |
 | *`tf_pathway_activity` | verified | official (decoupler) | bulk, scRNA-seq, snRNA-seq, spatial | Transcription-factor and pathway activity from the DE statistic (decoupler ULM) |
 | `enrichmap_spatial_scoring` | verified | official (enrichmap) | spatial | EnrichMap spatially informed gene set enrichment scoring |
 | `geneset_camera_fry` | verified | wrapper (R limma camera/fry (Bioconductor)) | bulk, bulk RNA-seq, proteomics, metabolomics | Inter-gene correlation-adjusted gene set tests (CAMERA and fry) |
@@ -93,8 +93,9 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
-| *`bulk_deconvolution_nnls` | verified | generic | bulk | Bulk cell-type composition by NNLS on a single-cell signature |
+| *`bulk_deconvolution_music` | verified | wrapper (R MuSiC (github xuranw/MuSiC) music_prop) | bulk | Bulk cell-type composition with MuSiC (multi-subject single-cell reference) |
 | `bayesprism_deconv` | contract | wrapper (R BayesPrism (Danko-Lab/BayesPrism)) | bulk, bulk RNA-seq, scRNA-seq | Bayesian cell-type fraction and expression deconvolution (BayesPrism) |
+| `bulk_deconvolution_nnls` | verified | generic | bulk | Bulk cell-type composition by NNLS on a single-cell signature |
 
 ## 13_targets: Candidate target ranking from combined evidence (hypotheses, not validation)
 
@@ -106,7 +107,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
-| *`survival_cox_km` | verified | generic (statsmodels) | bulk, bulk RNA-seq, proteomics, metabolomics, multiomics | Kaplan-Meier, log-rank and multivariable Cox proportional-hazards survival analysis |
+| *`survival_cox_km` | verified | wrapper (R survival (Therneau) survfit/survdiff/coxph/cox.zph) | bulk, bulk RNA-seq, proteomics, metabolomics, multiomics | Kaplan-Meier, log-rank and multivariable Cox proportional-hazards survival analysis |
 
 ## 15_spatial_genes: Spatially variable genes
 
@@ -131,7 +132,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | `multiomics_concordance` | verified | generic | bulk RNA-seq, proteomics, metabolomics | Cross-omics directional concordance and correlation |
-| `multiomics_joint_pca` | verified | generic | bulk RNA-seq, proteomics, metabolomics | Multiple Factor Analysis (block-balanced joint PCA + RV permutation test) |
+| `multiomics_joint_pca` | verified | wrapper (R FactoMineR MFA, coeffRV (CRAN)) | bulk RNA-seq, proteomics, metabolomics | Multiple Factor Analysis (FactoMineR MFA + RV test) |
 
 ## 24_docking: Molecular docking and structure-based screening
 

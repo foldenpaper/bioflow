@@ -13,10 +13,10 @@
     }
    },
    "ok": true,
-   "seconds": 0.3,
+   "seconds": 5.1,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:36:49+08:00"
+   "date": "2026-12-07T08:22:08+00:00"
   },
   "multiomics_joint_pca_trap": {
    "case": "multiomics_joint_pca_trap",
@@ -30,13 +30,22 @@
     }
    },
    "ok": true,
-   "seconds": 0.0,
+   "seconds": 0.1,
    "error": "",
    "skipped": "",
-   "date": "2026-12-02T18:36:49+08:00"
+   "date": "2026-12-07T08:22:08+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-07T08:22:08+00:00",
+   "bioflow": "0.55.0",
+   "commit": "92e1065346b9161b36e55a2499b28d39f219a4bc",
+   "cases": {
+    "multiomics_joint_pca_toy": "pass",
+    "multiomics_joint_pca_trap": "pass"
+   }
+  },
   {
    "date": "2026-12-02T18:36:49+08:00",
    "bioflow": "0.38.0",

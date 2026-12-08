@@ -11,8 +11,8 @@ status: verified
 default: true
 language: python
 implementation:
-  kind: generic
-  package: statsmodels
+  kind: wrapper
+  package: R survival (Therneau) survfit/survdiff/coxph/cox.zph
 when_to_use: >
   Clinical cohorts (e.g., TCGA, immunotherapy trials, longitudinal follow-up) with right-censored
   time-to-event outcomes (overall survival, progression-free survival) comparing categorical groups
@@ -28,20 +28,25 @@ requires:
   min_reps_per_group: 0
   gpu: false
   packages:
-  - statsmodels
+  - scipy
+  - anndata
+  r_packages:
+  - survival
+  r_install: install.packages("survival")  # recommended package, ships with most R installs
 inputs:
 - sample/patient-level AnnData with explicit time_col (non-negative follow-up time) and event_col (0=censored, 1=event) in obs
 outputs:
 - uns['survival_cox'], uns['survival_km']; tables survival_cox.csv, survival_km.csv; plot_data survival_km.csv, survival_hr.csv
 pitfalls:
 - Continuous predictors are modelled on a standardized 1-SD continuous scale with BH correction; never scan cutpoints to minimize P values (Altman et al., JNCI 1994).
-- Check proportional-hazards assumption (ph_pvalue < 0.05 indicates time-varying hazard or crossing curves).
+- Check proportional-hazards assumption: ph_pvalue is the cox.zph (Grambsch-Therneau, KM time transform) test for the predictor; < 0.05 indicates time-varying hazard or crossing curves.
+- All statistics come from R survival via official.R (coxph Efron ties, Wald CI; survfit with log-log CI; survdiff log-rank). Needs Rscript; survival ships with R.
 - Ensure time origin matches sample collection to avoid immortal-time bias.
 source:
   citation: Cox, Journal of the Royal Statistical Society Series B, 1972
   doi: 10.1111/j.2517-6161.1972.tb00899.x
   pmid: ''
-  repo: https://www.statsmodels.org
+  repo: https://cran.r-project.org/package=survival
 receipts:
   test: tests/test_optimizations_v048.py::test_survival_cox_km_planted_and_traps
   verified_on: '2026-12-05'

@@ -103,9 +103,9 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 在某一细胞类型内对任意两组实验条件（`treated` vs `reference`）做比较，且每组至少有 2 个（更好 3 个以上）生物学重复。
 
-### [基于 InMoose edgeR 拟似然 F 检验的批量差异表达](bulk_edger_qlf/card.zh.yaml) · `bulk_edger_qlf` · contract
+### [edgeR 拟似然 F 检验的批量差异表达](bulk_edger_qlf/card.zh.yaml) · `bulk_edger_qlf` · contract
 
-具有至少 3 个生物学重复/组的 bulk RNA-seq 原始计数队列，需要用纯 Python（InMoose）将 PyDESeq2 与 edgeR 拟似然 F 检验交叉印证，或用稳健经验贝叶斯 QL 离散度收缩建模过离散计数时使用。
+具有至少 3 个生物学重复/组的 bulk RNA-seq 原始计数队列，需要用 edgeR 原版 R 包的拟似然 F 检验与 PyDESeq2 交叉印证，或用稳健经验贝叶斯 QL 离散度收缩建模过离散计数时使用。
 
 ### [大样本量批量队列的 Wilcoxon 秩和差异检验](bulk_wilcoxon/card.zh.yaml) · `bulk_wilcoxon` · verified
 
@@ -173,7 +173,7 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 左：富集得分（红上调、蓝下调、灰色不显著）；右：GSEA 跑分曲线和每个基因在排序里的位置。
 
-### [显著特征过表征富集分析（超几何检验 ORA）](ora_hypergeom/card.zh.yaml) · `ora_hypergeom` · verified
+### [显著特征过表征富集分析（超几何检验 ORA）](ora_hypergeom/card.zh.yaml) · `ora_hypergeom` · contract
 
 代谢组学（基于实测代谢物的通路集合）或任何仅有显著命中列表才有意义的组学；分别针对上调和下调命中列表，以全部实测特征为背景进行检验。
 
@@ -207,13 +207,17 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 ## 12_composition · 批量样本细胞比例去卷积
 
-### [基于单细胞特征签名与 NNLS 的批量样本细胞组成去卷积](bulk_deconvolution_nnls/card.zh.yaml) · `bulk_deconvolution_nnls` · verified
+### [用 MuSiC 估计 bulk 样本的细胞类型组成（多个体单细胞参考）](bulk_deconvolution_music/card.zh.yaml) · `bulk_deconvolution_music` · verified
 
-当方案中同时拥有同物种、同组织已注释的单细胞数据集时，对 bulk RNA-seq 估计每个样本中各细胞类型的 mRNA 比例，从而区分真实的基因表达变化与细胞组成比例偏移。
+用同组织、多个个体的单细胞数据作参考，调 R 的 MuSiC 估计每个 bulk 样本里各细胞类型的比例。
 
 ### [贝叶斯细胞类型比例与表达谱去卷积（BayesPrism）](bayesprism_deconv/card.zh.yaml) · `bayesprism_deconv` · contract
 
 以单细胞图谱为参考，利用两阶段贝叶斯多项式-Dirichlet 吉布斯采样（先推断细胞类型组成，再用经验贝叶斯队列参考更新来校正平台尺度差异并推断细胞类型特异性表达）对 bulk RNA-seq 原始或线性计数矩阵进行去卷积。
+
+### [基于单细胞特征签名与 NNLS 的批量样本细胞组成去卷积](bulk_deconvolution_nnls/card.zh.yaml) · `bulk_deconvolution_nnls` · verified
+
+当方案中同时拥有同物种、同组织已注释的单细胞数据集时，对 bulk RNA-seq 估计每个样本中各细胞类型的 mRNA 比例，从而区分真实的基因表达变化与细胞组成比例偏移。
 
 ## 13_targets · 多证据融合候选靶点排序（假设非验证）
 
@@ -255,7 +259,7 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 比较来自同一实验对比的两层组学（如转录组 RNA 与蛋白组）基于生物学重复算出的特征级差异表达表。
 
-### [多因子联合主成分分析（MFA 块平衡联合 PCA + RV 置换检验）](multiomics_joint_pca/card.zh.yaml) · `multiomics_joint_pca` · verified
+### [多因子分析（FactoMineR MFA + RV 检验）](multiomics_joint_pca/card.zh.yaml) · `multiomics_joint_pca` · verified
 
 具有完整对数尺度测定、跨越两个或更多组学层且生物学样本相互匹配的联合降维分析。
 
