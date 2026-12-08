@@ -1,0 +1,61 @@
+# BioFlow 作为 harness
+
+BioFlow 不自己造 agent 循环：引擎用 Antigravity（Orchestrator：Neon 规划 + Hydrogen 执行，用 Google AI 订阅登录），
+BioFlow 把自己的规则、技能、工具、记忆、审批和界面接到引擎的标准接口上（插件、MCP、钩子、子 agent）。
+这些东西原来在单独的 my-harness 仓库，2026-12-08（BioFlow 0.57.0）整体搬进本仓库的 `harness/`。
+
+## 安装、更新、检查
+
+```bash
+cd ~/code/bioflow && git pull
+.venv/bin/python -m bioflow install-agent          # 安装或更新（重复运行安全，改动的 JSON 都先备份）
+.venv/bin/python -m bioflow install-agent --check  # 只看：agy 加载了哪些插件、MCP、技能、模型
+.venv/bin/python -m bioflow install-agent --uninstall
+```
+
+装完完全退出 Antigravity（Cmd+Q）再打开。桌面 App、IDE 和 `agy` 命令行都从 `~/.gemini/config/plugins/bioflow/`
+读，装一次都能用。插件的运行记录（工具日志、对话状态、投递箱）在 `~/.gemini/bioflow/`；以前 my-harness 留下的
+`~/.gemini/my-harness/` 会在第一次安装时搬过来。
+
+其他会说 MCP 的 harness（Claude Code、Codex …）可以直接用 `python -m bioflow mcp` 当 stdio MCP 服务。
+
+## 12 个部件和 BioFlow 的对应
+
+| 部件 | BioFlow 里的东西 |
+| --- | --- |
+| 引擎 + 循环 | Antigravity（不自己造） |
+| 工具 | `bioflow` 命令行 → `harness/antigravity/scripts/bioflow_mcp.py`（MCP） |
+| 规则 / 上下文 | `AGENTS.md`、`LESSONS.md`、插件 `rules/AGENTS.md` |
+| 记忆 | `learn brief/dream`、`decisions.yaml`、`progress.md`/`todo.md`、`learn/inbox/` |
+| 技能 / 流程 | `skills/*.md`（安装时和每次开对话时同步进插件） |
+| 安全 / 审批 | `gate`、决策 auto/notify/ask、PreToolUse 硬规则钩子、写入工具先问 |
+| 子 agent | `agents/bioflow-reviewer.md`、`reflect` |
+| 状态 / 续跑 | `plan.yaml`、`results/runs/`（provenance）、钩子的对话状态 |
+| 远程执行 | `colab_monitor run --detach` + sidecar 跑完叫醒对话 |
+| 评测 / 观测 | 方法卡 `bench`、`review`、工具日志、出处（origin） |
+| 入口 / 界面 | 驾驶舱侧栏、文件查看器、网页笔记本 |
+| 打包 / 分发 | `python -m bioflow install-agent` |
+
+## 升级路线
+
+每一步是一个 PR：升版本号、有测试、有一条"做完标准"。
+
+| 步 | 做什么 | 做完标准 | 状态 |
+| --- | --- | --- | --- |
+| H1 搬家 | my-harness 的插件、测试、安装脚本搬进 BioFlow；`install-agent`、`mcp` 两个命令；记录目录改到 `~/.gemini/bioflow/` | 新 Mac 上 `install-agent` 一条命令装好，不需要 my-harness | 0.57.0 |
+| H2 写入工具 + 硬拦截 | `plan`、`method`、本地轻量 `run`、`decisions --resolve`、`note step` 做成先问的工具；硬规则钩子覆盖所有写入工具 | 故意改 `style.json` 被拦并说明原因 | 待做 |
+| H3 任务循环 | `bioflow agent <项目>`：读 todo/progress/decisions，每步写回，对话 id 记进项目；Stop 钩子 gate/报告不过不准说完成 | 玩具项目中途打断一次，续跑到报告 | 待做 |
+| H4 Colab 成为工具 | `colab_monitor run` 包成需批准的工具，跑完自动 `note sync`；永不自动停机 | 一次全量 PyDESeq2 只点一次批准 | 待做 |
+| H5 子 agent 分工 | 规划、分析、审稿、写作各一个 agent 文件，各自限定工具 | 报告每条结论有审稿人签过，引用过 `refs check` | 待做 |
+| H6 agent 考题 | 仿方法卡 `bench`：玩具项目 + 标准答案 + 陷阱题（批次混杂、伪重复、编造引用），每次升级跑分 | 陷阱题全被拦下或主动提问 | 待做 |
+| H7 入口 | 网页笔记本上"交给 agent"，手机可用 | 手机派活，回来在项目页看到结果和待决策 | 待做 |
+| H8 打包发布 | `pip install` + `install-agent`；Claude Code / Codex 适配层 | 新 Mac 两条命令装好并通过 H6 | 待做 |
+
+my-harness 时期的迭代记录：[harness/roadmap_my_harness.md](harness/roadmap_my_harness.md)、[harness/history_v0.md](harness/history_v0.md)。
+
+## 改插件时
+
+- 插件源码只在 `harness/antigravity/`；技能只改 `skills/*.md`（插件里的 `skills/` 是安装时生成的副本，不进 git）。
+- 新加 MCP 工具时，同时把名字加进 `bioflow/agent_install.py` 的 `READ_TOOLS` 或 `WRITE_TOOLS`（`tests/test_agent_install.py` 会检查）。
+- 测试：`python -m pytest -q tests/harness tests/test_agent_install.py`；在浏览器里预览视图：`python3 tests/harness/view_host.py`。
+- 改完在 Mac 上重新 `install-agent`，并重开 Antigravity。

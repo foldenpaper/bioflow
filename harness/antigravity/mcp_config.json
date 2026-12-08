@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "cli": {
+      "command": "python3",
+      "args": ["${PLUGIN_ROOT}/scripts/bioflow_mcp.py"]
+    }
+  }
+}

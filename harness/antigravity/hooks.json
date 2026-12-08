@@ -1,0 +1,32 @@
+{
+  "bioflow-tool-log": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [{"type": "command", "command": "python3 ./scripts/log_tool.py", "timeout": 5}]
+      }
+    ]
+  },
+  "bioflow-session-start": {
+    "enabled": true,
+    "SessionStart": [
+      {"type": "command", "command": "python3 ./scripts/bioflow_hooks.py session-start", "timeout": 30}
+    ]
+  },
+  "bioflow-hard-rules": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file",
+        "hooks": [{"type": "command", "command": "python3 ./scripts/bioflow_hooks.py pre-tool", "timeout": 5}]
+      }
+    ]
+  },
+  "bioflow-review": {
+    "enabled": true,
+    "Stop": [
+      {"type": "command", "command": "python3 ./scripts/bioflow_hooks.py stop", "timeout": 120}
+    ]
+  }
+}

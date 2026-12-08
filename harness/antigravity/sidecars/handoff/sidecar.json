@@ -1,0 +1,7 @@
+{
+  "display_name": "BioFlow 投递助手",
+  "description": "把驾驶舱里点的「交给 agent」投进对话；Colab 运行结束时叫醒开跑它的对话（MCP 服务拿不到 agentapi 的连接地址，sidecar 能拿到）",
+  "command": "python3",
+  "args": ["worker.py"],
+  "restart_policy": "always"
+}
