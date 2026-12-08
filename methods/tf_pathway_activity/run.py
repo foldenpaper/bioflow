@@ -31,11 +31,12 @@ def run(adata, project=None, **params):
             net = enrich.match_case(net0, v.columns)
             if "weight" not in net:
                 net["weight"] = 1.0
-            es, padj_df = dc.mt.ulm(v, net, tmin=p["tmin"])
+            es, _padj_dc = dc.mt.ulm(v, net, tmin=p["tmin"])
             scores = es.iloc[0].to_numpy(dtype=float)
-            # decoupler>=2.0 dc.mt.ulm() drops all-zero columns (empty=True) and already applies
-            # single-pass BH FDR to its second return value; reconstruct exact two-sided raw
-            # Student-t p-values and never apply BH a second time.
+            # decoupler>=2.0 dc.mt.ulm() drops all-zero columns (empty=True) and returns BH-adjusted p
+            # computed in float32. Reconstruct the exact two-sided Student-t p-values in float64 and apply
+            # BH once to those, so padj >= pvalue holds exactly (decoupler's float32 padj could fall 1e-7
+            # below the float64 p and trip the gate's padj_below_p check on some machines).
             n_var = int(np.count_nonzero(v.iloc[0].to_numpy(dtype=float)))
             df = max(n_var - 2, 1)
             raw_p = 2.0 * stats.t.sf(np.abs(scores), df=df)
@@ -43,7 +44,7 @@ def run(adata, project=None, **params):
                 "source": es.columns,
                 "score": scores,
                 "pvalue": raw_p,
-                "padj": padj_df.iloc[0].to_numpy(dtype=float),
+                "padj": enrich.bh(raw_p),
             })
             t = t.assign(_a=-t["score"].abs()).sort_values(["padj", "pvalue", "_a"]).drop(columns="_a").reset_index(drop=True)
             res.setdefault(kind, {})[group] = t

@@ -173,7 +173,7 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 左：富集得分（红上调、蓝下调、灰色不显著）；右：GSEA 跑分曲线和每个基因在排序里的位置。
 
-### [显著特征过表征富集分析（超几何检验 ORA）](ora_hypergeom/card.zh.yaml) · `ora_hypergeom` · contract
+### [显著特征过表征富集分析（超几何检验 ORA）](ora_hypergeom/card.zh.yaml) · `ora_hypergeom` · verified
 
 代谢组学（基于实测代谢物的通路集合）或任何仅有显著命中列表才有意义的组学；分别针对上调和下调命中列表，以全部实测特征为背景进行检验。
 

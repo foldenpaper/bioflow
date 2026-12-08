@@ -5,7 +5,7 @@ modalities:
 - "metabolomics"
 - "proteomics"
 - "bulk"
-status: contract
+status: verified
 default: true
 language: python
 implementation:
@@ -29,7 +29,7 @@ outputs:
 pitfalls:
 - "Metabolite ids must match the sets (name, KEGG, HMDB, RefMet); unmatched features silently shrink the
   sets, so the table reports set_size after matching."
-- "contract since v0.56: the clusterProfiler version has not run yet (it could not be installed in the cloud sandbox); run `bioflow bench ora_hypergeom` and tests/test_bulk_official.py where clusterProfiler is installed before relying on it."
+- "verified again in v0.56.1 on the Mac (clusterProfiler 4.20.0, DOSE 4.6.0, R 4.6.0): `bench ora_hypergeom` 1/1 and the scipy fallback matches enricher row for row (tests/test_bulk_official.py). clusterProfiler >= 4.20 also lists sets with no hit; official.R drops them and redoes BH so padj means the same on every version."
 - "backend auto (default) uses clusterProfiler when installed, else a scipy fallback with enricher's conventions; uns['ora_backend'] records which ran. Report the backend in Methods."
 - "Runs clusterProfiler::enricher per direction in R (official.R): background = tested features that belong to at least one set (enricher's rule), padj = BH within each direction, only sets with at least one hit are returned. Before v0.56 a scipy rewrite used all tested features as background, BH over both directions together, and listed sets with no hit."
 - "Hypergeometric P assumes independent features, which pathway members are not; treat P as a ranking."

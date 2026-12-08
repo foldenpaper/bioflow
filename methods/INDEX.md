@@ -80,7 +80,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | *`gsea_prerank` | verified | wrapper (R fgsea (Bioconductor) multilevel) | bulk, scRNA-seq, snRNA-seq, spatial, proteomics | Pre-ranked gene set enrichment (GSEA) on the DE statistic |
-| *`ora_hypergeom` | contract | wrapper (R clusterProfiler enricher (Bioconductor)) | metabolomics, proteomics, bulk | Over-representation analysis of significant features (hypergeometric) |
+| *`ora_hypergeom` | verified | wrapper (R clusterProfiler enricher (Bioconductor)) | metabolomics, proteomics, bulk | Over-representation analysis of significant features (hypergeometric) |
 | *`tf_pathway_activity` | verified | official (decoupler) | bulk, scRNA-seq, snRNA-seq, spatial | Transcription-factor and pathway activity from the DE statistic (decoupler ULM) |
 | `enrichmap_spatial_scoring` | verified | official (enrichmap) | spatial | EnrichMap spatially informed gene set enrichment scoring |
 | `geneset_camera_fry` | verified | wrapper (R limma camera/fry (Bioconductor)) | bulk, bulk RNA-seq, proteomics, metabolomics | Inter-gene correlation-adjusted gene set tests (CAMERA and fry) |
