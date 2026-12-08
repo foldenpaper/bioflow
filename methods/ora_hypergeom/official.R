@@ -12,6 +12,10 @@ main <- function(inp, params) {
                   pvalueCutoff = 1, qvalueCutoff = 1, pAdjustMethod = "BH")
     if (is.null(e)) next
     r <- as.data.frame(e)
+    # clusterProfiler >= 4.20 also lists sets with no hit (Count 0); older versions and the scipy fallback do not
+    # Drop them and redo BH over the sets with a hit, so padj means the same on every version.
+    r <- r[r$Count > 0, , drop = FALSE]
+    r$p.adjust <- p.adjust(r$pvalue, method = "BH")
     if (!nrow(r)) next
     r$direction <- dir
     out[[dir]] <- r
