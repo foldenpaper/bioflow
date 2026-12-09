@@ -1,0 +1,22 @@
+# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
+package: fgsea (Bioconductor)
+table: gsea
+calls:
+  r: [fgsea::fgsea | fgsea::fgseaMultilevel]
+paradigm: [signed_full_ranking]
+toy:
+  data: bulk_de
+  params: {gene_sets: BULK_SETS, tmin: 5}
+reference:
+  - id: fgsea_vignette_example
+    why: fgsea vignette, exampleRanks x examplePathways (Reactome), minSize 15, maxSize 500, seed 42
+    dataset: fgsea_example
+    input: ranks
+    params: {gene_sets: _ref_gene_sets, tmin: 15, tmax: 500, seed: 42, curves: false}
+    key: set
+    script: ref_fgsea_vignette.R
+    r_packages: [fgsea]
+    checks:
+      - {ours: score, ref: NES, metric: r, tol: 0.999}
+      - {ours: pvalue, ref: pval, metric: log10_r, tol: 0.98}
+      - {ours: padj, ref: padj, metric: call_agreement, alpha: 0.05, tol: 0.95}

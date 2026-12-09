@@ -1,0 +1,30 @@
+# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
+# The R side lives in bioflow/r/limma_de.R, reached through bioflow.omics.moderated_t.
+package: limma (Bioconductor)
+table: de
+via: [bioflow.omics.moderated_t]
+r_files: [bioflow/r/limma_de.R]
+calls:
+  r: [limma::lmFit, limma::eBayes, limma::topTable]
+allow:
+  - match: '^pt$'
+    reason: optional simplex df cap (max_df) used only by composition_clr_limma; off for this card
+paradigm: [log_scale_values, explicit_contrast, replicates, de_table, padj_bh_of_tested]
+toy:
+  data: bulk_logcpm
+  params: {treated: IR, reference: Sham}
+reference:
+  - id: pasilla_limma_guide
+    why: limma lmFit + eBayes + topTable on pasilla log2 CPM, design ~ type + condition
+    dataset: pasilla
+    before: [bulk_qc_filter]
+    input: values
+    values_layer: log_cpm
+    params: {treated: treated, reference: untreated, covariates: [type]}
+    script: ref_limma_guide.R
+    r_packages: [limma]
+    r_params: {condition: condition, treated: treated, reference: untreated, covariates: [type]}
+    checks:
+      - {ours: log2FoldChange, ref: logFC, metric: max_abs_diff, tol: 0.000001}
+      - {ours: stat, ref: t, metric: max_abs_diff, tol: 0.00001}
+      - {ours: padj, ref: adj.P.Val, metric: max_abs_diff, tol: 0.000001}

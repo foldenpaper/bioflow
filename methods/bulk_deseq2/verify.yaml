@@ -1,0 +1,48 @@
+# bioflow verify-official (bioflow/verify_official.py): the official functions this card must call, the usage
+# paradigm checked on every run, and the vignette reference it must reproduce. Agents: keep it in step with run.py.
+# PyDESeq2 is the Python port of DESeq2; the user kept it on the condition that it agrees with R DESeq2 (2026-12-07).
+package: PyDESeq2 (port of Bioconductor DESeq2)
+table: bulk_de
+calls:
+  python:
+    - pydeseq2.dds.DeseqDataSet
+    - pydeseq2.dds.DeseqDataSet.deseq2
+    - pydeseq2.ds.DeseqStats
+    - pydeseq2.ds.DeseqStats.summary
+    - {call: pydeseq2.ds.DeseqStats.lfc_shrink, when: shrink_lfc}
+paradigm: [raw_integer_counts, explicit_contrast, replicates, residual_df, de_table, padj_bh_of_tested, shrunk_lfc]
+toy:
+  data: bulk_filtered
+  params: {treated: IR, reference: Sham}
+reference:
+  - id: pasilla_deseq2_vignette
+    why: DESeq2 vignette data (Brooks et al. 2011), design ~ type + condition
+    dataset: pasilla
+    before: [bulk_qc_filter]
+    params: {treated: treated, reference: untreated, covariates: [type]}
+    script: ref_deseq2_vignette.R
+    r_packages: [DESeq2]
+    r_params: {condition: condition, treated: treated, reference: untreated, covariates: [type], alpha: 0.05}
+    checks:
+      - {ours: log2FoldChange, ref: log2FoldChange, metric: median_abs_diff, tol: 0.01}
+      - {ours: log2FoldChange, ref: log2FoldChange, metric: r, tol: 0.999}
+      - {ours: pvalue, ref: pvalue, metric: log10_r, tol: 0.99}
+      - {ours: padj, ref: padj, metric: call_agreement, alpha: 0.05, tol: 0.95}
+  - id: airway_deseq2_vignette
+    why: airway (Himes et al. 2014), dexamethasone vs untreated, paired by donor (~ cell + dex)
+    dataset: airway
+    known_issue: >
+      2026-12-09: fails. 8 samples and 5 coefficients leave 3 residual df; there R DESeq2 estimates the dispersion
+      prior variance by simulation (DESeq2:::estimateDispersionsPriorVar) and PyDESeq2 0.7 uses the trigamma
+      formula, so lfcSE differs by up to ~10 % and 4 % of padj < 0.05 calls differ (3885 vs 4058). Pasilla
+      (4 residual df) agrees. Waiting for the user's decision on running R DESeq2 instead.
+    before: [bulk_qc_filter]
+    params: {treated: trt, reference: untrt, covariates: [cell]}
+    script: ref_deseq2_vignette.R
+    r_packages: [DESeq2]
+    r_params: {condition: condition, treated: trt, reference: untrt, covariates: [cell], alpha: 0.05}
+    checks:
+      - {ours: log2FoldChange, ref: log2FoldChange, metric: median_abs_diff, tol: 0.01}
+      - {ours: log2FoldChange, ref: log2FoldChange, metric: r, tol: 0.999}
+      - {ours: pvalue, ref: pvalue, metric: log10_r, tol: 0.99}
+      - {ours: padj, ref: padj, metric: call_agreement, alpha: 0.05, tol: 0.95}

@@ -452,9 +452,12 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
     from .project import output_group
     used = {**((card.get("defaults") or {}) if is_r else getattr(mod, "DEFAULTS", {})), **params}  # exact thresholds
     sid = provenance.begin_step(project, card, dataset, used) if project is not None else None
+    from .verify_official import guard  # paradigm checks + trace of the official calls (methods/<id>/verify.yaml)
+    official = guard(card, adata, used)
     try:
-        with output_group(dataset), provenance.dataset(dataset):
+        with output_group(dataset), provenance.dataset(dataset), official:
             out = run_r(card, adata, project=project, **used) if is_r else mod.run(adata, project=project, **params)
+        official.post(out)
     except Exception as e:
         notebook.record_method_run(project, card, dataset, "failed", f"{type(e).__name__}: {e}"[:160])
         if project is not None:
@@ -468,7 +471,7 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
         from .envinspect import describe_step  # what the step returned, for the notebook's 环境 pane
         provenance.end_step(project, sid, "done", note or "",
                             shape=[int(out.n_obs), int(out.n_vars)] if hasattr(out, "n_obs") else None,
-                            obj=describe_step(out))
+                            obj=describe_step(out), official=official.record)
     return out
 
 

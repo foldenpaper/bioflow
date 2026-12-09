@@ -1,0 +1,35 @@
+# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
+# The low-correlation / low-depth sample flags (median - MAD rule) are BioFlow's own QC rule, not a statistic
+# from a package: they only flag samples for the user, nothing is tested or dropped.
+package: edgeR filterByExpr + DESeq2 vst/plotPCA (Bioconductor)
+calls:
+  r:
+    - edgeR::filterByExpr
+    - DESeq2::DESeqDataSetFromMatrix
+    - DESeq2::vst | DESeq2::varianceStabilizingTransformation
+    - prcomp
+paradigm: [raw_integer_counts, samples_kept]
+toy:
+  data: bulk_counts
+reference:
+  - id: pasilla_plotpca
+    why: DESeq2 vignette QC PCA (blind vst, plotPCA top 500) on pasilla; PCs agree up to sign
+    dataset: pasilla
+    table: obsm:X_pca
+    script: ref_qc_vignette.R
+    ref_table: pcs
+    r_packages: [edgeR, DESeq2]
+    r_params: {condition: condition}
+    checks:
+      - {ours: PC1, ref: PC1, metric: abs_r, tol: 0.999}
+      - {ours: PC2, ref: PC2, metric: abs_r, tol: 0.999}
+  - id: pasilla_filterbyexpr
+    why: edgeR filterByExpr(group = condition) keeps the same genes
+    dataset: pasilla
+    table: var_names
+    script: ref_qc_vignette.R
+    ref_table: keep
+    r_packages: [edgeR, DESeq2]
+    r_params: {condition: condition}
+    checks:
+      - {metric: same_rows, tol: 1.0}
