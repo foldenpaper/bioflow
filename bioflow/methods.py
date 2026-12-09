@@ -232,7 +232,8 @@ def index_markdown() -> str:
 def parts(card: dict) -> list[dict]:
     """The card's small cards: [{'id', 'title', 'default', 'required'}] (empty when the card has none)."""
     return [{"id": str(x["id"]), "title": x.get("title", x["id"]), "default": bool(x.get("default", True)),
-             "required": bool(x.get("required", False))} for x in (card.get("parts") or [])]
+             "required": bool(x.get("required", False)), "r_packages": list(x.get("r_packages") or [])}
+            for x in (card.get("parts") or [])]
 
 
 def parts_enabled(card: dict, chosen=None) -> list[str]:

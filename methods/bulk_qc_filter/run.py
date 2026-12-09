@@ -32,7 +32,12 @@ def _mad(x):
 
 def run(adata, project=None, **params):
     p = {**DEFAULTS, **params}
-    on = set(methods.parts_enabled(methods.get("bulk_qc_filter"), p["parts"]))
+    card = methods.get("bulk_qc_filter")
+    on = set(methods.parts_enabled(card, p["parts"]))
+    for part in methods.parts(card):  # packages a switched-on part needs beyond the card's own
+        miss = rcall.missing(part["r_packages"]) if part["id"] in on and part["r_packages"] else []
+        if miss:
+            raise rcall.RPackageMissing(f"bulk_qc_filter part {part['id']} needs R packages {', '.join(miss)}")
     adata = adata.copy()
     adata.obs_names = adata.obs[p["sample_key"]].astype(str).values
     X = np.asarray(adata.X.toarray() if hasattr(adata.X, "toarray") else adata.X, dtype=float)

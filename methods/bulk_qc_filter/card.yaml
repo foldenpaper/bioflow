@@ -23,6 +23,7 @@ parts:   # small cards of this big QC card; switch in plan.yaml with parts: {id:
 - id: rpca_outlier
   title: Robust PCA outlier samples within each condition (rrcov PcaGrid; groups of 4 or more)
   default: false
+  r_packages: [rrcov]
 - id: mito
   title: Percent of counts on mitochondrial genes and biotypes (scuttle; reported, not flagged)
 when_to_use: Every bulk RNA-seq count matrix (samples x genes, raw integer counts) before differential
@@ -40,9 +41,8 @@ requires:
   r_packages:
   - edgeR
   - DESeq2
-  - rrcov
   - scuttle
-  r_install: BiocManager::install(c("edgeR", "DESeq2", "scuttle")); install.packages("rrcov")
+  r_install: BiocManager::install(c("edgeR", "DESeq2", "scuttle")); install.packages("rrcov") for rpca_outlier
 inputs:
 - AnnData, one row per biological sample, .X raw counts, obs['sample'], obs['condition']
 outputs:
