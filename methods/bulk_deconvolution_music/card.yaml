@@ -62,3 +62,8 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bul
   why: a reference from one subject gives MuSiC no cross-subject weights and must be refused
   pass:
     refused: "== 1"
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: exclude
+  why: "reference cell types left out (doublets, unassigned)"
+- param: min_ref_subjects
+  why: "reference subjects needed to estimate cross-subject variance"

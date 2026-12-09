@@ -74,3 +74,10 @@ benchmark:
   params: {}
   pass:
     refused: '== 1'
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: robust
+  why: "robust empirical Bayes for the QL dispersions (hypervariable genes)"
+- param: alpha
+  why: "FDR cut-off"
+- param: covariates
+  why: "design terms besides condition"

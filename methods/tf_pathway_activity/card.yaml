@@ -49,3 +49,8 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench tf_
     pass:
       planted_tf_found: "== 1"
       null_tf_called: "== 0"
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: tf_net
+  why: "TF regulon resource (CollecTRI by default)"
+- param: tmin
+  why: "smallest regulon scored"

@@ -28,6 +28,7 @@ DEFAULTS = dict(
     min_genes=2,
     max_genes=500,
     allow_sparse=False,
+    n_cpus=None,             # workers for GSVA (BiocParallel); default: every core but one on big inputs
     condition_key="condition",
     treated=None,
     reference=None,
@@ -96,7 +97,8 @@ def run(adata, project=None, **params):
                      {"X": rcall.matrix(X, adata.obs_names, genes, dense=True),
                       "sets": {name: [genes[j] for j in idx] for name, idx in sets}},
                      {"method": method, "kcdf": p["kcdf"], "tau": float(p["tau"]), "mx_diff": bool(p["mx_diff"]),
-                      "alpha": float(p["alpha"]), "ssgsea_norm": bool(p["ssgsea_norm"])})
+                      "alpha": float(p["alpha"]), "ssgsea_norm": bool(p["ssgsea_norm"]),
+                      "n_cpus": methods.default_n_cpus(p["n_cpus"], n_features=X.shape[0] * len(sets))})
     scores_df = res["tables"]["scores"].reindex(index=[str(o) for o in adata.obs_names], columns=set_names)
     scores_df.index = adata.obs_names
     mat = scores_df.to_numpy(dtype=float)

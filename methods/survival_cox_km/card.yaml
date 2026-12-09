@@ -81,3 +81,10 @@ preview:
   - fn: forest
     data: survival_hr
     args: {effect: hr, label: feature, 'null': 1, log: true, xlabel: Hazard ratio (log scale)}
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: covariates
+  why: "clinical adjusters in the multivariable Cox model"
+- param: min_events
+  why: "events needed before a model is fitted"
+- param: ties
+  why: "tie handling (efron or breslow)"

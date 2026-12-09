@@ -87,3 +87,12 @@ benchmark:
   pass:
     lineage_auroc: '>= 0.95'
     ssgsea_lineage_auroc: '>= 0.95'
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: method
+  why: "gsva or ssgsea"
+- param: kcdf
+  why: "Gaussian for log values, Poisson for counts"
+- param: min_genes
+  why: "smallest set scored"
+- param: max_genes
+  why: "largest set scored"

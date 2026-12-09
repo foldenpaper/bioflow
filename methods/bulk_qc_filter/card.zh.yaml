@@ -1,12 +1,16 @@
-source_hash: fc907f18f97b
+source_hash: f4d101faad23
 title: 批量转录组样本质控与 PCA
 summary: 过滤低表达基因，检查测序深度和样本间相关性，找出离群样本，并画 PCA。
 when_to_use: 所有 bulk RNA-seq 原始整数计数矩阵（样本 × 基因）在做差异表达前的第一步质控。标记测序深度过低或与其它样本相关性差的样本，并过滤掉表达量过低而无法检验的基因。
-when_not_to_use: 仅有标准化值（FPKM、TPM、log 值）的数据：DESeq2 需要原始计数，请先查找原始表（如 GEO NCBI-generated counts）或用 `nf-core/rnaseq` 重新定量。芯片强度矩阵请改用 limma 方法卡。
+when_not_to_use: 仅有标准化值（FPKM、TPM、log 值）的数据：DESeq2 需要原始计数，请先查找原始表（如 GEO NCBI-generated counts）或用 `nf-core/rnaseq` 重新定量。芯片强度矩阵请改用
+  limma 方法卡。
 pitfalls:
 - 被标出的离群样本默认保留；流程会生成 `notify` 决策供用户决定是否剔除，绝不因不符合假设而静默删样本。
 - PCA 就是 DESeq2 `plotPCA`（blind VST、方差最大的 500 个基因、prcomp），在 R 里计算；样本相关性用同一份 VST。若 PC1 按批次明显分离，则必须把批次写入差异表达设计矩阵。
 - 表达过滤直接调用 edgeR::filterByExpr（group = 分组）。
+- rpca_outlier 在每个分组内部分别对 VST 跑 rrcov::PcaGrid（Chen 等 2020 在加入的阳性离群样本上灵敏度和特异度都是 100%），所以处理效应强不会被当成离群；样本数少于 rpca_min_group
+  的分组不判。默认关闭：在 BioFlow 的模拟 bulk 数据上（make_bulk，种子 0–9，每组 4 和 6 个）它找出了 20/20 个植入的离群样本，但在 rrcov 默认 crit.pca.distances = 0.975
+  下也误标了 380 个正常样本中的 26 个（6.8%；0.999 时为 3.4%）。按课题打开，把它的标记当作提醒去看，而不是删样本的依据。
 - v0.56 之前 PCA 和相关性用的是 log2(CPM+1)：在信号弱、样本少的真实数据上（11 个样本）PC1 和 plotPCA 的相关只有 0.66，还多标了一个 VST 下不会被标的样本。凡是按旧提醒删过的样本都要复核。
 benchmark:
   bulk_outlier_sample: 故意将 1 个 Sham 样本的表达谱打乱；质控必须只标出该样本而不误报其它样本
@@ -16,3 +20,11 @@ params:
   min_depth: 样本最低测序深度
   nmads: 偏离中位数多少个 MAD 算离群
   n_top: PCA 用多少个高变基因
+  rpca_crit: 稳健 PCA 的判定分位数（rrcov 默认 0.975，越高标得越少）
+parts:
+  depth: 测序深度与检出基因数（低深度标记）
+  filter: 低表达基因过滤（edgeR filterByExpr）
+  pca: 基于 DESeq2 VST 的 PCA（plotPCA）
+  correlation: 样本相关性、层次聚类热图（hclust）与低相关标记
+  rpca_outlier: 每组内的稳健 PCA 离群样本（rrcov PcaGrid；每组 ≥4 个样本）
+  mito: 线粒体基因与各基因类型的计数占比（scuttle；只报告，不标记）
