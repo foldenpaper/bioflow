@@ -148,3 +148,19 @@ def test_gene_label_italic(tmp_path):
     custom.write_text(json.dumps(italic_style), encoding="utf-8")
     with figures.use_style(custom):
         assert figures.gene_label("Cxcl2") == r"$\mathit{Cxcl2}$"
+
+
+def test_style_presets_switch_locked_colours(tmp_path):
+    base = figures.palette_lock(tmp_path, "condition", ["Control", "Dex"])
+    for name in ("ocean", "terracotta", "okabe_ito"):
+        with figures.use_style(name):
+            P = figures.lock()["palettes"]
+            pal = figures.palette_lock(tmp_path, "condition", ["Control", "Dex"])
+            assert pal["Control"] == P["condition"]["Control"]  # named slot moves with the preset
+            assert pal["Dex"] in P["categorical"]
+            assert pal != base
+    assert figures.palette_lock(tmp_path, "condition", ["Control", "Dex"]) == base  # file stays in default terms
+    figures.set_project_style(tmp_path, "ocean")
+    assert figures.project_style(tmp_path) == "ocean"
+    figures.set_project_style(tmp_path, "default")
+    assert figures.project_style(tmp_path) is None

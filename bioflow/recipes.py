@@ -797,7 +797,9 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,
                                extra={"quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
     try:
-        out = _run_blocks(project, plan, blocks, ctx, only, reflect=reflect, run_id=rid)
+        from .figures import project_style, use_style
+        with use_style(project_style(project)):  # `bioflow fig style` picks the colour preset
+            out = _run_blocks(project, plan, blocks, ctx, only, reflect=reflect, run_id=rid)
         if plan.get("joint") and not only:
             from .recipes_joint import run_joint
             joint = run_joint(project, plan, ctx)

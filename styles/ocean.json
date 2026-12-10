@@ -1,0 +1,178 @@
+{
+  "version": "1.0",
+  "name": "ocean",
+  "note": "Cool blue-teal colour preset; same typography as style.json.",
+  "changelog": [
+    "1.0 (2026-12-10): colour preset; fonts, lines, markers and layout identical to style.json, only palettes differ."
+  ],
+  "fonts": {
+    "family": [
+      "Arial",
+      "Liberation Sans",
+      "Helvetica"
+    ],
+    "forbidden": [
+      "DejaVu Sans"
+    ],
+    "size_pt": {
+      "base": 8,
+      "title": 8,
+      "label": 8,
+      "tick": 8,
+      "legend": 8,
+      "annotation": 8,
+      "panel_letter": 8
+    },
+    "min_pt": 8,
+    "title_weight": "normal",
+    "italic_genes": false,
+    "forbid_bold": true
+  },
+  "lines": {
+    "axis_width_pt": 0.6,
+    "tick_length_pt": 2.5,
+    "tick_width_pt": 0.6,
+    "data_line_pt": 0.9,
+    "reference_line_pt": 0.5,
+    "reference_line_color": "#9E9E9E",
+    "min_width_pt": 0.25
+  },
+  "markers": {
+    "scatter_size_by_n": [
+      [
+        1000,
+        5
+      ],
+      [
+        5000,
+        2
+      ],
+      [
+        20000,
+        0.6
+      ],
+      [
+        100000,
+        0.25
+      ],
+      [
+        1000000000000.0,
+        0.1
+      ]
+    ],
+    "strip_size": 9,
+    "edge": false,
+    "scatter_alpha_by_n": [
+      [
+        5000,
+        1.0
+      ],
+      [
+        20000,
+        0.85
+      ],
+      [
+        100000,
+        0.7
+      ],
+      [
+        1000000000000.0,
+        0.5
+      ]
+    ],
+    "reference_panel_mm": [
+      60,
+      60
+    ]
+  },
+  "layout": {
+    "panel_letters": "lower",
+    "panel_letter_weight": "normal",
+    "panel_letter_offset_mm": [
+      -4,
+      2
+    ],
+    "wspace_mm": 9,
+    "hspace_mm": 10,
+    "margin_mm": 2
+  },
+  "export": {
+    "formats": [
+      "pdf",
+      "png"
+    ],
+    "dpi": 300,
+    "rasterize_points_over": 15000,
+    "transparent": false
+  },
+  "figure_width_mm": {
+    "single": 89,
+    "one_and_half": 120,
+    "double": 183
+  },
+  "max_height_mm": 247,
+  "palettes": {
+    "categorical": [
+      "#1F4E79",
+      "#E07B39",
+      "#3A8D8C",
+      "#9DB4C0",
+      "#C44E52",
+      "#5B8E7D",
+      "#7A9CC6",
+      "#E3B448",
+      "#4B3F72",
+      "#82B29A",
+      "#D98C8C",
+      "#2E6F95",
+      "#A68A64",
+      "#6C8EBF",
+      "#B5D3C7",
+      "#8E6C8A"
+    ],
+    "condition": {
+      "Sham": "#A3ACB0",
+      "Control": "#A3ACB0",
+      "WT": "#A3ACB0",
+      "IR": "#C44E52",
+      "Treatment": "#1F4E79",
+      "KO": "#3A8D8C"
+    },
+    "regulation": {
+      "Up": "#C44E52",
+      "Down": "#1F4E79",
+      "NS": "#D3D7DA"
+    },
+    "diverging": [
+      "#1F4E79",
+      "#7FA9C9",
+      "#F4F4F2",
+      "#E39A86",
+      "#B23A48"
+    ],
+    "sequential": [
+      "#F4F6F7",
+      "#CFE0E8",
+      "#8CBACD",
+      "#3E8BAF",
+      "#1F4E79"
+    ],
+    "dotplot_sequential": [
+      "#FFFFFF",
+      "#DCEEF3",
+      "#8CC5D6",
+      "#3A8DB0",
+      "#1F4E79"
+    ],
+    "sequential_warm": [
+      "#F7F3EE",
+      "#EBD3BF",
+      "#D9A07E",
+      "#B5654A",
+      "#7A2E2E"
+    ],
+    "na": "#D9D9D9",
+    "grid_border": "#FFFFFF",
+    "empty_group": "#EFEFEF"
+  }
+}

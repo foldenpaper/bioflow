@@ -89,6 +89,11 @@ All look-and-feel lives in `style.json`. **Never modify `style.json`, `styles/`,
 4. If the user confirms, record the preference in `LESSONS.md`.
 Projects that already have `palette_lock.json` keep their colors; call
 `palette_lock(..., refresh=True)` only if the user wants the old project restyled.
+Colour presets (`styles/*.json`: `ocean`, `terracotta`, `okabe_ito` colour-blind safe; same typography,
+only palettes differ, added at the user's request 2026-12-10): `bioflow fig style` lists them,
+`bioflow fig style <project> <name>` picks one for a project (`default` resets) and `bioflow fig redraw
+<project>` applies it from `plot_data/` with no recompute. `palette_lock.json` stays in default-style terms
+and each locked colour moves to the same slot of the preset; hand-picked colours stay.
 When adapting a palette from a paper figure, keep the first 8 categorical colors at a
 luminance gap >= 0.03 (the check enforces it per panel).
 
