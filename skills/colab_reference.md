@@ -20,7 +20,7 @@ The everyday steps are in `skills/colab.md`; this is the detail behind them.
 
 ## Data route: rclone straight between the VM and Drive (preferred)
 
-When the Mac's rclone.conf has a Google Drive remote named `gdrive`, `colab_monitor run --project P`
+When the Mac's rclone.conf has a Google Drive remote named `gdrive`, `bioflow colab run --project P`
 moves the data inside Google's network (`bioflow/drive_sync.py`), nothing big goes through the Mac:
 
 - **in**: the small notebook files (project.json, plan.yaml, datasets.yaml, progress.md, decisions.yaml of
@@ -46,7 +46,7 @@ moves the data inside Google's network (`bioflow/drive_sync.py`), nothing big go
 
 - **lost connection**: the colab client sometimes prints `RuntimeError: Connection was lost.` and then hangs instead of exiting. Each copy runs under a watchdog: 20 s after such an error (or after `BIOFLOW_RCLONE_TIMEOUT`, default 6 h) the client is killed and the copy runs once more (rclone copy is idempotent); a second failure stops the run and still pushes what exists, while keeping the VM online for inspection unless `--stop` was explicitly requested.
 
-Check it without starting a VM: `$PY -m bioflow.colab_monitor drive` (exit 0 = direct route ready).
+Check it without starting a VM: `$PY -m bioflow colab drive` (exit 0 = direct route ready).
 
 ### One-time setup on the Mac (the user does it once)
 
@@ -67,7 +67,7 @@ rclone lsd gdrive:             # must list MyDrive, including bioflow_projects
 - Projects live at `gdrive:bioflow_projects` (= MyDrive/bioflow_projects); another location:
   `BIOFLOW_DRIVE_ROOT=<path in MyDrive>`.
 - After the push, Drive for Desktop needs seconds to a minute to show the new results on the Mac; a page
-  refresh or `bioflow decisions` right away may still show the old state. The notebook files are already
+  refresh or `bioflow decide` right away may still show the old state. The notebook files are already
   local (note sync), only results lag.
 - `rclone mount` on the VM: not used (FUSE stalls). Raw data larger than the VM disk (~70–200 GB): pull and
   process it per sample or batch, delete, then the next.

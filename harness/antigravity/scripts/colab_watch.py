@@ -63,7 +63,7 @@ def _epoch(iso):
 
 
 def conversation_for(ev, log_path=TOOL_LOG):
-    """开跑这次运行的对话：运行开始前 10 分钟到开始后 2 分钟之间，命令里有 colab_monitor 和会话名的那条。"""
+    """开跑这次运行的对话：运行开始前 10 分钟到开始后 2 分钟之间，命令里有 colab_monitor（或 bioflow colab）和会话名的那条。"""
     t0 = _epoch(ev.get("started")) or _epoch(ev.get("ended"))
     session = str(ev.get("session") or "")
     if not t0 or not session:
@@ -78,7 +78,7 @@ def conversation_for(ev, log_path=TOOL_LOG):
                     continue
                 cmd = r.get("command") or ""
                 t = r.get("t") or 0
-                if "colab_monitor" in cmd and " run " in f" {cmd} " and f" {session} " in f" {cmd} " \
+                if ("colab_monitor" in cmd or "bioflow colab" in cmd) and " run " in f" {cmd} " and f" {session} " in f" {cmd} " \
                         and t0 - 600 <= t <= t0 + 120 and r.get("conversation_id"):
                     if best is None or abs(t - t0) < abs(best[0] - t0):
                         best = (t, r["conversation_id"])
@@ -98,8 +98,8 @@ def message(ev):
     tail = [x for x in ev.get("log_tail") or [] if x.strip()][-8:]
     if tail:
         lines += ["日志最后几行：", *("    " + x[:200] for x in tail)]
-    todo = ("请接着做：读日志确认结果；" + (f"跑 `python -m bioflow decisions {proj}`，把待选决策告诉用户；"
-                                         f"跑 `python -m bioflow review {proj}`；" if ev.get("project") else "")
+    todo = ("请接着做：读日志确认结果；" + (f"跑 `python -m bioflow decide {proj}`，把待选决策告诉用户；"
+                                         f"跑 `python -m bioflow review {proj} --step run`；" if ev.get("project") else "")
             + ("用一段话告诉用户结果和下一步。" if ok else "找出失败原因，能修就修了再跑（不要停掉 Colab 机器），修不了如实告诉用户。"))
     lines.append(todo)
     return "\n".join(lines)

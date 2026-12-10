@@ -358,22 +358,22 @@ document.addEventListener("click", e => {
   const a = b.dataset.act, P = INFO.project, rel = INFO.rel;
   if (a === "fix") send(`${ctx()} 的图 ${rel}（完整路径 ${INFO.path}）检查没过：\n${((INFO.check || {}).issues || []).map(i => "- " + i).join("\n") || "- 没有 .check.json 或检查结果过期"}\n请按 skills/figures.md 从 plot_data 重画并用 save_figure(check=True) 保存，直到 .check.json 没有问题，然后看一眼 PNG。只改画法，绝不改科学数值、阈值或顺序；需要改 style.json 的先问我。`);
   else if (a === "redraw"){ const t = $("#req").value.trim(); if (!t){ toast("先写要改什么"); return; }
-    send(`${ctx()} 的图 ${rel}（完整路径 ${INFO.path}）要改：${t}\n请按 skills/figures.md 从 plot_data 重画（可用 bioflow fig save 存新版本），用 save_figure(check=True) 保存并修完 .check.json 的问题，再看一眼 PNG 后告诉我改了什么。只改画法，不改科学数值；需要改 style.json 或配色先问我。`).then(ok => { if (ok) $("#req").value = ""; }); }
+    send(`${ctx()} 的图 ${rel}（完整路径 ${INFO.path}）要改：${t}\n请按 skills/figures.md 从 plot_data 重画（可用 bioflow report fig save 存新版本），用 save_figure(check=True) 保存并修完 .check.json 的问题，再看一眼 PNG 后告诉我改了什么。只改画法，不改科学数值；需要改 style.json 或配色先问我。`).then(ok => { if (ok) $("#req").value = ""; }); }
   else if (a === "ask-origin") send(`用 python -m bioflow origin ${P} "${INFO.path}" 告诉我 ${rel} 是怎么来的：哪次运行、哪个脚本和参数、输入数据、环境，运行之后有没有被改过。中文、先给结论。`);
   else if (a === "review-file") send(`对 ${ctx()} 的 ${rel}（完整路径 ${INFO.path}）跑一次 python -m bioflow review ${P}，只看和这个文件有关的问题；能修的按规则修（不改科学数值），修不了的告诉我为什么。`);
-  else if (a === "trace") send(`用 python -m bioflow trace ${P} "${INFO.path}" 告诉我这张图（${rel}）从哪些数据、哪一步、哪个方法卡和参数来的，有没有在运行之后被改过。中文、先给结论。`);
-  else if (a === "explain") send(`${ctx()} 的方案（${rel}）：用中文讲解每个数据集、每一步用的方法卡为什么这样选、有什么备选和风险，结合 LESSONS.md 和 memory_brief 指出我需要确认的地方。先不要改任何文件。`);
+  else if (a === "trace") send(`用 python -m bioflow origin trace ${P} "${INFO.path}" 告诉我这张图（${rel}）从哪些数据、哪一步、哪个方法卡和参数来的，有没有在运行之后被改过。中文、先给结论。`);
+  else if (a === "explain") send(`${ctx()} 的方案（${rel}）：用中文讲解每个数据集、每一步用的方法卡为什么这样选、有什么备选和风险，结合 LESSONS.md 和对应组学技能指出我需要确认的地方。先不要改任何文件。`);
   else if (a === "approve") send(`我确认 ${ctx()} 的方案（${rel}）。请做和笔记本「确认方案」按钮一样的事：先用 bioflow.plan 的 check 确认方案没有问题（有问题先告诉我），再把 plan.yaml 的 status 改为 approved、记录决策 plan:approved（by user），不改别的字段；然后告诉我下一步怎么跑（轻量本地还是上 Colab）。`);
   else if (a === "run") send(`${ctx()} 的方案已确认。按 AGENTS.md 的算力分级判断这次该本地跑还是上 Colab，告诉我你的判断，我同意后再运行 python -m bioflow run ${P} --report；跑完读 decisions 把需要我选的转告我。`);
   else if (b.dataset.pick){ const [i, j] = b.dataset.pick.split(":").map(Number); const d = INFO.items.filter(x => x.level === "ask" && x.status === "pending")[i], o = d.options[j];
-    send(`${ctx()} 的待选决策「${d.title}」（key ${d.key}）：我选「${o.label || o.id}」（id ${o.id}）。\n请用 python -m bioflow decisions ${P} --resolve ${d.key} ${o.id} 记录，然后告诉我下一步（要不要重新 bioflow run）。`); }
+    send(`${ctx()} 的待选决策「${d.title}」（key ${d.key}）：我选「${o.label || o.id}」（id ${o.id}）。\n请用 python -m bioflow decide ${P} --resolve ${d.key} ${o.id} 记录，然后告诉我下一步（要不要重新 bioflow run）。`); }
   else if (b.dataset.discuss != null){ const d = INFO.items.filter(x => x.level === "ask" && x.status === "pending")[+b.dataset.discuss];
     send(`${ctx()} 有一项等我选的决策「${d.title}」（key ${d.key}${d.dataset ? "，数据集 " + d.dataset : ""}）。${d.detail || ""}\n选项：\n${(d.options || []).map(o => `- ${o.label || o.id}（id ${o.id}）：${o.consequence || ""}${o.id === d.recommended ? "【推荐】" : ""}`).join("\n")}\n帮我解释每个选项对结果的影响，给出你的建议。先不要记录，等我确认。`); }
 });
 document.addEventListener("change", e => {
   const s = e.target.closest("select[data-alt]"); if (!s || !s.value || !INFO) return;
   const [i, j] = s.dataset.alt.split(":").map(Number), d = INFO.datasets[i], st = d.steps[j];
-  send(`${ctx()} 的方案里，数据集 ${d.id} 的步骤 ${st.step} 想从 ${st.card || "不做"} 换成 ${s.value === "none" ? "不做" : s.value}。先用 methods 工具（card 填卡 id）看两张卡的何时用/何时不用和基准分数，告诉我换的利弊；我同意后再运行 python -m bioflow method ${INFO.project} ${d.id} ${st.step} ${s.value}。`);
+  send(`${ctx()} 的方案里，数据集 ${d.id} 的步骤 ${st.step} 想从 ${st.card || "不做"} 换成 ${s.value === "none" ? "不做" : s.value}。先用 methods 工具（card 填卡 id）看两张卡的何时用/何时不用和基准分数，告诉我换的利弊；我同意后再运行 python -m bioflow plan method ${INFO.project} ${d.id} ${st.step} ${s.value}。`);
   s.value = "";
 });
 

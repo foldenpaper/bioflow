@@ -458,10 +458,10 @@ def finish(base, session: str) -> None:
         f.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def main(argv=None):
+def main(argv=None, prog="python -m bioflow colab"):
     import argparse
     from .project import default_base
-    ap = argparse.ArgumentParser(prog="python -m bioflow.colab_monitor")
+    ap = argparse.ArgumentParser(prog=prog)
     ap.add_argument("--base", default=None)
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("start", help="register what runs in a session")
@@ -537,4 +537,4 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    main(sys.argv[1:], prog="python -m bioflow.colab_monitor")

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from bioflow import bench, cli, i18n, knowledge, memory, methods as M, notebook as nb, notebook_server
+from bioflow import bench, cli, i18n, knowledge, methods as M, notebook as nb, notebook_server
 from bioflow.project import ROOT
 
 
@@ -88,16 +88,11 @@ def test_zh_glossary_covers_all_metrics_slots_statuses_and_tiers():
     assert not missing_grades, f"missing grades in zh_glossary.yaml: {missing_grades}"
 
 
-def test_agent_facing_card_and_memory_ignore_chinese_sidecars():
+def test_agent_facing_card_ignores_chinese_sidecars():
     for cid in ("bulk_deseq2", "banksy_spatial_domains", "pseudobulk_deseq2"):
         c = M.get(cid)
         for bad_key in ("zh_state", "en", "summary_zh", "preview_caption", "params_zh", "source_hash"):
             assert bad_key not in c
-    chunks = memory._collect_repo_chunks(ROOT)
-    sources = {ch["source_file"] for ch in chunks}
-    assert "LESSONS.md" in sources
-    assert "LESSONS.zh.yaml" not in sources
-    assert not any(s.endswith("card.zh.yaml") or s.endswith("zh_glossary.yaml") for s in sources)
 
 
 def test_localize_card_states_and_idempotence(tmp_path):
@@ -282,8 +277,6 @@ def test_notebook_endpoints_and_cli_zh_status(tmp_path, capsys):
             urllib.request.urlopen(url + "/api/method/preview?id=pseudobulk_deseq2")
         assert exc2.value.code == 404
 
-        ml = json.load(urllib.request.urlopen(url + "/api/memory/lessons"))
-        assert ml["lessons"] and all(x.get("text_zh") for x in ml["lessons"])
     finally:
         srv.shutdown()
 

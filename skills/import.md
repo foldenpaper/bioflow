@@ -22,4 +22,4 @@ description: AI-first workflow for adopting irregular legacy bioinformatics proj
 4. **登记笔记本并打通报告/论文流**：
    - 用 `bioflow.notebook`（`init_notebook`、`upsert_dataset`、`set_step`、`add_todo`）写入 `datasets.yaml`、`progress.md`、`todo.md`；
    - 运行 `python -m bioflow report draft <project>` 生成 `report/report.md` 骨架，由 AI 补齐 `<!-- AGENT -->` 段落；
-   - 运行 `python -m bioflow report check <project>` 校验数字与方向，随后即可用 `python -m bioflow paper draft <project>` 进入网页端批注修订。
+   - 运行 `python -m bioflow review <project> --step report` 校验数字与方向，随后即可用 `python -m bioflow report paper draft <project>` 进入网页端批注修订。

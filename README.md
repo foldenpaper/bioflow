@@ -22,10 +22,10 @@ Claude、Codex、Antigravity 共用一套规则（[AGENTS.md](AGENTS.md)）；�
 
 ```bash
 python -m bioflow review <课题>   # 这个课题的结果能不能交：统计、图、报告、引用、待选决策，一张清单
-python -m bioflow doctor          # 工具和环境有没有问题：依赖、方法卡、基准、项目结构
+python -m bioflow dev doctor      # 工具和环境有没有问题：依赖、方法卡、基准、项目结构
 ```
 
-其他命令（`gate`、`report --check`、`refs check` 等）是给 agent 用的，`review` 已经把它们全读一遍。
+「做完」只认 `review`：把关、结果质量、图、报告、引用都是它的检查项。agent 只用九个动词（`python -m bioflow` 列出：status、plan、run、decide、review、report、origin、learn、colab）；维护命令在 `python -m bioflow dev`。
 
 ## 东西放在哪
 

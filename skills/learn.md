@@ -48,31 +48,32 @@ The user starts it with: **“按 skills/learn.md 做本周文献追踪”**. Th
 Without a web-search agent, `python -m bioflow learn watch` runs the script search alone.
 
 ## Memory review (weekly, same session as the literature watch)
-BioFlow's version of "dreaming": look back over the week's work and turn what repeats into lessons the
-user reviews. No Claude quota; Antigravity runs it right after the watch, before the pull request.
+Look back over the week's work and turn what repeats into lessons the user reviews. No Claude quota;
+Antigravity does it right after the watch, before the pull request, with its own file tools (there is no
+index or review command: the records are plain files).
 
-1. `python -m bioflow learn dream` (default: last 7 days; on the Mac it also scans Claude Code's auto
-   memory for this clone; add other private memory folders with `--private <dir> …`). It queues, in
-   `learn/inbox/lessons.yaml`: run problems that recur across topics (`reflect`), lessons unused for
-   90 days (prune), and recommendations the user overrode the same way in two or more topics. It writes
-   `learn/dreams/<date>.md` with the week's activity, lessons without a source or verified date,
-   possible duplicates, and private notes that talk about analysis.
-2. Read the report. For a failure or edit pattern it lists, or a private note about analysis, queue
-   a lesson: `python -m bioflow learn propose-lesson "<lesson>" --why "<evidence>" --applies-to "<card or
-   step>" --source "<run id | file:line | DOI>" --found-by "Antigravity memory review"`. When new evidence
-   contradicts a lesson, add `--supersedes <lesson id>` (ids: `python -m bioflow learn lessons`).
-   For possible duplicates, propose one merged lesson that supersedes one of them and prune the other.
-3. Never edit `LESSONS.md`, `methods/` or `rules.py` here. A lesson the user keeps overriding in
+1. Read, for the last 7 days, in each project under `$BIOFLOW_PROJECTS`: `results/runs/*/run.json` (failed
+   runs), `results/attempts.jsonl` (comparisons run again and again), `results/review/history.jsonl` and
+   `latest.json` (blocks that come back), `decisions.yaml` (recommendations the user overrode, and how) and
+   `edits.jsonl` (what the user corrected by hand). Then read `LESSONS.md` and `learn/retired_lessons.md`.
+2. A problem or a user correction that repeats in two or more topics becomes a lesson proposal:
+   `python -m bioflow learn propose-lesson "<lesson>" --why "<evidence>" --applies-to "<card or step>"
+   --source "<run id | file:line | DOI>" --found-by "Antigravity memory review"`. When new evidence contradicts
+   a lesson, add `--supersedes "<the exact LESSONS.md line>"`. A lesson without a source or verified date,
+   two lessons that say the same thing, or one nothing has touched in 90 days: propose a merged or replacing
+   lesson (`--supersedes`) so the user decides; never delete one.
+3. A mistake a card could make again becomes a new benchmark case (`learn propose-check`, below).
+4. Never edit `LESSONS.md`, `methods/` or `rules.py` here. A lesson the user keeps overriding in
    `rules.py` becomes a pull request to change the default only after the user accepts the lesson.
-4. Commit `learn/` (including `learn/dreams/`) in the same `learn: <date>` pull request; list the new
-   lesson proposals in its description.
+5. Write what you found to `learn/dreams/<date>.md` (the week's activity, what you proposed and why) and commit
+   `learn/` in the same `learn: <date>` pull request; list the new proposals in its description.
 
 ## Improving tools: the arena and new checks
 Borrowed from Tencent's Hyra 2.0 (2026): a tool gets better only when the evidence says so, and every
 flaw found once becomes an automatic check. Both arrive as proposals the user accepts in the notebook.
 
 **Arena (an improved card must beat the current one).** When a card fails a benchmark case, a review or
-run reflection shows it misbehaves, or a paper gives a better way to do the same step:
+a run or `review` shows it misbehaves, or a paper gives a better way to do the same step:
 1. `python -m bioflow learn challenge <card> --why "<failing case or finding>"` copies the card to
    `learn/inbox/<card>/` as version + 1.
 2. Edit that copy's `run.py` (and `pitfalls`). Change the method for a reason that holds beyond the
@@ -85,8 +86,8 @@ run reflection shows it misbehaves, or a paper gives a better way to do the same
    the card gets `version` + 1 and a `changelog` entry. Editing the copy after the arena means running
    the arena again.
 
-**New checks (a flaw becomes a benchmark case).** When `review`, `reflect`, a user note or the weekly
-memory review (its "Tools to improve" section) shows a mistake a card could make again:
+**New checks (a flaw becomes a benchmark case).** When `review`, a user note or the weekly
+memory review shows a mistake a card could make again:
 1. Write `case.py`: one `@case("<name>")` function in the style of `bioflow/bench_cases.py` that builds
    data where the mistake shows and returns metrics. Write `check.yaml`: `case`, `tier` (usually
    `trap`), `why`, `origin` (review | reflection | user | bench | literature | dream), `source` (run id,
@@ -120,7 +121,7 @@ update those cards instead of adding duplicates.
 5. **Set the status honestly:** `draft` (idea, no code), `contract` (run.py written against
    the real API, not run), `verified` (a test in `tests/test_methods.py` runs it on
    `bioflow.toydata` or a tiny public subset and checks a known answer; fill `receipts`).
-6. **Validate and index:** `python -m bioflow methods --check`. It must pass.
+6. **Validate and index:** `python -m bioflow plan cards --check`. It must pass.
 7. If the new method replaces an older default, add `supersedes: <old id>` and tell
    the user; do not delete the old card.
 

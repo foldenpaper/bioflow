@@ -777,7 +777,7 @@ RECIPES = {"sc_condition": sc_condition, "spatial_condition": spatial_condition}
 
 
 def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=False,
-             reflect: bool = True, checkpoint: bool = False, resume: bool = False) -> dict:
+             checkpoint: bool = False, resume: bool = False) -> dict:
     """Execute every dataset block of an approved plan; sc blocks first (spatial may use them)."""
     from . import provenance
     from .plan import check, contrast_blocks
@@ -797,7 +797,7 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,
                                extra={"quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
     try:
-        out = _run_blocks(project, plan, blocks, ctx, only, reflect=reflect, run_id=rid)
+        out = _run_blocks(project, plan, blocks, ctx, only, run_id=rid)
         if plan.get("joint") and not only:
             from .recipes_joint import run_joint
             joint = run_joint(project, plan, ctx)
@@ -820,26 +820,28 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     return out
 
 
-def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only,
-                reflect: bool = True, run_id: str | None = None) -> dict:
-    from . import provenance
+def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only, run_id: str | None = None) -> dict:
+    from . import provenance, quality
     out = {}
     for d in blocks:
         if only and d["id"] not in only and d.get("source_dataset") not in only:
             continue
         with provenance.dataset(d["id"]):
-            if reflect:
-                from . import reflect as rf
-                res = rf.run_block_with_reflection(project, plan, d, ctx, _run_block_inner, run_id or "")
-            else:
+            try:
                 res = _run_block(project, plan, d, ctx)
+            except Exception as exc:
+                quality.record_attempt(project, run_id, d["id"], quality.contrast_label(d),
+                                       f"failed: {type(exc).__name__}: {exc}"[:240])
+                raise
+        quality.record_attempt(project, run_id, d["id"], quality.contrast_label(d),
+                               "ok" if res is not None else "paused or dropped", summary=res)
         if res is not None:
             out[d["id"]] = res
     return out
 
 
 def _run_block_inner(project: Path, plan: dict, d: dict, ctx: dict):
-    """Execute one dataset block without swallowing unexpected exceptions (for reflection retry)."""
+    """Execute one dataset block; unexpected exceptions propagate."""
     from . import provenance
     tb = time.time()
     try:

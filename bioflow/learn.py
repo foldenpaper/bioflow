@@ -505,7 +505,7 @@ def propose_lesson(text: str, why: str, applies_to: str, source: str, found_by: 
                    supersedes: str | None = None, root: Path = ROOT) -> dict:
     """Add a pending lesson to learn/inbox/lessons.yaml.
 
-    `supersedes`: id (from `bioflow learn lessons`) or exact line of a LESSONS.md entry that this
+    `supersedes`: id (`lesson_` + first 10 hex of the line's sha1) or exact line of a LESSONS.md entry that this
     lesson replaces. Accepting it puts the new lesson in that entry's place and moves the old line
     to `learn/retired_lessons.md` with the date and reason, so nothing is silently deleted.
     """
@@ -530,12 +530,14 @@ def propose_lesson(text: str, why: str, applies_to: str, source: str, found_by: 
 
 
 def _find_lesson_line(root: Path, ref: str) -> str | None:
-    """A LESSONS.md bullet by its memory id (lesson_<sha>) or its exact text."""
-    from . import memory
+    """A LESSONS.md bullet by its id (lesson_<first 10 hex of sha1 of the line>) or its exact text."""
+    import hashlib
     ref = ref.strip()
-    for ls in memory.parse_lessons(root):
-        if ref in (ls["id"], ls["raw"].strip()):
-            return ls["raw"].strip()
+    f = Path(root) / "LESSONS.md"
+    for raw in (f.read_text(encoding="utf-8").splitlines() if f.exists() else []):
+        line = raw.strip()
+        if line.startswith("- ") and ref in ("lesson_" + hashlib.sha1(line.encode("utf-8")).hexdigest()[:10], line):
+            return line
     return None
 
 
