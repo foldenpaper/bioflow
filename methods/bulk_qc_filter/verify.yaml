@@ -12,6 +12,7 @@ calls:
     - hclust
     - {call: DESeq2::rlog | DESeq2::vst | DESeq2::varianceStabilizingTransformation, when: bulk_qc.parts~rpca_outlier}
     - {call: rrcov::PcaGrid, when: bulk_qc.parts~rpca_outlier}
+    - {call: rrcov::PcaHubert, when: bulk_qc.parts~rpca_outlier}
     - {call: scuttle::perCellQCMetrics, when: bulk_qc.parts~mito}
 paradigm: [raw_integer_counts, samples_kept]
 toy:
@@ -61,6 +62,7 @@ reference:
     checks:
       - {ours: rpca_outlier, ref: grid, metric: max_abs_diff, tol: 0}
       - {ours: rpca_outlier, ref: hubert, metric: max_abs_diff, tol: 0}
+      - {ours: rpca_hubert, ref: hubert, metric: max_abs_diff, tol: 0}
   - id: airway_mito
     why: percent of counts on chromosome MT genes, the OSCA way (scuttle perCellQCMetrics subsets) on airway's Ensembl ids
     dataset: airway

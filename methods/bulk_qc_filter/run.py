@@ -86,7 +86,11 @@ def run(adata, project=None, **params):
     frac = res["tables"].get("fractions")
     if frac is not None:
         frac = frac.reindex(samples)
-    flags = ["robust PCA outlier" if f else "" for f in rpca_out]
+    hub = (rp["hubert"].reindex(samples).astype("boolean").fillna(False).to_numpy(dtype=bool)
+           if rp is not None and "hubert" in rp else np.zeros(len(samples), bool))
+    # PcaGrid decides the flag; PcaHubert is reported beside it as a second opinion (Chen et al. 2020 ran both)
+    flags = [("robust PCA outlier (PcaGrid and PcaHubert)" if h else "robust PCA outlier (PcaGrid only)") if f else ""
+             for f, h in zip(rpca_out, hub)]
     adata.obs["lib_size"] = lib
     adata.obs["n_detected"] = detected
     adata.obs["median_r"] = mean_r
@@ -94,6 +98,7 @@ def run(adata, project=None, **params):
     adata.obs["heatmap_order"] = np.argsort(order)  # position in the sample-to-sample heatmap
     if rp is not None:
         adata.obs["rpca_outlier"] = rpca_out
+        adata.obs["rpca_hubert"] = hub
     if frac is not None:
         for c in frac.columns:
             adata.obs[c] = frac[c].to_numpy()

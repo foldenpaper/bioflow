@@ -8,7 +8,7 @@ default: true
 language: python
 implementation:
   kind: wrapper
-  package: R edgeR filterByExpr + DESeq2 vst/plotPCA/rlog + rrcov PcaGrid + scuttle perCellQCMetrics
+  package: R edgeR filterByExpr + DESeq2 vst/plotPCA/rlog + rrcov PcaGrid/PcaHubert + scuttle perCellQCMetrics
 parts:   # small cards of this big QC card; switch in plan.yaml with parts: {id: false}
 - id: depth
   title: Library size and detected genes (reported, not flagged)
@@ -67,6 +67,10 @@ pitfalls:
   outliers and flags 1 of 180 clean samples. The old per-condition VST top-500 variant flagged 6.8 %.
   Under rpca_min_samples samples nothing is judged. rlog is slow past about 50 samples; use
   rpca_transform vst there. Flags are prompts to look, not grounds to drop.
+- PcaHubert (ROBPCA) runs beside PcaGrid as a second opinion and the flag says whether both agree. PcaGrid alone
+  decides the flag; on the toy data PcaHubert found only 10/20 planted outliers (6/180 false), so requiring both
+  would halve sensitivity (10/20, 0/180), and flagging either would add false flags (20/20, 7/180). A flag
+  from PcaGrid only deserves a closer look before anyone drops the sample.
 - Before v0.56 the PCA and correlations used log2(CPM+1); on weak, small cohorts (an 11-sample real cohort)
   PC1 correlated only 0.66 with plotPCA and one sample was flagged that the VST does not flag. Re-check
   any sample dropped on an old flag.

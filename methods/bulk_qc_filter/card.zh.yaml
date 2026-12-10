@@ -1,4 +1,4 @@
-source_hash: 19a07b88e434
+source_hash: a731ff7c8120
 title: 批量转录组样本质控与 PCA
 summary: 过滤低表达基因，检查测序深度和样本间相关性，找出离群样本，并画 PCA。
 when_to_use: 所有 bulk RNA-seq 原始整数计数矩阵（样本 × 基因）在做差异表达前的第一步质控。报告测序深度、检出基因数和样本间相关性，标出稳健 PCA 离群样本，并过滤掉表达量过低而无法检验的基因。
@@ -10,6 +10,7 @@ pitfalls:
 - 表达过滤直接调用 edgeR::filterByExpr（group = 分组）。
 - rpca_outlier 按 Chen 等 2020 的流程：总 reads 不少于 rpca_min_reads 的基因、DESeq2 blind rlog、全部样本一起、rrcov::PcaGrid k = 2。在他们的数据（GSE120279）上 PcaGrid 和 PcaHubert 标出同样两个样本，与论文一致；若让 PcaGrid 自己选 k（k = 12）则对不上，所以 k 固定。在
   BioFlow 的模拟 bulk 数据上（make_bulk，种子 0–9，每组 4 和 6 个）它找出 20/20 个植入的离群样本，180 个正常样本误标 1 个；旧的分组内 VST 前 500 基因做法误标 6.8%。样本少于 rpca_min_samples 时不判。样本超过约 50 个时 rlog 很慢，改用 rpca_transform vst。标记只是提醒去看，不是删样本的依据。
+- PcaHubert（ROBPCA）和 PcaGrid 一起跑作为第二意见，标记里会写两者是否一致。是否标记只由 PcaGrid 决定：在模拟数据上 PcaHubert 只找出 10/20 个植入离群样本（误标 6/180），要求两者都标会让灵敏度减半（10/20，误标 0/180），任一标就标又会多出误报（20/20，误标 7/180）。只有 PcaGrid 标出的样本，删之前更要仔细看。
 - v0.56 之前 PCA 和相关性用的是 log2(CPM+1)：在信号弱、样本少的真实数据上（11 个样本）PC1 和 plotPCA 的相关只有 0.66，还多标了一个 VST 下不会被标的样本。凡是按旧提醒删过的样本都要复核。
 benchmark:
   bulk_outlier_sample: 故意将 1 个 Sham 样本的表达谱打乱；稳健 PCA 必须只标出该样本而不误报其它样本

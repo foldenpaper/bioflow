@@ -8,7 +8,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
-| *`bulk_qc_filter` | verified | wrapper (R edgeR filterByExpr + DESeq2 vst/plotPCA/rlog + rrcov PcaGrid + scuttle perCellQCMetrics) | bulk | Bulk RNA-seq sample QC, expression filter and PCA (parts: depth, filter, pca, correlation, rpca_outlier, mito) |
+| *`bulk_qc_filter` | verified | wrapper (R edgeR filterByExpr + DESeq2 vst/plotPCA/rlog + rrcov PcaGrid/PcaHubert + scuttle perCellQCMetrics) | bulk | Bulk RNA-seq sample QC, expression filter and PCA (parts: depth, filter, pca, correlation, rpca_outlier, mito) |
 | *`impute_left_censored` | verified | wrapper (R imputeLCMD impute.MinProb (CRAN); halfmin is plain arithmetic) | proteomics, metabolomics | Left-censored imputation (MinProb or half-minimum) |
 | *`metab_qc_normalize` | verified | generic | metabolomics | Metabolomics QC (pooled-QC RSD, 80 % rule), PQN normalization and log2 |
 | *`normalize_hvg_pca` | verified | official (scanpy) | scRNA-seq, snRNA-seq, spatial | Log normalization, HVG selection and PCA |
