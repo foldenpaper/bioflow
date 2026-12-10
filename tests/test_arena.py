@@ -239,10 +239,3 @@ def test_append_keeps_flow_style_cards(tmp_path):
     g.write_text("id: y\nbenchmark: []\n", encoding="utf-8")
     checks._append_case(g, {"case": "b", "tier": "trap", "why": "w", "pass": {"m": "<= 0"}})
     assert yaml.safe_load(g.read_text())["benchmark"][0]["case"] == "b"
-
-
-def test_dream_lists_tools_to_improve(tmp_path):
-    from bioflow import dream
-    rep = dream.dream(base=tmp_path / "none", root=tmp_path, private_dirs=[], propose=False, write=False)
-    assert "upgrades" in rep
-    assert "Tools to improve" in dream.report_md(rep)

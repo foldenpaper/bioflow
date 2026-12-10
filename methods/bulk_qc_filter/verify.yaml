@@ -1,4 +1,4 @@
-# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
 # Small cards (parts) are checked when switched on. Depth, detected genes, median correlation and mito/biotype
 # percentages are reported as numbers only; the one sample flag is the rrcov robust PCA call.
 package: edgeR filterByExpr + DESeq2 vst/plotPCA + rrcov PcaGrid + scuttle perCellQCMetrics (Bioconductor, CRAN)

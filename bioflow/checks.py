@@ -5,7 +5,7 @@ repeat them. In BioFlow the automated check is a benchmark case (bioflow.bench):
 that the mistake shows, plus pass rules in each target card's card.yaml.
 
 1. An agent that finds a flaw (a `review` block, a recurring run-reflection cause, a user note on a
-   figure, a weekly `learn dream` candidate) writes the case as a small Python file and calls
+   figure, a pattern found in the weekly review) writes the case as a small Python file and calls
    `propose(spec, code)` (CLI: `learn propose-check check.yaml case.py`). The case is run on every
    target card right away; the preview shows which cards the new check would catch.
 2. The proposal waits in learn/inbox/checks/<case>/ (check.yaml + case.py). The user accepts or

@@ -2,10 +2,14 @@
 
 BioFlow grew several checks, each in its own command: the result gate (`gate`), figure checks
 (`<fig>.check.json`), report checks (`report --check`), citation checks (`refs check`), the
-manuscript check (`paper check`), the post-run reflection (`reflect`) and the decisions waiting
+manuscript check (`paper check`), the result quality checks (`bioflow.quality`) and the decisions waiting
 for the user. `review()` reads all of them and adds one check none of them makes, the
 reconciliation ("对账"): it compares what the agent *said* in its last answer with what is on
 record (tables, run records, files, the reference library, progress.md).
+
+This is the only definition of done: a step is finished when its review has no block
+(`review <project> --step plan|run|figures|report|paper`; without --step every section runs). The other
+checks (gate, figure checks, report and citation checks, quality) are its sections, not separate steps.
 
 - block  must be fixed, or told to the user plainly, before the work counts as done
 - warn   the user should hear about it
@@ -27,6 +31,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 LEVELS = ("block", "warn", "note")
+# "Done" is one rule: a step is finished when `review --step <step>` has no block (exit code 0).
+# These are the sections each workflow step must pass; claims are added when an answer is given.
+STEP_SECTIONS = {
+    "plan": ["decisions"],
+    "run": ["gate", "quality", "decisions"],
+    "figures": ["gate", "figures"],
+    "report": ["conclusions", "report", "citations", "decisions"],
+    "paper": ["paper", "citations"],
+}
 DIR = "review"
 
 SECTIONS = {
@@ -37,7 +50,7 @@ SECTIONS = {
     "report": "报告检查",
     "citations": "引用核对",
     "paper": "论文稿检查",
-    "reflect": "运行复盘",
+    "quality": "结果质量",
     "decisions": "等你决定",
 }
 
@@ -64,7 +77,7 @@ def _item(section, level, msg, fix="", where="", kind=""):
 
 
 KIND_LABEL = {"fig_no_check": "图没有检查结果（.check.json）", "fig_fails": "图的作图检查没过",
-              "fig_stale": "图比它的检查结果新，检查过期了", "decision": "等你决定的事", "reflect": "运行复盘记下的问题",
+              "fig_stale": "图比它的检查结果新，检查过期了", "decision": "等你决定的事", "quality": "结果质量的问题",
               "gate_warn": "结果把关的提醒（要写进图注和报告局限性）",
               "conclusion_contradicted": "结论被结果表推翻", "conclusion_mixed": "结论在数据集之间方向不一致",
               "conclusion_untested": "结论的基因不在任何差异表里", "conclusion_weak": "结论只有不显著的趋势"}
@@ -199,17 +212,11 @@ def check_paper(project) -> list[dict]:
     return out
 
 
-def check_reflect(project) -> list[dict]:
-    from . import reflect
-    r = reflect.load_reflection(project)
-    if not r:
-        return []
-    where = f"results/runs/{r.get('run_id', '')}/reflection.json"
-    out = []
-    for e in r.get("entries") or []:
-        lvl = "warn" if e.get("outcome") in ("escalated_ask", "flagged") else "note"
-        out.append(_item("reflect", lvl, f"{e.get('dataset', '')}: {e.get('issue', '')}", e.get("action", ""), where, "reflect"))
-    return out
+def check_quality(project) -> list[dict]:
+    """Result quality checks on each finished dataset (bioflow.quality): suggested fixes, never applied."""
+    from . import quality
+    return [_item("quality", i["level"], f"{i['dataset']}: {i['msg']}", i["fix"],
+                  f"results/summary/{i['dataset']}.json", "quality") for i in quality.check_project(project)]
 
 
 def check_conclusions(project) -> list[dict]:
@@ -417,7 +424,7 @@ def review(project, claims: str | None = None, since=None, commands: list[str] |
     rep, cites = (run("report", lambda: check_report(project)) or ([], [])) if want & {"report", "citations"} else ([], [])
     items += rep + cites
     items += run_if("paper", lambda: check_paper(project), [])
-    items += run_if("reflect", lambda: check_reflect(project), [])
+    items += run_if("quality", lambda: check_quality(project), [])
     items += run_if("decisions", lambda: check_decisions(project), [])
     skipped = [x for x in SECTIONS if x not in want and x != "claims"]
     if skipped:  # keep what the last full review found for the sections not run now

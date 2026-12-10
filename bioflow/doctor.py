@@ -14,7 +14,7 @@ from pathlib import Path
 
 import yaml
 
-from . import bench, colab_monitor, drive_sync, gate, memory, methods, plan, project, provenance
+from . import bench, colab_monitor, drive_sync, gate, methods, plan, project, provenance
 
 _SKIP_DIRS = {"data", ".git", ".venv", "__pycache__", "node_modules", ".cache"}
 _CONFLICT_RE = re.compile(r" \(\d+\)\.[A-Za-z0-9]+$")
@@ -188,8 +188,5 @@ def inspect(path=None) -> list[dict]:
             except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
                 problems.append(str(exc))
             item("provenance", not problems, problems or "inspected", f"python -m bioflow run {arg}")
-
-        stale = memory._needs_rebuild(memory.default_db_path(), root, base)
-        item("memory FTS", not stale, "stale" if stale else "current", "python -m bioflow learn index")
 
     return items

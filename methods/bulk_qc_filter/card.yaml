@@ -95,7 +95,7 @@ receipts:
   verified_on: '2026-11-29: Python 3.13 (anndata 0.12, decoupler 2.3, pydeseq2 0.7), toy data with a planted
     outlier'
   versions: {}
-benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bulk_qc_filter
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow dev bench bulk_qc_filter
   - case: bulk_outlier_sample
     tier: trap
     why: one Sham sample has a scrambled profile; robust PCA must flag it and no other sample
@@ -110,7 +110,7 @@ preview:
   - fn: heatmap
     data: sample_correlation
     args: {center: null, label: Pearson r}
-tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
 - param: min_count
   why: "filterByExpr minimum count in the smallest group's worth of samples; lower keeps more low-expressed genes (shallow libraries), higher for deep ones"
 - param: n_top

@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PLUGIN_SRC = ROOT / "harness" / "antigravity"
 NAME = "bioflow"
 
-READ_TOOLS = ["status", "edits", "decisions", "gate", "review", "memory_brief", "methods",
+READ_TOOLS = ["status", "decide", "review", "cards",
               "notebook", "notebook_data", "open_notebook",  # cockpit side pane (open_notebook starts the local page)
               "figure_view", "yaml_view", "table_view", "locate_file", "origin_data",  # file viewer
               "handoff"]  # cockpit "交给 agent": posts the clicked task into the conversation

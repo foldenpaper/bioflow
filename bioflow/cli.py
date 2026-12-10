@@ -9,22 +9,22 @@ from . import methods, report, search
 from .project import run_intake
 
 
-MEMORY_CMDS = ("index", "ask", "search", "brief", "dream", "card", "lessons", "cite-lesson", "status")
 REPORT_CMDS = ("draft", "check", "conclude", "export", "new")
 # old command -> new one; the old form still works for one version and says so on stderr
 MOVED = {"draft": ["report", "draft"], "export": ["report", "export"], "conclude": ["report", "conclude"],
-         "memory": ["learn"], "archive": ["fig", "archive"]}
+         "archive": ["fig", "archive"]}
 
 
 def _legacy(argv: list[str]) -> list[str]:
-    """Rewrite commands that moved in 0.50.0 (report draft, learn brief, fig archive ...)."""
+    """Rewrite commands that moved in 0.50.0 (report draft, fig archive ...)."""
     if not argv:
         return argv
     head, rest = argv[0], argv[1:]
     new = None
     if head in MOVED:
         new = MOVED[head] + rest
-    elif head == "report" and rest and rest[0] not in REPORT_CMDS and rest[0] not in ("-h", "--help"):
+    elif head == "report" and rest and rest[0] not in REPORT_CMDS + tuple(VERB_SUBS["report"]) \
+            and rest[0] not in ("-h", "--help"):
         new = ["report", "check" if "--check" in rest else "new"] + [x for x in rest if x != "--check"]
     if new is None:
         return argv
@@ -33,8 +33,82 @@ def _legacy(argv: list[str]) -> list[str]:
     return new
 
 
+# The agent's whole surface: nine verbs. `bioflow <verb> <sub> ...` is routed to the command that does
+# the work; those commands still answer under their own names (scripts, the notebook, CI) but are not
+# listed for agents. Maintenance commands for people and CI are under `bioflow dev`.
+VERBS = {
+    "status": ("1-second snapshot of every project or one", "[project] | edits <project> | note <what> ..."),
+    "plan": ("intake, dataset profiles, plan.yaml, method cards", "<project> [--gse ..] [--check] | intake | profile | "
+             "cards | method | topic"),
+    "run": ("run an approved plan (local or on the Colab VM)", "<project> [--report] [--quick] | adhoc | synthesize"),
+    "decide": ("decisions waiting for the user; record an answer", "<project> [--resolve KEY OPTION]"),
+    "review": ("the one definition of done: every check + reconciling an answer",
+               "<project> [--step plan|run|figures|report|paper] [--claims FILE|-] | gate"),
+    "report": ("report, figures, manuscript, references", "draft | conclude | export | new | fig | paper | refs"),
+    "origin": ("where an output came from; earlier runs", "<project> <file> [--chain] | runs | show | env | compare | rerun"),
+    "learn": ("literature watch, lessons and card proposals (wait for the user)", "watch | inbox | propose-lesson | "
+              "challenge | propose-check | ingest | seen | window"),
+    "colab": ("Colab VM through the colab CLI (never auto-stopped)", "new | run | env | status | end | orphans | drive | allocations | baidu"),
+}
+VERB_SUBS = {
+    "status": {"edits": ["edits"], "note": ["note"]},
+    "plan": {"intake": ["intake"], "profile": ["profile"], "cards": ["methods"], "method": ["method"],
+             "topic": ["topic"], "draft": ["plan"]},
+    "run": {"adhoc": ["adhoc"], "synthesize": ["synthesize"]},
+    "decide": {},
+    "review": {"gate": ["gate"]},
+    "report": {"fig": ["fig"], "figures": ["fig"], "paper": ["paper"], "refs": ["refs"]},
+    "origin": {"trace": ["trace"], **{k: ["repro", k] for k in ("runs", "show", "env", "compare", "rerun")}},
+    "learn": {},
+    "colab": {"baidu": ["baidu"]},
+}
+DEV = {"verify-official": "check cards call their official package the official way",
+       "bench": "score method cards on data with a known answer", "methods": "--check | --index | --preview | --tuning",
+       "doctor": "environment and project health", "cache": "stage checkpoints", "notebook": "open the web notebook",
+       "library": "user resource library", "zh": "Chinese display layer", "install-agent": "install the Antigravity plugin",
+       "mcp": "stdio MCP server", "pubmed": "PubMed search", "geo": "GEO search"}
+
+
+def verb_help() -> str:
+    w = max(map(len, VERBS))
+    lines = ["usage: python -m bioflow <verb> ...", "", "verbs:"]
+    lines += [f"  {v:<{w}}  {d}\n  {'':<{w}}    {u}" for v, (d, u) in VERBS.items()]
+    lines += ["", "`bioflow <verb> -h` for one verb; `bioflow dev` lists maintenance commands (people, CI)."]
+    return "\n".join(lines)
+
+
+def _route(argv: list[str]) -> list[str]:
+    """`<verb> <sub> ...` -> the command that does it; anything else is left as it is."""
+    if not argv:
+        return argv
+    head, rest = argv[0], argv[1:]
+    if head == "decide":
+        return ["decisions", *rest]
+    if head == "dev":
+        return rest
+    subs = VERB_SUBS.get(head) or {}
+    if rest and rest[0] in subs:
+        return subs[rest[0]] + rest[1:]
+    if head == "plan" and rest[:1] == ["check"]:
+        return ["plan", *rest[1:], "--check"]
+    return argv
+
+
 def main(argv=None):
-    argv = _legacy(list(sys.argv[1:] if argv is None else argv))
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv[0] in ("-h", "--help", "help") and argv[1:] != ["all"]:
+        print(verb_help())
+        return
+    if argv == ["dev"] or argv[:2] in (["dev", "-h"], ["dev", "--help"]):
+        print("maintenance commands (people and CI; agents use the verbs):\n"
+              + "\n".join(f"  {k:<16} {v}" for k, v in DEV.items()))
+        return
+    if argv[0] == "colab" and (len(argv) < 2 or argv[1] not in VERB_SUBS["colab"]):
+        from . import colab_monitor
+        return colab_monitor.main(argv[1:])
+    if argv[0] == "help":
+        argv = ["--help"]
+    argv = _legacy(_route(argv))
     ap = argparse.ArgumentParser(prog="bioflow")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
@@ -74,7 +148,7 @@ def main(argv=None):
     a.add_argument("--keyword")
     a.add_argument("--status", choices=["draft", "contract", "verified"])
     a.add_argument("--check", action="store_true", help="validate all cards")
-    a.add_argument("--index", action="store_true", help="rewrite methods/INDEX.md (one line per card)")
+    a.add_argument("--index", action="store_true", help="rewrite methods/INDEX.md and the card lists in skills/omics_*.md")
     a.add_argument("--preview", metavar="CARD", help="draw methods/<id>/preview.png from the card's toy case ('all')")
     a.add_argument("--gallery", action="store_true", help="rewrite methods/GALLERY.zh.md (Chinese, for people)")
     a.add_argument("--tuning", metavar="CARD", help="a card's tunable parameters and the value every project used")
@@ -195,18 +269,7 @@ def main(argv=None):
     a.add_argument("--report", action="store_true", help="draft report.md afterwards")
     a.add_argument("--resume", action="store_true", help="resume from the deepest matching stage checkpoint")
     a.add_argument("--checkpoint", action="store_true", help="save per-stage checkpoints during prefix execution")
-    a.add_argument("--no-reflect", action="store_true", help="skip post-run reflection and auto-retry")
     a.add_argument("--probe", action="store_true", help="run Phase-0 fatal-flaw plan probe without full compute")
-
-    a = sub.add_parser("reflect", help="independent post-run reflection, quality review, and recurring-lesson proposals")
-    a.add_argument("project", nargs="?", help="project folder (omit when using --propose across --base)")
-    a.add_argument("--dataset", default=None)
-    a.add_argument("--run", dest="run_id", default=None)
-    a.add_argument("--propose", action="store_true", help="propose recurring causes (>=2 projects) to learn/inbox/")
-    a.add_argument("--base", default=None, help="projects base folder for --propose")
-    a.add_argument("--reviewer", default="bioflow.reflect")
-    a.add_argument("--audit", action="store_true", help="print dialectical pro/con audit and 8 hidden-variable diagnostics")
-    a.add_argument("--json", action="store_true")
 
     a = sub.add_parser("decisions", help="list, answer or acknowledge a project's decisions")
     a.add_argument("project")
@@ -219,8 +282,8 @@ def main(argv=None):
     a.add_argument("--dataset", default=None)
     a.add_argument("--json", action="store_true")
 
-    a = sub.add_parser("review", help="one review: gate, figures, report, citations, paper, reflection, decisions, "
-                                      "plus reconciliation of an agent answer against the record")
+    a = sub.add_parser("review", help="the one definition of done: gate, quality, figures, report, citations, paper, "
+                                      "decisions, plus reconciliation of an agent answer against the record")
     a.add_argument("project")
     a.add_argument("--claims", default=None, help="file with the agent's answer to reconcile ('-' = stdin)")
     a.add_argument("--since", default=None, help="only work since this time (epoch seconds or ISO): new figures, runs")
@@ -229,8 +292,10 @@ def main(argv=None):
     a.add_argument("--no-save", action="store_true", help="do not write results/review/latest.json")
     a.add_argument("--json", action="store_true")
     a.add_argument("--limit", type=int, default=None, help="print at most this many items")
-    a.add_argument("--only", default=None, help="comma list of sections: claims,gate,conclusions,figures,report,citations,paper,"
-                                                "reflect,decisions (default all)")
+    a.add_argument("--only", default=None, help="comma list of sections: claims,gate,quality,conclusions,figures,report,"
+                                                "citations,paper,decisions (default all)")
+    a.add_argument("--step", default=None, choices=["plan", "run", "figures", "report", "paper"],
+                   help="only the sections this workflow step must pass (exit 0 = the step is done)")
 
     a = sub.add_parser("edits", help="what the user changed in the notebook page since you last read (改前/改后)")
     a.add_argument("project", nargs="?", help="big project or <program>/<slug>; omit for every project")
@@ -353,8 +418,8 @@ def main(argv=None):
     a = sub.add_parser("method", help="switch a plan step to another card: method <project> <dataset> <step> <card|none>")
     a.add_argument("project"); a.add_argument("dataset"); a.add_argument("step"); a.add_argument("card")
 
-    a = sub.add_parser("learn", help="how BioFlow improves: literature watch, weekly review (dream), memory recall "
-                                     "(brief), card arena (challenge), flaws become checks; all wait in the inbox")
+    a = sub.add_parser("learn", help="how BioFlow improves: literature watch, lessons, card arena (challenge), "
+                                     "flaws become checks; all wait in the inbox for the user")
     lsub = a.add_subparsers(dest="what")
     b = lsub.add_parser("watch", help="screen PubMed + bioRxiv -> learn/digests/<date>.md")
     b.add_argument("--days", type=int); b.add_argument("--top", type=int, default=25)
@@ -376,7 +441,7 @@ def main(argv=None):
     b.add_argument("--source", required=True, help="run id, file:line, DOI or PMID the lesson rests on")
     b.add_argument("--found-by", required=True); b.add_argument("--id", dest="lid", default=None)
     b.add_argument("--origin", default="agent"); b.add_argument("--supersedes", default=None,
-                   help="lesson id (bioflow learn lessons) or exact LESSONS.md line this one replaces")
+                   help="exact LESSONS.md line (or its lesson_<sha1[:10]> id) this one replaces")
     lsub.add_parser("check", help="validate the inbox")
     lsub.add_parser("window", help="date window the next search must cover (since last run, 3-day overlap)")
     b = lsub.add_parser("seen", help="which DOIs / PMIDs / titles were already screened")
@@ -384,39 +449,6 @@ def main(argv=None):
     b = lsub.add_parser("ingest", help="record an agent's search results (JSON list), dedupe, cross-check for misses")
     b.add_argument("file"); b.add_argument("--found-by", required=True, help="e.g. 'Antigravity (Gemini + Google Search)'")
     b.add_argument("--no-crosscheck", action="store_true")
-    # memory index, recall and weekly review (bioflow.memory, bioflow.dream), formerly `bioflow memory`
-    msub = lsub
-    b = msub.add_parser("index", help="build or rebuild the SQLite FTS5 index from files on disk")
-    b.add_argument("--base", default=None); b.add_argument("--db", default=None)
-    b.add_argument("--force", action="store_true", help="force full rebuild instead of incremental scope sync")
-    b.add_argument("--json", action="store_true")
-    for name in ("ask", "search"):
-        b = msub.add_parser(name, help="full-text search with source_file:line provenance")
-        b.add_argument("query")
-        b.add_argument("--kind", default=None); b.add_argument("--project", default=None)
-        b.add_argument("-n", "--limit", type=int, default=8)
-        b.add_argument("--base", default=None); b.add_argument("--db", default=None)
-        b.add_argument("--no-log", action="store_true"); b.add_argument("--json", action="store_true")
-    b = msub.add_parser("brief", help="start-of-task recall: top lessons, rules, cards and past runs for a query")
-    b.add_argument("query"); b.add_argument("-n", "--limit", type=int, default=6)
-    b.add_argument("--project", default=None, help="limit project scan/hits to one project plus repo rules/lessons")
-    b.add_argument("--repo-only", action="store_true", help="search only repo rules, LESSONS.md, skills and method cards (skips Drive scan)")
-    b.add_argument("--base", default=None); b.add_argument("--db", default=None)
-    b = msub.add_parser("dream", help="weekly memory review: queue lesson proposals, write learn/dreams/<date>.md")
-    b.add_argument("--days", type=int, default=7); b.add_argument("--stale-days", type=int, default=90)
-    b.add_argument("--private", nargs="*", default=None,
-                   help="agent-private memory folders to scan (default: ~/.claude/projects/*bioflow*/memory)")
-    b.add_argument("--no-propose", action="store_true", help="report only, queue nothing")
-    b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
-    b = msub.add_parser("card", help="cross-project usage, failures and reflections for one method card")
-    b.add_argument("card_id"); b.add_argument("--base", default=None); b.add_argument("--db", default=None); b.add_argument("--json", action="store_true")
-    b = msub.add_parser("lessons", help="check LESSONS.md usage and propose pruning long-unused entries")
-    b.add_argument("--days", type=int, default=90); b.add_argument("--stale", action="store_true")
-    b.add_argument("--propose-prune", action="store_true"); b.add_argument("--base", default=None); b.add_argument("--json", action="store_true")
-    b = msub.add_parser("cite-lesson", help="record a hit/citation for a LESSONS.md entry")
-    b.add_argument("lesson_id"); b.add_argument("--project", default=""); b.add_argument("--note", default="")
-    b = msub.add_parser("status", help="show memory index status")
-    b.add_argument("--db", default=None); b.add_argument("--json", action="store_true")
 
     a = sub.add_parser("topic", help="sub-topics of a big project: topic new <program> <question> | topic list <program>")
     tsub = a.add_subparsers(dest="what", required=True)
@@ -619,69 +651,6 @@ def main(argv=None):
         proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
         o = og.origin(proj, args.file)
         print(json.dumps(o, indent=2, ensure_ascii=False, default=str) if args.json else og.text(o))
-        return
-    if args.cmd == "learn" and args.what in MEMORY_CMDS:
-        args.mcmd = args.what
-        from . import memory
-        from .project import default_base
-        base = args.base if getattr(args, "base", None) else default_base()
-        db = getattr(args, "db", None)
-        if args.mcmd == "index":
-            info = memory.build_index(base=base, db_path=db, force=args.force)
-            print(json.dumps(info, indent=2, ensure_ascii=False) if args.json
-                  else f"indexed {info['n_chunks']} chunks, {info['n_card_history']} card runs -> {info['db_path']}")
-        elif args.mcmd in ("ask", "search"):
-            hits = memory.search(args.query, kind=args.kind, project=args.project, limit=args.limit,
-                                 db_path=db, base=base, log_lesson_hits=not args.no_log)
-            if args.json:
-                print(json.dumps(hits, indent=2, ensure_ascii=False))
-            else:
-                for h in hits:
-                    print(f"[{h['kind']}] {h['title']}  ({h['source_file']}:{h['source_line']})\n  {h['snippet']}")
-                if not hits:
-                    print("no matching memory entries")
-        elif args.mcmd == "brief":
-            print(memory.brief(args.query, limit=args.limit, project=args.project,
-                               repo_only=args.repo_only, db_path=db, base=base))
-        elif args.mcmd == "dream":
-            from . import dream
-            r = dream.dream(base=base, days=args.days, stale_days=args.stale_days, private_dirs=args.private,
-                            propose=not args.no_propose)
-            print(json.dumps(r, indent=2, ensure_ascii=False) if args.json else dream.report_md(r))
-        elif args.mcmd == "card":
-            prof = memory.card_profile(args.card_id, db_path=db, base=base)
-            if args.json:
-                print(json.dumps(prof, indent=2, ensure_ascii=False, default=str))
-            else:
-                c = prof["card"]
-                print(f"{c['id']} ({c['status']}): {prof['n_uses']} run(s) across {prof['n_projects']} project(s), "
-                      f"{prof['n_failures']} failure(s)")
-                for h in prof["history"][:10]:
-                    print(f"  {h['project']} · {h['dataset']} [{h['status']}] ({h['source_file']}:{h['source_line']}) {h['note']}")
-        elif args.mcmd == "lessons":
-            if args.propose_prune:
-                props = memory.propose_prune_lessons(base=base, stale_days=args.days)
-                print(json.dumps(props, indent=2, ensure_ascii=False) if args.json
-                      else f"proposed {len(props)} stale lesson(s) for pruning in learn/inbox/")
-            else:
-                rows = memory.lesson_usage(base=base, stale_days=args.days)
-                if args.stale:
-                    rows = [r for r in rows if r["stale"]]
-                if args.json:
-                    print(json.dumps(rows, indent=2, ensure_ascii=False))
-                else:
-                    for r in rows:
-                        mark = "STALE" if r["stale"] else "active"
-                        print(f"{r['id']}  {mark:<6}  unused={r['unused_days']}d  hits={r['hits']}  refs={r['static_refs']}  "
-                              f"LESSONS.md:{r['line']}  {r['text'][:70]}")
-        elif args.mcmd == "cite-lesson":
-            rec = memory.cite_lesson(args.lesson_id, project=args.project, note=args.note)
-            print(json.dumps(rec, ensure_ascii=False))
-        elif args.mcmd == "status":
-            st = memory.status(db_path=db)
-            print(json.dumps(st, indent=2, ensure_ascii=False) if args.json
-                  else (f"{st['db_path']}: {st['n_chunks']} chunks (built {st['built_at']})" if st["exists"]
-                        else f"{st['db_path']}: not built yet"))
         return
     if args.cmd == "repro":
         return _repro(args)
@@ -1006,8 +975,11 @@ def main(argv=None):
         elif args.claims:
             claims = Path(args.claims).read_text(encoding="utf-8")
         cmds = Path(args.commands).read_text(encoding="utf-8").splitlines() if args.commands else None
+        only = args.only.split(",") if args.only else None
+        if args.step:
+            only = rv.STEP_SECTIONS[args.step] + (["claims"] if claims else []) + (only or [])
         res = rv.review(proj, claims=claims, since=args.since, commands=cmds, recheck_gate=args.recheck,
-                        save=not args.no_save, only=args.only.split(",") if args.only else None)
+                        save=not args.no_save, only=only)
         print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else rv.format_text(res, args.limit))
         sys.exit(1 if res["verdict"] == "block" else 0)
     if args.cmd == "gate":
@@ -1078,7 +1050,7 @@ def main(argv=None):
             print(probe.format_text(res))
             sys.exit(1 if res["status"] == "block" else 0)
         res = recipes.run_plan(args.project, pl.load(args.project), args.data, args.only,
-                               args.quick, args.force, reflect=not args.no_reflect,
+                               args.quick, args.force,
                                checkpoint=args.checkpoint, resume=args.resume)
         print(json.dumps({k: {kk: v.get(kk) for kk in ("n_cells", "n_spots", "de_order")}
                           for k, v in res.items()}, indent=2, default=str))
@@ -1087,37 +1059,6 @@ def main(argv=None):
             print(draft.draft_report(args.project))
             if dc.pending(args.project):
                 print("report drafted with a 'waiting for decisions' banner; answer them and re-run")
-        return
-    if args.cmd == "reflect":
-        from . import reflect as rf
-        from .project import default_base
-        if args.propose:
-            base = args.base or default_base()
-            items = rf.promote_recurring(base)
-            if args.json:
-                print(json.dumps(items, indent=2, ensure_ascii=False))
-            else:
-                print(f"proposed {len(items)} lesson(s)" if items else "no new recurring causes (>= 2 projects)")
-                for x in items:
-                    print(f"  - {x['id']}: {x['text']}")
-            return
-        if not args.project:
-            sys.exit("project is required unless --propose is set")
-        res = rf.review_project(args.project, dataset=args.dataset, run_id=args.run_id, reviewer=args.reviewer)
-        if args.json:
-            print(json.dumps(res, indent=2, ensure_ascii=False))
-        else:
-            print(f"reflect {res['project']} ({res['run_id']}): {len(res['entries'])} finding(s)")
-            for e in res["entries"]:
-                print(f"  [{e['category']}] {e['dataset']} · {e['cause_key']} ({e['outcome']}): {e['issue']}")
-            audits = res.get("dialectical_audits") or {}
-            if args.audit:
-                for audit in audits.values():
-                    print("\n" + rf.format_dialectical_md(audit))
-            elif audits:
-                for ds_id, audit in audits.items():
-                    flagged = ", ".join(audit.get("flagged_hidden_variables") or []) or "none"
-                    print(f"  [dialectical audit] {ds_id}: flagged hidden variables = {flagged} (run with --audit for details)")
         return
     if args.cmd == "notebook":
         from . import notebook_server
@@ -1165,6 +1106,8 @@ def main(argv=None):
             out = methods.CARDS / "INDEX.md"
             out.write_text(methods.index_markdown(), encoding="utf-8")
             print(f"wrote {out}")
+            for f in methods.sync_skill_cards():
+                print(f"wrote {f}")
             return
         if args.tuning:
             from pathlib import Path as _Path
@@ -1286,7 +1229,7 @@ def _fig_cmd(args) -> None:
     if args.fcmd == "style":
         if args.name:
             print(f"{proj.name}: colour preset -> {figures.set_project_style(proj, args.name)}; "
-                  "run `bioflow fig redraw` to redraw existing figures")
+                  "run `bioflow report fig redraw` to redraw existing figures")
         else:
             print(figures.project_style(proj) or "default")
         return

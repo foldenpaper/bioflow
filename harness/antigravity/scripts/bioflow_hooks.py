@@ -131,14 +131,14 @@ def summarize(status, focus, in_repo=True):
         (act if flags or here else rest).append(row)
     head = ["【BioFlow 开工快照】（插件在对话开始时自动运行了 `python -m bioflow status --json`，不必再跑一遍）"] + lines
     if act:
-        head += ["当前工作区和需要先处理的（有未读改动先跑 `bioflow edits <项目>`，有待选决策先转告用户）："] + act
+        head += ["当前工作区和需要先处理的（有未读改动先用 status 工具看（edits），有待选决策先转告用户）："] + act
     if rest:
         head += ["其他项目："] + rest
     if in_repo:
-        head.append("按仓库 AGENTS.md：先读 LESSONS.md；新课题、改方案或改方法卡前先用 memory_brief。")
+        head.append("按仓库 AGENTS.md：先读 LESSONS.md；分析某种组学时读对应的组学技能（bioflow-bulk、bioflow-single-cell …）。")
     else:
         head.append(f"当前工作区不在 BioFlow 仓库内：先读 {BIOFLOW_DIR}/AGENTS.md 和 {BIOFLOW_DIR}/LESSONS.md"
-                    f"（命令在 {BIOFLOW_DIR} 用 {python_bin()} -m bioflow 运行）；新课题、改方案或改方法卡前先用 memory_brief。")
+                    f"（命令在 {BIOFLOW_DIR} 用 {python_bin()} -m bioflow 运行）；分析某种组学时读对应的组学技能。")
     head.append("开始回答前先调用一次 BioFlow 的 `notebook` 工具（参数 project 填★当前工作区的项目，没有就不填），"
                 "在对话旁打开「BioFlow 驾驶舱」侧栏；同一对话里不要重复打开。")
     text = "\n".join(head)
@@ -218,7 +218,7 @@ PROTECTED_FILES = [
     (r"(^|/)LESSONS\.md$", "LESSONS.md 只收用户确认过的经验：新经验请用 propose_lesson 进 learn/inbox/"),
     (r"(^|/)methods/[^/]+/(card\.yaml|run\.py|run\.R)$", "新增/修改方法卡要用户同意（AGENTS.md：添加方法卡要问）"),
     (r"(^|/)bioflow/rules\.py$", "rules.py 决定每一步默认方法，改动要用户同意"),
-    (r"(^|/)decisions\.yaml$", "决策只在用户回答后用 `bioflow decisions <项目> --resolve` 记录，不要手改 decisions.yaml"),
+    (r"(^|/)decisions\.yaml$", "决策只在用户回答后用 `bioflow decide <项目> --resolve` 记录，不要手改 decisions.yaml"),
     (r"(^|/)learn/retired_lessons\.md$", "退役经验只追加、不删除，改动要用户同意"),
 ]
 
@@ -226,7 +226,7 @@ COMMAND_RULES = [
     # (正则, 决定, 原因)
     (r"--transfer\s+upload", "deny",
      "Colab 数据走 VM 上的 rclone，绝不退回 --transfer upload 经本机中转（AGENTS.md）。"),
-    (r"\bcolab\s+stop\b|colab_monitor\b.*\s--stop\b", "force_ask",
+    (r"\bcolab\s+stop\b|(colab_monitor|bioflow\s+colab)\b.*\s--stop\b", "force_ask",
      "不自动停止/释放命名的 Colab 运行时，只有用户明确要求才停。"),
     (r"\bgit\s+push\b", "force_ask", "推送到共享远端要用户点头（AGENTS.md）。"),
     (r"\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|checkout\s+--\s|push\s+.*--force)", "force_ask",
@@ -397,7 +397,7 @@ def run_review(project, answer, cmds, since, kinds=()):
     """跑 `bioflow review`，返回解析后的 JSON（失败返回 None）。
     报告/引用/论文检查要读全部结果表（Drive 上很慢），只在这一轮改过它们时跑，其余沿用上次完整审稿的结果。"""
     import tempfile
-    only = ["claims", "gate", "figures", "conclusions", "reflect", "decisions"]
+    only = ["claims", "gate", "quality", "figures", "conclusions", "decisions"]
     if "report" in kinds:
         only += ["report", "citations"]
     if "paper" in kinds:

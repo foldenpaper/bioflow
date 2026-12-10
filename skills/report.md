@@ -21,7 +21,7 @@ description: Write the final standardized report for a topic from results tables
    Mark a target "docking ready" only if a structure exists (PDB or AlphaFold) and
    the binding site is known.
 5. Limitations are mandatory and specific.
-6. Run `python -m bioflow report check <project>`. It checks four things; fix every hit:
+6. Run `python -m bioflow review <project> --step report`. Its report section checks four things; fix every hit:
    - numbers: each must appear in `results/tables/` (after rounding);
    - directions: up/down wording must match the sign of log2FoldChange in `de_*.csv`;
    - units: P values and significance must rest on biological replicates, never

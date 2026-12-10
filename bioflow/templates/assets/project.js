@@ -1273,7 +1273,7 @@ async function loadKB(force){
 }
 /* knowledge base tabs; the resource library (#/lib) is one of them */
 function kbTabs(on){
-  const tabs = [["methods",`方法库${KB?" · "+KB.cards.length:""}`],["review",`待审核${KB?" · "+(KB.inbox_count||0):""}`],["memory","记忆检索"],["lessons","经验"],["skills","操作规程"],["style","配色与字体"]];
+  const tabs = [["methods",`方法库${KB?" · "+KB.cards.length:""}`],["review",`待审核${KB?" · "+(KB.inbox_count||0):""}`],["lessons","经验"],["skills","操作规程"],["style","配色与字体"]];
   return `<div class="tabs" style="margin-top:0">${tabs.map(([k,l])=>`<a href="#/kb/${k}" class="kbt ${k===on?"on":""}">${l}</a>`).join("")}<a href="#/lib" class="kbt ${on==="lib"?"on":""}" title="你上传的基因集、文献和规程文件">资料库</a></div>`;
 }
 function kbRoute(){ const m = location.hash.match(/^#\/kb(?:\/(m)\/([^/]+)|\/(\w+))?$/); return m ? {method: m[2] && decodeURIComponent(m[2]), tab: m[3] || "methods"} : null; }
@@ -1289,7 +1289,6 @@ async function kbPage(){
     <p>方法卡片、经验和规程都读自本机的 BioFlow 仓库，和 agent 用的是同一份。文献追踪提出的新卡片和经验先进“待审核”，你采纳后才进入方法库，默认方法不会因此改变。</p></section>
     ${kbTabs(r.tab)}`;
   if (r.tab === "methods") h += kbMethods();
-  else if (r.tab === "memory"){ h += kbMemory(); setTimeout(initMemoryTab, 0); }
   else if (r.tab === "review"){
     if (!LR){ $("#app").innerHTML = h + `<div class="card sec empty">加载待审核内容…</div>`;
       try { const rr = await fetch("/api/learn"); if (!rr.ok) throw new Error(rr.status); LR = await rr.json(); if (!LR.cards) throw new Error("bad data"); }
@@ -1326,87 +1325,11 @@ function kbSkills(){
       <b>${esc(d.name==="AGENTS"?"AGENTS.md":"skills/"+d.name+".md")}</b><span>${esc(d.title)}</span></button>`).join("")}</div>
     <section class="card sec">${md(sel.md)}</section></div>`;
 }
-let LR = null, MEM = {q:"", kind:"", hits:[], status:null, lessons:null};
+let LR = null;
 const MOD_ZH = {"scRNA-seq":"单细胞","snRNA-seq":"单细胞核","spatial":"空转","bulk":"bulk","proteomics":"蛋白组","metabolomics":"代谢组","multiomics":"多组学","docking":"分子对接"};
 function evLink(e){ e = String(e||""); const d = e.replace(/^doi:/i,""); if (/^pmid:/i.test(e) || /^\d+$/.test(e)){ const p = e.replace(/^pmid:/i,""); return `<a href="https://pubmed.ncbi.nlm.nih.gov/${esc(p)}/" target="_blank">PMID ${esc(p)}</a>`; }
   if (/^(doi:)?10\./i.test(e)) return `<a href="https://doi.org/${esc(d)}" target="_blank">doi ${esc(d)}</a>`;
   return `<code>${esc(e)}</code>`; }
-function kbMemory(){
-  const kinds = [["","全部"],["lesson","经验"],["card","方法卡"],["library","资料库"],["decision","决策"],["reflection","反思"],["progress","进度"],["plan","方案"],["rule","规则"],["skill","规程"],["literature","文献"]];
-  const st = MEM.status;
-  return `<section class="card sec"><div class="hd"><h2>全文记忆检索 <small>${st&&st.exists?`${st.n_chunks} 条索引 · 更新 ${esc((st.built_at||"").slice(0,16))}`:"基于现有 md/yaml/json 自动构建"}</small></h2>
-      <button class="btn ghost" id="memReindex" style="height:32px">重建索引</button></div>
-      <div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px">
-        <input id="memQ" value="${esc(MEM.q)}" placeholder="搜索跨项目经验、方法卡、决策或中文关键词（如：Kupffer、批次、max_pct_mt）" style="flex:1;min-width:220px">
-        <select id="memKind">${kinds.map(([k,v])=>`<option value="${k}" ${MEM.kind===k?"selected":""}>${v}</option>`).join("")}</select>
-        <button class="btn" id="memGo" style="height:36px">搜索</button>
-      </div>
-      <div id="memHits">${renderMemHits()}</div></section>
-    <section class="card sec"><div class="hd"><h2>经验库使用情况 <small>LESSONS.md · 长期未用可提议清理（进待审核，不直接删除）</small></h2>
-      <button class="btn ghost" id="memPrune" style="height:32px">提议清理长期未用</button></div>
-      <div id="memLessons">${renderMemLessons()}</div></section>`;
-}
-function renderMemHits(){
-  if (!MEM.q) return `<div class="sub">输入关键词搜索全部课题与知识库，每条结果都会标明准确的文件来源和行号。</div>`;
-  if (!MEM.hits.length) return `<div class="empty">没有找到匹配记忆</div>`;
-  return `<table class="ptab"><thead><tr><th>类型</th><th>内容与来源</th><th>课题</th></tr></thead><tbody>
-    ${MEM.hits.map(h=>`<tr><td><span class="chip">${esc(h.kind)}</span></td>
-      <td><b>${esc(h.title)}</b><div class="sub" style="font-size:12.5px;margin-top:2px">${esc(h.snippet)}</div>
-      <div class="sub" style="font-size:11.5px;margin-top:2px">来源：<code>${esc(h.source_file)}:${h.source_line}</code>${h.date?` · ${esc(h.date)}`:""}</div></td>
-      <td style="white-space:nowrap">${h.project?`<a href="#/p/${encodeURIComponent(h.project)}">${esc(h.project)}</a>`:"知识库"}</td></tr>`).join("")}
-  </tbody></table>`;
-}
-function renderMemLessons(){
-  if (!MEM.lessons) return `<div class="sub">加载经验使用统计…</div>`;
-  if (!MEM.lessons.length) return `<div class="empty">LESSONS.md 暂无条目</div>`;
-  return `<table class="ptab"><thead><tr><th>经验</th><th>未用天数</th><th>命中/引用</th><th>状态</th></tr></thead><tbody>
-    ${MEM.lessons.map(l=>`<tr><td><b title="${esc(l.text||"")}">${esc(isEn()?l.text:(l.text_zh||l.text))}</b><div class="sub xxs"><code>LESSONS.md:${l.line}</code> · ${esc(l.date)} · ${esc(l.applies_to)}</div></td>
-      <td class="v">${l.unused_days} 天</td><td class="v">${l.hits} / ${l.static_refs}</td>
-      <td><span class="badge ${l.stale?"pend":"verified"}" style="margin:0">${l.stale?"长期未用":"活跃"}</span></td></tr>`).join("")}
-  </tbody></table>`;
-}
-async function runMemSearch(){
-  const q = ($("#memQ")||{}).value||""; const kind = ($("#memKind")||{}).value||"";
-  MEM.q = q.trim(); MEM.kind = kind;
-  if (!MEM.q){ MEM.hits = []; const el=$("#memHits"); if(el) el.innerHTML=renderMemHits(); return; }
-  const r = await (await fetch(`/api/memory/search?q=${encodeURIComponent(MEM.q)}&kind=${encodeURIComponent(MEM.kind)}`)).json();
-  MEM.hits = r.hits||[]; MEM.status = r.status||MEM.status;
-  const el = $("#memHits"); if (el) el.innerHTML = renderMemHits();
-}
-async function initMemoryTab(){
-  if (!MEM.lessons){
-    const r = await (await fetch("/api/memory/lessons")).json();
-    MEM.lessons = r.lessons||[];
-    const el = $("#memLessons"); if (el) el.innerHTML = renderMemLessons();
-  }
-}
-document.addEventListener("click", async e => {
-  if (e.target.id === "memGo") return runMemSearch();
-  if (e.target.id === "memReindex"){
-    if (STATIC || (S && S.readonly)){ toast("只读模式，不能修改"); return; }
-    e.target.disabled = true;
-    try{
-      const resp = await fetch("/api/memory/index", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
-      const r = await resp.json();
-      if (!resp.ok || !r.ok){ toast(r.error || "重建索引失败"); return; }
-      MEM.status = r; toast(`已重建索引：${r.n_chunks} 条`);
-      if (MEM.q) runMemSearch(); else render();
-    } finally { e.target.disabled = false; }
-  }
-  if (e.target.id === "memPrune"){
-    if (STATIC || (S && S.readonly)){ toast("只读模式，不能修改"); return; }
-    e.target.disabled = true;
-    try{
-      const resp = await fetch("/api/memory/prune", {method:"POST", headers:{"Content-Type":"application/json"}, body:"{}"});
-      const r = await resp.json();
-      if (!resp.ok || !r.ok){ toast(r.error || "检查长期未用经验失败"); return; }
-      LR = r.inbox; KB = null;
-      toast(r.proposed ? `已提交 ${r.proposed} 条清理建议到待审核` : "没有超过 90 天未用的经验");
-      if (r.proposed){ if (typeof loadKB === "function") loadKB(true).then(render); else render(); }
-    } finally { e.target.disabled = false; }
-  }
-});
-document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target && e.target.id === "memQ") runMemSearch(); });
 const ORIGIN_ZH = {review:"审稿", reflection:"运行复盘", user:"你的批注", bench:"基准", literature:"文献", dream:"每周复盘"};
 const ARENA_ZH = {win:"胜出", no_gain:"没有变好", lose:"退步", incomplete:"没跑全", invalid:"改了考题"};
 const CHANGE_ZH = {fixed:"修好了", broke:"退步", better:"变好", worse:"变差", mixed:"有好有坏", same:"一样", skipped:"没跑"};

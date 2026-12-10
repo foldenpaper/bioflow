@@ -15,30 +15,49 @@ with figures, key findings, candidate targets, next experiments and references.
    existing tables and figures). Do not run it again. Elsewhere run `python -m bioflow status [project]` (1 s).
    Handle unread edits, pending asks and `!` todos before anything else.
 2. **Lessons.** Read `LESSONS.md`; lessons there override defaults in method cards.
-3. **Only for a new topic, a `plan.yaml` change, a method-card edit or a cross-project review:** also run
-   `python -m bioflow learn brief "<topic, step or card>"` (`--project <name>` to scope it, `--repo-only` to skip
-   the Drive scan) and follow the matching `skills/*.md`. A lesson you relied on that it did not return:
-   `learn cite-lesson <id>`.
+3. **Skills.** Analysis knowledge is packed by omics: read the skill of each data type in the plan
+   (`skills/omics_bulk.md`, `omics_single_cell.md`, `omics_spatial.md`, `omics_prot_metab.md`,
+   `omics_multiomics.md`: its steps, big cards and small cards) and the section of `skills/workflow.md` you need.
 
 Downstream work on an existing project (GSEA/ORA from existing DE tables, redrawing figures from `plot_data/`,
 looking at genes) needs nothing more: query gene sets offline with `bioflow.enrich.search_msigdb()` /
 `load_msigdb()` (`_library/_msigdb_cache/`) and follow the newest script in the project's `scripts/` instead of
 re-reading BioFlow internals or whole clinical tables.
 
+## The command line: nine verbs
+
+`python -m bioflow` lists them; `python -m bioflow <verb> -h` shows one. Use only these:
+
+| Verb | Does | Common forms |
+| --- | --- | --- |
+| `status` | snapshot; the user's notebook edits; notebook files | `status [project]`, `status edits <project>`, `status note todo\|step\|log\|sync …` |
+| `plan` | intake, dataset profiles, plan.yaml, method cards | `plan intake`, `plan profile <GSE>`, `plan <project> --gse …`, `plan check <project>`, `plan cards`, `plan method …`, `plan topic …` |
+| `run` | run an approved plan | `run <project> --report`, `run adhoc …`, `run synthesize …` |
+| `decide` | decisions waiting for the user | `decide <project>`, `decide <project> --resolve KEY OPTION` |
+| `review` | **the one definition of done** | `review <project> --step plan\|run\|figures\|report\|paper [--claims answer.md]` |
+| `report` | report, figures, manuscript, references | `report draft\|conclude\|export`, `report fig …`, `report paper …`, `report refs …` |
+| `origin` | where an output came from; earlier runs | `origin <project> <file> [--chain]`, `origin runs\|show\|compare\|rerun …` |
+| `learn` | proposals for the user: lessons, cards, checks | `learn propose-lesson …`, `learn watch`, `learn challenge …` |
+| `colab` | the Colab VM (colab CLI) | `colab new <s>`, `colab run <s> <script> --project P --detach` |
+
+`python -m bioflow dev` lists maintenance commands for people and CI (`verify-official`, `bench`, `methods
+--index`, `install-agent` …); use them only when changing BioFlow itself.
+
 ## Where to read what (load only the part you need)
 
-| Doing | Read | Main commands |
-| --- | --- | --- |
-| Anything on an analysis: the six steps, compute routing, sub-topics, notebook files, provenance, decisions | `skills/workflow.md` (the section you need) | `status`, `run`, `decisions`, `review`, `origin` |
-| 1 Intake: literature + datasets -> `plan.md`, `plan.yaml`. **Stop for user approval.** | `skills/intake.md` | `intake`, `profile`, `plan` |
-| 2 Methods: one card per step from `bioflow/rules.py`; switch only to an offered alternative | `methods/INDEX.md` (all cards, one line each), then the one `methods/<id>/card.yaml`; `skills/workflow.md` | `methods`, `method`, `bench`, `learn challenge` |
-| 3 Analysis on Colab or locally | `skills/colab.md` (short), `skills/colab_reference.md` (setup, troubleshooting) | `run <project> --report`, `colab_monitor run --detach` |
-| 4 Figures | `skills/figures.md`, `style.json` | `gate`, `fig` |
-| 5 Report, 5b paper, 5c citations | `skills/report.md`, `skills/paper.md` | `report draft/conclude/check/export`, `paper`, `refs` |
-| 6 Learn: literature watch, weekly `learn dream`, lessons, arena, new checks | `skills/learn.md` | `learn` |
-| Baidu Netdisk, importing an old project | `skills/baidu.md`, `skills/import.md` | `baidu` |
-| Changing the Antigravity plugin (hooks, MCP tools, cockpit) | `docs/harness.md` | `install-agent`, `mcp` |
-| Where a module or file lives | `docs/map.md` | |
+| Doing | Read |
+| --- | --- |
+| Analysing one data type: its steps, big cards → small cards, data rules | `skills/omics_<type>.md` (bulk, single_cell, spatial, prot_metab, multiomics) |
+| The six steps, compute routing, sub-topics, notebook files, provenance, decisions | `skills/workflow.md` (the section you need) |
+| 1 Intake: literature + datasets -> `plan.md`, `plan.yaml`. **Stop for user approval.** | `skills/intake.md` |
+| 3 Analysis on Colab | `skills/colab.md` (short), `skills/colab_reference.md` (setup, troubleshooting) |
+| 4 Figures | `skills/figures.md`, `style.json` |
+| 5 Report, 5b paper, 5c citations | `skills/report.md`, `skills/paper.md` |
+| 6 Learn: literature watch, weekly review, lessons, arena, new checks | `skills/learn.md` |
+| Baidu Netdisk, importing an old project | `skills/baidu.md`, `skills/import.md` |
+| Adding or changing a method card | `methods/INDEX.md`, the card's `card.yaml` and `verify.yaml`, `skills/workflow.md` (step 2) |
+| Changing the Antigravity plugin (hooks, MCP tools, cockpit) | `docs/harness.md` |
+| Where a module or file lives | `docs/map.md` |
 
 ## Chinese display layer (do not read)
 
@@ -48,27 +67,32 @@ benchmark `why`, or add a lesson, run `python -m bioflow zh stub <card>` / `zh l
 TODO lines (keep gene/package/function/parameter names, numbers, thresholds and paths unchanged). If you cannot,
 leave it: the notebook marks it "中文已过期".
 
-## Decisions and review (short)
+## Decisions and done (short)
 
 - The user approves the plan once; after that the rules decide. Every judgement goes into `decisions.yaml` as
   `auto` (recorded), `notify` (run goes on, user told) or `ask` (that dataset pauses). After every `bioflow run`,
   relay each "[needs your choice]" item with its options and the recommended one; record the answer with
-  `decisions <project> --resolve KEY OPTION`. Detail: `skills/workflow.md`.
-- Before you say you are done: `python -m bioflow review <project> [--claims answer.md]` (gate, conclusion cards,
-  figure checks, report, citations, paper, reflection, pending decisions; `--claims` reconciles your answer with
-  the record). Fix every block or tell the user why not. The Antigravity plugin runs it after every answer.
+  `decide <project> --resolve KEY OPTION`. Detail: `skills/workflow.md`.
+- **Done has one meaning: `review` has no block.** A step is finished when `python -m bioflow review <project>
+  --step <step>` exits 0; before you tell the user you are done, run `review <project> --claims answer.md` (every
+  section: gate, result quality, conclusion cards, figure checks, report, citations, paper, pending decisions, and
+  your answer reconciled with the record). Fix every block or tell the user why not. The other checks are sections
+  of `review`, not separate steps. The Antigravity plugin runs it after every answer.
+- When a run fails or `review` suggests a fix (a plan alternative, a parameter), you decide: switch with
+  `plan method`, say so, run again. Every run of a comparison is recorded and disclosed in the report from the
+  third one; never rerun to chase significance.
 
 ## Memory (where things are remembered)
 
-Files in this repository and in the project folders are the only memory every agent shares; the SQLite
-index (`bioflow learn index`) is a rebuildable cache. Your own private memory (Claude Code auto memory,
-claude.ai project memory, Antigravity knowledge) keeps only how to work with the user (language, tone,
-Colab habits). Anything that can change a result (thresholds, method choices, data quirks, pitfalls)
-goes into the repository through `learn/inbox/` (`learn propose-lesson … --source <run id|file:line|DOI>`;
-`--supersedes <lesson id>` when it replaces one). A replaced or pruned lesson moves to
-`learn/retired_lessons.md`, never deleted. Weekly, with the literature watch, Antigravity runs the memory
-review `python -m bioflow learn dream` (`skills/learn.md`): it queues proposals and writes
-`learn/dreams/<date>.md`; the user accepts them in the notebook.
+Files in this repository and in the project folders are the only memory every agent shares: `LESSONS.md`,
+`decisions.yaml`, `progress.md`, `todo.md`, the run records and `learn/`. Search them with your own tools; there
+is no index to rebuild. Your own private memory (Claude Code auto memory, claude.ai project memory, Antigravity
+knowledge) keeps only how to work with the user (language, tone, Colab habits). Anything that can change a result
+(thresholds, method choices, data quirks, pitfalls) goes into the repository through `learn/inbox/`
+(`learn propose-lesson … --source <run id|file:line|DOI>`; `--supersedes "<the LESSONS.md line>"` when it replaces
+one). A replaced or pruned lesson moves to `learn/retired_lessons.md`, never deleted. Weekly, with the literature
+watch, Antigravity reviews recent runs, decisions and lessons as `skills/learn.md` describes and proposes changes
+through the same inbox; the user accepts them in the notebook.
 
 ## Code lives in git
 
@@ -119,7 +143,7 @@ Every agent and machine works in its own clone; nobody passes zips or replaces f
   on Colab through the `colab` CLI (never colab-mcp or a browser tab), `v5e1` TPU first, and ask the user before
   switching to a GPU or CPU. **Never auto-stop or release a named Colab runtime**; never fall back to
   `--transfer upload` through the local machine. Detail: `skills/workflow.md`, `skills/colab.md`.
-- Before working on a project run `python -m bioflow edits <project>` and act on the user's notebook changes; read
+- Before working on a project run `python -m bioflow status edits <project>` and act on the user's notebook changes; read
   its `todo.md` and `progress.md`; edit notebook files with the `note` commands, never rewrite them wholesale.
 
 ## Map

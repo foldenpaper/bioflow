@@ -102,7 +102,7 @@ def test_claims_pass_while_blocked_and_all_done_with_failed_step(tmp_path):
 
 def test_one_broken_check_does_not_hide_others(tmp_path, monkeypatch):
     p = project(tmp_path)
-    monkeypatch.setattr(rv, "check_reflect", lambda project: 1 / 0)
+    monkeypatch.setattr(rv, "check_quality", lambda project: 1 / 0)
     dc.record(p, "D:x", "ask", "要你选", options=[{"id": "a", "label": "A"}], recommended="a")
     res = rv.review(p, save=False)
     assert res["errors"] and levels(res, "decisions") == ["warn"]

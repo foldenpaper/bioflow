@@ -645,7 +645,7 @@ def palette_lock(project, key: str, categories, refresh: bool = False) -> dict:
     categories keep their color; new ones get the next unused color from style.json (keys that match
     a named palette in style.json, e.g. 'condition' or 'regulation', use it first). refresh=True drops
     the stored colors for this key, e.g. after style.json changed. Under another style preset
-    (use_style, `bioflow fig style`) each stored colour moves to the same slot of that preset, so a
+    (use_style, `bioflow report fig style`) each stored colour moves to the same slot of that preset, so a
     category keeps one colour within a preset and switching presets needs no recompute; colours the
     user picked by hand (not a slot of style.json) stay as they are.
     """
@@ -696,7 +696,7 @@ STYLE_CHOICE = "figure_style.txt"
 
 
 def project_style(project) -> str | None:
-    """The colour preset chosen for a project (`bioflow fig style`), or None for style.json."""
+    """The colour preset chosen for a project (`bioflow report fig style`), or None for style.json."""
     f = Path(project) / STYLE_CHOICE
     if not f.is_file():
         return None
@@ -725,7 +725,7 @@ def redraw_project(
     version_note: str = "",
 ) -> dict:
     """Redraw recipe figures from saved plot_data CSVs without recomputing upstream steps."""
-    from . import decisions, gate, plan, recipes, recipes_bulk, recipes_omics, reflect
+    from . import decisions, gate, plan, quality, recipes, recipes_bulk, recipes_omics
 
     project = Path(project)
     plan_doc = plan.load(project)
@@ -772,7 +772,7 @@ def redraw_project(
                 ):
                     report[ds] = {"ok": False, "skipped": "excluded or blocked by gate"}
                     continue
-                eff = reflect.effective_dataset(project, blocks[ds], summary)
+                eff = quality.effective_dataset(project, blocks[ds], summary)
                 cap = project / "results" / "figures" / f"Figure_{ds}.caption.md"
                 caption = cap.read_bytes() if cap.exists() else None
                 try:
