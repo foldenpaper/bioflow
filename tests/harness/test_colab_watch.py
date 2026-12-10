@@ -47,7 +47,7 @@ def test_wakes_the_conversation_that_started_the_run(tmp_path, monkeypatch):
     assert cw.watch_once(deliver=fake) == 1
     text, conv = sent[-1]
     assert conv == "convB"
-    assert "没有跑成" in text and "KeyError" in text and "bioflow decisions P" in text and "bioflow review P" in text
+    assert "没有跑成" in text and "KeyError" in text and "bioflow decide P" in text and "bioflow review P" in text
     assert cw.watch_once(deliver=fake) == 0          # 不重复投
     with open(events, "a") as f:
         f.write('ion": "bf2", "ok": true, "rc": 0, "started": "%s"}\n' % iso(t0 + 700))

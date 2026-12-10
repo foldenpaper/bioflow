@@ -636,7 +636,7 @@ def redraw_project(
     version_note: str = "",
 ) -> dict:
     """Redraw recipe figures from saved plot_data CSVs without recomputing upstream steps."""
-    from . import decisions, gate, plan, recipes, recipes_bulk, recipes_omics, reflect
+    from . import decisions, gate, plan, quality, recipes, recipes_bulk, recipes_omics
 
     project = Path(project)
     plan_doc = plan.load(project)
@@ -682,7 +682,7 @@ def redraw_project(
                 ):
                     report[ds] = {"ok": False, "skipped": "excluded or blocked by gate"}
                     continue
-                eff = reflect.effective_dataset(project, blocks[ds], summary)
+                eff = quality.effective_dataset(project, blocks[ds], summary)
                 cap = project / "results" / "figures" / f"Figure_{ds}.caption.md"
                 caption = cap.read_bytes() if cap.exists() else None
                 try:

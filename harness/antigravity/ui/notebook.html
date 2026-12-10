@@ -144,13 +144,13 @@ const EXAMPLES = [
   {t: "单细胞 + 空间转录组", d: "质控、整合、注释、伪 bulk 差异，空间按区域比较", c: ["--accent", "--info", "--gold"],
    q: "围绕「<填你的问题，如 肝缺血再灌注后 Kupffer 细胞的变化>」做 scRNA-seq + Visium 联合分析：找公共数据，按重复数和批次选方法卡（质控、Harmony/scVI 整合、注释、伪 bulk DESeq2），空间按分区比较，出组图和报告；方案先给我确认。"},
   {t: "多数据集 meta 分析", d: "跨队列合并差异结果，找稳健基因", c: ["--ok", "--ok", "--info"],
-   q: "把「<填课题>」里已有的几个数据集的差异结果做跨队列 meta 分析（bioflow synthesize），找方向一致、效应稳健的基因，列候选靶点和证据强度。"},
+   q: "把「<填课题>」里已有的几个数据集的差异结果做跨队列 meta 分析（bioflow run synthesize），找方向一致、效应稳健的基因，列候选靶点和证据强度。"},
   {t: "文献综述 + 新数据", d: "检索近三年文献和公共数据集，给研究方向", c: ["--gold", "--accent", "--ok"],
    q: "围绕「<填主题>」检索近三年 PubMed / bioRxiv 文献和 GEO/PRIDE 公共数据，按方向归类，指出空白和可做的分析，产出结构化综述（带可核实引用）和候选数据集清单。"},
   {t: "出图与改图", d: "按期刊尺寸组图，过检查，按批注出新版本", c: ["--accent", "--accent", "--info"],
    q: "把「<填课题>」现有的结果按 skills/figures.md 组成期刊组图：先规划故事线，只从 plot_data 画，修完 .check.json 的所有问题，看过 PNG 再给我；不改科学数值。"},
   {t: "写报告 / 论文", d: "从运行结果起草报告，核对数字和引用", c: ["--info", "--gold", "--gold"],
-   q: "为「<填课题>」起草报告（bioflow report draft），补全所有 AGENT 项，确保 report check 的数字、方向和统计单位全部通过，引用用 refs 核实；然后说说能否进入论文初稿。"},
+   q: "为「<填课题>」起草报告（bioflow report draft），补全所有 AGENT 项，确保 review --step report 的数字、方向和统计单位全部通过，引用用 refs 核实；然后说说能否进入论文初稿。"},
 ];
 const pending = new Map();
 
@@ -238,14 +238,14 @@ const T = () => D && D.topics.find(t => t.name === sel);
 const ctx = t => `BioFlow 课题 ${t.name}（${t.topic}）`;
 const P = {
   topic: (t, extra) => `${ctx(t)}：${extra || "看一下这个课题现在的状态，告诉我卡在哪、下一步该做什么。"}\n按仓库 AGENTS.md 开工：先读 LESSONS.md，用 BioFlow 工具看 status / edits / decisions（课题 id：${t.name}）。中文回答，先给结论。`,
-  pick: (t, d, o) => `${ctx(t)} 的待选决策「${d.title}」（key ${d.key}）：我选「${o.label || o.id}」（id ${o.id}）。\n请用 python -m bioflow decisions ${t.name} --resolve ${d.key} ${o.id} 记录，然后告诉我下一步（要不要重新 bioflow run）。`,
+  pick: (t, d, o) => `${ctx(t)} 的待选决策「${d.title}」（key ${d.key}）：我选「${o.label || o.id}」（id ${o.id}）。\n请用 python -m bioflow decide ${t.name} --resolve ${d.key} ${o.id} 记录，然后告诉我下一步（要不要重新 bioflow run）。`,
   discuss: (t, d) => `${ctx(t)} 有一项等我选的决策「${d.title}」（key ${d.key}${d.dataset ? "，数据集 " + d.dataset : ""}）。${d.detail || ""}\n选项：\n${(d.options || []).map(o => `- ${o.label || o.id}（id ${o.id}）：${o.consequence || ""}${o.id === d.recommended ? "【推荐】" : ""}`).join("\n")}\n帮我解释每个选项对结果的影响，给出你的建议。先不要记录，等我确认。`,
   todo: (t, td) => `${ctx(t)} 的待办：「${td.text}」${td.due ? `（截止 ${td.due}）` : ""}。帮我处理；要改文件或跑命令前先告诉我，做完用 note 命令把这条待办打勾。`,
-  run: (t, id) => `${ctx(t)} 的运行 ${id}：用 python -m bioflow repro show ${t.name} ${id} 看这次运行做了什么、和上一次比有什么变化、有没有失败的步骤或警告，再告诉我下一步。中文、先给结论。`,
+  run: (t, id) => `${ctx(t)} 的运行 ${id}：用 python -m bioflow origin show ${t.name} ${id} 看这次运行做了什么、和上一次比有什么变化、有没有失败的步骤或警告，再告诉我下一步。中文、先给结论。`,
   fix: (t, f) => `${ctx(t)} 的图 ${f.name}（${f.path}）检查没过或没有检查结果。请按 skills/figures.md 从 plot_data 重画，用 save_figure(check=True) 保存，直到 .check.json 没有问题，再看一眼 PNG。只改画法，绝不改科学数值、阈值或顺序；要改 style.json 先问我。`,
   review: t => `给 ${ctx(t)} 跑一次 BioFlow 审稿：调用 review 工具（project 填 ${t.name}），把必须修的和提醒逐条用中文告诉我，先给结论；只看不改。`,
   rvfix: t => `${ctx(t)} 的审稿有必须修的问题。先调用 review 工具（project 填 ${t.name}）看完整清单，然后逐条处理：能修的修好，回答里说错的向我更正，修不了的说明原因。绝不为了过检查改数值、阈值或顺序；要改 style.json、方法卡或决策先问我。`,
-  trace: (t, f) => `用 python -m bioflow trace ${t.name} "${f.path}" 告诉我这张图（${f.name}）从哪些数据、哪一步、哪个方法卡和参数来的，有没有在运行之后被改过。中文、先给结论。`,
+  trace: (t, f) => `用 python -m bioflow origin trace ${t.name} "${f.path}" 告诉我这张图（${f.name}）从哪些数据、哪一步、哪个方法卡和参数来的，有没有在运行之后被改过。中文、先给结论。`,
   step: (t, ds, r) => `${ctx(t)} 数据集 ${ds} 的步骤「${r.label}」现在是 ${STEP_ZH[r.status] || r.status}${r.method ? "（" + r.method + "）" : ""}${r.note ? "：" + r.note : ""}。告诉我这一步具体发生了什么、结果怎么样，${r.status === "failed" ? "为什么失败、怎么修" : "下一步做什么"}。`,
 };
 

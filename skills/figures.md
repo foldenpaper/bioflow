@@ -20,7 +20,7 @@ the plan's sample sheet, the run summary and `results/tables/<dataset>/` and dec
 A block is an `ask` decision (`<dataset>:gate:<check>`): "fixed, check again" (asked again if the
 problem is still there), "go on and label the caveat" (soft blocks only), or "drop this dataset".
 The verdict is in `results/gate/<dataset>.json` and on the notebook page (结果把关).
-`python -m bioflow gate <project>` re-checks from files. Never edit a table or a threshold to get
+`python -m bioflow review gate <project>` re-checks from files. Never edit a table or a threshold to get
 past the gate; fix the analysis.
 
 ## 1. Plan the story before drawing
@@ -87,8 +87,8 @@ Every `save_figure` into `results/figures/` automatically archives an immutable 
 In the project notebook (`#/p/<topic>/fig/<stem>`), the user can drag boxes over specific
 regions (saved to `comments.json`), inspect `plot_data`, lineage, and checks, compare
 versions side-by-side or with a curtain slider, and request a revision:
-1. Read open annotations and spatial coordinates: `python -m bioflow fig comments <project> [figure]`.
+1. Read open annotations and spatial coordinates: `python -m bioflow report fig comments <project> [figure]`.
 2. Fix the layout/plotting script or `style.json` / `palette_lock.json` and redraw from
-   `results/figures/plot_data/` without recomputing (`python -m bioflow fig redraw <project>`).
+   `results/figures/plot_data/` without recomputing (`python -m bioflow report fig redraw <project>`).
 3. Record the new version and close addressed comments:
-   `python -m bioflow fig save <project> <figure> --done c1,c2 --reply c1="..." --note "..."`.
+   `python -m bioflow report fig save <project> <figure> --done c1,c2 --reply c1="..." --note "..."`.

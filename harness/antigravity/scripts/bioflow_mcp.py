@@ -110,55 +110,36 @@ P = ("string", "项目名")
 P_OPT = ("string", "可选：项目名")
 TOOLS = {
     "status": {
-        "description": "1 秒快照：项目、未读修改、待办、表和图。只读。",
-        "params": {"project": P_OPT},
+        "description": "1 秒快照：项目、未读修改、待办、表和图。给 edits 时看用户在笔记本里的改动并标已读（peek 只看）。",
+        "params": {"project": P_OPT, "edits": ("boolean", "看用户改动"), "peek": ("boolean", "只看不标已读")},
         "required": [],
-        "argv": lambda a: ["status"] + ([a["project"]] if a.get("project") else []),
+        "argv": lambda a: (["status", "edits"] + (["--peek"] if a.get("peek") else []) if a.get("edits") else ["status"])
+        + ([a["project"]] if a.get("project") else []),
     },
-    "edits": {
-        "description": "用户在笔记本里的改动，看完标已读（peek 只看）。",
-        "params": {"project": P_OPT, "peek": ("boolean", "只看不标")},
-        "required": [],
-        "argv": lambda a: ["edits"] + (["--peek"] if a.get("peek") else []) + ([a["project"]] if a.get("project") else []),
-    },
-    "decisions": {
-        "description": "项目决策记录，含等用户选的。只读。",
+    "decide": {
+        "description": "项目决策记录，含等用户选的。只读（记录用户答案用命令 decide --resolve）。",
         "params": {"project": P},
         "required": ["project"],
-        "argv": lambda a: ["decisions", a["project"]],
-    },
-    "gate": {
-        "description": "出图前结果检查（重复数、批次、多重校正、伪重复）。",
-        "params": {"project": P, "dataset": ("string", "可选：数据集")},
-        "required": ["project"],
-        "argv": lambda a: ["gate", a["project"]] + (["--dataset", a["dataset"]] if a.get("dataset") else []),
+        "argv": lambda a: ["decide", a["project"]],
     },
     "review": {
-        "description": "统一审稿；给 claims 时把你的回答和结果记录对账。交差前用。只读。",
-        "params": {"project": P, "claims": ("string", "可选：回答原文"),
-                   "recheck": ("boolean", "先重跑 gate")},
+        "description": "唯一的完成标准：所有检查（把关、质量、图、报告、引用、论文、待决策）+ 给 claims 时对账。"
+                       "step 只查这一步要过的项。没有 block 才算做完。只读。",
+        "params": {"project": P, "step": ("string", "可选：plan|run|figures|report|paper"),
+                   "claims": ("string", "可选：回答原文"), "recheck": ("boolean", "先重跑把关")},
         "required": ["project"],
-        "argv": lambda a: ["review", a["project"]] + (["--claims", "-"] if a.get("claims") else [])
-        + (["--recheck"] if a.get("recheck") else []),
+        "argv": lambda a: ["review", a["project"]] + (["--step", a["step"]] if a.get("step") else [])
+        + (["--claims", "-"] if a.get("claims") else []) + (["--recheck"] if a.get("recheck") else []),
         "stdin": lambda a: a.get("claims") or "",
         "ok_exit": (0, 1),  # 1 = 有必须修的问题，是审稿结果，不是工具出错
     },
-    "memory_brief": {
-        "description": "查相关经验、技能、方法卡和项目记录。新课题或改方案前用。",
-        "params": {"query": ("string", "课题、步骤或方法卡"), "project": P_OPT,
-                   "repo_only": ("boolean", "不扫 Drive")},
-        "required": ["query"],
-        "argv": lambda a: ["learn", "brief", a["query"]]
-        + (["--project", a["project"]] if a.get("project") else [])
-        + (["--repo-only"] if a.get("repo_only") else []),
-    },
-    "methods": {
+    "cards": {
         "description": "列出/搜索方法卡；给 card 时返回该卡全文和基准分数。只读。",
         "params": {"card": ("string", "卡 id，看全文"),
                    "modality": ("string", "数据类型"), "slot": ("string", "步骤槽位"),
                    "keyword": ("string", "关键词"), "status": ("string", "verified|contract|draft")},
         "required": [],
-        "argv": lambda a: ["methods"] + sum(([f"--{k}", a[k]] for k in ("modality", "slot", "keyword", "status") if a.get(k)), []),
+        "argv": lambda a: ["plan", "cards"] + sum(([f"--{k}", a[k]] for k in ("modality", "slot", "keyword", "status") if a.get(k)), []),
         "read": lambda a: [f"methods/{a['card']}/card.yaml", f"methods/{a['card']}/scores.json"] if a.get("card") else None,
     },
     # ---- 以下两个会写文件，权限设成"每次先问"（bioflow install-agent），只写进 BioFlow 规定的入口 ----
@@ -167,7 +148,7 @@ TOOLS = {
         "params": {"text": ("string", "一句话"), "why": ("string", "发生了什么"),
                    "applies_to": ("string", "数据类型、步骤或卡"),
                    "source": ("string", "run id、file:line、DOI 或 PMID"),
-                   "supersedes": ("string", "可选：替换的经验 id")},
+                   "supersedes": ("string", "可选：被替换的 LESSONS.md 原句")},
         "required": ["text", "why", "applies_to", "source"],
         "argv": lambda a: ["learn", "propose-lesson", a["text"], "--why", a["why"],
                            "--applies-to", a["applies_to"], "--source", a["source"], "--found-by", "antigravity"]
@@ -178,19 +159,21 @@ TOOLS = {
         "params": {"project": P, "text": ("string", "内容"),
                    "due": ("string", "YYYY-MM-DD"), "important": ("boolean", "重要")},
         "required": ["project", "text"],
-        "argv": lambda a: ["note", "todo", a["project"], a["text"]]
+        "argv": lambda a: ["status", "note", "todo", a["project"], a["text"]]
         + (["--due", a["due"]] if a.get("due") else []) + (["--important"] if a.get("important") else []),
     },
 }
 
-# 0.7.2 起不再列出（省模型读的说明），老对话里缓存的工具名还能调：method_card 并进 methods(card=…)；
-# cite_lesson、doctor 用命令行 `bioflow learn cite-lesson`、`bioflow doctor`。下个版本删。
+# 0.61.0 起不再列出（工具面收成上面几个动词），老对话里缓存的工具名还能调一个版本：
+# edits → status(edits)，decisions → decide，gate → review(step=run)，methods → cards。下个版本删。
 OLD_TOOLS = {
-    "method_card": {"required": ["card"], "read": TOOLS["methods"]["read"]},
-    "cite_lesson": {"required": ["lesson_id"],
-                    "argv": lambda a: ["learn", "cite-lesson", a["lesson_id"]]
-                    + (["--project", a["project"]] if a.get("project") else [])
-                    + (["--note", a["note"]] if a.get("note") else [])},
+    "edits": {"required": [], "argv": lambda a: ["status", "edits"] + (["--peek"] if a.get("peek") else [])
+              + ([a["project"]] if a.get("project") else [])},
+    "decisions": {"required": ["project"], "argv": lambda a: ["decide", a["project"]]},
+    "gate": {"required": ["project"], "argv": lambda a: ["review", "gate", a["project"]]
+             + (["--dataset", a["dataset"]] if a.get("dataset") else [])},
+    "methods": {"required": [], "argv": TOOLS["cards"]["argv"], "read": TOOLS["cards"]["read"]},
+    "method_card": {"required": ["card"], "read": TOOLS["cards"]["read"]},
     "doctor": {"required": [],
                "argv": lambda a: ["doctor"] + (["--project", a["project"]] if a.get("project") else [])},
 }

@@ -26,3 +26,15 @@ def test_reimplementation_named_in_methods_text(monkeypatch):
     assert "re-implementation" in draft._cite("x")
     card["implementation"] = {"kind": "wrapper", "package": "R pkg"}
     assert "re-implementation" not in draft._cite("x")
+
+
+def test_omics_skill_card_lists_are_current():
+    assert not methods.sync_skill_cards(write=False), \
+        "run `python -m bioflow dev methods --index` after changing a card (refreshes skills/omics_*.md)"
+
+
+def test_every_card_with_a_modality_is_in_an_omics_skill():
+    listed = "".join((methods.ROOT / "skills" / m["file"]).read_text(encoding="utf-8")
+                     for m in methods.OMICS_SKILLS.values())
+    for c in methods.load_cards():
+        assert f"`{c['id']}`" in listed, c["id"]

@@ -17,13 +17,13 @@ rather than a single file. This is always step 1.
    Show the query to the user in your reply.
 2. **Run intake:**
    ```bash
-   python -m bioflow intake "<topic>" --query '<query>' --require <organ terms, e.g. liver hepat>
+   python -m bioflow plan intake "<topic>" --query '<query>' --require <organ terms, e.g. liver hepat>
    ```
    This creates `projects/<slug>/` with `literature/papers.json`,
    `data/datasets.csv` and a drafted `plan.md`.
 3. **Read the literature and build the 5 + 20 genealogy.** Start by anchoring **≤5 Genesis** mainline papers (any year, not limited to the last 5 years—trace foundational citations from reviews or textbooks to capture *What / Why / How / biological invariant*) plus **~10–20 Spark** branch papers (each adding a new dimension or leaving an explicit gap). Then inspect abstracts and full texts of the recent studies using literature plugins first (`PubMed`, `bioRxiv`, `Consensus` MCP or Antigravity extensions); add any important missed paper to `papers.json` with `found_by`. Fall back to `python -m bioflow pubmed` without plugins. Fill Sections 1 and 2 of `plan.md`, declaring `Objective function`, `Gap design` (Type A Capability vs Type B Cognitive switches across the 9 dimensions), and `Ideal-to-feasible downgrade`. Every mechanism bullet carries a PMID in `papers.json`.
 4. **Screen datasets in 2D (`Readiness × Scientific Leverage`).** Profile every shortlisted series instead of judging by eye:
-   `python -m bioflow profile GSE… GSE… --organism "Mus musculus"`. It reports both the technical readiness `score` (0–100: files, replicates, batch) and `scientific_leverage` (`timecourse`, `perturbation`, `multimodal_paired`, `spatial_structure`, `clinical_extreme` + quadrant).
+   `python -m bioflow plan profile GSE… GSE… --organism "Mus musculus"`. It reports both the technical readiness `score` (0–100: files, replicates, batch) and `scientific_leverage` (`timecourse`, `perturbation`, `multimodal_paired`, `spatial_structure`, `clinical_extreme` + quadrant).
    - Keep datasets with the right model/tissue and `>= 2` biological replicates per comparison group (plus downloadable counts or raw reads if the user accepts realignment).
    - Prioritize `primary_high_leverage` and `high_leverage_needs_prep` (do NOT drop multi-batch/timecourse/perturbation/paired spatial series solely because technical readiness is below 70—use clean single-timepoint `validation_clean` datasets as external validation cohorts rather than the primary discovery core). Fill "Selected datasets" and "Exclusion notes".
 5. **Draft the executable plan.**
@@ -45,13 +45,13 @@ rather than a single file. This is always step 1.
    fill each sample's `condition` from the paper before approval. Check `omics.enrichment.sets` for
    metabolomics (ORA needs named metabolite sets; leave None to skip enrichment).
    `python -m bioflow plan <project> --check` must list only the approval line. For steps
-   no recipe covers, pick cards with `python -m bioflow methods --modality <m> --slot <slot>`;
+   no recipe covers, pick cards with `python -m bioflow plan cards --modality <m> --slot <slot>`;
    if no card fits, say so and propose one (see `skills/learn.md`). Fill sections 4 and 5 of plan.md.
 6. **Stop.** Send the user the plan with a 5 line summary (`plan --check` prints one) and ask
    for approval. Do not download data or run analysis before approval. After approval set
    `status: approved` in plan.yaml and run it: `python -m bioflow run <project> --report`
    (on Colab: `skills/colab.md` step 4c). Then finish every `<!-- AGENT: … -->` in
-   `report/report.md`, run `python -m bioflow report check <project>`, and
+   `report/report.md`, run `python -m bioflow review <project> --step report`, and
    `python -m bioflow report export <project> --to docx`.
 
 ## Quality bar

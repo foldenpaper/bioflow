@@ -24,12 +24,12 @@ cd ~/code/bioflow && git pull
 | 部件 | BioFlow 里的东西 |
 | --- | --- |
 | 引擎 + 循环 | Antigravity（不自己造） |
-| 工具 | `bioflow` 命令行 → `harness/antigravity/scripts/bioflow_mcp.py`（MCP） |
+| 工具 | `bioflow` 命令行的九个动词（status、plan、run、decide、review、report、origin、learn、colab）→ `harness/antigravity/scripts/bioflow_mcp.py`（MCP：status、decide、review、cards + 两个先问的写入工具） |
 | 规则 / 上下文 | `AGENTS.md`、`LESSONS.md`、插件 `rules/AGENTS.md` |
-| 记忆 | `learn brief/dream`、`decisions.yaml`、`progress.md`/`todo.md`、`learn/inbox/` |
-| 技能 / 流程 | `skills/*.md`（安装时和每次开对话时同步进插件） |
-| 安全 / 审批 | `gate`、决策 auto/notify/ask、PreToolUse 硬规则钩子、写入工具先问 |
-| 子 agent | `agents/bioflow-reviewer.md`、`reflect` |
+| 记忆 | 文件本身：`LESSONS.md`、`decisions.yaml`、`progress.md`/`todo.md`、运行记录、`learn/inbox/`；检索和每周复盘交给引擎（0.61.0 删了 SQLite 索引和 dream） |
+| 技能 / 流程 | `skills/*.md`：分析按组学打包（omics_bulk / single_cell / spatial / prot_metab / multiomics，大卡→小卡），通用流程另有几份；安装时同步进插件 |
+| 安全 / 审批 | 决策 auto/notify/ask、PreToolUse 硬规则钩子、写入工具先问；「做完」只认 `review`（gate 等是它的检查项） |
+| 子 agent / 重试 | 交给引擎（0.61.0 删了审稿子 agent 和 reflect 自动重试；结果质量检查留在 `review`） |
 | 状态 / 续跑 | `plan.yaml`、`results/runs/`（provenance）、钩子的对话状态 |
 | 远程执行 | `colab_monitor run --detach` + sidecar 跑完叫醒对话 |
 | 评测 / 观测 | 方法卡 `bench`、`review`、工具日志、出处（origin） |
