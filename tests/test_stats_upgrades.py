@@ -165,7 +165,7 @@ def test_bulk_reversed_contrasts_share_qc_and_pass_report(tmp_path, monkeypatch)
         return loader(*args)
 
     monkeypatch.setattr(recipes_bulk, "load_bulk", counted)
-    out = recipes.run_plan(p, doc, data_dir=tmp_path, reflect=False)
+    out = recipes.run_plan(p, doc, data_dir=tmp_path)
     assert set(out) == {"bulk__forward", "bulk__reverse"} and calls == [1]
     f, r = [pd.read_csv(p / "results/tables" / name / "de.csv").set_index("gene") for name in ("bulk__forward", "bulk__reverse")]
     assert np.allclose(f.log2FoldChange, -r.log2FoldChange, atol=1e-5)
