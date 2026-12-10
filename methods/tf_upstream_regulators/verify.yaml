@@ -1,4 +1,4 @@
-# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, known-answer references.
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, known-answer references.
 # ChEA3 is a web service (no package): the reference is a known-answer check on MSigDB hallmark programs whose
 # regulator is established, judged in bioflow/refdata.py (judge). The homer reference needs HOMER + human-p.
 package: ChEA3 REST API (maayanlab.cloud); HOMER findMotifs.pl (binary)

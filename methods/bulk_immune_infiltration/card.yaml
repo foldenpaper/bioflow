@@ -67,7 +67,7 @@ benchmark:
   why: log2 values handed in as TPM must be refused (the card log-transforms itself)
   pass:
     refused: '== 1'
-tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
 - param: species
   why: "auto guesses from symbol case; set human / mouse when var names are not symbols"
 - param: layer

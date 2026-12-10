@@ -84,7 +84,7 @@ benchmark:
   params: {}
   pass:
     refused: '== 1'
-tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
 - param: alpha
   why: "padj cut-off for disease and drug genes"
 - param: lfc_cut

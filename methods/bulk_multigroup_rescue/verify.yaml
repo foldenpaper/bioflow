@@ -1,4 +1,4 @@
-# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
 package: DESeq2 (through bulk_deseq2), RRHO2 (GitHub), Mfuzz (Bioconductor)
 table: multigroup_rescue
 calls:

@@ -1,4 +1,4 @@
-"""Reference data sets for bioflow verify-official beyond pasilla / airway / fgsea (added 2026-12-10 with the bulk
+"""Reference data sets for bioflow dev verify-official beyond pasilla / airway / fgsea (added 2026-12-10 with the bulk
 cards from the PPT review). Each loader returns an AnnData; verify_official merges DATASETS and DATASET_R.
 
 All files are pinned by commit and SHA-256 and cached under ~/.cache/bioflow/bench_public.
@@ -169,13 +169,13 @@ HALLMARK_TF = {
     "HALLMARK_P53_PATHWAY": ["TP53", "TP63", "TP73"],
 }
 # HOMER known-motif names start with the factor or family; the same programs as motif families
-HALLMARK_MOTIF = {
+HALLMARK_MOTIF = {   # the regulator's own motif family only (no co-factor motifs such as NFY, SP1, ETS)
     "HALLMARK_INTERFERON_ALPHA_RESPONSE": ["ISRE", "IRF", "STAT1", "STAT2", "T1ISRE"],
-    "HALLMARK_E2F_TARGETS": ["E2F", "NFY", "SP1"],
-    "HALLMARK_MYC_TARGETS_V1": ["c-Myc", "Max", "n-Myc", "USF", "CLOCK", "NPAS", "bHLHE40", "MNT", "E-box", "Ronin", "GFY", "YY1", "ETS", "ELK", "NRF"],
-    "HALLMARK_CHOLESTEROL_HOMEOSTASIS": ["SREBP", "SREBF", "NFY", "Sp1"],
+    "HALLMARK_E2F_TARGETS": ["E2F", "TFDP"],
+    "HALLMARK_MYC_TARGETS_V1": ["c-Myc", "Max", "n-Myc", "USF", "bHLHE40", "CLOCK", "NPAS", "MNT", "E-box"],
+    "HALLMARK_CHOLESTEROL_HOMEOSTASIS": ["SREBP", "SREBF"],
     "HALLMARK_HYPOXIA": ["HIF", "HRE", "ARNT"],
-    "HALLMARK_UNFOLDED_PROTEIN_RESPONSE": ["ATF4", "Chop", "ATF6", "XBP1", "CRE", "ATF1", "Atf"],
+    "HALLMARK_UNFOLDED_PROTEIN_RESPONSE": ["ATF4", "Chop", "ATF6", "XBP1", "Atf"],
     "HALLMARK_P53_PATHWAY": ["p53", "p63", "p73"],
 }
 

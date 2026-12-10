@@ -1,4 +1,4 @@
-# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
 package: MCPcounter / mMCPcounter (CIT, GitHub); CIBERSORT.R through immunedeconv (licensed, not in CI)
 table: immune_scores
 calls:

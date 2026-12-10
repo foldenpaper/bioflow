@@ -1,4 +1,4 @@
-# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
 # The numbers come from the three DE cards (each with its own verify.yaml); this card only combines their calls.
 package: DESeq2 + edgeR + limma (Bioconductor), through their BioFlow cards
 table: bulk_de_consensus

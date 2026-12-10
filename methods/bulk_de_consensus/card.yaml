@@ -72,7 +72,7 @@ benchmark:
   params: {treated: IR, reference: Sham}
   pass:
     false_positive_share: '<= 0.01'
-tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
 - param: min_methods
   why: "how many of the methods must agree (default all that ran; 2 of 3 is the looser common choice)"
 - param: lfc_cut

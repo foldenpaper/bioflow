@@ -1,4 +1,4 @@
-# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
 # Needs the STRING download (about 100 MB per species, cached in ~/.cache/bioflow/stringdb or BIOFLOW_STRINGDB_CACHE).
 package: STRINGdb (Bioconductor) + igraph (CRAN)
 table: ppi_nodes

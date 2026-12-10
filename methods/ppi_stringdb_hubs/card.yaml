@@ -61,7 +61,7 @@ benchmark:
   why: fewer than 5 genes pass the selection; a network is refused instead of drawn from 2 genes
   pass:
     refused: '== 1'
-tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
 - param: score_threshold
   why: "STRING combined score cut-off (400 medium, 700 high)"
 - param: network_type

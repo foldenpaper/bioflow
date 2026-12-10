@@ -62,7 +62,7 @@ benchmark:
   why: fewer than 5 genes in every query must be refused
   pass:
     refused: '== 1'
-tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
 - param: direction
   why: "split (up and down separately, default) or all"
 - param: max_genes

@@ -70,7 +70,7 @@ benchmark:
   params: {treated: IR, reference: Sham}
   pass:
     refused: '== 1'
-tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
 - param: quality_weights
   why: "voomWithQualityWeights when one replicate is visibly noisier (keeps it, down-weights it)"
 - param: robust
