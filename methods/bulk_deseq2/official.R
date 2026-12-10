@@ -9,7 +9,8 @@ main <- function(inp, params) {
   coldata$condition <- factor(coldata$condition, levels = c(params$reference, params$treated))
   design <- as.formula(paste("~", paste(c(covs, "condition"), collapse = " + ")))
   dds <- DESeqDataSetFromMatrix(countData = cts, colData = coldata, design = design)
-  dds <- DESeq(dds, quiet = TRUE)
+  multi <- isTRUE(as.integer(params$n_cpus) > 1L)                     # BiocParallel workers (bioflow_bpparam)
+  dds <- if (multi) DESeq(dds, quiet = TRUE, parallel = TRUE, BPPARAM = bioflow_bpparam()) else DESeq(dds, quiet = TRUE)
   res <- results(dds, contrast = c("condition", params$treated, params$reference), alpha = params$alpha)
   tab <- as.data.frame(res)
   shrink_type <- ""

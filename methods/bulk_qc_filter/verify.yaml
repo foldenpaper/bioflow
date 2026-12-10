@@ -1,5 +1,5 @@
 # bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
-# The low-correlation / low-depth sample flags (median - MAD rule) are BioFlow's own QC rule, not a statistic
+# Small cards (parts) are checked when switched on. The low-correlation / low-depth sample flags (median - MAD rule) are BioFlow's own QC rule, not a statistic
 # from a package: they only flag samples for the user, nothing is tested or dropped.
 package: edgeR filterByExpr + DESeq2 vst/plotPCA (Bioconductor)
 calls:
@@ -8,9 +8,14 @@ calls:
     - DESeq2::DESeqDataSetFromMatrix
     - DESeq2::vst | DESeq2::varianceStabilizingTransformation
     - prcomp
+    - hclust
+    - {call: rrcov::PcaGrid, when: bulk_qc.parts~rpca_outlier}
+    - {call: scuttle::perCellQCMetrics, when: bulk_qc.parts~mito}
 paradigm: [raw_integer_counts, samples_kept]
 toy:
-  data: bulk_counts
+  - data: bulk_counts
+  - data: bulk_counts4
+    params: {parts: {rpca_outlier: true}}
 reference:
   - id: pasilla_plotpca
     why: DESeq2 vignette QC PCA (blind vst, plotPCA top 500) on pasilla; PCs agree up to sign

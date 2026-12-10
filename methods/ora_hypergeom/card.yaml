@@ -50,3 +50,10 @@ benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench ora
     pass:
       planted_pathway_top: "== 1"
       random_pathway_called: "== 0"
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: padj
+  why: "FDR cut-off defining the significant genes that enter the test"
+- param: lfc
+  why: "absolute log2 fold change cut-off for those genes"
+- param: min_size
+  why: "smallest set tested"

@@ -1092,7 +1092,7 @@ function cardBlock(c, mode){
   const keys = [...new Set([...Object.keys(c.defaults||{}), ...Object.keys(c.used||{})])];
   const params = keys.length ? `<table class="ptab"><thead><tr><th>参数</th><th>默认</th>${step?"<th>本次使用</th>":""}<th>含义</th></tr></thead><tbody>
     ${keys.map(k=>{ const dv = fmtV(c.defaults?.[k]), uv = c.used ? fmtV(c.used[k]) : "—", chg = c.used && dv !== uv;
-      return `<tr class="${chg?"chg":""}"><td class="k">${esc(k)}</td><td class="v">${esc(dv)}</td>${step?`<td class="v used">${esc(uv)}${chg?" ●":""}</td>`:""}<td class="zh">${esc((!isEn()&&c.params_zh&&c.params_zh[k])||PARAM_ZH[c.id+"."+k]||PARAM_ZH[k]||"")}</td></tr>`;}).join("")}</tbody></table>
+      return `<tr class="${chg?"chg":""}"><td class="k">${esc(k)}${(c.tunable||[]).includes(k)?` <span title="关键可调参数：各课题用过的值见“用过的课题”，命令 bioflow methods --tuning ${esc(c.id)}">★</span>`:""}</td><td class="v">${esc(dv)}</td>${step?`<td class="v used">${esc(uv)}${chg?" ●":""}</td>`:""}<td class="zh">${esc((!isEn()&&c.params_zh&&c.params_zh[k])||PARAM_ZH[c.id+"."+k]||PARAM_ZH[k]||"")}</td></tr>`;}).join("")}</tbody></table>
     ${c.default_notes.length?`<div class="sub" style="font-size:12.5px;margin-top:8px">${c.default_notes.map(esc).join("<br>")}</div>`:""}
     ${step?`<div class="sub note">${c.used?`“本次使用”来自 ${esc(c.used_time)} 的运行记录；● 表示改过默认值。`:"还没有这张卡片的参数记录（升级前跑的步骤只记了方法名），表中为默认值。"}</div>`
           :`<div class="sub note">各课题实际用的值见“用过的课题”。调用时传同名参数即可覆盖默认值：methods.run("${esc(c.id)}", adata, project, 参数=值)。</div>`}`
@@ -1509,6 +1509,9 @@ async function kbMethod(id){
     ${c.has_preview&&!STATIC?`<section class="card sec"><div class="hd"><h2>效果预览 <small>由基准玩具数据按 style.json 绘制</small></h2></div>
       <img class="mprev" src="/api/method/preview?id=${encodeURIComponent(c.id)}" alt="预览">
       ${c.preview_caption?`<div class="sub note">${esc(c.preview_caption)}</div>`:""}</section>`:""}
+    ${(c.parts||[]).length?`<section class="card sec"><div class="hd"><h2>小卡 <small>这张大卡里可单独开关的分析；plan.yaml 该步参数写 parts: {id: false}</small></h2></div>
+      <table class="ptab"><thead><tr><th>小卡</th><th>默认</th><th>内容</th></tr></thead><tbody>
+      ${c.parts.map(x=>`<tr><td class="k">${esc(x.id)}</td><td class="v">${x.required?"必跑":(x.default?"开":"关")}</td><td class="zh" title="${esc(x.title)}">${esc((!isEn()&&c.parts_zh&&c.parts_zh[x.id])||x.title)}</td></tr>`).join("")}</tbody></table></section>`:""}
     ${cardBlock(c, "kb")}`;
 }
 document.addEventListener("click", e => {

@@ -70,6 +70,23 @@ def usage(base, card_id: str) -> list[dict]:
     return sorted(out, key=lambda x: x["updated"] or "", reverse=True)
 
 
+def tuning(base, card_id: str) -> list[dict]:
+    """A card's tunable parameters (card.yaml `tunable`) with the value each project used, so experience with them
+    builds up across projects: [{'param', 'why', 'default', 'used': [{'project', 'dataset', 'value', 'changed'}]}]."""
+    c = M.get(card_id)
+    code_f = c["_dir"] / ("run.R" if c.get("language") == "r" else "run.py")
+    defaults, _ = nb._read_defaults(code_f.read_text(encoding="utf-8")) if code_f.exists() else ({}, [])
+    runs = [u for u in usage(base, card_id) if u.get("params")]
+    out = []
+    for t in c.get("tunable") or []:
+        k = t["param"]
+        d = defaults.get(k)
+        used = [{"project": u["project"], "dataset": u["dataset"], "value": u["params"].get(k, d),
+                 "changed": k in u["params"] and u["params"][k] != d} for u in runs]
+        out.append({"param": k, "why": t.get("why", ""), "default": d, "used": used})
+    return out
+
+
 def index(base) -> dict:
     cards = [c for c in M.load_cards()]
     counts = {}
@@ -111,7 +128,8 @@ def method(base, card_id: str) -> dict:
     d.update({"when_not_to_use": c.get("when_not_to_use"), "pitfalls": c.get("pitfalls") or [],
               "requires": c.get("requires") or {}, "inputs": c.get("inputs") or [], "outputs": c.get("outputs") or [],
               "source": c.get("source") or {}, "review": c.get("review") or {}, "receipts": c.get("receipts") or {}, "benchmark": _bench_detail(c), "defaults": defaults,
-              "default_notes": notes, "code": code,
+              "default_notes": notes, "code": code, "parts": M.parts(c),
+              "tunable": [t.get("param") for t in c.get("tunable") or []],
               "code_path": str(code_f.relative_to(ROOT)) if code_f.exists() else "",
               "card_yaml": (c["_dir"] / "card.yaml").read_text(encoding="utf-8"),
               "used": None, "tables": [], "usage": usage(base, card_id)})

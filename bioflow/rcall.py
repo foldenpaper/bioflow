@@ -39,6 +39,13 @@ for (nm in names(man)) {
 }
 params <- fromJSON(file.path(work, "params.json"), simplifyVector = TRUE)
 if (length(params) == 0) params <- list()
+if (is.null(params$n_cpus)) params$n_cpus <- 1L
+# BiocParallel back end for params$n_cpus workers: forked workers on Linux/macOS, serial on Windows or 1 core
+bioflow_bpparam <- function(n = params$n_cpus) {
+  n <- as.integer(n)
+  if (is.na(n) || n <= 1L || .Platform$OS.type == "windows") return(BiocParallel::SerialParam())
+  BiocParallel::MulticoreParam(workers = n)
+}
 .bioflow_called <- character(0)  # official functions that ran (bioflow verify-official asks for them)
 if (file.exists(file.path(work, "trace.txt"))) {
   for (nm in readLines(file.path(work, "trace.txt"))) {

@@ -59,3 +59,12 @@ preview:
     data: gsea
   - fn: gsea_running_curves
     args: {prefix: gsea}
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: gene_sets
+  why: "collection (hallmark, GO, Reactome, a dict); decides what can be found"
+- param: stat
+  why: "ranking statistic (Wald stat, signed -log10 p, LFC)"
+- param: tmin
+  why: "smallest set tested"
+- param: tmax
+  why: "largest set tested"

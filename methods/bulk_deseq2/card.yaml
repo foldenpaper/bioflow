@@ -80,3 +80,12 @@ preview:
     data: volcano
   - fn: sample_expression
     data: top_genes
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: alpha
+  why: "FDR cut-off for calling genes (also DESeq2 independent filtering target)"
+- param: covariates
+  why: "design terms besides condition (batch, sex, pairing); the biggest lever on the result"
+- param: shrink_lfc
+  why: "apeglm-style LFC shrinkage for ranking and plots; the Wald statistic is unchanged"
+- param: backend
+  why: "auto runs R DESeq2 (the official package) and falls back to PyDESeq2 without R; r or python forces one"

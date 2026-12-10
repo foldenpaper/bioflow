@@ -354,6 +354,7 @@ def static_check(card_id: str, spec: dict | None = None, card: dict | None = Non
     need = {a.partition("::")[0] for item in calls.get("r") or [] for a in _alternatives(item) if "::" in a}
     need -= {"base", "stats", "utils", "methods"}
     have = set((card.get("requires") or {}).get("r_packages") or [])
+    have |= {pk for part in card.get("parts") or [] for pk in (part.get("r_packages") or [])}  # optional small cards
     for pkg in sorted(need - have):
         out.append(Finding("static", "error", "requires", f"R package {pkg} is called but not in requires.r_packages"))
 
@@ -453,10 +454,18 @@ def trace_calls(spec: dict):
 
 
 def _when(cond: str, params: dict | None, uns=None) -> bool:
-    """'shrink_lfc' (truthy) or 'deseq2_backend=r'; several, space-separated, must all hold. Looked up in the
+    """'shrink_lfc' (truthy), 'deseq2_backend=r' or 'bulk_qc.parts~mito'; several, space-separated, must all hold. Looked up in the
     card's parameters, then in the output's uns (where a card records what it resolved, e.g. its backend)."""
     params = params or {}
     for part in str(cond).split():
+        if "~" in part:  # 'bulk_qc.parts~rpca_outlier': value listed under that path of the output's uns
+            path, _, val = part.partition("~")
+            node = uns
+            for k in path.split("."):
+                node = node.get(k) if hasattr(node, "get") else None
+            if node is None or val not in [str(x) for x in node]:
+                return False
+            continue
         key, eq, val = part.partition("=")
         have = params.get(key) if key in params else (uns.get(key) if uns is not None and key in uns else None)
         if eq:
@@ -758,6 +767,8 @@ def _toy(name: str):
     from . import methods, toydata
     if name == "bulk_counts":
         return toydata.make_bulk(n_per_group=3, n_background=300)
+    if name == "bulk_counts4":
+        return toydata.make_bulk(n_per_group=4, n_background=300)
     if name == "bulk_filtered":
         return methods.run("bulk_qc_filter", toydata.make_bulk(n_per_group=3, n_background=300), None)
     if name == "bulk_logcpm":

@@ -67,7 +67,8 @@ def _run_r(sub, p):
                      {"counts": rcall.matrix(counts.T, sub.var_names.astype(str), samples.index, dense=True),
                       "samples": samples},
                      {"treated": str(p["treated"]), "reference": str(p["reference"]), "covariates": covs, "factors": factors,
-                      "alpha": float(p["alpha"]), "shrink_lfc": bool(p.get("shrink_lfc", True))})
+                      "alpha": float(p["alpha"]), "shrink_lfc": bool(p.get("shrink_lfc", True)),
+                      "n_cpus": default_n_cpus(p["n_cpus"], n_features=counts.shape[1])})
     t = res["tables"]["res"].reindex(sub.var_names.astype(str))
     out = t.rename_axis("gene").reset_index()
     out.attrs["backend"] = f"DESeq2 {res['versions'].get('DESeq2', '?')} (R {res['R']})"
