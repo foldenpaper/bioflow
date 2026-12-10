@@ -132,18 +132,15 @@ def moderated_t(
                             "mask": np.isnan(Y).astype(int).tolist(),
                             "design": pd.DataFrame(design, index=rows,
                                                    columns=[f"c{i}" for i in range(design.shape[1])])},
-                           {"coef": int(r_coef)}, packages=("limma",), tag="limma")
+                           {"coef": int(r_coef), "max_df": None if max_total_df is None else float(max_total_df)},
+                           packages=("limma",), tag="limma")
     tt = res["tables"]["tt"].reindex(feats)
-    t = tt["t"].to_numpy(dtype=float)
-    df_total = tt["df_total"].to_numpy(dtype=float)
-    p = tt["P.Value"].to_numpy(dtype=float)
-    if max_total_df is not None:
-        df_total = np.minimum(df_total, float(max_total_df))
-        p = 2 * stats.t.sf(np.abs(t), df_total)
     s0 = float(tt["s2_prior"].iloc[0]) if len(tt) else float("nan")
     d0 = float(tt["df_prior"].iloc[0]) if len(tt) else float("nan")
-    return pd.DataFrame({"log2FoldChange": tt["logFC"].to_numpy(dtype=float), "stat": t, "pvalue": p,
-                         "padj": bh(p), "AveExpr": np.nanmean(Y, axis=0), "df": df_total,
+    # p and BH padj straight from limma topTable (or, with max_df, from the capped df in limma_de.R)
+    return pd.DataFrame({"log2FoldChange": tt["logFC"].to_numpy(dtype=float), "stat": tt["t"].to_numpy(dtype=float),
+                         "pvalue": tt["P.Value"].to_numpy(dtype=float), "padj": tt["adj.P.Val"].to_numpy(dtype=float),
+                         "AveExpr": np.nanmean(Y, axis=0), "df": tt["df_total"].to_numpy(dtype=float),
                          "s2_prior": s0, "d0": d0})
 
 

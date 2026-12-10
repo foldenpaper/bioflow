@@ -103,6 +103,10 @@ Every agent and machine works in its own clone; nobody passes zips or replaces f
   on Colab or Google Drive for Desktop on Mac/Windows, else `~/bioflow_projects`). Raw data and results never go into git.
 - Colors for a category (cell type, condition, cluster) come from the project's
   `palette_lock.json`, so the same cell type has the same color in every figure.
+- A card calls its official package the official way: declare the calls, allowed in-house numerics and usage
+  checks in `methods/<id>/verify.yaml`, never hand-roll a statistic the package provides (BH, p values, model
+  fits). After changing a card's code run `python -m bioflow verify-official <card>` (static + paradigm; CI runs
+  it, and `--gate reference` against the package vignette on pull requests). A failing case is a finding.
 - A `contract` card that you run successfully on real data is not `verified`: only a
   toy-data test in `tests/` with known answers promotes a card.
 - Every `verified` card declares a `benchmark` in card.yaml (toy data with planted truth, and trap data it

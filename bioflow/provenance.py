@@ -452,8 +452,10 @@ def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str
         return None
 
 
-def end_step(project, sid: str | None, status: str, note: str = "", shape=None, obj: dict | None = None) -> None:
-    """Close a step: sweep the files it wrote, write it to steps.jsonl."""
+def end_step(project, sid: str | None, status: str, note: str = "", shape=None, obj: dict | None = None,
+             official: dict | None = None) -> None:
+    """Close a step: sweep the files it wrote, write it to steps.jsonl. `official`: the official functions
+    that ran, their package versions and the paradigm checks (bioflow.verify_official.Guard.record)."""
     if not sid:
         return
     try:
@@ -474,6 +476,8 @@ def end_step(project, sid: str | None, status: str, note: str = "", shape=None, 
         st.update(status=status, ended=now(), seconds=round(time.time() - t0, 1), note=note, shape=shape)
         if obj:
             st["object"] = obj
+        if official:
+            st["official"] = official
         _append(run["dir"] / "steps.jsonl", st)
         if status == "done":
             run["last_step"][st["dataset"]] = sid

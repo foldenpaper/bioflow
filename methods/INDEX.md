@@ -39,7 +39,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
-| *`bulk_deseq2` | verified | official (pydeseq2) | bulk | Bulk RNA-seq differential expression with PyDESeq2 |
+| *`bulk_deseq2` | verified | wrapper (R DESeq2 (Bioconductor) DESeq/results/lfcShrink; PyDESeq2 fallback without R) | bulk | Bulk RNA-seq differential expression with DESeq2 |
 | *`composition_clr_limma` | verified | wrapper (R limma (Bioconductor); BioFlow CLR transform and df cap) | scRNA-seq, snRNA-seq, spatial | Sample-level centered log-ratio composition test |
 | *`limma_moderated_t` | verified | wrapper (R limma (Bioconductor)) | proteomics, metabolomics | Differential abundance with limma-style moderated t (empirical Bayes) |
 | *`pseudobulk_deseq2` | verified | official (pydeseq2 + decoupler) | scRNA-seq, snRNA-seq, spatial | Pseudobulk differential expression with PyDESeq2 |

@@ -1,0 +1,29 @@
+# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
+package: edgeR (Bioconductor)
+table: bulk_de
+calls:
+  r:
+    - edgeR::DGEList
+    - edgeR::filterByExpr
+    - edgeR::normLibSizes | edgeR::calcNormFactors
+    - edgeR::estimateDisp
+    - edgeR::glmQLFit
+    - edgeR::glmQLFTest
+    - edgeR::topTags
+paradigm: [raw_integer_counts, explicit_contrast, replicates, de_table, padj_bh_of_tested, filter_by_expr]
+toy:
+  data: bulk_filtered
+  params: {treated: IR, reference: Sham}
+reference:
+  - id: pasilla_edger_guide
+    why: edgeR User's Guide QL pipeline on pasilla, design ~ type + condition
+    dataset: pasilla
+    before: [bulk_qc_filter]
+    params: {treated: treated, reference: untreated, covariates: [type]}
+    script: ref_edger_qlf_guide.R
+    r_packages: [edgeR]
+    r_params: {condition: condition, treated: treated, reference: untreated, covariates: [type]}
+    checks:
+      - {ours: log2FoldChange, ref: logFC, metric: max_abs_diff, tol: 0.001}
+      - {ours: pvalue, ref: PValue, metric: log10_r, tol: 0.9999}
+      - {ours: padj, ref: FDR, metric: max_abs_diff, tol: 0.000001}

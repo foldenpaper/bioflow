@@ -46,6 +46,15 @@ bioflow_bpparam <- function(n = params$n_cpus) {
   if (is.na(n) || n <= 1L || .Platform$OS.type == "windows") return(BiocParallel::SerialParam())
   BiocParallel::MulticoreParam(workers = n)
 }
+.bioflow_called <- character(0)  # official functions that ran (bioflow verify-official asks for them)
+if (file.exists(file.path(work, "trace.txt"))) {
+  for (nm in readLines(file.path(work, "trace.txt"))) {
+    pf <- strsplit(nm, "::", fixed = TRUE)[[1]]
+    if (length(pf) == 2 && requireNamespace(pf[1], quietly = TRUE))
+      try(suppressMessages(trace(pf[2], where = asNamespace(pf[1]), print = FALSE,
+            tracer = bquote(.bioflow_called <<- c(.bioflow_called, .(nm))))), silent = TRUE)
+  }
+}
 env <- new.env()
 sys.source(card_r, envir = env)
 res <- env$main(inp, params)
@@ -53,7 +62,9 @@ dir.create(file.path(work, "out"), showWarnings = FALSE)
 for (nm in names(res$tables)) write.csv(res$tables[[nm]], file.path(work, "out", paste0(nm, ".csv")))
 pk <- if (is.null(res$packages)) character(0) else res$packages
 vers <- sapply(pk, function(p) as.character(packageVersion(p)))
-writeLines(toJSON(list(values = res$values, versions = as.list(vers),
+tp <- unique(sub("::.*", "", unique(.bioflow_called)))
+vers <- c(vers, sapply(setdiff(tp, names(vers)), function(p) as.character(packageVersion(p))))
+writeLines(toJSON(list(values = res$values, versions = as.list(vers), called = unique(.bioflow_called),
                        R = paste0(R.version$major, ".", R.version$minor)),
                   auto_unbox = TRUE, digits = NA, null = "null", na = "null"),
            file.path(work, "out", "values.json"))
@@ -140,6 +151,10 @@ def run_script(r_path, inputs: dict, params: dict | None = None, *, packages=(),
                 man[name] = {"type": "json", "file": f"in{i}.json"}
         (w / "inputs.json").write_text(json.dumps(man), encoding="utf-8")
         (w / "params.json").write_text(json.dumps(params or {}, default=str), encoding="utf-8")
+        from .verify_official import r_trace_names
+        trace = r_trace_names()
+        if trace:
+            (w / "trace.txt").write_text("\n".join(trace) + "\n", encoding="utf-8")
         (w / "driver.R").write_text(DRIVER, encoding="utf-8")
         r = subprocess.run([rscript_bin(), "--vanilla", str(w / "driver.R"), str(w),
                             str(r_path)],
@@ -149,5 +164,8 @@ def run_script(r_path, inputs: dict, params: dict | None = None, *, packages=(),
         out = w / "out"
         tables = {f.stem: pd.read_csv(f, index_col=0) for f in sorted(out.glob("*.csv"))}
         meta = json.loads((out / "values.json").read_text(encoding="utf-8"))
+        if trace:
+            from .verify_official import r_trace_record
+            r_trace_record(meta.get("called") or [], meta.get("versions") or {})
     return {"tables": tables, "values": meta.get("values") or {}, "versions": meta.get("versions") or {},
-            "R": meta.get("R")}
+            "R": meta.get("R"), "called": meta.get("called") or []}

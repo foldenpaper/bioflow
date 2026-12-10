@@ -34,6 +34,14 @@ jobs:
       - run: ruff check bioflow tests methods
       - run: python -m pytest -q
       - run: python -m bioflow methods --check
+      # official package, official way (methods/<id>/verify.yaml): declared calls, no hand-rolled statistics,
+      # usage paradigm on toy data with the official calls traced
+      - run: python -m bioflow verify-official --strict
+      # the same cards against their package vignettes (pasilla, airway, fgsea example data): pull requests only
+      - if: github.event_name == 'pull_request'
+        run: sudo Rscript -e 'options(Ncpus = 4); install.packages("airway", repos = c("https://bioconductor.org/packages/3.22/data/experiment", "https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org")); stopifnot(requireNamespace("airway"))'
+      - if: github.event_name == 'pull_request'
+        run: python -m bioflow verify-official --gate reference --strict
   cross-os:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     strategy:

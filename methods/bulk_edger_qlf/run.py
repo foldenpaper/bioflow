@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from bioflow import enrich, methods, rcall
+from bioflow import methods, rcall
 from bioflow.methods import require_contrast
 from bioflow.omics import sample_design
 
@@ -65,10 +65,7 @@ def run(adata, project=None, **params):
                         "logCPM": q["logCPM"].to_numpy(dtype=float), "qlf_F": q["F"].to_numpy(dtype=float),
                         "pvalue": q["PValue"].to_numpy(dtype=float)})
     tab["stat"] = np.sign(tab["log2FoldChange"]) * np.sqrt(np.maximum(tab["qlf_F"], 0.0))
-    tested = tab["pvalue"].notna().to_numpy()
-    padj = np.full(len(tab), np.nan)
-    padj[tested] = enrich.bh(tab.loc[tested, "pvalue"].to_numpy(dtype=float))
-    tab["padj"] = padj
+    tab["padj"] = q["FDR"].to_numpy(dtype=float)  # edgeR topTags BH over the genes filterByExpr kept
     tab.attrs["backend"] = f"edgeR {res['versions'].get('edgeR', '?')} (R {res['R']})"
     sub.uns["edger"] = {"common_dispersion": res["values"].get("common_dispersion"),
                         "n_filtered": res["values"].get("n_filtered"), "versions": res["versions"]}
@@ -80,5 +77,6 @@ def run(adata, project=None, **params):
     sub.uns["design"] = formula
     bulk_mod.write_outputs(sub, tab, project, p)
     adata.uns["bulk_de"] = tab
+    adata.uns["edger"] = sub.uns["edger"]
     adata.uns["de_design"] = formula
     return adata

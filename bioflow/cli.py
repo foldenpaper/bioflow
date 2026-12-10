@@ -96,6 +96,17 @@ def main(argv=None):
     b.add_argument("--why", default=""); b.add_argument("--citation", default="")
     b.add_argument("--doi", default=""); b.add_argument("--pmid", default=""); b.add_argument("--repo", default="")
 
+    a = sub.add_parser("verify-official", help="check cards call their official package the official way "
+                       "(static calls, usage paradigm, vignette reference)")
+    a.add_argument("cards", nargs="*", help="card ids (default: every card with methods/<id>/verify.yaml)")
+    a.add_argument("--gate", default="static,paradigm", help="comma list of static, paradigm, reference "
+                   "(reference downloads the vignette data and needs R)")
+    a.add_argument("--only", help="run only this reference case id")
+    a.add_argument("--strict", action="store_true", help="a skipped check (missing R package) counts as a failure")
+    a.add_argument("--verbose", "-v", action="store_true", help="also list the checks that passed")
+    a.add_argument("--json", action="store_true")
+    a.add_argument("--coverage", action="store_true", help="which cards declare their official calls")
+    a.add_argument("--install-hook", action="store_true", help="git pre-commit hook running the static gate")
     a = sub.add_parser("bench", help="score method cards on data with a known answer (methods/<id>/scores.json)")
     a.add_argument("cards", nargs="*", help="card ids (default: every card with a benchmark)")
     a.add_argument("--tier", default="toy,trap", help="comma list of toy, trap, public (public downloads data: Colab)")
@@ -519,6 +530,9 @@ def main(argv=None):
     sub.add_parser("mcp", help="run BioFlow's MCP server on stdio (for any agent harness that speaks MCP)")
 
     args = ap.parse_args(argv)
+    if args.cmd == "verify-official":
+        from . import verify_official
+        sys.exit(verify_official.main(args))
     if args.cmd == "install-agent":
         from . import agent_install
         if args.check:
