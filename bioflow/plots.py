@@ -388,12 +388,19 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
     return _finish(fig, ax, own, project, name or f"{data}_{color}".replace("/", "_"))
 
 
-def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", annotate=False):
-    """Matrix heatmap (rows x columns from the CSV). Strict 1:1 square cells and style.json diverging palette."""
+def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", annotate=False,
+            annot=None, annot_data=None, annot_key="sample", kind=None):
+    """Matrix heatmap (rows x columns from the CSV). Strict 1:1 square cells and style.json diverging palette.
+    annot="condition" (with annot_data, a plot-data table that has annot_key and that column) draws a
+    colour strip above the columns, coloured from the project's palette lock."""
     df = _matrix_df(load_plot_data(project, data))
     fig, ax, own = _start(ax, "single", 55)
     vals = df.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
-    cm = plt.get_cmap(cmap("diverging")).with_extremes(bad=lock()["palettes"].get("empty_group", "#EFEFEF"))
+    kind = kind or "diverging"
+    cm = plt.get_cmap(cmap(kind.removesuffix("_r")))
+    if kind.endswith("_r"):  # e.g. distances: small (similar) = strongest colour
+        cm = cm.reversed()
+    cm = cm.with_extremes(bad=lock()["palettes"].get("empty_group", "#EFEFEF"))
     border = lock()["palettes"].get("grid_border", "#FFFFFF")
     if center is not None:
         lim = float(np.nanmax(np.abs(vals - center))) if np.isfinite(vals).any() else 1.0
@@ -415,14 +422,32 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
     ax.tick_params(length=0)
     for sp in ax.spines.values():
         sp.set_visible(False)
+    if annot and annot_data is not None:
+        meta = load_plot_data(project, annot_data) if isinstance(annot_data, str) else annot_data
+        grp = meta.set_index(meta[annot_key].astype(str))[annot].astype(str)
+        cats = list(dict.fromkeys(grp))
+        pal = palette_lock(project, annot, cats)
+        for j, col in enumerate(df.columns.astype(str)):
+            if col in grp:
+                ax.add_patch(plt.Rectangle((j + 0.06, -0.62), 0.88, 0.42, color=pal[grp[col]], clip_on=False,
+                                           linewidth=0))
+        ax.set_ylim(df.shape[0], -0.7)
+        for c in cats:
+            ax.scatter([], [], marker="s", s=25, color=pal[c], label=c)
+        ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=len(cats), frameon=False,
+                  handletextpad=0.2, columnspacing=0.8, borderaxespad=0.1)
     cb = ax.figure.colorbar(mesh, ax=ax, shrink=0.6, aspect=10, pad=0.03)
     cb.set_label(label, labelpad=2)
     cb.outline.set_linewidth(0.4)
     return _finish(fig, ax, own, project, name or data)
 
 
-def pca(project, data="pca", color="condition", label="sample", ax=None, name=None, title=None):
-    """Samples in PC1/PC2 (axis titles carry the % variance), one labelled dot per biological sample."""
+SHAPES = ("o", "s", "^", "D", "v", "P", "X", "<", ">", "h")
+
+
+def pca(project, data="pca", color="condition", label="sample", ax=None, name=None, title=None, shape=None):
+    """Samples in PC1/PC2 (axis titles carry the % variance), one labelled dot per biological sample.
+    shape= a second column (batch, donor) drawn as marker shapes, so both groupings show at once."""
     df = load_plot_data(project, data)
     fig, ax, own = _start(ax, "single", 60)
     x = next(c for c in df.columns if c.startswith("PC1"))
@@ -430,9 +455,23 @@ def pca(project, data="pca", color="condition", label="sample", ax=None, name=No
     cats = list(dict.fromkeys(df[color].astype(str)))
     pal = palette_lock(project, color, cats)
     ms = lock()["markers"]["strip_size"] * 2.2
+    shapes = {}
+    if shape and shape in df and df[shape].nunique() <= len(SHAPES):
+        shapes = {v: SHAPES[i] for i, v in enumerate(dict.fromkeys(df[shape].astype(str)))}
     for c in cats:
         d = df[df[color].astype(str) == c]
-        ax.scatter(d[x], d[y], s=ms, color=pal[c], linewidths=0.4, edgecolors="white", label=c, zorder=3)
+        if shapes:
+            for v, m in shapes.items():
+                dd = d[d[shape].astype(str) == v]
+                ax.scatter(dd[x], dd[y], s=ms, color=pal[c], marker=m, linewidths=0.4, edgecolors="white", zorder=3)
+            ax.scatter([], [], s=ms, color=pal[c], marker="o", label=c)
+        else:
+            ax.scatter(d[x], d[y], s=ms, color=pal[c], linewidths=0.4, edgecolors="white", label=c, zorder=3)
+    if shapes:
+        na = lock()["palettes"]["na"] if isinstance(lock()["palettes"]["na"], str) else "#9E9E9E"
+        ax.scatter([], [], s=0, label=shape)
+        for v, m in shapes.items():
+            ax.scatter([], [], s=ms, color=na, marker=m, label=v)
     if label and label in df and len(df) <= 12:  # more labels than that only hide the points
         _place_labels(ax, [(r[x], r[y], str(r[label])) for _, r in df.iterrows()],
                       lock()["fonts"]["size_pt"]["annotation"])
@@ -1549,3 +1588,113 @@ def kaplan_meier(project, data, time="time", event="event", group="condition", a
     ax.set(xlabel="Time", ylabel="Survival probability", ylim=(0, 1.05))
     return _finish(fig, ax, own, project, name or data)
 
+
+
+def _sample_order(df, sample="sample", by="condition"):
+    if by in df:
+        return list(df.sort_values(by, kind="stable")[sample].astype(str))
+    return list(df[sample].astype(str))
+
+
+def sample_bars(project, data, value, sample="sample", color="condition", ax=None, name=None, ylabel=None,
+                scale=1.0, median_line=True):
+    """One bar per sample (ordered by condition, coloured from the palette lock), e.g. library size or
+    detected genes. A dashed line marks the median; nothing is flagged."""
+    df = load_plot_data(project, data)
+    fig, ax, own = _start(ax, "single", 50)
+    order = _sample_order(df, sample, color)
+    d = df.set_index(df[sample].astype(str)).loc[order]
+    v = pd.to_numeric(d[value], errors="coerce") * scale
+    cats = list(dict.fromkeys(d[color].astype(str))) if color in d else []
+    pal = palette_lock(project, color, cats) if cats else {}
+    cols = [pal[str(c)] for c in d[color].astype(str)] if cats else None
+    ax.bar(range(len(d)), v.to_numpy(), color=cols, width=0.72, linewidth=0)
+    if median_line:
+        _ref_line(ax, "h", float(np.nanmedian(v)))
+    ax.set_xticks(range(len(d)), order, rotation=90)
+    ax.tick_params(axis="x", length=0)
+    ax.set_xlim(-0.6, len(d) - 0.4)
+    ax.set_ylabel(ylabel or value)
+    return _finish(fig, ax, own, project, name or f"{data}_{value}".replace("/", "_"))
+
+
+def sample_boxes(project, data, sample="sample", color="condition", ax=None, name=None, ylabel="Value",
+                 q=("q05", "q25", "q50", "q75", "q95")):
+    """Distribution of values per sample from stored quantiles (5-25-50-75-95 %): box = IQR, line = median,
+    whiskers = 5 and 95 %. Equal boxes mean the samples are comparable after normalisation."""
+    df = load_plot_data(project, data)
+    fig, ax, own = _start(ax, "single", 50)
+    order = _sample_order(df, sample, color)
+    d = df.set_index(df[sample].astype(str)).loc[order]
+    cats = list(dict.fromkeys(d[color].astype(str))) if color in d else []
+    pal = palette_lock(project, color, cats) if cats else {}
+    lw = lock()["lines"]["data_line_pt"]
+    for i, (_, r) in enumerate(d.iterrows()):
+        c = pal.get(str(r.get(color)), "#808080")
+        lo, q1, med, q3, hi = (float(r[k]) for k in q)
+        ax.vlines(i, lo, q1, color=c, lw=lw)
+        ax.vlines(i, q3, hi, color=c, lw=lw)
+        ax.add_patch(plt.Rectangle((i - 0.3, q1), 0.6, q3 - q1, facecolor=c, edgecolor=c, alpha=0.35, lw=lw))
+        ax.hlines(med, i - 0.3, i + 0.3, color=c, lw=lw * 1.6)
+    ax.set_xticks(range(len(d)), order, rotation=90)
+    ax.tick_params(axis="x", length=0)
+    ax.set_xlim(-0.6, len(d) - 0.4)
+    ax.set_ylabel(ylabel)
+    return _finish(fig, ax, own, project, name or data)
+
+
+def outlier_map(project, data, sample="sample", color="condition", ax=None, name=None, title=None):
+    """Robust PCA outlier map (Hubert, Rousseeuw & Vanden Branden 2005; rrcov plot type 'diagnostic'):
+    score distance against orthogonal distance, dashed lines at the cut-offs; samples past either line
+    are flagged and labelled."""
+    df = load_plot_data(project, data)
+    fig, ax, own = _start(ax, "single", 55)
+    cats = list(dict.fromkeys(df[color].astype(str))) if color in df else ["all"]
+    pal = palette_lock(project, color, cats) if color in df else {"all": "#808080"}
+    ms = lock()["markers"]["strip_size"] * 2.2
+    for c in cats:
+        dd = df[df[color].astype(str) == c] if color in df else df
+        ax.scatter(dd["sd"], dd["od"], s=ms, color=pal[c], linewidths=0.4, edgecolors="white", label=c, zorder=3)
+    _ref_line(ax, "v", float(df["cutoff_sd"].iloc[0]))
+    _ref_line(ax, "h", float(df["cutoff_od"].iloc[0]))
+    out = df[df["outlier"].astype(str).str.lower().isin(["true", "1", "1.0"])]
+    if len(out):
+        _place_labels(ax, [(r["sd"], r["od"], str(r[sample])) for _, r in out.iterrows()],
+                      lock()["fonts"]["size_pt"]["annotation"])
+    ax.set_xlabel("Score distance")
+    ax.set_ylabel("Orthogonal distance")
+    ax.set_xlim(0, max(df["sd"].max(), df["cutoff_sd"].iloc[0]) * 1.15)
+    ax.set_ylim(0, max(df["od"].max(), df["cutoff_od"].iloc[0]) * 1.15)
+    _legend_right(ax, markerscale=1)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data)
+
+
+def sample_metric_strips(project, data, metrics, sample="sample", color="condition", ax=None, name=None):
+    """Per-sample QC numbers as stacked bar strips sharing one sample axis (labels drawn once), e.g.
+    metrics=[("lib_size", "Reads (M)", 1e-6), ("n_detected", "Genes", 1), ("mito_percent", "Mito (%)", 1)].
+    A dashed line marks each metric's median; nothing is flagged."""
+    df = load_plot_data(project, data)
+    metrics = [m for m in metrics if m[0] in df]
+    fig, axes, own = _split_panel(ax, len(metrics), 1, width="single", height_mm=25 * len(metrics))
+    order = _sample_order(df, sample, color)
+    d = df.set_index(df[sample].astype(str)).loc[order]
+    cats = list(dict.fromkeys(d[color].astype(str))) if color in d else []
+    pal = palette_lock(project, color, cats) if cats else {}
+    cols = [pal[str(c)] for c in d[color].astype(str)] if cats else None
+    for i, (sub, (col, lab, scale)) in enumerate(zip(axes, metrics)):
+        v = pd.to_numeric(d[col], errors="coerce").to_numpy(dtype=float) * scale
+        sub.bar(range(len(d)), v, color=cols, width=0.72, linewidth=0)
+        _ref_line(sub, "h", float(np.nanmedian(v)))
+        sub.set_ylabel(lab)
+        sub.set_xlim(-0.6, len(d) - 0.4)
+        sub.yaxis.set_major_locator(plt.MaxNLocator(3))
+        sub.tick_params(axis="x", length=0)
+        if i < len(metrics) - 1:
+            sub.set_xticks([])
+            sub.spines["bottom"].set_visible(False)
+        else:
+            sub.set_xticks(range(len(d)), order, rotation=90)
+    sub.figure.align_ylabels(axes)  # one column of y labels
+    return _finish(fig, axes[0], own, project, name or data)

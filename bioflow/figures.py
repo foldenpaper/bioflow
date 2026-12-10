@@ -220,8 +220,9 @@ def gene_label(gene: str) -> str:
 
 # ---------------- multi-panel layout ----------------
 
-def layout(mosaic: str, width: str = "double", height_mm: float = 120,
-           width_ratios=None, height_ratios=None, letters: bool = True, rows: str = "independent"):
+def layout(mosaic: str, width: str = "double", height_mm: float | None = 120,
+           width_ratios=None, height_ratios=None, letters: bool = True, rows: str = "independent",
+           aspects: dict | None = None, extra_mm: dict | None = None, max_row_mm: float = 75):
     """Create a journal-sized multi-panel figure.
 
     mosaic uses one character per panel and ';' between rows, e.g. "AAB;CDE".
@@ -230,6 +231,13 @@ def layout(mosaic: str, width: str = "double", height_mm: float = 120,
     labels in one row (a dot plot) does not push the margins of panels in other rows;
     width_ratios may then be a list per row. rows="shared" keeps one column grid for all
     rows (use when panels must line up vertically).
+
+    aspects={"A": 1.0, "B": 1.6, ...} (data-area width / height) keeps every panel in its own
+    proportions instead of stretching panels to fill a row: each row gets the height its panels
+    need, a row that cannot fill the page width is left short (white space on the right), and
+    each axes keeps the ratio through set_box_aspect. extra_mm gives a panel's room outside the
+    data area for labels, legends and colorbars (default 16 mm across, 14 mm up and down).
+    height_mm=None (or any value when aspects are given) is then computed from the rows.
     Spacing is solved by matplotlib's constrained layout (legends and colorbars included);
     letters are placed at save time, left of each panel's outermost label.
     Returns (fig, axes_dict).
@@ -237,8 +245,32 @@ def layout(mosaic: str, width: str = "double", height_mm: float = 120,
     apply_style()
     L = lock()
     lay = L["layout"]
-    w_in, h_in = fig_size(width, height_mm)
     row_specs = mosaic.split(";")
+    page_mm = L["figure_width_mm"][width]
+    if aspects:
+        rows = "independent"
+        extra = {k: (v if isinstance(v, (list, tuple)) else (v, 14)) for k, v in (extra_mm or {}).items()}
+        heights, ratios, specs = [], [], []
+        for r in row_specs:
+            chars = [c for c in r if c != "."]
+            ex = [extra.get(c, (16, 14)) for c in chars]
+            asp = [float(aspects.get(c, 1.3)) for c in chars]
+            free = page_mm - sum(e[0] for e in ex) - lay["wspace_mm"] * max(len(chars) - 1, 0)
+            h = min(max_row_mm, free / sum(asp))  # data-area height of this row
+            ws = [a * h + e[0] for a, e in zip(asp, ex)]
+            left = page_mm - sum(ws) - lay["wspace_mm"] * max(len(chars) - 1, 0)
+            spec = list(chars)
+            if left > 4:  # keep proportions: leave the rest of the row empty instead of stretching
+                spec.append(".")
+                ws.append(left)
+            ratios.append(ws)
+            specs.append("".join(spec))
+            heights.append(h + max(e[1] for e in ex))
+        row_specs = specs
+        width_ratios, height_ratios = ratios, heights
+        height_mm = sum(heights) + lay["hspace_mm"] * (len(heights) - 1)
+    height_mm = height_mm or 120
+    w_in, h_in = fig_size(width, height_mm)
     pad = dict(w_pad=lay["margin_mm"] * MM, h_pad=lay["margin_mm"] * MM,
                wspace=lay["wspace_mm"] / L["figure_width_mm"][width])
     if rows == "independent" and len(row_specs) > 1:
@@ -255,10 +287,17 @@ def layout(mosaic: str, width: str = "double", height_mm: float = 120,
                 wr = None
             axd.update(sf.subplot_mosaic([list(r)], empty_sentinel=".", width_ratios=wr))
     else:
+        if width_ratios is not None and len(width_ratios) and isinstance(width_ratios[0], (list, tuple)):
+            width_ratios = width_ratios[0]
         fig, axd = mpl.pyplot.subplot_mosaic(
             [list(r) for r in row_specs], figsize=(w_in, h_in), empty_sentinel=".",
             width_ratios=width_ratios, height_ratios=height_ratios, layout="constrained")
         fig.get_layout_engine().set(**pad, hspace=lay["hspace_mm"] / height_mm)
+    if aspects:
+        for k, a in aspects.items():
+            if k in axd and a:
+                axd[k].set_box_aspect(1 / float(a))
+                axd[k]._bioflow_aspect = float(a)
     order = []
     for ch in "".join(row_specs):
         if ch not in order and ch != ".":

@@ -224,3 +224,25 @@ def test_crossed_tissue_becomes_covariate():
     b = plan._dataset_block(prof, "bulk RNA-seq")
     assert b["params"]["de"]["covariates"] == ["tissue"]
     assert "~ tissue + condition" in b["steps"][1]["why"]
+
+
+def test_layout_aspects_keep_panel_proportions():
+    from bioflow.figures import layout
+    fig, ax = layout("AB;C", aspects={"A": 1.0, "B": 2.0, "C": 1.0})
+    fig.canvas.draw()
+    for k, a in (("A", 1.0), ("B", 2.0), ("C", 1.0)):
+        bb = ax[k].get_window_extent()
+        assert abs(bb.width / bb.height - a) < 0.02
+    # a lone square panel is not stretched across the page: the rest of the row stays empty
+    assert ax["C"].get_window_extent().width < 0.6 * fig.bbox.width
+
+
+def test_bulk_qc_figure_one_panel_per_part(tmp_path):
+    from bioflow import recipes_bulk
+    proj = init_project("qcfig", tmp_path)
+    a = toydata.make_bulk(n_per_group=4, outlier=True, seed=3)
+    methods.run("bulk_qc_filter", a, proj, dataset="toy", parts={"rpca_outlier": True})
+    out = recipes_bulk.bulk_qc_figure(proj, "toy")
+    assert out.with_suffix(".png").exists()
+    pdir = proj / "results/figures/plot_data/toy"
+    assert {"qc_samples.csv", "vst_distribution.csv", "rpca_outlier_map.csv"} <= {p.name for p in pdir.iterdir()}

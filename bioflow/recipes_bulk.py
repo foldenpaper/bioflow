@@ -159,6 +159,40 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
     return gate.guard(project, d, summary, bulk_figure)  # result checks first (bioflow.gate)
 
 
+def bulk_qc_figure(project, ds: str, name: str | None = None) -> Path:
+    """The QC big card on one page: one panel per small card that ran. Every panel keeps its own
+    proportions (layout aspects); nothing is stretched to square up a row."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    qs = pd.read_csv(pd_dir / "qc_samples.csv")
+    n = len(qs)
+    wide = min(max(n * 0.14, 1.0), 2.4)  # per-sample panels widen with the number of samples
+    top = "A" + ("B" if has("biotypes") else "") + "C"
+    bottom = "D" + ("E" if has("sample_distance") else "") + ("F" if has("rpca_outlier_map") else "")
+    aspects = {"A": wide * 0.8, "B": wide, "C": wide, "D": 1.0, "E": 1.0, "F": 1.0}
+    extra = {"A": (16, 24), "B": (26, 24), "C": (14, 24), "D": (26, 12), "E": (24, 26), "F": (22, 12)}
+    fig, ax = layout(f"{top};{bottom}", width="double", aspects=aspects, extra_mm=extra, max_row_mm=45)
+    plots.sample_metric_strips(project, P + "qc_samples",
+                               [("lib_size", "Reads\n(M)", 1e-6), ("n_detected", "Genes\n(k)", 1e-3),
+                                ("mito_percent", "Mito\n(%)", 1)], ax=ax["A"])
+    if "B" in ax:
+        plots.composition(project, P + "biotypes", group="sample", color="biotype", weight="fraction",
+                          ax=ax["B"], ylabel="Share of counts")
+    plots.sample_boxes(project, P + "vst_distribution", ax=ax["C"], ylabel="VST expression")
+    shape = "batch" if "batch" in pd.read_csv(pd_dir / "pca.csv", nrows=1) else None
+    plots.pca(project, P + "pca", ax=ax["D"], shape=shape)
+    if "E" in ax:
+        plots.heatmap(project, P + "sample_distance", ax=ax["E"], center=None, label="Euclidean distance",
+                      annot="condition", annot_data=P + "qc_samples", kind="sequential_r")
+    if "F" in ax:
+        plots.outlier_map(project, P + "rpca_outlier_map", ax=ax["F"])
+    out = Path(project) / "results" / "figures" / (name or f"Figure_QC_{ds}")
+    save_figure(fig, out)
+    return out
+
+
 def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Path:
     from . import plots
 

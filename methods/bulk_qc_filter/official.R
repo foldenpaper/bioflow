@@ -30,7 +30,8 @@ main <- function(inp, params) {
   pk <- c("edgeR", "DESeq2")
   if (isTRUE(params$rpca)) {
     suppressPackageStartupMessages(library(rrcov))
-    out <- hub <- setNames(rep(NA, ncol(cnt0)), colnames(cnt0))
+    out <- hub <- sdist <- odist <- setNames(rep(NA, ncol(cnt0)), colnames(cnt0))
+    cut <- c(NA, NA)
     if (ncol(cnt0) >= params$rpca_min_samples) {
       g <- rowSums(cnt0) >= params$rpca_min_reads
       d2 <- DESeqDataSetFromMatrix(cnt0[g, , drop = FALSE], cd, design = ~ 1)
@@ -38,10 +39,12 @@ main <- function(inp, params) {
                  else if (nrow(d2) >= 1000) vst(d2, blind = TRUE) else varianceStabilizingTransformation(d2, blind = TRUE))
       fit <- PcaGrid(t(m), k = params$rpca_k, crit.pca.distances = params$rpca_crit)
       out[] <- !fit@flag                                      # flag FALSE = outside the robust cut-offs
+      sdist[] <- fit@sd; odist[] <- fit@od; cut <- c(fit@cutoff.sd, fit@cutoff.od)  # the outlier map
       # second opinion, as Chen et al. 2020 ran both: ROBPCA (PcaHubert) with the same k
       hub[] <- !PcaHubert(t(m), k = params$rpca_k, crit.pca.distances = params$rpca_crit)@flag
     }
-    tables$rpca <- data.frame(outlier = out, hubert = hub, row.names = names(out))
+    tables$rpca <- data.frame(outlier = out, hubert = hub, sd = sdist, od = odist, cutoff_sd = cut[1],
+                              cutoff_od = cut[2], row.names = names(out))
     pk <- c(pk, "rrcov")
   }
   subsets <- lapply(params$subsets, function(g) rownames(cnt0) %in% g)

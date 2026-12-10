@@ -120,6 +120,39 @@ def run(adata, project=None, **params):
             pc["batch"] = adata.obs["batch"].astype(str).values
         if "pca" in on:
             save_plot_data(pc, project, "pca")
+        # per-sample numbers and the VST distribution, for the QC figure (reported, never flagged)
+        cond = adata.obs[p["condition_key"]].astype(str).values
+        qs = pd.DataFrame({"sample": adata.obs_names, "condition": cond, "lib_size": lib,
+                           "n_detected": detected, "median_r": mean_r})
+        if "batch" in adata.obs:
+            qs["batch"] = adata.obs["batch"].astype(str).values
+        if frac is not None:
+            for c in frac.columns:
+                qs[c] = frac[c].to_numpy()
+        save_plot_data(qs, project, "qc_samples")
+        qv = np.percentile(vst, [5, 25, 50, 75, 95], axis=1).T
+        save_plot_data(pd.DataFrame({"sample": adata.obs_names, "condition": cond,
+                                     **{k: qv[:, i] for i, k in enumerate(("q05", "q25", "q50", "q75", "q95"))}}),
+                       project, "vst_distribution")
+        if frac is not None:
+            bt = [c for c in frac.columns if c != "mito_percent"]
+            if bt:
+                long = frac[bt].clip(lower=0).copy()
+                long["other_percent"] = (100 - long.sum(axis=1)).clip(lower=0)
+                long = long.reset_index(names="sample").melt("sample", var_name="biotype", value_name="fraction")
+                pretty = {"protein_coding": "Protein coding", "lncrna": "lncRNA", "rrna": "rRNA",
+                          "mt_rrna": "Mt rRNA", "other": "Other"}
+                long["biotype"] = long["biotype"].str.removesuffix("_percent").map(lambda b: pretty.get(b, b))
+                long["fraction"] = long["fraction"] / 100
+                long["condition"] = long["sample"].map(dict(zip(samples, cond)))
+                save_plot_data(long, project, "biotypes")
+        if rp is not None and "sd" in rp and rp["sd"].notna().any():
+            om = rp.reindex(samples)[["sd", "od", "cutoff_sd", "cutoff_od"]].copy()
+            om.insert(0, "sample", samples)
+            om["condition"] = cond
+            om["outlier"] = rpca_out
+            om["hubert"] = hub
+            save_plot_data(om.reset_index(drop=True), project, "rpca_outlier_map")
         if "correlation" in on:
             # samples in the order of the DESeq2 vignette heatmap (dist on the blind VST, hclust complete)
             names = pd.Index([samples[i] for i in order])

@@ -56,6 +56,17 @@ save_figure(fig, proj / "results/figures/Figure1")   # letters a, b, c placed an
 One character per panel, `;` between rows, `.` for empty space. Repeat a character to make
 a panel wider. Keep height <= 247 mm.
 
+**Proportions first (user rule, 2026-12-10).** Never stretch or squash a panel to make a row flush.
+Give each panel its natural shape with `aspects` (data-area width / height) and the room its labels,
+legend or colorbar need with `extra_mm`; `layout` then sizes each row from its panels, leaves a short
+row's right side empty and locks every axes with `set_box_aspect`. The figure height is computed.
+```python
+fig, ax = layout("ABC;DEF", aspects={"A": 1.2, "B": 1.4, "C": 1.4, "D": 1, "E": 1, "F": 1},
+                 extra_mm={"B": (26, 24), "E": (24, 26)}, max_row_mm=45)
+```
+Typical aspects: PCA, UMAP, heatmaps, outlier maps 1.0; per-sample bars or boxes about 0.14 x samples
+(1.0 to 2.4); volcano 1.0-1.2; dot plots by their grid. `recipes_bulk.bulk_qc_figure` is the example.
+
 ## 4. Check, look, fix
 `save_figure` writes `<name>.check.json`. Fix every issue (text overlap, small fonts,
 off-palette colors, grayscale collisions, width, panel letters) and re-save.
@@ -64,8 +75,8 @@ Typical fixes: change the mosaic or height, shorten labels, move legends with `l
 
 What the user checks when looking (see LESSONS.md):
 - Points: dense layers are small and slightly translucent, not blobs; labelled points stay findable.
-- Space: panels in a row are wide and close; no large empty gaps. Give a panel with long
-  labels its own row (`layout` lays rows out independently) or tune `width_ratios` per row.
+- Space: panels sit close; no large gaps inside a row. White space at the end of a short row is
+  fine: each panel keeps its own proportions (`aspects`) rather than being stretched to fill the row.
 - Dot plots: dashed guides between rows and marker blocks.
 - Labels: every data label sits near its point (leader line only when moved), none overlap.
 
