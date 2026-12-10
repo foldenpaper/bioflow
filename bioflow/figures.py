@@ -560,9 +560,14 @@ def save_figure(
             jobs.pop(0)()
     if check:
         issues = check_figure(fig)
+        used, wanted = _font(), lock()["fonts"]["family"][0]
+        if used != wanted:  # metric-compatible fallback: same layout, different letter shapes
+            print(f"[figure check] {stem.name}: font fallback - {wanted} is not installed here, the figure "
+                  f"uses {used}; re-render where {wanted} is installed before judging the look")
         stem.with_suffix(".check.json").write_text(
             json.dumps({
                 "figure": stem.name,
+                "font": used,
                 "panels": [t.get_text() for t in fig.texts if t.get_gid() == "panel_letter"],
                 "style_version": lock()["version"],
                 "ok": not [x for x in issues if not x.startswith("note:")],
