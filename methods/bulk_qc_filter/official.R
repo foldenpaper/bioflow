@@ -27,6 +27,13 @@ main <- function(inp, params) {
                  vst = as.data.frame(t(v)),
                  pcs = as.data.frame(pca$x[, seq_len(k), drop = FALSE]),
                  dist = as.data.frame(as.matrix(dist(t(v)))))
+  # expression distribution per sample (stats::density on the VST, 256 points on one shared grid)
+  rng <- range(v)
+  dens <- lapply(colnames(v), function(sm) {
+    d <- density(v[, sm], n = 256, from = rng[1], to = rng[2])
+    data.frame(sample = sm, x = d$x, y = d$y)
+  })
+  tables$density <- do.call(rbind, dens)
   tables$hclust <- data.frame(m1 = hc$merge[, 1], m2 = hc$merge[, 2], height = hc$height)
   tables$hclust_labels <- data.frame(label = hc$labels, row.names = NULL)
   pk <- c("edgeR", "DESeq2")

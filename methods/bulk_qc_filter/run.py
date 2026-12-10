@@ -138,6 +138,9 @@ def run(adata, project=None, **params):
         save_plot_data(pd.DataFrame({"sample": adata.obs_names, "condition": cond,
                                      **{k: qv[:, i] for i, k in enumerate(("q05", "q25", "q50", "q75", "q95"))}}),
                        project, "vst_distribution")
+        dn = res["tables"]["density"].copy()
+        dn["condition"] = dn["sample"].astype(str).map(dict(zip(samples, cond)))
+        save_plot_data(dn, project, "vst_density")
         if frac is not None:
             bt = [c for c in frac.columns if c != "mito_percent"]
             if bt:

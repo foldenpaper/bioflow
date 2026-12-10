@@ -446,7 +446,7 @@ SHAPES = ("o", "s", "^", "D", "v", "P", "X", "<", ">", "h")
 
 
 def pca(project, data="pca", color="condition", label="sample", ax=None, name=None, title=None, shape=None,
-        x=None, y=None):
+        x=None, y=None, legend=True):
     """Samples in PC1/PC2 (axis titles carry the % variance), one labelled dot per biological sample.
     shape= a second column (batch, donor) drawn as marker shapes, so both groupings show at once."""
     df = load_plot_data(project, data)
@@ -481,7 +481,8 @@ def pca(project, data="pca", color="condition", label="sample", ax=None, name=No
     pad = lambda v: (v.max() - v.min()) * 0.15 + 1e-9  # noqa: E731
     ax.set_xlim(df[x].min() - pad(df[x]), df[x].max() + pad(df[x]))
     ax.set_ylim(df[y].min() - pad(df[y]), df[y].max() + pad(df[y]))
-    _legend_right(ax, markerscale=1)
+    if legend:
+        _legend_right(ax, markerscale=1)
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or f"{data}_{color}".replace("/", "_"))
@@ -1620,7 +1621,7 @@ def sample_bars(project, data, value, sample="sample", color="condition", ax=Non
 
 
 def sample_boxes(project, data, sample="sample", color="condition", ax=None, name=None, ylabel="Value",
-                 q=("q05", "q25", "q50", "q75", "q95")):
+                 q=("q05", "q25", "q50", "q75", "q95"), density=None):
     """Distribution of values per sample from stored quantiles (5-25-50-75-95 %): box = IQR, line = median,
     whiskers = 5 and 95 %. Equal boxes mean the samples are comparable after normalisation."""
     df = load_plot_data(project, data)
@@ -1630,9 +1631,23 @@ def sample_boxes(project, data, sample="sample", color="condition", ax=None, nam
     cats = list(dict.fromkeys(d[color].astype(str))) if color in d else []
     pal = palette_lock(project, color, cats) if cats else {}
     lw = lock()["lines"]["data_line_pt"]
+    dens = load_plot_data(project, density) if density else None
+    ink = plt.rcParams["axes.edgecolor"]
     for i, (_, r) in enumerate(d.iterrows()):
         c = pal.get(str(r.get(color)), lock()["palettes"]["na"])
         lo, q1, med, q3, hi = (float(r[k]) for k in q)
+        if dens is not None:  # violin from the stored density, a narrow box on top
+            dd = dens[dens[sample].astype(str) == str(r[sample])]
+            w = dd["y"].to_numpy(dtype=float)
+            w = 0.42 * w / w.max()
+            ax.fill_betweenx(dd["x"].to_numpy(dtype=float), i - w, i + w, color=c, alpha=0.4, lw=0)
+            bw, bc = 0.09, ink
+            ax.vlines(i, lo, q1, color=bc, lw=lw)
+            ax.vlines(i, q3, hi, color=bc, lw=lw)
+            ax.add_patch(plt.Rectangle((i - bw, q1), 2 * bw, q3 - q1, facecolor=plt.rcParams["axes.facecolor"],
+                                       edgecolor=bc, lw=lw, zorder=3))
+            ax.hlines(med, i - bw, i + bw, color=bc, lw=lw * 1.4, zorder=4)
+            continue
         ax.vlines(i, lo, q1, color=c, lw=lw)
         ax.vlines(i, q3, hi, color=c, lw=lw)
         ax.add_patch(plt.Rectangle((i - 0.3, q1), 0.6, q3 - q1, facecolor=c, edgecolor=c, alpha=0.35, lw=lw))
@@ -1741,4 +1756,27 @@ def dendrogram(project, data, labels, sample="sample", color="condition", ax=Non
     ax.set_xlim(-0.6, n - 0.4)
     ax.set_ylim(0, h.max() * 1.05)
     ax.set_ylabel(ylabel)
+    return _finish(fig, ax, own, project, name or data)
+
+
+def sample_density(project, data, sample="sample", color="condition", ax=None, name=None, xlabel="Value",
+                   legend=True):
+    """One density curve per sample (precomputed, e.g. stats::density), coloured by condition: curves that
+    lie on top of each other mean comparable distributions."""
+    df = load_plot_data(project, data)
+    fig, ax, own = _start(ax, "single", 50)
+    cats = list(dict.fromkeys(df[color].astype(str))) if color in df else []
+    pal = palette_lock(project, color, cats) if cats else {}
+    lw = lock()["lines"]["data_line_pt"]
+    seen = set()
+    for s_, dd in df.groupby(sample, sort=False):
+        c = str(dd[color].iloc[0]) if cats else ""
+        ax.plot(dd["x"], dd["y"], color=pal.get(c, lock()["palettes"]["na"]), lw=lw, alpha=0.9,
+                label=c if c not in seen else None)
+        seen.add(c)
+    ax.set_xlabel(xlabel)
+    ax.set_ylabel("Density")
+    ax.set_ylim(bottom=0)
+    if cats and legend:
+        ax.legend(frameon=False, loc="upper right", handlelength=1.2)
     return _finish(fig, ax, own, project, name or data)

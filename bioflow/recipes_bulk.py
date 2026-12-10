@@ -170,12 +170,12 @@ def bulk_qc_figure(project, ds: str, name: str | None = None) -> Path:
     n = len(qs)
     wide = min(max(n * 0.14, 1.0), 2.4)  # per-sample panels widen with the number of samples
     top = "A" + ("B" if has("biotypes") else "") + "C"
-    mid = "D" + ("EF" if has("sample_embedding") else "")
+    mid = "D" + ("EF" if has("sample_embedding") else "") + ("J" if has("vst_density") else "")
     low = ("G" if has("sample_tree") else "") + ("H" if has("sample_distance") else "") + \
           ("I" if has("rpca_outlier_map") else "")
-    aspects = {"A": wide * 0.8, "B": wide, "C": wide, "D": 1.0, "E": 1.0, "F": 1.0, "G": wide, "H": 1.0, "I": 1.0}
-    extra = {"A": (16, 24), "B": (26, 24), "C": (14, 24), "D": (26, 12), "E": (26, 12), "F": (26, 12),
-             "G": (14, 24), "H": (24, 26), "I": (22, 12)}
+    aspects = {"A": wide * 0.8, "B": wide, "C": wide, "D": 1.0, "E": 1.0, "F": 1.0, "G": wide, "H": 1.0, "I": 1.0, "J": 1.0}
+    extra = {"A": (16, 24), "B": (26, 24), "C": (14, 24), "D": (26, 12), "E": (14, 12), "F": (14, 12),
+             "G": (14, 24), "H": (24, 26), "I": (22, 12), "J": (14, 12)}  # E, F, J share the PCA legend
     fig, ax = layout(";".join(r for r in (top, mid, low) if r), width="double", aspects=aspects, extra_mm=extra,
                      max_row_mm=42)
     plots.sample_metric_strips(project, P + "qc_samples",
@@ -184,12 +184,18 @@ def bulk_qc_figure(project, ds: str, name: str | None = None) -> Path:
     if "B" in ax:
         plots.composition(project, P + "biotypes", group="sample", color="biotype", weight="fraction",
                           ax=ax["B"], ylabel="Share of counts")
-    plots.sample_boxes(project, P + "vst_distribution", ax=ax["C"], ylabel="VST expression")
+    plots.sample_boxes(project, P + "vst_distribution", ax=ax["C"], ylabel="VST expression",
+                       density=P + "vst_density" if has("vst_density") else None)
+    if "J" in ax:
+        plots.sample_density(project, P + "vst_density", ax=ax["J"], xlabel="VST expression",
+                              legend=False)  # colours as in the PCA legend
     shape = "batch" if "batch" in pd.read_csv(pd_dir / "pca.csv", nrows=1) else None
     plots.pca(project, P + "pca", ax=ax["D"], shape=shape)
     if "E" in ax:
-        plots.pca(project, P + "sample_embedding", ax=ax["E"], shape=shape, x="UMAP1", y="UMAP2", label=None)
-        plots.pca(project, P + "sample_embedding", ax=ax["F"], shape=shape, x="tSNE1", y="tSNE2", label=None)
+        plots.pca(project, P + "sample_embedding", ax=ax["E"], shape=shape, x="UMAP1", y="UMAP2", label=None,
+                  legend=False)
+        plots.pca(project, P + "sample_embedding", ax=ax["F"], shape=shape, x="tSNE1", y="tSNE2", label=None,
+                  legend=False)
     if "G" in ax:
         plots.dendrogram(project, P + "sample_tree", P + "sample_tree_labels", ax=ax["G"])
     if "H" in ax:
