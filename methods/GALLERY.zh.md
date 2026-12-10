@@ -85,7 +85,7 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 ### [批量转录组差异表达（DESeq2）](bulk_deseq2/card.zh.yaml) · `bulk_deseq2` · verified
 
-用 PyDESeq2 比较两组样本的基因表达，找出上调、下调的基因；以样本（生物学重复）为单位。
+用 R 官方 DESeq2（没有 R 时退回 PyDESeq2）比较两组样本的基因表达，找出上调、下调的基因；以样本（生物学重复）为单位。
 
 ![bulk_deseq2](bulk_deseq2/preview.png)
 

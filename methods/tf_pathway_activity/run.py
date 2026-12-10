@@ -39,11 +39,16 @@ def run(adata, project=None, **params):
             n_var = int(np.count_nonzero(v.iloc[0].to_numpy(dtype=float)))
             df = max(n_var - 2, 1)
             raw_p = 2.0 * stats.t.sf(np.abs(scores), df=df)
+            # decoupler's own padj is BH of these p values in float32; recomputing BH with scipy from the
+            # float64 p keeps padj >= p exactly (the float32 copy could fall 1e-7 below p and trip the result gate)
+            padj = stats.false_discovery_control(raw_p, method="bh") if len(raw_p) else raw_p
+            assert np.allclose(padj, padj_df.iloc[0].to_numpy(dtype=float), rtol=1e-4, atol=1e-6), \
+                "decoupler ULM padj no longer matches BH of the t-test p values"
             t = pd.DataFrame({
                 "source": es.columns,
                 "score": scores,
                 "pvalue": raw_p,
-                "padj": padj_df.iloc[0].to_numpy(dtype=float),
+                "padj": padj,
             })
             t = t.assign(_a=-t["score"].abs()).sort_values(["padj", "pvalue", "_a"]).drop(columns="_a").reset_index(drop=True)
             res.setdefault(kind, {})[group] = t
