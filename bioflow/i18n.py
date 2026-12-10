@@ -50,13 +50,16 @@ def en_fields(card: dict) -> dict:
         why = str(b.get("why") or "").strip()
         if cid and why:
             bm[cid] = why
-    return {
+    out = {
         "title": str(card.get("title") or "").strip(),
         "when_to_use": str(card.get("when_to_use") or "").strip(),
         "when_not_to_use": str(card.get("when_not_to_use") or "").strip(),
         "pitfalls": [str(x).strip() for x in (card.get("pitfalls") or [])],
         "benchmark": bm,
     }
+    if card.get("parts"):  # only cards with small cards, so other cards keep their fingerprint
+        out["parts"] = {str(x.get("id")): str(x.get("title") or "").strip() for x in card["parts"]}
+    return out
 
 
 def source_hash(card: dict) -> str:
@@ -121,6 +124,8 @@ def localize_card(d: dict, card: dict) -> dict:
                 ]
         out["summary_zh"] = _is_translated(zh.get("summary")) or ""
         out["preview_caption"] = _is_translated(zh.get("preview_caption")) or ""
+        zp = zh.get("parts") if isinstance(zh.get("parts"), dict) else {}
+        out["parts_zh"] = {str(k): str(v) for k, v in zp.items() if _is_translated(str(v))}
         params = zh.get("params")
         out["params_zh"] = (
             {str(k): str(v).strip() for k, v in params.items() if _is_translated(str(v))}
@@ -130,6 +135,7 @@ def localize_card(d: dict, card: dict) -> dict:
         out.setdefault("summary_zh", "")
         out.setdefault("preview_caption", "")
         out.setdefault("params_zh", {})
+        out.setdefault("parts_zh", {})
     out["zh_state"] = state
     return out
 
@@ -321,6 +327,9 @@ def stub(card_or_id) -> Path:
         out["preview_caption"] = cap
     if isinstance(existing.get("params"), dict) and existing["params"]:
         out["params"] = existing["params"]
+    if en.get("parts"):
+        ex_parts = existing.get("parts") if isinstance(existing.get("parts"), dict) else {}
+        out["parts"] = {k: (_is_translated(ex_parts.get(k)) or f"TODO: {v}") for k, v in en["parts"].items()}
 
     fp = d / ZH_FILE
     fp.write_text(yaml.safe_dump(out, allow_unicode=True, sort_keys=False, width=120), encoding="utf-8")

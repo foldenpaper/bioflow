@@ -13,19 +13,22 @@ from bioflow.project import table_path
 
 DEFAULTS = dict(de_key="bulk_de", gene_sets="hallmark", organism="human", stat="stat", tmin=10, tmax=500,
                 top=10, seed=0, prefix="gsea", curves=True, max_curves=12, rank_bins=200,
-                deduplicate_jaccard=None)
+                deduplicate_jaccard=None, n_cpus=None)
 
 
 def _safe(s):
     return str(s).replace(" ", "_").replace("/", "_")
 
 
-def _run_fgsea(v: pd.DataFrame, net: pd.DataFrame, *, tmin: int, tmax: int, seed: int) -> pd.DataFrame:
+def _run_fgsea(v: pd.DataFrame, net: pd.DataFrame, *, tmin: int, tmax: int, seed: int,
+               n_cpus: int | None = None) -> pd.DataFrame:
     stats = pd.DataFrame({"stat": v.iloc[0].to_numpy(dtype=float)}, index=v.columns.astype(str))
     stats = stats[np.isfinite(stats["stat"])]
     sets = net[net["target"].isin(set(stats.index))].groupby("source")["target"].apply(list).to_dict()
     res = rcall.call(methods.get("gsea_prerank"), {"stats": stats, "pathways": sets},
-                     {"min_size": int(tmin), "max_size": int(tmax), "seed": int(seed)})
+                     {"min_size": int(tmin), "max_size": int(tmax), "seed": int(seed),
+                      # many sets are worth forking for; a handful is faster on one core
+                      "n_cpus": methods.default_n_cpus(n_cpus, n_features=10 * len(sets))})
     return res["tables"]["gsea"]
 
 
@@ -38,7 +41,7 @@ def run(adata, project=None, **params):
     for group, de in enrich.de_tables(adata, p["de_key"]).items():
         v = enrich.stat_frame(de, p["stat"])
         net = enrich.match_case(net0, v.columns)[["source", "target"]]
-        fg = _run_fgsea(v, net, tmin=p["tmin"], tmax=p["tmax"], seed=p["seed"])
+        fg = _run_fgsea(v, net, tmin=p["tmin"], tmax=p["tmax"], seed=p["seed"], n_cpus=p["n_cpus"])
         t = pd.DataFrame({
             "set": fg["pathway"].astype(str).to_numpy(),
             "score": fg["NES"].to_numpy(dtype=float),

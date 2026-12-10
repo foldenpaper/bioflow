@@ -77,6 +77,8 @@ def main(argv=None):
     a.add_argument("--index", action="store_true", help="rewrite methods/INDEX.md (one line per card)")
     a.add_argument("--preview", metavar="CARD", help="draw methods/<id>/preview.png from the card's toy case ('all')")
     a.add_argument("--gallery", action="store_true", help="rewrite methods/GALLERY.zh.md (Chinese, for people)")
+    a.add_argument("--tuning", metavar="CARD", help="a card's tunable parameters and the value every project used")
+    a.add_argument("--base", help="projects folder for --tuning (default: $BIOFLOW_PROJECTS / Drive)")
 
     a = sub.add_parser("adhoc", help="temporary ad-hoc code (<topic>/adhoc/<step>/run.py) and card promotion")
     asub = a.add_subparsers(dest="acmd", required=True)
@@ -1147,6 +1149,17 @@ def main(argv=None):
             out = methods.CARDS / "INDEX.md"
             out.write_text(methods.index_markdown(), encoding="utf-8")
             print(f"wrote {out}")
+            return
+        if args.tuning:
+            from pathlib import Path as _Path
+
+            from . import knowledge, project as P
+            base = _Path(args.base) if args.base else P.default_base()
+            for t in knowledge.tuning(base, args.tuning):
+                changed = [u for u in t["used"] if u["changed"]]
+                print(f"{t['param']} (default {t['default']!r}; {len(t['used'])} runs, {len(changed)} changed): {t['why']}")
+                for u in changed:
+                    print(f"    {u['project']}/{u['dataset']}: {u['value']!r}")
             return
         if args.preview or args.gallery:
             from . import preview

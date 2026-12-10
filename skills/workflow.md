@@ -30,6 +30,18 @@ without asking (`skills/baidu.md`).
 Mounting Drive on the VM (`colab drivemount`) needs the user's click, so use it only when no
 `gdrive` remote exists. Generic CLI help: `colab skill`.
 
+Multi-core: every multi-core step takes its worker count from `bioflow.methods.default_n_cpus()` (explicit
+`n_cpus` param, else `BIOFLOW_N_CPUS`, else every available core but one, cgroup quota respected; one core for
+tiny inputs). PyDESeq2 uses it directly; R cards get it as `params$n_cpus` and `bioflow_bpparam()` (BiocParallel
+MulticoreParam, serial on Windows) in `official.R` (fgsea, GSVA). A parallel card must give the same numbers on
+1 and many cores (tests/test_parallel.py).
+
+Big cards and small cards: a slot is a big card (one analysis step); its cards are small cards. A card may list
+`parts` (small analyses inside it, each `default`/`required`); switch them per dataset in plan.yaml with
+`parts: {id: false}` (or a list of ids) in that step's params. Every part calls an official package. `tunable`
+in card.yaml names the key parameters to adjust per project; `bioflow methods --tuning <card>` lists the value
+each project used, so a lesson can be proposed once a pattern shows across projects.
+
 ## Workflow (always in this order)
 
 | Step | Do | Read | Command |

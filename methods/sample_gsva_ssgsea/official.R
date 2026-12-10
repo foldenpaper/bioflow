@@ -10,6 +10,6 @@ main <- function(inp, params) {
     par <- ssgseaParam(X, sets, alpha = params$alpha, normalize = isTRUE(params$ssgsea_norm),
                        minSize = 1, maxSize = Inf)
   }
-  es <- suppressWarnings(gsva(par, verbose = FALSE))
+  es <- suppressWarnings(gsva(par, verbose = FALSE, BPPARAM = bioflow_bpparam()))
   list(tables = list(scores = as.data.frame(t(es))), packages = "GSVA")
 }

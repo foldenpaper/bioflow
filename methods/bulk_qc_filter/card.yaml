@@ -8,7 +8,24 @@ default: true
 language: python
 implementation:
   kind: wrapper
-  package: R edgeR filterByExpr + DESeq2 vst/plotPCA (Bioconductor)
+  package: R edgeR filterByExpr + DESeq2 vst/plotPCA + rrcov PcaGrid + scuttle perCellQCMetrics
+parts:   # small cards of this big QC card; switch in plan.yaml with parts: {id: false}
+- id: depth
+  title: Library size and detected genes (low-depth flag)
+  required: true
+- id: filter
+  title: Expression filter (edgeR filterByExpr)
+  required: true
+- id: pca
+  title: PCA on the DESeq2 VST (plotPCA)
+- id: correlation
+  title: Sample correlation, clustered heatmap and low-correlation flag
+- id: rpca_outlier
+  title: Robust PCA outlier samples within each condition (rrcov PcaGrid; groups of 4 or more)
+  default: false
+  r_packages: [rrcov]
+- id: mito
+  title: Percent of counts on mitochondrial genes and biotypes (scuttle; reported, not flagged)
 when_to_use: Every bulk RNA-seq count matrix (samples x genes, raw integer counts) before differential
   expression. Flags samples with low depth or poor correlation to the rest and drops genes too low to test.
 when_not_to_use: 'Normalized values only (FPKM, TPM, log values): DESeq2 needs raw counts; find the raw
@@ -24,25 +41,34 @@ requires:
   r_packages:
   - edgeR
   - DESeq2
-  r_install: BiocManager::install(c("edgeR", "DESeq2"))
+  - scuttle
+  r_install: BiocManager::install(c("edgeR", "DESeq2", "scuttle")); install.packages("rrcov") for rpca_outlier
 inputs:
 - AnnData, one row per biological sample, .X raw counts, obs['sample'], obs['condition']
 outputs:
 - layers['counts'] (filtered raw counts), layers['log_cpm'], layers['vst'], obsm['X_pca'], obs flags
-- results/tables/qc_summary.csv (one row per sample, with a flag column)
-- plot data pca, sample_correlation
+- results/tables/qc_summary.csv (one row per sample, with a flag column; mito / biotype fractions and sex check
+  when that part runs, robust PCA flag)
+- plot data pca, sample_correlation (stats::hclust order)
 pitfalls:
 - Flagged samples are kept; the recipe raises a notify decision so the user can drop them. Never drop a
   sample silently because it does not fit the hypothesis.
 - PCA is DESeq2 plotPCA (blind VST, 500 most variable genes, prcomp) computed in R; sample correlations use
   the same VST. A strong PC1 split by batch means the batch must enter the DE design.
 - The expression filter is edgeR::filterByExpr itself (group = condition).
+- rpca_outlier runs rrcov::PcaGrid on the VST of each condition separately (Chen et al. 2020 found PcaGrid
+  100 % sensitive and specific on spiked outliers), so a strong treatment effect is not an outlier; conditions
+  under rpca_min_group samples are not judged. Off by default. On BioFlow's toy bulk data (make_bulk, seeds
+  0-9, 4 and 6 per group) it found 20/20 planted outliers but also flagged 26 of 380 clean samples (6.8 %) at
+  the rrcov default crit.pca.distances = 0.975 (3.4 % at 0.999). Turn it on per project and treat its flags
+  as prompts to look, not as grounds to drop.
 - Before v0.56 the PCA and correlations used log2(CPM+1); on weak, small cohorts (an 11-sample real cohort)
   PC1 correlated only 0.66 with plotPCA and one sample was flagged that the VST does not flag. Re-check
   any sample dropped on an old flag.
 source:
   citation: Chen, Lun & Smyth, F1000Research, 2016 (filterByExpr, edgeR QL pipeline); Love, Huber & Anders,
-    Genome Biol, 2014 (DESeq2 PCA QC)
+    Genome Biol, 2014 (DESeq2 PCA QC); Chen et al., BMC Bioinformatics 21:269, 2020, doi 10.1186/s12859-020-03608-0
+    (rrcov PcaGrid outlier samples)
   doi: 10.12688/f1000research.8987.2
   pmid: ''
   repo: https://bioconductor.org/packages/edgeR ; https://bioconductor.org/packages/DESeq2
@@ -66,3 +92,14 @@ preview:
   - fn: heatmap
     data: sample_correlation
     args: {center: null, label: Pearson r}
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: min_count
+  why: "filterByExpr minimum count in the smallest group's worth of samples; lower keeps more low-expressed genes (shallow libraries), higher for deep ones"
+- param: n_top
+  why: "genes by variance behind the PCA and robust PCA (plotPCA default 500); more for subtle designs"
+- param: rpca_k
+  why: "robust PCA components (PcaGrid k); 2 in Chen et al. 2020"
+- param: rpca_crit
+  why: "rrcov crit.pca.distances (default 0.975); higher flags fewer samples"
+- param: nmads
+  why: "how far below the median correlation a sample is flagged"
