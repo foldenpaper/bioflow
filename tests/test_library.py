@@ -1,4 +1,4 @@
-"""Tests for BioFlow Resource Library (bioflow.library, enrich, memory, notebook, HTTP API, CLI)."""
+"""Tests for BioFlow Resource Library (bioflow.library, enrich, notebook, HTTP API, CLI)."""
 from __future__ import annotations
 
 import contextlib
@@ -20,7 +20,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 import pytest
 
-from bioflow import draft, enrich, library, memory, notebook as nb, notebook_server, provenance
+from bioflow import draft, enrich, learn, library, notebook as nb, notebook_server, provenance
 from bioflow.project import ROOT
 
 
@@ -488,57 +488,6 @@ def test_enrich_to_net_library_and_gmt_without_decoupler(tmp_path, monkeypatch):
     net_gmt_str = enrich.to_net(str(gmt))
     assert len(net_gmt_str) == 3
 
-
-# ---------------------------------------------------------------------------
-# 5. memory.build_index + memory.search
-# ---------------------------------------------------------------------------
-
-def test_memory_indexes_library_meta_chinese_files_readme_and_genes(tmp_path):
-    root = _seed_memory_repo(tmp_path)
-    base = tmp_path / "projects"
-    db = tmp_path / "mem.sqlite"
-
-    src = tmp_path / "zh_lib"
-    src.mkdir()
-    (src / "力学附表.gmt").write_text("Stiff_Pathway\tdesc\tYAP1\tPIEZO1\tWWTR1\n", encoding="utf-8")
-    (src / "机械记忆综述.pdf").write_bytes(b"%PDF-1.4\n")
-    library.add_resource(
-        src,
-        base=base,
-        rid="mechano_lib",
-        title="力学信号库",
-        tags=["mechanobiology", "机械记忆"],
-        description="细胞外基质刚度与力学转导基因集",
-    )
-    library.update_resource(
-        "mechano_lib",
-        base=base,
-        readme="# 力学信号库\n\n## 实验笔记\n\n高刚度基质激活 YAP1 核转位与机械记忆。\n",
-    )
-
-    info = memory.build_index(base=base, root=root, db_path=db)
-    assert info["counts"].get("library", 0) >= 3
-
-    # 1) Chinese filename / metadata
-    meta_hits = memory.search("机械记忆综述", kind="library", db_path=db, base=base, root=root, log_lesson_hits=False)
-    assert any(h["source_file"] == "_library/mechano_lib/meta.yaml" for h in meta_hits)
-
-    # 2) README notes
-    readme_hits = memory.search("核转位", kind="library", db_path=db, base=base, root=root, log_lesson_hits=False)
-    assert any(h["source_file"] == "_library/mechano_lib/README.md" for h in readme_hits)
-
-    # 3) Individual gene symbol
-    gene_hits = memory.search("PIEZO1", kind="library", db_path=db, base=base, root=root, log_lesson_hits=False)
-    assert any(
-        h["source_file"] == "_library/mechano_lib/genesets.json"
-        and h["entity_id"] == "mechano_lib/Stiff_Pathway"
-        for h in gene_hits
-    )
-
-
-# ---------------------------------------------------------------------------
-# 6. notebook.list_projects & notebook.sync_projects
-# ---------------------------------------------------------------------------
 
 def test_notebook_ignores_and_preserves_library(tmp_path):
     local = tmp_path / "local"
@@ -1194,10 +1143,6 @@ def test_get_resource_readonly_and_malformed_meta(tmp_path):
         listed = library.list_resources(base=base)
     assert [r["id"] for r in listed] == ["valid_res"]
 
-    with pytest.warns(UserWarning):
-        info = memory.build_index(base=base, root=root, db_path=tmp_path / "mem.sqlite")
-    assert info["counts"].get("library", 0) >= 1
-
 
 def test_refresh_traversal_and_comma_set_names(tmp_path):
     base = tmp_path / "projects"
@@ -1344,18 +1289,18 @@ def test_http_version_sync_overwrite_corrupt_and_edge_errors(tmp_path):
         def _boom(*args, **kwargs):
             raise OSError("unrelated IO failure")
 
-        orig_build = memory.build_index
-        memory.build_index = _boom
+        orig_accept = learn.accept
+        learn.accept = _boom
         try:
             code, _, _ = _http_req(
-                f"{url}/api/memory/index",
+                f"{url}/api/learn",
                 method="POST",
-                body=b"{}",
+                body=b'{"kind": "lesson", "id": "x", "action": "accept"}',
                 headers={"Content-Type": "application/json"},
             )
             assert code == 502
         finally:
-            memory.build_index = orig_build
+            learn.accept = orig_accept
 
 
 def test_cli_bioflow_cli_module_and_error_exits(tmp_path):

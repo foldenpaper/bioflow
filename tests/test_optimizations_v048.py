@@ -1,5 +1,5 @@
 """Tests for v0.48.0 compute/TPU routing, contract checks, gene/ortholog harmonization,
-ORA effect sizes, universe gates, synonym memory recall, figure geometric QA, and 4 new method cards.
+ORA effect sizes, universe gates, figure geometric QA, and 4 new method cards.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import pandas as pd
 import pytest
 import yaml
 
-from bioflow import bench_cases, conclusions, enrich, figures, gate, genes, memory, methods, rules, synthesis
+from bioflow import bench_cases, conclusions, enrich, figures, gate, genes, methods, rules, synthesis
 from bioflow.project import init_project
 
 
@@ -212,27 +212,6 @@ def test_gate_catches_candidate_subset_de_and_biased_ora_background(tmp_path):
     issue_ids = {i["id"] for i in issues}
     assert "de_subset_tested" in issue_ids
     assert "ora_biased_background" in issue_ids
-
-
-def test_memory_bilingual_domain_synonym_expansion(tmp_path):
-    repo = tmp_path / "repo"
-    (repo / "methods").mkdir(parents=True)
-    (repo / "skills").mkdir(parents=True)
-    (repo / "learn").mkdir(parents=True)
-    (repo / "AGENTS.md").write_text("# Rules\n", encoding="utf-8")
-    (repo / "style.json").write_text("{}", encoding="utf-8")
-    (repo / "learn" / "watch.yaml").write_text("topics: []\n", encoding="utf-8")
-    (repo / "LESSONS.md").write_text(
-        "# Lessons\n\n"
-        "- [2026-12-01 · p1] Hepatic snRNA-seq mitochondrial threshold needs MAD. Why: preserve hepatocytes.\n",
-        encoding="utf-8",
-    )
-    db = tmp_path / "mem.sqlite"
-    base = tmp_path / "projects"
-    base.mkdir()
-    # Query uses 'liver' (synonym of hepatic) and '线粒体' (synonym of mitochondrial)
-    hits = memory.search("liver 线粒体", db_path=db, base=base, root=repo, repo_only=True, log_lesson_hits=False)
-    assert any(h["kind"] == "lesson" and "Hepatic" in h["snippet"] for h in hits)
 
 
 def test_figure_check_flags_edge_clipping_and_legend_overlap():

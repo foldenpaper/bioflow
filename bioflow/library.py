@@ -846,15 +846,6 @@ def _default_readme(meta: dict) -> str:
     return "\n".join(lines)
 
 
-def _refresh_memory_if_exists(base=None) -> None:
-    try:
-        from . import memory
-        if memory.default_db_path().exists():
-            memory.build_index(base=base or default_base())
-    except Exception:  # noqa: BLE001
-        pass
-
-
 def _usage_snippets(rid: str, first_set: str = "") -> dict:
     ex_set = first_set or "<SetName>"
     return {
@@ -989,7 +980,6 @@ def refresh_resource(
             geneset_file=geneset_file,
             readme=readme,
         )
-    _refresh_memory_if_exists(base)
     return meta
 
 
@@ -1081,7 +1071,6 @@ def add_resource(
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)
 
-    _refresh_memory_if_exists(base)
     return meta
 
 
@@ -1233,7 +1222,6 @@ def update_resource(
         )
         if readme is not None:
             (rdir / "README.md").write_text(readme, encoding="utf-8")
-    _refresh_memory_if_exists(base)
     return meta
 
 
@@ -1242,7 +1230,6 @@ def delete_resource(rid: str, *, base=None) -> bool:
     rdir = _safe_resource_dir(base, rid)
     with _resource_lock(rdir.parent, rid):
         shutil.rmtree(rdir)
-    _refresh_memory_if_exists(base)
     return True
 
 
