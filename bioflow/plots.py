@@ -445,13 +445,14 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
 SHAPES = ("o", "s", "^", "D", "v", "P", "X", "<", ">", "h")
 
 
-def pca(project, data="pca", color="condition", label="sample", ax=None, name=None, title=None, shape=None):
+def pca(project, data="pca", color="condition", label="sample", ax=None, name=None, title=None, shape=None,
+        x=None, y=None):
     """Samples in PC1/PC2 (axis titles carry the % variance), one labelled dot per biological sample.
     shape= a second column (batch, donor) drawn as marker shapes, so both groupings show at once."""
     df = load_plot_data(project, data)
     fig, ax, own = _start(ax, "single", 60)
-    x = next(c for c in df.columns if c.startswith("PC1"))
-    y = next(c for c in df.columns if c.startswith("PC2"))
+    x = x or next(c for c in df.columns if c.startswith("PC1"))  # x= / y= for UMAP or t-SNE coordinates
+    y = y or next(c for c in df.columns if c.startswith("PC2"))
     cats = list(dict.fromkeys(df[color].astype(str)))
     pal = palette_lock(project, color, cats)
     ms = lock()["markers"]["strip_size"] * 2.2
@@ -468,7 +469,7 @@ def pca(project, data="pca", color="condition", label="sample", ax=None, name=No
         else:
             ax.scatter(d[x], d[y], s=ms, color=pal[c], linewidths=0.4, edgecolors="white", label=c, zorder=3)
     if shapes:
-        na = lock()["palettes"]["na"] if isinstance(lock()["palettes"]["na"], str) else "#9E9E9E"
+        na = lock()["palettes"]["na"]
         ax.scatter([], [], s=0, label=shape)
         for v, m in shapes.items():
             ax.scatter([], [], s=ms, color=na, marker=m, label=v)
@@ -1630,7 +1631,7 @@ def sample_boxes(project, data, sample="sample", color="condition", ax=None, nam
     pal = palette_lock(project, color, cats) if cats else {}
     lw = lock()["lines"]["data_line_pt"]
     for i, (_, r) in enumerate(d.iterrows()):
-        c = pal.get(str(r.get(color)), "#808080")
+        c = pal.get(str(r.get(color)), lock()["palettes"]["na"])
         lo, q1, med, q3, hi = (float(r[k]) for k in q)
         ax.vlines(i, lo, q1, color=c, lw=lw)
         ax.vlines(i, q3, hi, color=c, lw=lw)
@@ -1650,7 +1651,7 @@ def outlier_map(project, data, sample="sample", color="condition", ax=None, name
     df = load_plot_data(project, data)
     fig, ax, own = _start(ax, "single", 55)
     cats = list(dict.fromkeys(df[color].astype(str))) if color in df else ["all"]
-    pal = palette_lock(project, color, cats) if color in df else {"all": "#808080"}
+    pal = palette_lock(project, color, cats) if color in df else {"all": lock()["palettes"]["na"]}
     ms = lock()["markers"]["strip_size"] * 2.2
     for c in cats:
         dd = df[df[color].astype(str) == c] if color in df else df
@@ -1698,3 +1699,46 @@ def sample_metric_strips(project, data, metrics, sample="sample", color="conditi
             sub.set_xticks(range(len(d)), order, rotation=90)
     sub.figure.align_ylabels(axes)  # one column of y labels
     return _finish(fig, axes[0], own, project, name or data)
+
+
+def dendrogram(project, data, labels, sample="sample", color="condition", ax=None, name=None,
+               ylabel="Euclidean distance"):
+    """Sample tree from an R hclust (merge/height as stored by the card), drawn top-down with
+    leaf dots coloured by condition. Branch heights are the clustering distances."""
+    tree = load_plot_data(project, data)
+    lab = load_plot_data(project, labels)
+    fig, ax, own = _start(ax, "single", 50)
+    n = len(lab)
+    merge = tree[["m1", "m2"]].to_numpy(dtype=int)
+    h = tree["height"].to_numpy(dtype=float)
+    # leaf order of R's hclust: walk the last merge depth-first, left then right
+    def leaves(k):
+        out = []
+        for m in merge[k]:
+            out += [-m - 1] if m < 0 else leaves(m - 1)
+        return out
+    order = leaves(len(merge) - 1)
+    pos = {leaf: i for i, leaf in enumerate(order)}
+    lw = lock()["lines"]["data_line_pt"]
+    ink = plt.rcParams["axes.edgecolor"]
+    xy = {}
+    def node(m):
+        return (pos[-m - 1], 0.0) if m < 0 else xy[m - 1]
+    for k, (a, b) in enumerate(merge):
+        (xa, ya), (xb, yb) = node(a), node(b)
+        ax.plot([xa, xa, xb, xb], [ya, h[k], h[k], yb], color=ink, lw=lw, solid_capstyle="butt")
+        xy[k] = ((xa + xb) / 2, h[k])
+    names = lab[sample].astype(str).to_numpy()
+    cats = list(dict.fromkeys(lab[color].astype(str))) if color in lab else []
+    pal = palette_lock(project, color, cats) if cats else {}
+    ms = lock()["markers"]["strip_size"] * 2.2
+    for leaf, i in pos.items():
+        c = pal.get(str(lab[color].iloc[leaf]), lock()["palettes"]["na"]) if cats else lock()["palettes"]["na"]
+        ax.scatter([i], [0], s=ms, color=c, zorder=3, linewidths=0.4, edgecolors="white", clip_on=False)
+    ax.set_xticks(range(n), [names[l] for l in order], rotation=90)
+    ax.tick_params(axis="x", length=0)
+    ax.spines["bottom"].set_visible(False)
+    ax.set_xlim(-0.6, n - 0.4)
+    ax.set_ylim(0, h.max() * 1.05)
+    ax.set_ylabel(ylabel)
+    return _finish(fig, ax, own, project, name or data)

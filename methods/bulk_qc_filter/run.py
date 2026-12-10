@@ -20,7 +20,8 @@ from bioflow.project import table_path
 
 DEFAULTS = dict(sample_key="sample", condition_key="condition", min_count=10, min_total_count=15,
                 n_top=500, n_pcs=5, rpca_k=2, rpca_crit=0.975, rpca_min_reads=10, rpca_transform="rlog",
-                rpca_min_samples=6, parts=None)
+                rpca_min_samples=6, tsne_perplexity=30, umap_neighbors=15, umap_min_dist=0.1, seed=0,
+                n_cpus=None, parts=None)
 CHROM_COLS = ("chromosome", "chrom", "chr", "seqnames", "seqname")
 MITO_CHROMS = {"MT", "M", "CHRM", "CHRMT"}
 BIOTYPE_COLS = ("gene_biotype", "gene_type", "biotype")
@@ -60,7 +61,10 @@ def run(adata, project=None, **params):
                                               index=samples)},
                      {**{k: p[k] for k in ("min_count", "min_total_count", "n_top", "n_pcs", "rpca_k", "rpca_crit",
                                             "rpca_min_reads", "rpca_transform", "rpca_min_samples")},
-                      "rpca": "rpca_outlier" in on, "subsets": subsets})
+                      "tsne_perplexity": p["tsne_perplexity"], "umap_neighbors": p["umap_neighbors"],
+                      "umap_min_dist": p["umap_min_dist"], "seed": p["seed"],
+                      "n_cpus": methods.default_n_cpus(p["n_cpus"], n_features=10_000),
+                      "rpca": "rpca_outlier" in on, "embed": "embedding" in on, "subsets": subsets})
     keep = res["tables"]["keep"]["keep"].reindex(adata.var_names.astype(str)).fillna(False).astype(bool).to_numpy()
     adata = adata[:, keep].copy()
     adata.X = X[:, keep]
@@ -146,6 +150,14 @@ def run(adata, project=None, **params):
                 long["fraction"] = long["fraction"] / 100
                 long["condition"] = long["sample"].map(dict(zip(samples, cond)))
                 save_plot_data(long, project, "biotypes")
+        emb = res["tables"].get("embedding")
+        if emb is not None:
+            e = emb.reindex(samples).reset_index(drop=True)
+            e.insert(0, "sample", samples)
+            e["condition"] = cond
+            if "batch" in adata.obs:
+                e["batch"] = adata.obs["batch"].astype(str).values
+            save_plot_data(e, project, "sample_embedding")
         if rp is not None and "sd" in rp and rp["sd"].notna().any():
             om = rp.reindex(samples)[["sd", "od", "cutoff_sd", "cutoff_od"]].copy()
             om.insert(0, "sample", samples)
@@ -161,4 +173,10 @@ def run(adata, project=None, **params):
                            project, "sample_correlation")
             D = res["tables"]["dist"].reindex(index=names, columns=names)
             save_plot_data(D.round(4), project, "sample_distance")
+            hc = res["tables"]["hclust"]
+            save_plot_data(pd.DataFrame({"m1": hc["m1"].astype(int), "m2": hc["m2"].astype(int),
+                                         "height": hc["height"].astype(float)}), project, "sample_tree")
+            lab = res["tables"]["hclust_labels"]["label"].astype(str)
+            save_plot_data(pd.DataFrame({"sample": lab, "condition": [dict(zip(samples, cond))[x] for x in lab]}),
+                           project, "sample_tree_labels")
     return adata

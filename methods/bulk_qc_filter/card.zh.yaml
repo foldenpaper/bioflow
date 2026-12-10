@@ -1,4 +1,4 @@
-source_hash: ba25493e4f63
+source_hash: de0625fd7bed
 title: 批量转录组样本质控与 PCA
 summary: 过滤低表达基因，检查测序深度和样本间相关性，找出离群样本，并画 PCA。
 when_to_use: 所有 bulk RNA-seq 原始整数计数矩阵（样本 × 基因）在做差异表达前的第一步质控。报告测序深度、检出基因数和样本间相关性，标出稳健 PCA 离群样本，并过滤掉表达量过低而无法检验的基因。
@@ -11,6 +11,7 @@ pitfalls:
 - rpca_outlier 按 Chen 等 2020 的流程：总 reads 不少于 rpca_min_reads 的基因、DESeq2 blind rlog、全部样本一起、rrcov::PcaGrid k = 2。在他们的数据（GSE120279）上 PcaGrid 和 PcaHubert 标出同样两个样本，与论文一致；若让 PcaGrid 自己选 k（k = 12）则对不上，所以 k 固定。在
   BioFlow 的模拟 bulk 数据上（make_bulk，种子 0–9，每组 4 和 6 个）它找出 20/20 个植入的离群样本，180 个正常样本误标 1 个；旧的分组内 VST 前 500 基因做法误标 6.8%。样本少于 rpca_min_samples 时不判。样本超过约 50 个时 rlog 很慢，改用 rpca_transform vst。标记只是提醒去看，不是删样本的依据。默认关闭：在
   airway 这份干净数据上（4 个供体 × 地塞米松/对照）它标出了 8 个样本中的 2 个（SRR1039509 两种方法都标，SRR1039517 只有 PcaGrid 标），多半是供体和处理两层结构需要不止两个主成分。
+- UMAP（uwot::umap）和 t-SNE（Rtsne::Rtsne）用的是和 PCA 相同的基因。样本少时它们比 PCA 多不了什么信息：t-SNE 的 perplexity 上限是 (n − 1) / 3，UMAP 的 n_neighbors 上限是 n − 1，8 个样本时布局只靠 2 个或 7 个邻居，换随机种子就会变；组间距离请看 PCA。几十个样本以上才有意义；少于 6 个样本不画。
 - PcaHubert（ROBPCA）和 PcaGrid 一起跑作为第二意见，标记里会写两者是否一致。是否标记只由 PcaGrid 决定：在模拟数据上 PcaHubert 只找出 10/20 个植入离群样本（误标 6/180），要求两者都标会让灵敏度减半（10/20，误标 0/180），任一标就标又会多出误报（20/20，误标 7/180）。只有 PcaGrid 标出的样本，删之前更要仔细看。
 - v0.56 之前 PCA 和相关性用的是 log2(CPM+1)：在信号弱、样本少的真实数据上（11 个样本）PC1 和 plotPCA 的相关只有 0.66，还多标了一个 VST 下不会被标的样本。凡是按旧提醒删过的样本都要复核。
 benchmark:
@@ -22,10 +23,13 @@ params:
   rpca_k: 稳健 PCA 的主成分数（PcaGrid k；Chen 等 2020 用 2）
   rpca_crit: 稳健 PCA 的判定分位数（rrcov 默认 0.975，越高标得越少）
   rpca_transform: 稳健 PCA 前的转换：rlog（Chen 等 2020）；大样本用 vst，rlog 太慢
+  tsne_perplexity: t-SNE 邻域大小（Rtsne 默认 30，上限 (n − 1) / 3）
+  umap_neighbors: UMAP 邻域大小（uwot 默认 15，上限 n − 1）
 parts:
   depth: 测序深度与检出基因数（只报告，不标记）
   filter: 低表达基因过滤（edgeR filterByExpr）
   pca: 基于 DESeq2 VST 的 PCA（plotPCA）
-  correlation: 样本距离热图（DESeq2 vignette，blind VST 上的距离）与相关性中位数（只报告）
+  correlation: 样本聚类树和样本距离热图（DESeq2 vignette，blind VST 上的距离），相关性中位数只报告
+  embedding: 样本的 UMAP 和 t-SNE（uwot、Rtsne；≥6 个样本）
   rpca_outlier: 稳健 PCA 离群样本（rrcov PcaGrid，Chen 等 2020 流程；≥6 个样本）
   mito: 线粒体基因与各基因类型的计数占比（scuttle；只报告，不标记）

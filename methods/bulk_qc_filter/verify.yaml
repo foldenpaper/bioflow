@@ -11,6 +11,8 @@ calls:
     - dist
     - hclust
     - {call: DESeq2::rlog | DESeq2::vst | DESeq2::varianceStabilizingTransformation, when: bulk_qc.parts~rpca_outlier}
+    - {call: Rtsne::Rtsne, when: bulk_qc.parts~embedding}
+    - {call: uwot::umap, when: bulk_qc.parts~embedding}
     - {call: rrcov::PcaGrid, when: bulk_qc.parts~rpca_outlier}
     - {call: rrcov::PcaHubert, when: bulk_qc.parts~rpca_outlier}
     - {call: scuttle::perCellQCMetrics, when: bulk_qc.parts~mito}
