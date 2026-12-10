@@ -26,7 +26,7 @@ def bulk(tmp_path_factory):
 def test_bulk_qc_flags_planted_outlier(bulk):
     proj, a = bulk
     q = pd.read_csv(proj / "results/tables/qc_summary.csv").set_index("sample")
-    assert "low correlation" in q.loc["Sham_1", "flag"]
+    assert "robust PCA outlier" in q.loc["Sham_1", "flag"]
     assert q.drop("Sham_1")["flag"].fillna("").eq("").all()
     assert a.uns["bulk_qc"]["genes_after"] < a.uns["bulk_qc"]["genes_before"]
     assert (proj / "results/figures/plot_data/pca.csv").exists()

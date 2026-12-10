@@ -52,8 +52,8 @@ def test_parts_enabled_rules():
     ids = [x["id"] for x in methods.parts(card)]
     assert {"depth", "filter", "pca", "correlation", "rpca_outlier", "mito"} <= set(ids)
     default = methods.parts_enabled(card)
-    assert "rpca_outlier" not in default and "pca" in default
-    assert "rpca_outlier" in methods.parts_enabled(card, {"rpca_outlier": True})
+    assert "rpca_outlier" in default and "pca" in default
+    assert "rpca_outlier" not in methods.parts_enabled(card, {"rpca_outlier": False})
     assert "pca" not in methods.parts_enabled(card, {"pca": False})
     assert set(methods.parts_enabled(card, ["mito"])) == {"depth", "filter", "mito"}  # required parts stay
     with pytest.raises(ValueError):
@@ -66,9 +66,24 @@ def test_bulk_qc_parts_call_official_packages():
         pytest.skip("R packages for bulk_qc_filter not installed")
     a = toydata.make_bulk(n_per_group=4, outlier=True, seed=2)
     a.var_names = ["MT-CO1"] + list(a.var_names[1:])
-    r = methods.run("bulk_qc_filter", a, parts={"rpca_outlier": True})
+    r = methods.run("bulk_qc_filter", a)
     assert "robust PCA outlier" in r.obs.loc["Sham_1", "qc_flag"]
     assert (r.obs["mito_percent"] >= 0).all() and r.obs["mito_percent"].max() > 0
     assert set(r.uns["bulk_qc"]["versions"]) >= {"rrcov", "scuttle"}
-    off = methods.run("bulk_qc_filter", a, parts={"mito": False})
-    assert "mito_percent" not in off.obs and "robust" not in "".join(off.obs["qc_flag"])
+    assert r.obs["heatmap_order"].sort_values().tolist() == list(range(r.n_obs))
+    off = methods.run("bulk_qc_filter", a, parts={"mito": False, "rpca_outlier": False})
+    assert "mito_percent" not in off.obs and "".join(off.obs["qc_flag"]) == ""
+
+
+def test_bulk_qc_mito_from_chromosome():
+    from bioflow import rcall, toydata
+    if rcall.missing(["edgeR", "DESeq2", "rrcov", "scuttle"]):
+        pytest.skip("R packages for bulk_qc_filter not installed")
+    a = toydata.make_bulk(n_per_group=4, seed=2)
+    a.var["chromosome"] = ["MT"] * 3 + ["1"] * (a.n_vars - 3)  # Ensembl-style ids carry no MT- prefix
+    r = methods.run("bulk_qc_filter", a, parts={"rpca_outlier": False})
+    X = np.asarray(a.X, dtype=float)
+    mt = np.arange(a.n_vars) < 3
+    mt |= a.var_names.str.upper().str.startswith("MT-")  # symbol rule still applies
+    expect = 100 * X[:, mt].sum(1) / X.sum(1)
+    assert np.allclose(r.obs["mito_percent"].to_numpy(), expect)

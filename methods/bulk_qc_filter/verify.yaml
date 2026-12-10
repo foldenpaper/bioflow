@@ -1,21 +1,23 @@
 # bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
-# Small cards (parts) are checked when switched on. The low-correlation / low-depth sample flags (median - MAD rule) are BioFlow's own QC rule, not a statistic
-# from a package: they only flag samples for the user, nothing is tested or dropped.
-package: edgeR filterByExpr + DESeq2 vst/plotPCA (Bioconductor)
+# Small cards (parts) are checked when switched on. Depth, detected genes, median correlation and mito/biotype
+# percentages are reported as numbers only; the one sample flag is the rrcov robust PCA call.
+package: edgeR filterByExpr + DESeq2 vst/plotPCA + rrcov PcaGrid + scuttle perCellQCMetrics (Bioconductor, CRAN)
 calls:
   r:
     - edgeR::filterByExpr
     - DESeq2::DESeqDataSetFromMatrix
     - DESeq2::vst | DESeq2::varianceStabilizingTransformation
     - prcomp
+    - dist
     - hclust
+    - {call: DESeq2::rlog | DESeq2::vst | DESeq2::varianceStabilizingTransformation, when: bulk_qc.parts~rpca_outlier}
     - {call: rrcov::PcaGrid, when: bulk_qc.parts~rpca_outlier}
     - {call: scuttle::perCellQCMetrics, when: bulk_qc.parts~mito}
 paradigm: [raw_integer_counts, samples_kept]
 toy:
   - data: bulk_counts
   - data: bulk_counts4
-    params: {parts: {rpca_outlier: true}}
+    params: {parts: {rpca_outlier: false, mito: false}}
 reference:
   - id: pasilla_plotpca
     why: DESeq2 vignette QC PCA (blind vst, plotPCA top 500) on pasilla; PCs agree up to sign
@@ -38,3 +40,34 @@ reference:
     r_params: {condition: condition}
     checks:
       - {metric: same_rows, tol: 1.0}
+  - id: pasilla_heatmap
+    why: DESeq2 vignette sample-to-sample heatmap (dist on the blind vst, pheatmap's complete-linkage clustering) puts the samples in the same order
+    dataset: pasilla
+    table: obs
+    script: ref_qc_vignette.R
+    ref_table: heat
+    r_packages: [edgeR, DESeq2]
+    r_params: {condition: condition}
+    checks:
+      - {ours: heatmap_order, ref: heatmap_order, metric: max_abs_diff, tol: 0}
+  - id: gse120279_rpca
+    why: Chen et al. 2020's real data (GSE120279, EGL, 6 WT vs 6 SnoN KO); with their protocol PcaGrid and PcaHubert flag the same two samples, as the paper reports
+    dataset: gse120279
+    table: obs
+    script: ref_rpca_chen.R
+    ref_table: rpca
+    r_packages: [DESeq2, rrcov]
+    params: {parts: {rpca_outlier: true}}
+    checks:
+      - {ours: rpca_outlier, ref: grid, metric: max_abs_diff, tol: 0}
+      - {ours: rpca_outlier, ref: hubert, metric: max_abs_diff, tol: 0}
+  - id: airway_mito
+    why: percent of counts on chromosome MT genes, the OSCA way (scuttle perCellQCMetrics subsets) on airway's Ensembl ids
+    dataset: airway
+    table: obs
+    script: ref_qc_mito.R
+    ref_table: mito
+    r_packages: [scuttle]
+    params: {parts: {mito: true}}
+    checks:
+      - {ours: mito_percent, ref: mito_percent, metric: max_abs_diff, tol: 1.0e-9}
