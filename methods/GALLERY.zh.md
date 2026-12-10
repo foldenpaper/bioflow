@@ -11,7 +11,7 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 ![bulk_qc_filter](bulk_qc_filter/preview.png)
 
-左：PCA（基准里故意放了一个离群样本 Sham_1）；右：样本间相关性热图。
+左：PCA（基准里故意放了一个离群样本 Sham_1）；右：样本间相关性热图（按 DESeq2 vignette 的距离聚类排序）。
 
 ### [左删失缺失值填补（MinProb 或半最小值）](impute_left_censored/card.zh.yaml) · `impute_left_censored` · verified
 
