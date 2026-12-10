@@ -1,0 +1,17 @@
+source_hash: deeab2949e8f
+title: 对照 / 模型 / 给药三组挽救分析（挽救率、RRHO2、Mfuzz 模式）
+when_to_use: bulk RNA-seq 有正常对照、未处理的疾病模型和给药模型（如 NC / Model / Drug）时：药物逆转了哪些疾病基因、逆转多少、整个排序签名是否方向相反，以及差异基因沿哪些表达形状变化（升高后回落、升高后保持……）。
+when_not_to_use: 两组设计（用差异分析卡）；多点剂量或时间序列（用专门的时序模型）；给药组没有可比的未处理模型组。
+pitfalls:
+- 挽救率 = 被挽救基因 / 疾病基因，被挽救指给药 vs 模型显著且方向与模型 vs 对照相反。它是描述性比例，没有零模型：必须同时给出计数、alpha 和 lfc_cut。
+- recovery_pct 超过 100 表示越过了对照水平；模型倍数小时它很嘈杂，所以只在疾病基因上汇总（卡片已这样做）并优先用中位数。
+- RRHO2 没有整个象限的 p 值；它给出的是图上最大的 -log10 超几何 p，未校正（与 vignette 一样 multipleTesting none）。挽救体现在 ud 和 du 象限。
+- 三组均值上的 Mfuzz 最多只有几种真实形状；聚类数多了只会把同一形状拆开。结果依赖随机种子（已固定）和 m（默认 mestimate）。
+benchmark:
+  rescue_planted: 每组 4 个；40 个疾病基因，药物把其中 20 个拉回对照水平
+  rescue_null_drug: 药物没有任何作用（给药组 = 模型组）；挽救率必须接近 0
+  rescue_requires_roles: 未指定 control / model / drug 时必须拒绝，不能按水平顺序猜
+parts:
+  rescue: 疾病基因的挽救率和恢复百分比（无官方包，是两张差异表上的算术）
+  rrho2: RRHO2 秩秩超几何重叠：模型 vs 对照 对 给药 vs 模型
+  mfuzz: 组均值表达（对照 -> 模型 -> 给药）的 Mfuzz 软聚类

@@ -1,0 +1,242 @@
+"""Benchmark cases for the bulk cards added after the PPT review (2026-12-10): limma-voom, three-method consensus,
+immune infiltration, multi-group rescue patterns, PPI hubs and upstream transcription factors.
+
+Imported at the end of bioflow/bench_cases.py, so the cases register in the same REGISTRY.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from . import toydata
+from .bench_cases import _background_fp, _de_share, _run, case
+
+BULK_ALL = toydata.BULK_UP + toydata.BULK_DOWN
+
+
+def _planted_de_scores(de: pd.DataFrame) -> dict:
+    t = de.set_index("gene")
+    lfc_err = abs(t.loc[toydata.BULK_UP, "log2FoldChange"].median() - toydata.BULK_LFC)
+    exclude = BULK_ALL + list(toydata.CELL_TYPES["Neutrophil"])
+    return {"planted_recall": _de_share(de, BULK_ALL), "median_lfc_error": float(lfc_err),
+            "background_false_positive_share": _background_fp(de, exclude)}
+
+
+# ---------------------------------------------------------------- limma-voom
+@case("voom_planted_de", packages=("anndata",))
+def voom_planted_de(params, workdir, cache):
+    """4 vs 4 bulk counts with planted up/down genes, limma-voom in R."""
+    a = _run("bulk_qc_filter", toydata.make_bulk(n_per_group=4), workdir)
+    a = _run("bulk_limma_voom", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
+    return _planted_de_scores(a.uns["bulk_de"])
+
+
+@case("voom_null", packages=("anndata",))
+def voom_null(params, workdir, cache):
+    """Null bulk counts (same data as bulk_null): limma-voom must keep FDR calibrated."""
+    a = toydata.make_bulk(n_per_group=4, lfc=0.0, same_composition=True, seed=21)
+    a = _run("bulk_qc_filter", a, workdir)
+    a = _run("bulk_limma_voom", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
+    de = a.uns["bulk_de"]
+    return {"false_positive_share": float((de["padj"].fillna(1) < 0.05).mean())}
+
+
+@case("voom_refuses_log_values", packages=("anndata",))
+def voom_refuses_log_values(params, workdir, cache):
+    """log CPM passed where counts belong must be refused."""
+    a = _run("bulk_qc_filter", toydata.make_bulk(n_per_group=3), workdir)
+    a.layers["counts"] = np.asarray(a.layers["log_cpm"], dtype=float)
+    try:
+        _run("bulk_limma_voom", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
+    except ValueError as err:
+        return {"refused": float("counts" in str(err))}
+    return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- three-method consensus
+@case("consensus_planted_de", packages=("anndata",))
+def consensus_planted_de(params, workdir, cache):
+    """4 vs 4 bulk counts with planted genes; consensus of DESeq2, edgeR and limma-voom."""
+    a = _run("bulk_qc_filter", toydata.make_bulk(n_per_group=4), workdir)
+    a = _run("bulk_de_consensus", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
+    t = a.uns["bulk_de_consensus"].set_index("gene")
+    exclude = BULK_ALL + list(toydata.CELL_TYPES["Neutrophil"])
+    bg = t.drop(exclude, errors="ignore")
+    bg = bg[bg.index.str.startswith("Gene")]
+    return {"planted_recall": float((t.loc[BULK_ALL, "consensus"] != 0).mean()),
+            "background_false_positive_share": float((bg["consensus"] != 0).mean())}
+
+
+@case("consensus_null", packages=("anndata",))
+def consensus_null(params, workdir, cache):
+    """Null bulk counts: the three methods must not agree on noise."""
+    a = toydata.make_bulk(n_per_group=4, lfc=0.0, same_composition=True, seed=21)
+    a = _run("bulk_qc_filter", a, workdir)
+    a = _run("bulk_de_consensus", a, workdir, **{"treated": "IR", "reference": "Sham", **params})
+    t = a.uns["bulk_de_consensus"]
+    return {"false_positive_share": float((t["consensus"] != 0).mean())}
+
+
+# ---------------------------------------------------------------- immune infiltration
+MCP_GENES = ("https://raw.githubusercontent.com/ebecht/MCPcounter/b6eac73e91c246fcff0bb1a5c68a816cd588fc48/"
+             "Signatures/genes.txt", "408f6c5d02c8f9bd2f1599c598367881853520934f8ce398a4886a8b296922bb")
+
+
+def _mcp_markers() -> pd.DataFrame:
+    from .bench_cases import _fetch_public_bench
+    f = _fetch_public_bench("mcpcounter_genes.txt", *MCP_GENES)
+    t = pd.read_csv(f, sep="\t", dtype=str)
+    return t.rename(columns={"HUGO symbols": "gene", "Cell population": "population"})[["gene", "population"]]
+
+
+def _immune_toy(n: int = 12, seed: int = 5):
+    """Human-symbol TPM mixtures: each MCP-counter population's markers scale with its planted abundance."""
+    import anndata as ad
+    rng = np.random.default_rng(seed)
+    mk = _mcp_markers()
+    pops = sorted(mk["population"].unique())
+    ab = pd.DataFrame(rng.uniform(0.05, 1.0, (n, len(pops))), columns=pops,
+                      index=[f"S{i + 1}" for i in range(n)])
+    bg = [f"BG{i}" for i in range(500)]
+    genes = list(mk["gene"]) + bg
+    X = rng.lognormal(2.0, 1.0, (n, len(genes)))  # background TPM
+    for j, (g, pop) in enumerate(zip(mk["gene"], mk["population"])):
+        X[:, j] = 200 * ab[pop].to_numpy() * rng.lognormal(0, 0.15, n) + rng.lognormal(0, 0.5, n)
+    obs = pd.DataFrame({"sample": ab.index, "condition": ["A", "B"] * (n // 2)}, index=ab.index)
+    a = ad.AnnData(X, obs=obs)
+    a.var_names = genes
+    a.var_names_make_unique()
+    a.layers["tpm"] = a.X.copy()
+    return a, ab
+
+
+@case("immune_mcp_planted", packages=("anndata", "scipy"))
+def immune_mcp_planted(params, workdir, cache):
+    """MCP-counter scores against planted abundances (human symbols, 12 samples)."""
+    from scipy.stats import spearmanr
+    a, ab = _immune_toy()
+    a = _run("bulk_immune_infiltration", a, workdir, **{"species": "human", **params})
+    s = a.uns["immune_scores"]
+    rs = []
+    for pop in ab.columns:
+        x = s[s["cell_type"] == pop].set_index("sample")["score"].reindex(ab.index)
+        if x.notna().sum() > 3:
+            rs.append(spearmanr(x, ab[pop])[0])
+    return {"median_spearman": float(np.median(rs)) if rs else 0.0}
+
+
+@case("immune_refuses_log_values", packages=("anndata",))
+def immune_refuses_log_values(params, workdir, cache):
+    """log2 values in the TPM layer must be refused."""
+    a, _ = _immune_toy(n=6)
+    a.layers["tpm"] = np.log2(a.layers["tpm"] + 1)
+    try:
+        _run("bulk_immune_infiltration", a, workdir, **{"species": "human", **params})
+    except ValueError as err:
+        return {"refused": float("linear-scale" in str(err))}
+    return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- control / model / drug rescue
+ROLES = {"control": "Control", "model": "Model", "drug": "Drug"}
+
+
+def _rescue_run(rescue: bool, params, workdir):
+    from .refdata import make_three_group
+    a = make_three_group(rescue=rescue)
+    a = _run("bulk_qc_filter", a, workdir)
+    return a, _run("bulk_multigroup_rescue", a, workdir, **{**ROLES, "parts": {"mfuzz": False}, **params})
+
+
+@case("rescue_planted", packages=("anndata",))
+def rescue_planted(params, workdir, cache):
+    """40 disease genes, 20 brought back to control by the drug: rescue rate 0.5."""
+    a, out = _rescue_run(True, params, workdir)
+    t = out.uns["multigroup_rescue"].set_index("gene")
+    truth = a.var["truth"].reindex(t.index)
+    called = t["rescued"] == 1
+    planted = truth == "rescued"
+    s = out.uns["multigroup_summary"]
+    return {"rescue_rate_error": abs(float(s["rescue_rate"]) - 0.5),
+            "rescued_recall": float(called[planted].mean()),
+            "rescued_precision": float(planted[called].mean()) if called.any() else 0.0}
+
+
+@case("rescue_null_drug", packages=("anndata",))
+def rescue_null_drug(params, workdir, cache):
+    """The drug arm equals the model arm: nothing is rescued."""
+    _, out = _rescue_run(False, params, workdir)
+    r = out.uns["multigroup_summary"]["rescue_rate"]
+    return {"rescue_rate": float(r) if r == r else 0.0}
+
+
+@case("rescue_requires_roles", packages=("anndata",))
+def rescue_requires_roles(params, workdir, cache):
+    """No control / model / drug given: refuse instead of guessing from level order."""
+    from .refdata import make_three_group
+    a = _run("bulk_qc_filter", make_three_group(), workdir)
+    try:
+        _run("bulk_multigroup_rescue", a, workdir, **params)
+    except ValueError as err:
+        return {"refused": float("control, model and drug" in str(err))}
+    return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- PPI hubs (needs the STRING download)
+PROTEASOME = [f"PSMA{i}" for i in range(1, 8)] + [f"PSMB{i}" for i in range(1, 8)] + \
+    [f"PSMC{i}" for i in range(1, 7)] + [f"PSMD{i}" for i in range(1, 5)]
+UNRELATED = ["ADAMTS9", "CDH23", "SLC22A6", "KCNJ16", "TAS2R4", "OR2T4", "MUC16", "CCDC168", "ZNF781", "TTLL6",
+             "SPATA31A1", "C1orf87", "FAM83B", "LRRIQ1", "CFAP47", "DNAH8", "USH2A", "PKHD1L1", "TMEM132D",
+             "SLC6A18", "KRTAP5-1", "CNTNAP4", "PCDHB2", "OTOP1", "GPR149", "NLRP7", "SPEM2", "TEX15", "CDHR4",
+             "RBM44", "OR4C6", "ZFP57", "LRP1B", "CSMD3", "FAT3", "TRPM1", "ABCA13", "CUBN", "HMCN1", "SYNE2"]
+
+
+@case("ppi_known_complex", packages=("anndata",))
+def ppi_known_complex(params, workdir, cache):
+    """Proteasome subunits mixed with unrelated genes: hubs must be the subunits, in one component."""
+    import anndata as ad
+    a = ad.AnnData(np.zeros((1, 1)))
+    a = _run("ppi_stringdb_hubs", a, workdir, **{"genes": PROTEASOME + UNRELATED, "species": "human", **params})
+    n = a.uns["ppi_nodes"].set_index("gene")
+    hubs = a.uns["ppi"]["hubs"]
+    comp = n.loc[[g for g in PROTEASOME if g in n.index], "component"]
+    return {"hub_precision": float(np.mean([h in PROTEASOME for h in hubs])) if hubs else 0.0,
+            "complex_in_one_component": float(comp.nunique() == 1 and len(comp) >= 20)}
+
+
+@case("ppi_refuses_tiny_list", packages=("anndata",))
+def ppi_refuses_tiny_list(params, workdir, cache):
+    """Only 2 genes: refuse."""
+    import anndata as ad
+    a = ad.AnnData(np.zeros((1, 1)))
+    try:
+        _run("ppi_stringdb_hubs", a, workdir, **{"genes": ["TP53", "MDM2"], **params})
+    except ValueError as err:
+        return {"refused": float("only 2 genes" in str(err))}
+    return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- upstream TFs
+ISG = ["IFIT1", "IFIT2", "IFIT3", "ISG15", "MX1", "MX2", "OAS1", "OAS2", "OAS3", "OASL", "RSAD2", "IFI44",
+       "IFI44L", "IFI6", "IFI27", "IRF7", "XAF1", "HERC5", "IFIH1", "BST2", "USP18", "CMPK2", "EPSTI1"]
+
+
+@case("tf_chea3_interferon", packages=("anndata", "requests"))
+def tf_chea3_interferon(params, workdir, cache):
+    """Interferon-stimulated genes: STAT1/2 or IRF must lead ChEA3."""
+    import anndata as ad
+    a = _run("tf_upstream_regulators", ad.AnnData(np.zeros((1, 1))), workdir,
+             **{"genes": ISG, "species": "human", "parts": ["chea3"], **params})
+    t = a.uns["tf_regulators"]
+    t = t[t["library"] == "Integrated--meanRank"].sort_values("Rank").head(5)
+    return {"expected_tf_in_top5": float(t["TF"].str.match(r"^(STAT[12]|IRF\d)$").any())}
+
+
+@case("tf_refuses_tiny_list", packages=("anndata",))
+def tf_refuses_tiny_list(params, workdir, cache):
+    import anndata as ad
+    try:
+        _run("tf_upstream_regulators", ad.AnnData(np.zeros((1, 1))), workdir, **{"genes": ["STAT1", "IRF7"], **params})
+    except ValueError as err:
+        return {"refused": float("fewer than 5" in str(err))}
+    return {"refused": 0.0}

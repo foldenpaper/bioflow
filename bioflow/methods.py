@@ -33,6 +33,8 @@ SLOTS = {
     "15_spatial_genes": "Spatially variable genes",
     "16_subtyping": "Molecular subtypes: consensus clustering and template prediction",
     "17_phenotype_link": "Linking bulk phenotypes or outcomes to single-cell subpopulations",
+    "18_multigroup": "Three-group designs (control / model / drug): rescue, rank-rank overlap, expression patterns",
+    "19_network": "Protein-protein interaction networks and hub genes",
     "23_multiomics": "Multi-omics and multimodal integration",
     "24_docking": "Molecular docking and structure-based screening",
 }

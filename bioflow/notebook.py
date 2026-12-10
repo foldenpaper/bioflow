@@ -36,6 +36,8 @@ STEPS = [
     ("15_spatial_genes", "空间可变基因"),
     ("16_subtyping", "分子分型"),
     ("17_phenotype_link", "表型关联细胞"),
+    ("18_multigroup", "三组比较"),
+    ("19_network", "蛋白互作网络"),
     ("14_survival", "生存分析"),
     ("23_multiomics", "多组学整合"),
     ("24_docking", "分子对接"),

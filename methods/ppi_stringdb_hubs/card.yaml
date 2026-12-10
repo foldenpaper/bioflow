@@ -1,0 +1,76 @@
+id: ppi_stringdb_hubs
+title: STRING protein-protein interaction network and hub genes (STRINGdb + igraph)
+slot: 19_network
+modalities:
+- bulk
+- proteomics
+- scRNA-seq
+status: verified
+default: true
+language: python
+implementation:
+  kind: wrapper
+  package: R STRINGdb (Bioconductor) map/get_interactions + igraph degree/betweenness/closeness/eigen_centrality
+when_to_use: >
+  A DE gene list (bulk, pseudobulk or proteomics; human, mouse or rat) whose products may work together: the STRING
+  network among them and the most connected genes (hubs) as candidates for follow-up, as in the usual
+  "PPI + hub genes" figure.
+when_not_to_use: >
+  As evidence that a hub drives the phenotype (STRING mixes text mining, co-expression and experiments; degree
+  favours well-studied genes); gene lists of fewer than about 20 genes; species STRING does not cover.
+requires:
+  packages:
+  - anndata
+  r_packages:
+  - STRINGdb
+  - igraph
+  r_install: BiocManager::install("STRINGdb"); install.packages("igraph")
+inputs:
+- AnnData with a DE table in uns['bulk_de'] (gene, padj, log2FoldChange) or an explicit genes=[...] list
+outputs:
+- uns['ppi_nodes'] (gene, degree, betweenness, closeness, eigen_centrality, component, hub_rank, is_hub, log2FoldChange), uns['ppi_edges'] (from, to, combined_score), uns['ppi']
+- tables ppi_nodes.csv, ppi_edges.csv; plot data ppi_nodes, ppi_edges (for a network figure or Cytoscape import)
+pitfalls:
+- "cytoHubba's MCC (and MNC, DMNC) exist only as a Cytoscape plug-in, with no R or Python package, so this card
+  does not compute them; it ranks hubs by an igraph centrality (degree by default). Do not write MCC in the methods
+  unless the network was exported to Cytoscape and ranked there."
+- "STRING score_threshold 400 is medium confidence (STRING's default); 700 is high. Report the version (12.0), the
+  threshold and network_type (full or physical)."
+- "The first run downloads about 100 MB per species from STRING (cached); offline machines need the cache copied in."
+- "Gene symbols map through STRING aliases; unmapped genes drop out (uns['ppi'] n_input vs n_mapped)."
+source:
+  citation: Szklarczyk et al., Nucleic Acids Res 2023 (STRING v12); Csardi & Nepusz, InterJournal 2006 (igraph)
+  doi: 10.1093/nar/gkac1000
+  pmid: '36370105'
+  repo: https://bioconductor.org/packages/STRINGdb
+receipts:
+  test: methods/ppi_stringdb_hubs/verify.yaml (STRINGdb vignette diff_exp_example1); bench ppi_known_complex
+  verified_on: '2026-12-10: R 4.3.3, STRINGdb 2.14.3, igraph 1.5 (cloud sandbox), STRING v12.0'
+  versions: {}
+benchmark:
+- case: ppi_known_complex
+  tier: toy
+  why: >
+    the 26S proteasome subunits (PSMA1-7, PSMB1-7, PSMC1-6, PSMD1-4) mixed with 40 random housekeeping-free genes;
+    the proteasome subunits must form one dense module and take all top-10 hub places
+  pass:
+    hub_precision: '>= 0.9'
+    complex_in_one_component: '== 1'
+- case: ppi_refuses_tiny_list
+  tier: trap
+  why: fewer than 5 genes pass the selection; a network is refused instead of drawn from 2 genes
+  pass:
+    refused: '== 1'
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: score_threshold
+  why: "STRING combined score cut-off (400 medium, 700 high)"
+- param: network_type
+  why: "full (functional) or physical interactions only"
+- param: hub_by
+  why: "centrality that ranks hubs (degree, betweenness, closeness, eigen_centrality)"
+- param: n_hubs
+  why: "how many hubs to report"
+- param: max_genes
+  why: "cap on DE genes sent to STRING (most significant first)"
+- param: lfc_cut
+  why: "|log2FC| a DE gene must reach to enter the network"

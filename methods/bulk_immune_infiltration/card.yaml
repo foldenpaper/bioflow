@@ -1,0 +1,80 @@
+id: bulk_immune_infiltration
+title: Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, CIBERSORT)
+slot: 12_composition
+modalities:
+- bulk
+status: verified
+default: false
+language: python
+implementation:
+  kind: wrapper
+  package: R MCPcounter / mMCPcounter (GitHub, CIT); CIBERSORT.R (licensed, user-supplied) via immunedeconv
+parts:   # small cards of this big composition card; switch in plan.yaml with parts: {id: false}
+- id: mcpcounter
+  title: MCP-counter abundance scores (human MCPcounter, mouse mMCPcounter)
+  r_packages: [MCPcounter, mMCPcounter]
+- id: cibersort
+  title: CIBERSORT fractions with LM22 (license files supplied by the user)
+  default: false
+when_to_use: >
+  Bulk RNA-seq (or array) of tissue where immune or stromal infiltration differs between groups, e.g. model vs
+  drug vs control. MCP-counter scores compare one cell type across samples (human and mouse); CIBERSORT gives
+  within-sample fractions of 22 human immune subsets.
+when_not_to_use: >
+  Comparing two cell types inside one sample with MCP-counter (its scores are not on a shared scale); sorted or
+  single-cell data; CIBERSORT LM22 on mouse data without a mouse signature matrix; log-scale input (the card
+  log-transforms itself).
+requires:
+  obs:
+  - sample
+  packages:
+  - anndata
+  r_packages: []
+  r_install: remotes::install_github(c("ebecht/MCPcounter/Source", "cit-bioinfo/mMCP-counter")); CIBERSORT.R + LM22.txt from cibersort.stanford.edu; optional remotes::install_github("omnideconv/immunedeconv")
+inputs:
+- AnnData (samples x genes) with a linear-scale layer (layers['tpm'] preferred, else CPM from layers['counts']), gene symbols as var_names or in var[gene_symbol_key]
+outputs:
+- uns['immune_scores'] (long: method, sample, cell_type, score, condition), uns['immune_infiltration'], uns['immune_test'] when treated / reference are given
+- tables immune_scores.csv, immune_test.csv; plot data immune_scores (box plots by condition)
+pitfalls:
+- "MCP-counter scores are arbitrary units per cell type: compare samples, never cell types. CIBERSORT relative
+  mode gives fractions of the immune compartment, not of the tissue (absolute=True for sig.score scaling)."
+- MCPcounter downloads its marker table from GitHub on each call (the package default); offline runs fail.
+- "The group test is stats::wilcox.test per cell type with BH inside each method; with 3 vs 3 the smallest exact
+  p is 0.1, so nothing can pass 0.05. Report the scores and say the test has no power."
+- CIBERSORT files are licensed. Never commit CIBERSORT.R or LM22.txt; the run records which backend sourced them.
+- TPM is preferred (immunedeconv examples). CPM from counts ignores gene length, which shifts every sample
+  alike and so leaves MCP-counter comparisons across samples intact but changes CIBERSORT fractions.
+source:
+  citation: Becht et al., Genome Biol 2016 (MCP-counter); Petitprez et al., Genome Med 2020 (mMCP-counter); Newman et al., Nat Methods 2015 (CIBERSORT); Sturm et al., Bioinformatics 2019 (immunedeconv)
+  doi: 10.1186/s13059-016-1070-5
+  pmid: '27765066'
+  repo: https://github.com/ebecht/MCPcounter
+receipts:
+  test: methods/bulk_immune_infiltration/verify.yaml (Racle 2017 PBMC, Petitprez 2020 mouse, immunedeconv data); bench immune_mcp_planted
+  verified_on: '2026-12-10: R 4.3.3, MCPcounter 1.2.0, mMCPcounter 1.1.0 (cloud sandbox)'
+  versions: {}
+benchmark:
+- case: immune_mcp_planted
+  tier: toy
+  why: >
+    human-symbol bulk mixtures whose planted B / T / NK / monocyte fractions vary between samples; each MCP-counter
+    score must rise with its planted fraction
+  pass:
+    median_spearman: '>= 0.8'
+- case: immune_refuses_log_values
+  tier: trap
+  why: log2 values handed in as TPM must be refused (the card log-transforms itself)
+  pass:
+    refused: '== 1'
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: species
+  why: "auto guesses from symbol case; set human / mouse when var names are not symbols"
+- param: layer
+  why: "TPM layer when the project has one (preferred over CPM)"
+- param: mouse_genome
+  why: "mMCPcounter signature version GCRm39 (default) or GCRm38"
+- param: perm
+  why: "CIBERSORT permutations for its deconvolution p value"
+- param: absolute
+  why: "CIBERSORT absolute mode (sig.score) for comparisons across samples"

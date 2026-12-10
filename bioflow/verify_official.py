@@ -634,7 +634,7 @@ def _pc_shrunk_lfc(card, out, p, key):
 def _pc_filter_by_expr(card, out, p, key):
     if p.get("filter") is False:
         return [("warn", "filterByExpr switched off (edgeR guide: filter before estimateDisp)")]
-    info = out.uns.get("edger") or {}
+    info = out.uns.get("edger") or out.uns.get("limma_voom") or {}
     if info.get("n_filtered") is None:
         return [("error", "edgeR did not report how many genes filterByExpr removed")]
     return []
@@ -778,7 +778,8 @@ def _toy(name: str):
     if name == "bulk_de":
         a = methods.run("bulk_qc_filter", toydata.make_bulk(n_per_group=3, n_background=300), None)
         return methods.run("bulk_deseq2", a, None, treated="IR", reference="Sham")
-    raise KeyError(f"unknown toy fixture {name}")
+    from . import refdata
+    return refdata.toy(name)  # fixtures of the cards added 2026-12-10 (bioflow/refdata.py)
 
 
 def _toy_params(toy: dict) -> dict:
@@ -924,6 +925,9 @@ def _ref_inputs(ref: dict, a_in, out):
 
     from . import rcall
     kind = ref.get("input", "counts")
+    if kind not in ("counts", "values", "ranks"):  # inputs of the cards added 2026-12-10 (bioflow/refdata.py)
+        from . import refdata
+        return refdata.ref_inputs(kind, ref, a_in, out)
     if kind == "ranks":
         de = a_in.uns["bulk_de"]
         return {"stats": pd.DataFrame({"stat": de["stat"].to_numpy(dtype=float)}, index=de["gene"].astype(str)),
@@ -1013,6 +1017,10 @@ def reference_check(card_id: str, spec: dict | None = None, only: str | None = N
         rid = ref["id"]
         if only and rid != only:
             continue
+        if ref.get("requires_env") and not os.environ.get(ref["requires_env"]):  # e.g. HOMER: too big for CI
+            out.append(Finding("reference", "warn", rid, f"not run: set {ref['requires_env']} on a machine that has "
+                                                         "the tool (recorded runs: the card's receipts)"))
+            continue
         need = tuple(DATASET_R.get(ref["dataset"], ())) + tuple(ref.get("r_packages") or ())
         miss = rcall.missing(list(need)) if need else []
         if miss:
@@ -1028,10 +1036,17 @@ def reference_check(card_id: str, spec: dict | None = None, only: str | None = N
                 if ref.get("input") == "values" and ref.get("values_layer"):
                     a.X = np.asarray(a.layers[ref["values_layer"]], dtype=float)
                 params = dict(ref.get("params") or {})
-                if params.get("gene_sets") == "_ref_gene_sets":
-                    params["gene_sets"] = a.uns["_ref_gene_sets"]
+                for k_, v_ in list(params.items()):
+                    if v_ == "_ref_gene_sets":
+                        params[k_] = a.uns["_ref_gene_sets"]
                 a_in = a.copy()
                 res_card = methods.run(card_id, a, None, **params)
+                if ref.get("judge"):  # known-answer check in Python (bioflow/refdata.py), no R script
+                    from . import refdata
+                    fs = [_judge(f"{rid}/{n}", v, float(t), op, m) for n, v, t, op, m in refdata.judge(ref, a_in, res_card)]
+                    out.append(Finding("reference", "ok", rid, f"known-answer check {ref['judge']} ran"))
+                    out += fs
+                    continue
                 ours = _ours_table({"table": spec.get("table", "bulk_de"), **ref}, res_card)
                 r = rcall.run_script(PKG / "r" / ref["script"], _ref_inputs(ref, a_in, res_card),
                                      ref.get("r_params") or {}, packages=need, tag=f"ref_{rid}")
@@ -1141,3 +1156,10 @@ def main(args) -> int:
     else:
         print(format_reports(reports, verbose=args.verbose, strict=args.strict))
     return 0 if all(r.ok(args.strict) for r in reports) else 1
+
+
+# reference data sets of the cards added after the bulk PPT review (bioflow/refdata.py)
+from . import refdata as _refdata  # noqa: E402
+
+DATASETS.update(_refdata.DATASETS)
+DATASET_R.update(_refdata.DATASET_R)

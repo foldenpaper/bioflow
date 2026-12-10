@@ -1,0 +1,78 @@
+{
+ "card": "bulk_limma_voom",
+ "latest": {
+  "voom_planted_de": {
+   "case": "voom_planted_de",
+   "tier": "toy",
+   "why": "4 vs 4 animals, 30 genes up and 30 down by log2 1.5 (the same data as bulk_planted_de)",
+   "metrics": {
+    "planted_recall": {
+     "value": 1.0,
+     "rule": ">= 0.9",
+     "ok": true
+    },
+    "median_lfc_error": {
+     "value": 0.0219,
+     "rule": "<= 0.35",
+     "ok": true
+    },
+    "background_false_positive_share": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 13.8,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:16:19+00:00"
+  },
+  "voom_null": {
+   "case": "voom_null",
+   "tier": "trap",
+   "why": "no planted change and the same cell mixture in both groups; FDR must stay calibrated",
+   "metrics": {
+    "false_positive_share": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 12.7,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:16:19+00:00"
+  },
+  "voom_refuses_log_values": {
+   "case": "voom_refuses_log_values",
+   "tier": "trap",
+   "why": "log CPM handed in as counts must be refused (voom needs counts)",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 11.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:16:19+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-10T14:16:19+00:00",
+   "bioflow": "0.59.0",
+   "commit": "f164c118d97592a0aa4cf9afb88678ae880abf0d",
+   "cases": {
+    "voom_planted_de": "pass",
+    "voom_null": "pass",
+    "voom_refuses_log_values": "pass"
+   }
+  }
+ ]
+}

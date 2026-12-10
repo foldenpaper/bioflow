@@ -43,7 +43,9 @@ Implementation: `official` calls the method's own package (Python package or bin
 | *`composition_clr_limma` | verified | wrapper (R limma (Bioconductor); BioFlow CLR transform and df cap) | scRNA-seq, snRNA-seq, spatial | Sample-level centered log-ratio composition test |
 | *`limma_moderated_t` | verified | wrapper (R limma (Bioconductor)) | proteomics, metabolomics | Differential abundance with limma-style moderated t (empirical Bayes) |
 | *`pseudobulk_deseq2` | verified | official (pydeseq2 + decoupler) | scRNA-seq, snRNA-seq, spatial | Pseudobulk differential expression with PyDESeq2 |
+| `bulk_de_consensus` | verified | wrapper (R DESeq2, edgeR, limma through bulk_deseq2 / bulk_edger_qlf / bulk_limma_voom; the overlap is set logic) | bulk | Three-method DE consensus (DESeq2, edgeR, limma-voom) (parts: deseq2, edger, limma_voom) |
 | `bulk_edger_qlf` | contract | wrapper (R edgeR (Bioconductor) glmQLFit/glmQLFTest) | bulk, bulk RNA-seq | edgeR quasi-likelihood F-test differential expression |
+| `bulk_limma_voom` | verified | wrapper (R limma (Bioconductor) voom/lmFit/eBayes/topTable + edgeR filterByExpr/normLibSizes) | bulk | Bulk RNA-seq differential expression with limma-voom |
 | `bulk_wilcoxon` | verified | generic | bulk, proteomics, metabolomics | Wilcoxon rank-sum test for large bulk cohorts |
 
 ## 05_cell_communication: Ligand-receptor and cell-cell communication
@@ -89,6 +91,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | `phospho_ksea` | contract | wrapper (R KSEAapp (CRAN)) | proteomics | Kinase-substrate enrichment analysis (Wiredja et al. exact KSEA z-score) |
 | `sample_gsva_ssgsea` | verified | wrapper (R GSVA (Bioconductor)) | bulk, bulk RNA-seq, proteomics, metabolomics, multiomics | Sample-level gene set variation and single-sample GSEA (GSVA / ssGSEA) |
 | `sc_geneset_scoring` | verified | wrapper (R UCell, AUCell (Bioconductor)) | scRNA-seq, snRNA-seq, spatial | Single-cell rank-based gene signature scoring (UCell and AUCell) |
+| `tf_upstream_regulators` | verified | official (ChEA3 REST API (Ma'ayan lab; no package exists); HOMER findMotifs.pl (binary)) | bulk, scRNA-seq, proteomics | Upstream transcription factors of DE genes (ChEA3, HOMER known motifs) (parts: chea3, homer) |
 
 ## 12_composition: Cell-type composition of bulk samples (deconvolution)
 
@@ -97,6 +100,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | *`bulk_deconvolution_music` | verified | wrapper (R MuSiC (github xuranw/MuSiC) music_prop) | bulk | Bulk cell-type composition with MuSiC (multi-subject single-cell reference) |
 | `bayesprism_deconv` | contract | wrapper (R BayesPrism (Danko-Lab/BayesPrism)) | bulk, bulk RNA-seq, scRNA-seq | Bayesian cell-type fraction and expression deconvolution (BayesPrism) |
 | `bulk_deconvolution_nnls` | verified | generic | bulk | Bulk cell-type composition by NNLS on a single-cell signature |
+| `bulk_immune_infiltration` | verified | wrapper (R MCPcounter / mMCPcounter (GitHub, CIT); CIBERSORT.R (licensed, user-supplied) via immunedeconv) | bulk | Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, CIBERSORT) (parts: mcpcounter, cibersort) |
 
 ## 13_targets: Candidate target ranking from combined evidence (hypotheses, not validation)
 
@@ -127,6 +131,18 @@ Implementation: `official` calls the method's own package (Python package or bin
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | `scissor_phenotype_cells` | verified | wrapper (R Scissor (sunduanchen/Scissor)) | scRNA-seq, snRNA-seq, bulk, bulk RNA-seq | Bulk phenotype-to-single-cell subpopulation mapping (Scissor) |
+
+## 18_multigroup: Three-group designs (control / model / drug): rescue, rank-rank overlap, expression patterns
+
+| card | status | implementation | modalities | title |
+| --- | --- | --- | --- | --- |
+| *`bulk_multigroup_rescue` | verified | wrapper (DE through a BioFlow DE card (R DESeq2 by default); R RRHO2 (GitHub); R Mfuzz (Bioconductor); rescue rate is plain arithmetic) | bulk | Control / model / drug rescue analysis (rescue rate, RRHO2, Mfuzz patterns) (parts: rescue, rrho2, mfuzz) |
+
+## 19_network: Protein-protein interaction networks and hub genes
+
+| card | status | implementation | modalities | title |
+| --- | --- | --- | --- | --- |
+| *`ppi_stringdb_hubs` | verified | wrapper (R STRINGdb (Bioconductor) map/get_interactions + igraph degree/betweenness/closeness/eigen_centrality) | bulk, proteomics, scRNA-seq | STRING protein-protein interaction network and hub genes (STRINGdb + igraph) |
 
 ## 23_multiomics: Multi-omics and multimodal integration
 

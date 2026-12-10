@@ -1,0 +1,85 @@
+id: bulk_de_consensus
+title: Three-method DE consensus (DESeq2, edgeR, limma-voom)
+slot: 04_differential
+modalities:
+- bulk
+status: verified
+default: false
+language: python
+implementation:
+  kind: wrapper
+  package: R DESeq2, edgeR, limma through bulk_deseq2 / bulk_edger_qlf / bulk_limma_voom; the overlap is set logic
+parts:   # small cards of this big DE card; switch in plan.yaml with parts: {id: false}
+- id: deseq2
+  title: DESeq2 Wald test (bulk_deseq2)
+- id: edger
+  title: edgeR quasi-likelihood F-test (bulk_edger_qlf)
+- id: limma_voom
+  title: limma-voom moderated t (bulk_limma_voom)
+when_to_use: >
+  Bulk RNA-seq raw counts when the DEG list should not hang on one model's assumptions: a gene counts as a
+  consensus DEG only when DESeq2, edgeR and limma-voom (or at least min_methods of them) call it in the same
+  direction. Common in drug-rescue and target papers that report the intersection of the three.
+when_not_to_use: >
+  As a substitute for replicates or a correct design (three methods on a confounded design agree on the
+  confounder); for ranking genes for GSEA (use one method's statistic, the lead table); fewer than 2 replicates per group.
+requires:
+  layers:
+  - counts
+  obs:
+  - sample
+  - condition
+  min_reps_per_group: 2
+  packages:
+  - anndata
+  r_packages:
+  - DESeq2
+  - edgeR
+  - limma
+  r_install: BiocManager::install(c("DESeq2", "edgeR", "limma"))
+inputs:
+- AnnData from bulk_qc_filter (layers['counts'], obs['sample'], obs['condition'])
+outputs:
+- uns['bulk_de_consensus'] (per-method log2FC / padj / call, n_methods_up / down, consensus -1/0/1), uns['de_consensus_summary']
+- uns['bulk_de'] = the same table; its log2FoldChange / padj / stat columns are DESeq2's (the lead method) so GSEA and ORA keep one model
+- table de_consensus.csv; plot data de_method_overlap (UpSet / Venn), volcano (with consensus)
+pitfalls:
+- Each method uses its own official pipeline and its own expression filter (DESeq2 independent filtering, edgeR /
+  limma filterByExpr), so a gene can be untested by one method; it then cannot count toward the consensus.
+- lfc_cut is applied to each method's unshrunk log2FC after its BH; it is a calling rule for the overlap, not a
+  test (use bulk_limma_voom treat_lfc for a formal fold-change test).
+- The intersection is conservative, not a calibrated FDR: report it as "called by all three", not as a q value.
+source:
+  citation: Love et al. 2014 (DESeq2); Chen, Lun & Smyth 2016 (edgeR QL); Law et al. 2014 (voom)
+  doi: 10.1186/s13059-014-0550-8
+  pmid: ''
+  repo: https://bioconductor.org/packages/DESeq2
+receipts:
+  test: methods/bulk_de_consensus/verify.yaml (pasilla, the three vignettes); bench consensus_planted_de, consensus_null
+  verified_on: '2026-12-10: R 4.3.3, DESeq2 1.42, edgeR 4.0, limma 3.58 (cloud sandbox)'
+  versions: {}
+benchmark:
+- case: consensus_planted_de
+  tier: toy
+  why: 4 vs 4 animals, 30 genes up and 30 down by log2 1.5; the consensus must keep them and drop background noise
+  params: {treated: IR, reference: Sham}
+  pass:
+    planted_recall: '>= 0.9'
+    background_false_positive_share: '<= 0.01'
+- case: consensus_null
+  tier: trap
+  why: no planted change; the three methods must not agree on noise
+  params: {treated: IR, reference: Sham}
+  pass:
+    false_positive_share: '<= 0.01'
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: min_methods
+  why: "how many of the methods must agree (default all that ran; 2 of 3 is the looser common choice)"
+- param: lfc_cut
+  why: "|log2FC| a method's call must also reach (PPTs often use 1)"
+- param: alpha
+  why: "padj cut-off for every method"
+- param: covariates
+  why: "design terms besides condition, passed to all three methods"
+- param: method_params
+  why: "per-method settings, e.g. {limma_voom: {quality_weights: true}}"

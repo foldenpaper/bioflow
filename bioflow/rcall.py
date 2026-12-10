@@ -164,6 +164,8 @@ def run_script(r_path, inputs: dict, params: dict | None = None, *, packages=(),
         out = w / "out"
         tables = {f.stem: pd.read_csv(f, index_col=0) for f in sorted(out.glob("*.csv"))}
         meta = json.loads((out / "values.json").read_text(encoding="utf-8"))
+        if isinstance(meta.get("called"), str):  # toJSON(auto_unbox) turns a single traced call into a string
+            meta["called"] = [meta["called"]]
         if trace:
             from .verify_official import r_trace_record
             r_trace_record(meta.get("called") or [], meta.get("versions") or {})

@@ -1,0 +1,34 @@
+# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, known-answer references.
+# ChEA3 is a web service (no package): the reference is a known-answer check on MSigDB hallmark programs whose
+# regulator is established, judged in bioflow/refdata.py (judge). The homer reference needs HOMER + human-p.
+package: ChEA3 REST API (maayanlab.cloud); HOMER findMotifs.pl (binary)
+table: tf_regulators
+calls:
+  python:
+    - {call: requests.post, when: tf_upstream.parts~chea3}
+    - {call: subprocess.run, when: tf_upstream.parts~homer}
+paradigm: []
+toy:
+  data: empty
+  params: {genes: [IFIT1, IFIT2, IFIT3, ISG15, MX1, MX2, OAS1, OAS2, OAS3, RSAD2, IFI44L, IFI6, STAT1, IRF7, XAF1], species: human}
+reference:
+  - id: chea3_hallmark_regulators
+    why: >
+      MSigDB hallmark programs with a known upstream TF (interferon alpha -> STAT/IRF, E2F targets -> E2F, MYC
+      targets -> MYC/MAX, cholesterol -> SREBF, hypoxia -> HIF1A, UPR -> ATF4/ATF6/XBP1, p53 pathway -> TP53);
+      ChEA3 integrated meanRank must put an expected TF in its top 10 for most of them
+    dataset: hallmark_tf
+    params: {genes: _ref_gene_sets, species: human, parts: [chea3]}
+    judge: chea3_hallmark
+    top: 10
+    tol: 0.7
+  - id: homer_hallmark_motifs
+    why: >
+      the same hallmark programs through HOMER known motifs in promoters (-400..+100); the expected motif family
+      must be in the top 10 for most of them (needs HOMER and the human-p promoter package)
+    dataset: hallmark_tf
+    requires_env: BIOFLOW_HOMER
+    params: {genes: _ref_gene_sets, species: human, parts: [homer]}
+    judge: homer_hallmark
+    top: 10
+    tol: 0.7

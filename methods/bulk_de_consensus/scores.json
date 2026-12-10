@@ -1,0 +1,55 @@
+{
+ "card": "bulk_de_consensus",
+ "latest": {
+  "consensus_planted_de": {
+   "case": "consensus_planted_de",
+   "tier": "toy",
+   "why": "4 vs 4 animals, 30 genes up and 30 down by log2 1.5; the consensus must keep them and drop background noise",
+   "metrics": {
+    "planted_recall": {
+     "value": 1.0,
+     "rule": ">= 0.9",
+     "ok": true
+    },
+    "background_false_positive_share": {
+     "value": 0.0,
+     "rule": "<= 0.01",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 26.5,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:19:17+00:00"
+  },
+  "consensus_null": {
+   "case": "consensus_null",
+   "tier": "trap",
+   "why": "no planted change; the three methods must not agree on noise",
+   "metrics": {
+    "false_positive_share": {
+     "value": 0.0,
+     "rule": "<= 0.01",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 27.4,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:19:17+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-10T14:19:17+00:00",
+   "bioflow": "0.59.0",
+   "commit": "f164c118d97592a0aa4cf9afb88678ae880abf0d",
+   "cases": {
+    "consensus_planted_de": "pass",
+    "consensus_null": "pass"
+   }
+  }
+ ]
+}

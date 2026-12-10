@@ -4242,3 +4242,5 @@ def _load_extra() -> None:
 
 
 _load_extra()
+
+from . import bench_cases_bulk  # noqa: E402,F401  (registers the cases of the bulk cards added 2026-12-10)

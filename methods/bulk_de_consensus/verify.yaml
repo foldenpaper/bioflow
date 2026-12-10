@@ -1,0 +1,26 @@
+# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
+# The numbers come from the three DE cards (each with its own verify.yaml); this card only combines their calls.
+package: DESeq2 + edgeR + limma (Bioconductor), through their BioFlow cards
+table: bulk_de_consensus
+calls:
+  python: [bioflow.methods.run]
+paradigm: [explicit_contrast, replicates]
+toy:
+  data: bulk_filtered
+  params: {treated: IR, reference: Sham}
+reference:
+  - id: pasilla_three_vignettes
+    why: >
+      pasilla (DESeq2 vignette data), ~ type + condition; the DESeq2 vignette, the edgeR QL guide and the limma voom
+      guide run side by side in R and their padj < 0.05 calls intersected must equal the card's consensus
+    dataset: pasilla
+    before: [bulk_qc_filter]
+    params: {treated: treated, reference: untreated, covariates: [type]}
+    script: ref_de_consensus.R
+    r_packages: [DESeq2, edgeR, limma]
+    r_params: {condition: condition, treated: treated, reference: untreated, covariates: [type], alpha: 0.05}
+    checks:
+      - {ours: consensus, ref: consensus, metric: max_abs_diff, tol: 0}
+      - {ours: log2FC_edger, ref: logFC_edger, metric: max_abs_diff, tol: 0.000001}
+      - {ours: padj_limma_voom, ref: padj_limma, metric: max_abs_diff, tol: 0.000001}
+      - {ours: padj_deseq2, ref: padj_deseq2, metric: max_abs_diff, tol: 0.000001}

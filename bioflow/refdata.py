@@ -1,0 +1,226 @@
+"""Reference data sets for bioflow verify-official beyond pasilla / airway / fgsea (added 2026-12-10 with the bulk
+cards from the PPT review). Each loader returns an AnnData; verify_official merges DATASETS and DATASET_R.
+
+All files are pinned by commit and SHA-256 and cached under ~/.cache/bioflow/bench_public.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+PKG = Path(__file__).resolve().parent
+IMMUNEDECONV = "https://raw.githubusercontent.com/omnideconv/immunedeconv/b3fce49bb27b5ae14127e98d94ec95b75b57f94b/data/"
+IMMUNEDECONV_SHA = {
+    "dataset_racle.rda": "7a3e69c89b16df3986e4d02f3dbba949be3c61321d2173a7356c1ac67ce2bef0",
+    "dataset_petitprez.rda": "cc8e482b869e59f20913956aad8c7584a1e9b7db538c8217a9cdaa0afaf078ca",
+}
+
+
+def _fetch(name: str, url: str, sha: str) -> Path:
+    from .bench_cases import _fetch_public_bench
+    return _fetch_public_bench(name, url, sha)
+
+
+def _rscript(script: str, params: dict, packages: tuple = ()):
+    from . import rcall
+    return rcall.run_script(PKG / "r" / script, {}, params, packages=packages, tag="refdata")
+
+
+def _immunedeconv(name: str, species: str):
+    """immunedeconv example data: TPM (genes x samples) with flow-cytometry fractions in uns['truth']."""
+    import anndata as ad
+    f = _fetch(f"{name}.rda", IMMUNEDECONV + f"{name}.rda", IMMUNEDECONV_SHA[f"{name}.rda"])
+    res = _rscript("ref_data_immunedeconv.R", {"rda": str(f), "object": name})
+    expr = res["tables"]["expr"]
+    expr = expr[~expr.index.duplicated()]
+    samples = [str(c) for c in expr.columns]
+    obs = pd.DataFrame({"sample": samples, "condition": "all"}, index=samples)
+    a = ad.AnnData(expr.T.to_numpy(dtype=float), obs=obs)
+    a.var_names = expr.index.astype(str)
+    a.layers["tpm"] = a.X.copy()
+    a.uns["truth"] = res["tables"]["truth"]
+    a.uns["species"] = species
+    return a
+
+
+def racle():
+    """Racle et al. 2017 (EPIC): 4 human PBMC samples, RNA-seq TPM with flow-cytometry fractions."""
+    return _immunedeconv("dataset_racle", "human")
+
+
+def petitprez():
+    """Petitprez et al. 2020 (mMCP-counter): 6 mouse blood / spleen samples, TPM with flow-cytometry fractions."""
+    return _immunedeconv("dataset_petitprez", "mouse")
+
+
+def parathyroid():
+    """parathyroidSE 48 h (Haglund et al. 2012): Control / DPN / OHT, one sample per patient and treatment."""
+    import anndata as ad
+    res = _rscript("ref_data_parathyroid.R", {}, ("parathyroidSE", "SummarizedExperiment", "DESeq2"))
+    cnt = res["tables"]["counts"]            # genes x samples
+    obs = res["tables"]["samples"].astype(str)
+    obs["sample"] = obs.index.astype(str)
+    obs = obs.rename(columns={"treatment": "condition"})
+    return ad.AnnData(cnt.T.astype(float).loc[obs.index], obs=obs[["sample", "condition", "patient"]])
+
+
+DATASETS = {"racle": racle, "petitprez": petitprez, "parathyroid": parathyroid}
+DATASET_R: dict[str, tuple] = {"parathyroid": ("parathyroidSE", "SummarizedExperiment", "DESeq2")}
+
+
+def truth_long(a) -> pd.DataFrame:
+    """uns['truth'] as one row per sample and cell type (columns sample, cell_type, true_fraction)."""
+    t = a.uns["truth"]
+    if {"sample", "cell_type", "true_fraction"} <= set(t.columns):
+        return t[["sample", "cell_type", "true_fraction"]].copy()
+    t = t.rename(columns={"Sample Name": "sample"})
+    return t.melt(id_vars="sample", var_name="cell_type", value_name="true_fraction")
+
+
+__all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
+
+
+# ---------------------------------------------------------------- toy fixtures (verify-official paradigm gate, bench)
+def make_three_group(n_per_group: int = 4, n_background: int = 400, seed: int = 3, rescue: bool = True):
+    """Control / Model / Drug raw counts. 20 genes up and 20 down by log2 2 in Model; in Drug the first 10 of each
+    return to the control level (planted rescue, var['truth'] = rescued), the rest stay changed (not_rescued);
+    rescue=False: Drug equals Model."""
+    import anndata as ad
+    rng = np.random.default_rng(seed)
+    up = [f"Up{i + 1}" for i in range(20)]
+    dn = [f"Down{i + 1}" for i in range(20)]
+    genes = up + dn + [f"Gene{i + 1}" for i in range(n_background)]
+    base = rng.lognormal(5.5, 1.0, len(genes))
+    base[:40] = rng.lognormal(6.0, 0.3, 40)
+    truth = np.array(["background"] * len(genes), dtype=object)
+    rows, X = [], []
+    for cond in ("Control", "Model", "Drug"):
+        mu = base.copy()
+        if cond != "Control":
+            mu[:20] *= 4
+            mu[20:40] /= 4
+        if cond == "Drug" and rescue:
+            mu[:10] = base[:10]
+            mu[20:30] = base[20:30]
+        for i in range(n_per_group):
+            m = mu / mu.sum() * 3e6 * rng.lognormal(0, 0.15)
+            r = 1 / 0.04
+            X.append(rng.negative_binomial(r, r / (r + m)))
+            rows.append({"sample": f"{cond}_{i + 1}", "condition": cond})
+    truth[:10] = truth[20:30] = "rescued" if rescue else "not_rescued"
+    truth[10:20] = truth[30:40] = "not_rescued"
+    obs = pd.DataFrame(rows)
+    obs.index = obs["sample"].to_numpy()
+    a = ad.AnnData(np.asarray(X, dtype=float), obs=obs)
+    a.var_names = genes
+    a.var["truth"] = truth
+    return a
+
+
+def toy(name: str):
+    """Toy fixtures named in verify.yaml that bioflow.verify_official._toy does not know."""
+    from . import methods
+    if name == "three_group":
+        return methods.run("bulk_qc_filter", make_three_group(), None)
+    if name == "empty":   # for cards that take an explicit gene list
+        import anndata as ad
+        return ad.AnnData(np.zeros((1, 1)))
+    if name == "immune_tpm":
+        from .bench_cases_bulk import _immune_toy
+        return _immune_toy(n=8)[0]
+    raise KeyError(f"unknown toy fixture {name}")
+
+
+def stringdb_example():
+    """STRINGdb vignette data diff_exp_example1 (human gene, pvalue, logFC) as a DE table in uns['bulk_de']."""
+    import anndata as ad
+    res = _rscript("ref_data_stringdb.R", {}, ("STRINGdb",))
+    de = res["tables"]["de"].reset_index(drop=True)
+    de["gene"] = de["gene"].astype(str)
+    a = ad.AnnData(np.zeros((1, 1)))
+    a.uns["bulk_de"] = de
+    return a
+
+
+DATASETS["stringdb_example"] = stringdb_example
+DATASET_R["stringdb_example"] = ("STRINGdb",)
+
+
+def ref_inputs(kind: str, ref: dict, a_in, out) -> dict:
+    """What a reference script gets for the input kinds of these cards."""
+    if kind == "card_genes":   # the gene list the card itself sent to its package
+        return {"genes": pd.DataFrame({"gene": out.uns[ref.get("genes_from", "ppi")]["input_genes"]})}
+    raise KeyError(f"unknown reference input {kind}")
+
+
+# ---------------------------------------------------------------- known-answer gene sets for upstream regulators
+HALLMARK = ("https://data.broadinstitute.org/gsea-msigdb/msigdb/release/2024.1.Hs/h.all.v2024.1.Hs.symbols.gmt",
+            "ee2463540042078bfa3f67828e1e223bb354446d9fbb4d22845866835ba5c772")
+# MSigDB hallmark programs named after (or defined by) their regulator, with the TF family expected upstream
+HALLMARK_TF = {
+    "HALLMARK_INTERFERON_ALPHA_RESPONSE": ["STAT1", "STAT2", "IRF1", "IRF7", "IRF9", "IRF8", "IRF3"],
+    "HALLMARK_E2F_TARGETS": ["E2F1", "E2F2", "E2F3", "E2F4", "E2F7", "E2F8", "TFDP1"],
+    "HALLMARK_MYC_TARGETS_V1": ["MYC", "MAX", "MYCN", "MXI1"],
+    "HALLMARK_CHOLESTEROL_HOMEOSTASIS": ["SREBF1", "SREBF2"],
+    "HALLMARK_HYPOXIA": ["HIF1A", "EPAS1", "ARNT"],
+    "HALLMARK_UNFOLDED_PROTEIN_RESPONSE": ["ATF4", "ATF6", "XBP1", "DDIT3", "ATF3"],
+    "HALLMARK_P53_PATHWAY": ["TP53", "TP63", "TP73"],
+}
+# HOMER known-motif names start with the factor or family; the same programs as motif families
+HALLMARK_MOTIF = {
+    "HALLMARK_INTERFERON_ALPHA_RESPONSE": ["ISRE", "IRF", "STAT1", "STAT2", "T1ISRE"],
+    "HALLMARK_E2F_TARGETS": ["E2F", "NFY", "SP1"],
+    "HALLMARK_MYC_TARGETS_V1": ["c-Myc", "Max", "n-Myc", "USF", "CLOCK", "NPAS", "bHLHE40", "MNT", "E-box", "Ronin", "GFY", "YY1", "ETS", "ELK", "NRF"],
+    "HALLMARK_CHOLESTEROL_HOMEOSTASIS": ["SREBP", "SREBF", "NFY", "Sp1"],
+    "HALLMARK_HYPOXIA": ["HIF", "HRE", "ARNT"],
+    "HALLMARK_UNFOLDED_PROTEIN_RESPONSE": ["ATF4", "Chop", "ATF6", "XBP1", "CRE", "ATF1", "Atf"],
+    "HALLMARK_P53_PATHWAY": ["p53", "p63", "p73"],
+}
+
+
+def hallmark_tf():
+    """MSigDB hallmark gene sets whose regulator is known (HALLMARK_TF), as uns['_ref_gene_sets']."""
+    import anndata as ad
+    f = _fetch("h.all.v2024.1.Hs.symbols.gmt", *HALLMARK)
+    sets = {}
+    for line in f.read_text(encoding="utf-8").splitlines():
+        parts = line.split("\t")
+        if parts[0] in HALLMARK_TF:
+            sets[parts[0]] = [g for g in parts[2:] if g]
+    a = ad.AnnData(np.zeros((1, 1)))
+    a.uns["_ref_gene_sets"] = sets
+    return a
+
+
+DATASETS["hallmark_tf"] = hallmark_tf
+
+
+def judge(ref: dict, a_in, out) -> list[tuple]:
+    """Known-answer checks for references without an R script: (name, value, tol, op, message) per check."""
+    kind = ref["judge"]
+    if kind in ("chea3_hallmark", "homer_hallmark"):
+        part = "chea3" if kind == "chea3_hallmark" else "homer"
+        lib = ref.get("library", "Integrated--meanRank" if part == "chea3" else "HOMER known motifs")
+        top = int(ref.get("top", 10))
+        expected = HALLMARK_TF if part == "chea3" else HALLMARK_MOTIF
+        res = out.uns["tf_regulators"]
+        res = res[(res["part"] == part) & (res["library"] == lib)]
+        hits, ranks = [], []
+        for q, want in expected.items():
+            t = res[res["query"] == q].sort_values("Rank")
+            if t.empty:
+                continue
+            if part == "chea3":
+                ok = t["TF"].astype(str).str.upper().isin([w.upper() for w in want])
+            else:
+                ok = t["TF"].astype(str).str.lower().str.startswith(tuple(w.lower() for w in want))
+            best = int(t.loc[ok, "Rank"].min()) if ok.any() else 10 ** 6
+            ranks.append(f"{q.removeprefix('HALLMARK_')}: {best if best < 10 ** 6 else '-'}")
+            hits.append(best <= top)
+        share = float(np.mean(hits)) if hits else 0.0
+        return [(f"known_regulator_in_top{top}", share, ref.get("tol", 0.7), ">=",
+                 f"{sum(hits)}/{len(hits)} hallmark programs have an expected {part} regulator in the top {top} "
+                 f"(best rank: {'; '.join(ranks)})")]
+    raise KeyError(f"unknown judge {kind}")

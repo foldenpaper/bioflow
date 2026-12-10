@@ -1,0 +1,45 @@
+# bioflow verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+package: MCPcounter / mMCPcounter (CIT, GitHub); CIBERSORT.R through immunedeconv (licensed, not in CI)
+table: immune_scores
+calls:
+  r:
+    - {call: MCPcounter::MCPcounter.estimate, when: species=human}
+    - {call: mMCPcounter::mMCPcounter.estimate, when: species=mouse}
+    - {call: stats::wilcox.test, when: treated}
+    - {call: stats::p.adjust, when: treated}
+allow:
+  - match: 'p\.adjust'
+    reason: base R stats::p.adjust (BH) on the per-cell-type Wilcoxon p values; MCP-counter has no group test
+paradigm: []
+toy:
+  data: immune_tpm
+  params: {species: human, treated: A, reference: B}
+reference:
+  - id: racle_mcpcounter
+    why: >
+      Racle et al. 2017 PBMC RNA-seq (immunedeconv dataset_racle, human TPM); the card must reproduce
+      MCPcounter.estimate on log2(TPM + 1) exactly as immunedeconv::deconvolute_mcp_counter calls it
+    dataset: racle
+    input: values
+    key: id
+    params: {species: human}
+    script: ref_mcpcounter.R
+    r_packages: [MCPcounter]
+    r_params: {species: human}
+    checks:
+      - {ours: score, ref: score, metric: max_abs_diff, tol: 0.000001}
+      - {ours: score, ref: score, metric: same_rows, tol: 1}
+  - id: petitprez_mmcpcounter
+    why: >
+      Petitprez et al. 2020 mouse blood and spleen RNA-seq (immunedeconv dataset_petitprez, the mMCP-counter
+      paper's validation data); the card must reproduce mMCPcounter.estimate on log2(TPM + 1) as immunedeconv calls it
+    dataset: petitprez
+    input: values
+    key: id
+    params: {species: mouse}
+    script: ref_mcpcounter.R
+    r_packages: [mMCPcounter]
+    r_params: {species: mouse}
+    checks:
+      - {ours: score, ref: score, metric: max_abs_diff, tol: 0.000001}
+      - {ours: score, ref: score, metric: same_rows, tol: 1}

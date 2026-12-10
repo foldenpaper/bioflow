@@ -1,0 +1,55 @@
+{
+ "card": "ppi_stringdb_hubs",
+ "latest": {
+  "ppi_known_complex": {
+   "case": "ppi_known_complex",
+   "tier": "toy",
+   "why": "the 26S proteasome subunits (PSMA1-7, PSMB1-7, PSMC1-6, PSMD1-4) mixed with 40 random housekeeping-free genes; the proteasome subunits must form one dense module and take all top-10 hub places\n",
+   "metrics": {
+    "hub_precision": {
+     "value": 1.0,
+     "rule": ">= 0.9",
+     "ok": true
+    },
+    "complex_in_one_component": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 61.1,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:39:09+00:00"
+  },
+  "ppi_refuses_tiny_list": {
+   "case": "ppi_refuses_tiny_list",
+   "tier": "trap",
+   "why": "fewer than 5 genes pass the selection; a network is refused instead of drawn from 2 genes",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:39:09+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-10T14:39:09+00:00",
+   "bioflow": "0.59.0",
+   "commit": "f164c118d97592a0aa4cf9afb88678ae880abf0d",
+   "cases": {
+    "ppi_known_complex": "pass",
+    "ppi_refuses_tiny_list": "pass"
+   }
+  }
+ ]
+}

@@ -1,0 +1,50 @@
+{
+ "card": "tf_upstream_regulators",
+ "latest": {
+  "tf_chea3_interferon": {
+   "case": "tf_chea3_interferon",
+   "tier": "toy",
+   "why": "interferon-stimulated genes must give STAT1 / STAT2 / IRF family in the ChEA3 top 5 (needs internet)",
+   "metrics": {
+    "expected_tf_in_top5": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 4.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T15:11:09+00:00"
+  },
+  "tf_refuses_tiny_list": {
+   "case": "tf_refuses_tiny_list",
+   "tier": "trap",
+   "why": "fewer than 5 genes in every query must be refused",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.5,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T15:11:09+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-10T15:11:09+00:00",
+   "bioflow": "0.61.0",
+   "commit": "f164c118d97592a0aa4cf9afb88678ae880abf0d",
+   "cases": {
+    "tf_chea3_interferon": "pass",
+    "tf_refuses_tiny_list": "pass"
+   }
+  }
+ ]
+}
