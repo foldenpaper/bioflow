@@ -42,6 +42,9 @@ pitfalls:
   the DE table (fairer when the tissue expresses a narrow gene set)."
 - "A motif family (e.g. bHLH E-box) is shared by many TFs; report the family, not one member, unless other data
   single it out."
+- "Promoter motifs can miss a regulator whose sites lie in enhancers or are too common: on HALLMARK_MYC_TARGETS_V1
+  the top motifs were E2F/ETS and c-Myc E-box was only rank 20, while ChEA3 ranked MYC 12. Read HOMER and ChEA3
+  together."
 source:
   citation: Keenan et al., Nucleic Acids Res 2019 (ChEA3); Heinz et al., Mol Cell 2010 (HOMER)
   doi: 10.1093/nar/gkz446
@@ -50,6 +53,8 @@ source:
 receipts:
   test: methods/tf_upstream_regulators/verify.yaml (MSigDB hallmark programs with known regulators); bench tf_chea3_interferon
   verified_on: '2026-12-10: ChEA3 API (maayanlab.cloud), HOMER v5 human-p (cloud sandbox)'
+  results: 'ChEA3 expected TF in top 10 for 5/7 hallmarks (IFN 4, E2F 3, cholesterol 2, hypoxia 6, UPR 5; MYC 12, P53 24).
+    HOMER expected motif family in top 10 for 6/7 (IFN 1, E2F 1, hypoxia 1, P53 1, cholesterol 2, UPR 3; MYC 20).'
   versions: {}
 benchmark:
 - case: tf_chea3_interferon

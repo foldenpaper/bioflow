@@ -1,4 +1,4 @@
-source_hash: 845483a03a10
+source_hash: efdcd8a1db39
 title: 差异基因的上游转录因子（ChEA3、HOMER 已知 motif）
 when_to_use: 一份差异基因列表（上调和下调分开查询），问题是哪些转录因子可能位于变化上游，例如药物机制 PPT 里的转录因子页。ChEA3 按 ChIP-seq 和共表达等库的靶基因重叠给转录因子排序；HOMER 检查其结合 motif
   是否在启动子中富集。
@@ -8,6 +8,7 @@ pitfalls:
 - ChEA3 的库是人的。小鼠基因会转成大写发送；没有同名人类同源基因的会丢掉。
 - HOMER 默认背景是该物种全部启动子；homer_background 设为 tested 时用差异表里所有检验过的基因（组织只表达较窄基因集时更公平）。
 - 一个 motif 家族（如 bHLH E-box）由许多转录因子共享；除非有其他数据锁定，报告家族而不是某一个成员。
+- 启动子 motif 可能漏掉结合位点在增强子上或位点过于常见的调控因子：在 HALLMARK_MYC_TARGETS_V1 上排前面的是 E2F/ETS，c-Myc E-box 只排第 20，而 ChEA3 把 MYC 排第 12。HOMER 与 ChEA3 要合起来看。
 benchmark:
   tf_chea3_interferon: 干扰素刺激基因必须让 STAT1 / STAT2 / IRF 家族进入 ChEA3 前 5（需联网）
   tf_refuses_tiny_list: 每个查询都少于 5 个基因时必须拒绝

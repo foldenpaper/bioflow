@@ -172,10 +172,10 @@ HALLMARK_TF = {
 HALLMARK_MOTIF = {   # the regulator's own motif family only (no co-factor motifs such as NFY, SP1, ETS)
     "HALLMARK_INTERFERON_ALPHA_RESPONSE": ["ISRE", "IRF", "STAT1", "STAT2", "T1ISRE"],
     "HALLMARK_E2F_TARGETS": ["E2F", "TFDP"],
-    "HALLMARK_MYC_TARGETS_V1": ["c-Myc", "Max", "n-Myc", "USF", "bHLHE40", "CLOCK", "NPAS", "MNT", "E-box"],
+    "HALLMARK_MYC_TARGETS_V1": ["c-Myc", "Max", "n-Myc", "USF", "bHLHE40", "MNT", "E-box"],
     "HALLMARK_CHOLESTEROL_HOMEOSTASIS": ["SREBP", "SREBF"],
     "HALLMARK_HYPOXIA": ["HIF", "HRE", "ARNT"],
-    "HALLMARK_UNFOLDED_PROTEIN_RESPONSE": ["ATF4", "Chop", "ATF6", "XBP1", "Atf"],
+    "HALLMARK_UNFOLDED_PROTEIN_RESPONSE": ["ATF4", "Chop", "ATF6", "XBP1"],
     "HALLMARK_P53_PATHWAY": ["p53", "p63", "p73"],
 }
 
