@@ -194,8 +194,9 @@ def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Pat
     save_figure(fig, out)
     n = summary["replicates"]
     reps = ", ".join(f"{k} n = {v}" for k, v in n.items())
-    cap = (f"a, PCA of the 500 most variable genes (log CPM), one dot per sample ({reps}). "
-           f"b, Pearson correlation between samples. ")
+    cap = (f"a, PCA of the 500 most variable genes (DESeq2 blind VST, as plotPCA), one dot per sample ({reps}). "
+           f"b, Pearson correlation between samples on the same VST, ordered as the DESeq2 vignette's "
+           f"sample-distance heatmap. ")
     if has("volcano"):
         cap += (f"c, {summary.get('design') or 'DE'}: {c['treated']} vs {c['reference']}, padj < 0.05 and "
                 f"|log2FC| > 1 coloured. d, top DE genes, log CPM per sample. ")
