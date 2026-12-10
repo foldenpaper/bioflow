@@ -1,5 +1,5 @@
 id: bulk_deseq2
-title: Bulk RNA-seq differential expression with PyDESeq2
+title: Bulk RNA-seq differential expression with DESeq2
 slot: 04_differential
 modalities:
 - bulk
@@ -7,8 +7,8 @@ status: verified
 default: true
 language: python
 implementation:
-  kind: official
-  package: pydeseq2
+  kind: wrapper
+  package: R DESeq2 (Bioconductor) DESeq/results/lfcShrink; PyDESeq2 fallback without R
 when_to_use: Condition comparison of bulk RNA-seq raw counts with at least 3 biological replicates per
   group (2 is exploratory). Batches that hold both conditions enter the design as a covariate (~ batch + condition).
 when_not_to_use: 'Normalized values (FPKM/TPM/log); one sample per group; batch fully confounded with
@@ -23,12 +23,19 @@ requires:
   min_reps_per_group: 2
   packages:
   - pydeseq2>=0.5
+  r_packages:
+  - DESeq2
+  r_install: BiocManager::install(c("DESeq2", "apeglm"))
 inputs:
 - AnnData from bulk_qc_filter (layers['counts'], obs['sample'], obs['condition'], optional obs['batch'])
 outputs:
 - uns['bulk_de'] (DataFrame), results/tables/de.csv
 - plot data volcano, top_genes (log CPM per sample, long)
 pitfalls:
+- "Runs R DESeq2 through official.R (backend auto); without R + DESeq2 it falls back to PyDESeq2 and records
+  uns['deseq2_backend']. PyDESeq2 0.7 differs from R DESeq2 at <= 3 residual df (dispersion prior variance by
+  simulation in R, trigamma formula in PyDESeq2; airway ~ cell + dex, 4 % of calls), so report the backend."
+- "lfcShrink uses apeglm when installed, else type normal; the column is log2FC_shrunk."
 - Older PyDESeq2 (< 0.5) uses design_factors instead of design.
 - The contrast is treated vs reference; log2FoldChange > 0 means higher in treated.
 - Covariates must vary inside each condition, otherwise the design is not full rank.

@@ -54,7 +54,8 @@ METHOD_TEXT = {
                       "correlation to the other samples (log CPM; outliers flagged, not removed), genes were "
                       "kept with edgeR filterByExpr rules (min count {min_count}) and samples inspected by PCA "
                       "of the 500 most variable genes",
-    "bulk_deseq2": "Differential expression was tested with PyDESeq2 (Wald test, design {design}), "
+    "bulk_deseq2": "Differential expression was tested with DESeq2 (R package; PyDESeq2 only where R was "
+                   "unavailable, see the run record) (Wald test, design {design}), "
                    "Benjamini-Hochberg adjusted P; the biological sample is the unit",
     "bulk_wilcoxon": "Differential expression was tested gene by gene with a two-sided Wilcoxon rank-sum "
                      "test on CPM, Benjamini-Hochberg adjusted P, as recommended for large human cohorts",

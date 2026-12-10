@@ -50,12 +50,12 @@ DESEQ2_REF = """main <- function(inp, params) {
 
 @pytest.mark.parametrize("n,seed,lfc", [(3, 2, 1.5), (6, 7, 0.8)])
 def test_pydeseq2_matches_r_deseq2(tmp_path, n, seed, lfc):
-    """bulk_deseq2 keeps PyDESeq2 (user decision 2026-12-07) on the condition that it agrees with R DESeq2."""
+    """The PyDESeq2 fallback of bulk_deseq2 agrees with R DESeq2 on simple designs (2026-12-10: R is the default)."""
     _need("DESeq2", "edgeR")
     pytest.importorskip("pydeseq2")
     import pandas as pd
     a = methods.run("bulk_qc_filter", toydata.make_bulk(n_per_group=n, seed=seed, lfc=lfc), None)
-    py = methods.run("bulk_deseq2", a.copy(), None, treated="IR", reference="Sham",
+    py = methods.run("bulk_deseq2", a.copy(), None, treated="IR", reference="Sham", backend="python",
                      shrink_lfc=False).uns["bulk_de"].set_index("gene")
     r_file = tmp_path / "deseq2.R"
     r_file.write_text(DESEQ2_REF, encoding="utf-8")
@@ -107,3 +107,14 @@ def test_ora_scipy_fallback_matches_clusterprofiler():
     for c in ("Count", "GeneRatio", "BgRatio"):
         assert (j[c].astype(str) == j[f"{c}_R"].astype(str)).all(), c
     assert np.allclose(j["pvalue"], j["pvalue_R"], rtol=1e-6) and np.allclose(j["p.adjust"], j["p.adjust_R"], rtol=1e-6)
+
+
+def test_bulk_deseq2_defaults_to_r_deseq2():
+    """User decision 2026-12-10: with R + DESeq2 installed the card runs the official R package."""
+    _need("DESeq2", "edgeR")
+    a = methods.run("bulk_qc_filter", toydata.make_bulk(n_per_group=3), None)
+    out = methods.run("bulk_deseq2", a, None, treated="IR", reference="Sham")
+    assert out.uns["deseq2_backend"] == "r"
+    t = out.uns["bulk_de"]
+    assert t.attrs["backend"].startswith("DESeq2 ")
+    assert {"log2FoldChange", "pvalue", "padj", "log2FC_shrunk"} <= set(t.columns)

@@ -452,12 +452,28 @@ def trace_calls(spec: dict):
         versions.update(state["versions"])
 
 
-def _not_called(spec: dict, called: set[str], params: dict | None = None) -> list[str]:
+def _when(cond: str, params: dict | None, uns=None) -> bool:
+    """'shrink_lfc' (truthy) or 'deseq2_backend=r'; several, space-separated, must all hold. Looked up in the
+    card's parameters, then in the output's uns (where a card records what it resolved, e.g. its backend)."""
+    params = params or {}
+    for part in str(cond).split():
+        key, eq, val = part.partition("=")
+        have = params.get(key) if key in params else (uns.get(key) if uns is not None and key in uns else None)
+        if eq:
+            if str(have) != val:
+                return False
+        elif key in params or (uns is not None and key in uns):
+            if not have:
+                return False
+    return True
+
+
+def _not_called(spec: dict, called: set[str], params: dict | None = None, uns=None) -> list[str]:
     calls = (spec or {}).get("calls") or {}
     miss = []
     for lang in ("python", "r"):
         for item in calls.get(lang) or []:
-            if isinstance(item, dict) and item.get("when") and not (params or {}).get(item["when"], True):
+            if isinstance(item, dict) and item.get("when") and not _when(item["when"], params, uns):
                 continue  # switched off by the card's own parameter (the paradigm checks say so)
             alts = _alternatives(item)
             if lang == "r" and not any("::" in a for a in alts):
@@ -512,6 +528,9 @@ def _pc_residual_df(card, adata, p):
     ck, sk = p.get("condition_key", "condition"), p.get("sample_key", "sample")
     if ck not in adata.obs or not p.get("treated"):
         return []
+    from . import rcall
+    if p.get("backend", "auto") == "r" or (p.get("backend", "auto") == "auto" and not rcall.missing(["DESeq2"])):
+        return []  # R DESeq2 itself runs
     obs = adata.obs[adata.obs[ck].astype(str).isin([str(p["treated"]), str(p["reference"])])]
     if sk in obs:
         obs = obs.drop_duplicates(sk)
@@ -714,7 +733,8 @@ class Guard:
                     self._emit(pid, POST[pid](self.card, out, self.params, key), "output")
                 elif pid == "samples_kept" and self.n_in is not None:
                     self._emit(pid, _pc_samples_kept(self.card, out, self.params, self.n_in), "output")
-            miss = _not_called(self.spec, self.rec["called"] if self.rec else set(), self.params)
+            miss = _not_called(self.spec, self.rec["called"] if self.rec else set(), self.params,
+                               getattr(out, "uns", None))
             if miss:
                 self._emit("official_calls_ran", [("error", "declared official functions did not run: "
                                                    + ", ".join(miss))], "trace")
@@ -750,9 +770,9 @@ def _toy(name: str):
     raise KeyError(f"unknown toy fixture {name}")
 
 
-def _toy_params(spec: dict) -> dict:
+def _toy_params(toy: dict) -> dict:
     from . import toydata
-    p = dict(((spec.get("toy") or {}).get("params")) or {})
+    p = dict(toy.get("params") or {})
     if p.get("gene_sets") == "BULK_SETS":
         p["gene_sets"] = toydata.BULK_SETS
     return p
@@ -777,13 +797,28 @@ def paradigm_check(card_id: str, spec: dict | None = None) -> tuple[list[Finding
     spec = spec if spec is not None else load_spec(card_id)
     if not spec:
         return [Finding("paradigm", "skipped", "declared", f"no {SPEC_FILE}")], {}
-    toy = spec.get("toy") or {}
-    if not toy.get("data"):
+    toys = spec.get("toy") or {}
+    toys = toys if isinstance(toys, list) else [toys]
+    if not toys or not all(t.get("data") for t in toys):
         return [Finding("paradigm", "skipped", "toy", "no toy fixture declared")], {}
     card = methods.get(card_id)
     why = _missing_env(card)
     if why:
         return [Finding("paradigm", "skipped", "environment", why)], {}
+    out, rec = [], {"called": [], "versions": {}}
+    for i, toy in enumerate(toys):
+        fs, r = _paradigm_one(card_id, spec, toy)
+        tag = f" (toy {i + 1}: {toy.get('params') or {}})" if len(toys) > 1 else ""
+        for f in fs:
+            f.message += tag
+        out += fs
+        rec["called"] = sorted(set(rec["called"]) | set(r.get("called", [])))
+        rec["versions"].update(r.get("versions", {}))
+    return out, rec
+
+
+def _paradigm_one(card_id: str, spec: dict, toy: dict) -> tuple[list[Finding], dict]:
+    from . import methods
     old = os.environ.get("BIOFLOW_PARADIGM")
     os.environ["BIOFLOW_PARADIGM"] = "warn"  # collect every finding instead of stopping at the first
     captured: dict = {}
@@ -801,7 +836,7 @@ def paradigm_check(card_id: str, spec: dict | None = None) -> tuple[list[Finding
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             a = _toy(toy["data"])
-            methods.run(card_id, a, None, **_toy_params(spec))
+            methods.run(card_id, a, None, **_toy_params(toy))
     except Exception as e:  # noqa: BLE001
         return [Finding("paradigm", "error", "run", f"{type(e).__name__}: {str(e)[:300]}")], {}
     finally:

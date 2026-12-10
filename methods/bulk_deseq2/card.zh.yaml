@@ -1,9 +1,12 @@
-source_hash: 95b69224043c
+source_hash: b845dd63b335
 title: 批量转录组差异表达（DESeq2）
-summary: 用 PyDESeq2 比较两组样本的基因表达，找出上调、下调的基因；以样本（生物学重复）为单位。
+summary: 用 R 官方 DESeq2（没有 R 时退回 PyDESeq2）比较两组样本的基因表达，找出上调、下调的基因；以样本（生物学重复）为单位。
 when_to_use: 对 bulk RNA-seq 原始计数进行两组条件比较，每组至少 3 个生物学重复（2 个仅作探索）。同时包含两种条件的批次应作为协变量纳入设计矩阵（`~ batch + condition`）。
-when_not_to_use: 已标准化值（FPKM/TPM/log 值）；每组仅 1 个样本；批次与条件完全混杂（任何设计都无法分离）；大样本量人类队列（每组 ≥ 8 例），Li et al. 2022 证明 DESeq2 在该场景下假阳性偏高，应改用 `bulk_wilcoxon`。
+when_not_to_use: 已标准化值（FPKM/TPM/log 值）；每组仅 1 个样本；批次与条件完全混杂（任何设计都无法分离）；大样本量人类队列（每组 ≥ 8 例），Li et al. 2022 证明 DESeq2 在该场景下假阳性偏高，应改用
+  `bulk_wilcoxon`。
 pitfalls:
+- 通过 official.R 调用 R 官方 DESeq2（backend 默认 auto）；没装 R 和 DESeq2 时退回 PyDESeq2，并在 `uns['deseq2_backend']` 记下。PyDESeq2 0.7 在残差自由度 ≤ 3 时与 R DESeq2 不一致（R 用模拟估计离散度先验方差，PyDESeq2 用 trigamma 公式；airway `~ cell + dex` 上 4% 显著基因不同），报告里要写明用的哪个后端。
+- lfcShrink 装了 apeglm 就用 apeglm，否则用 normal；结果列是 `log2FC_shrunk`。
 - 旧版 PyDESeq2（< 0.5）使用的是 `design_factors` 而非 `design`。
 - 对比方向为 `treated` 对比 `reference`；`log2FoldChange > 0` 表示在 `treated` 组中更高。
 - 协变量必须在每个条件组内部均有变化，否则设计矩阵不满秩。
@@ -20,3 +23,4 @@ params:
   alpha: 显著性阈值（padj）
   shrink_lfc: 收缩倍数变化，低表达基因的倍数更稳
   top_genes: 右图画几个基因
+  backend: 用哪个实现：auto（有 R 就用 R DESeq2）、r、python（PyDESeq2）

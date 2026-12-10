@@ -127,10 +127,11 @@ def test_padj_check_detects_non_bh():
 
 def test_residual_df_warning():
     a = toydata.make_bulk(n_per_group=4, n_background=200)
-    p = {"treated": "IR", "reference": "Sham", "covariates": ()}
+    p = {"treated": "IR", "reference": "Sham", "covariates": (), "backend": "python"}
     assert vo._pc_residual_df(None, a, p) == []           # 8 samples, 2 coefficients
     a.obs["donor"] = [f"d{i % 4}" for i in range(a.n_obs)]
     assert vo._pc_residual_df(None, a, {**p, "covariates": ["donor"]})[0][0] == "warn"  # 8 - 5 = 3
+    assert vo._pc_residual_df(None, a, {**p, "covariates": ["donor"], "backend": "r"}) == []
 
 
 def test_python_trace_wraps_and_restores():

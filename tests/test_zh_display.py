@@ -264,7 +264,7 @@ def test_notebook_endpoints_and_cli_zh_status(tmp_path, capsys):
         m = json.load(urllib.request.urlopen(url + "/api/method?id=bulk_deseq2"))
         assert m["zh_state"] == "ok" and m["has_preview"] is True
         assert m["preview_caption"] and m["summary_zh"] and m["params_zh"]["treated"]
-        assert m["en"]["title"] == "Bulk RNA-seq differential expression with PyDESeq2"
+        assert m["en"]["title"] == "Bulk RNA-seq differential expression with DESeq2"
         assert m["benchmark"]["cases"][0]["why_en"] != m["benchmark"]["cases"][0]["why"]
         assert m["benchmark"]["cases"][0]["tier_zh"]
 
