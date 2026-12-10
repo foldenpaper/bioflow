@@ -18,7 +18,7 @@ warnings.filterwarnings("ignore")
 def bulk(tmp_path_factory):
     proj = init_project("bulk", tmp_path_factory.mktemp("p"))
     a = toydata.make_bulk(n_per_group=4, outlier=True)
-    a = methods.run("bulk_qc_filter", a, proj)
+    a = methods.run("bulk_qc_filter", a, proj, parts={"rpca_outlier": True})
     a = methods.run("bulk_deseq2", a, proj, treated="IR", reference="Sham", exclude_samples=["Sham_1"])
     return proj, a
 

@@ -22,6 +22,7 @@ parts:   # small cards of this big QC card; switch in plan.yaml with parts: {id:
   title: Sample-to-sample heatmap (DESeq2 vignette, dist on the blind VST) and median correlation (reported)
 - id: rpca_outlier
   title: Robust PCA outlier samples (rrcov PcaGrid, protocol of Chen et al. 2020; 6 or more samples)
+  default: false
   r_packages: [rrcov]
 - id: mito
   title: Percent of counts on mitochondrial genes and biotypes (scuttle; reported, not flagged)
@@ -42,8 +43,7 @@ requires:
   - edgeR
   - DESeq2
   - scuttle
-  - rrcov
-  r_install: BiocManager::install(c("edgeR", "DESeq2", "scuttle")); install.packages("rrcov")
+  r_install: BiocManager::install(c("edgeR", "DESeq2", "scuttle")); install.packages("rrcov") for rpca_outlier
 inputs:
 - AnnData, one row per biological sample, .X raw counts, obs['sample'], obs['condition']
 outputs:
@@ -66,7 +66,9 @@ pitfalls:
   stays fixed. On BioFlow's toy bulk data (make_bulk, seeds 0-9, 4 and 6 per group) it finds 20/20 planted
   outliers and flags 1 of 180 clean samples. The old per-condition VST top-500 variant flagged 6.8 %.
   Under rpca_min_samples samples nothing is judged. rlog is slow past about 50 samples; use
-  rpca_transform vst there. Flags are prompts to look, not grounds to drop.
+  rpca_transform vst there. Flags are prompts to look, not grounds to drop. Off by default; on airway (a
+  clean data set, 4 donors x Dex/control) it flagged 2 of 8 samples (SRR1039509 by both methods, SRR1039517
+  by PcaGrid only), likely because donor and treatment need more than two components.
 - PcaHubert (ROBPCA) runs beside PcaGrid as a second opinion and the flag says whether both agree. PcaGrid alone
   decides the flag; on the toy data PcaHubert found only 10/20 planted outliers (6/180 false), so requiring both
   would halve sensitivity (10/20, 0/180), and flagging either would add false flags (20/20, 7/180). A flag

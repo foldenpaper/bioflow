@@ -324,7 +324,7 @@ def bulk_null(params, workdir, cache):
 def bulk_outlier_sample(params, workdir, cache):
     """One Sham sample has a scrambled profile; QC must flag it and only it."""
     a = toydata.make_bulk(n_per_group=4, outlier=True)
-    a = _run("bulk_qc_filter", a, workdir, **params)
+    a = _run("bulk_qc_filter", a, workdir, **{"parts": {"rpca_outlier": True}, **params})
     flagged = pd.Series(a.obs["qc_flag"].fillna("").astype(str).ne("").values, index=a.obs["sample"].values)
     return {"outlier_flagged": float(flagged.get("Sham_1", False)),
             "false_flags": float(flagged.drop("Sham_1").sum())}

@@ -52,8 +52,8 @@ def test_parts_enabled_rules():
     ids = [x["id"] for x in methods.parts(card)]
     assert {"depth", "filter", "pca", "correlation", "rpca_outlier", "mito"} <= set(ids)
     default = methods.parts_enabled(card)
-    assert "rpca_outlier" in default and "pca" in default
-    assert "rpca_outlier" not in methods.parts_enabled(card, {"rpca_outlier": False})
+    assert "rpca_outlier" not in default and "pca" in default
+    assert "rpca_outlier" in methods.parts_enabled(card, {"rpca_outlier": True})
     assert "pca" not in methods.parts_enabled(card, {"pca": False})
     assert set(methods.parts_enabled(card, ["mito"])) == {"depth", "filter", "mito"}  # required parts stay
     with pytest.raises(ValueError):
@@ -66,7 +66,7 @@ def test_bulk_qc_parts_call_official_packages():
         pytest.skip("R packages for bulk_qc_filter not installed")
     a = toydata.make_bulk(n_per_group=4, outlier=True, seed=2)
     a.var_names = ["MT-CO1"] + list(a.var_names[1:])
-    r = methods.run("bulk_qc_filter", a)
+    r = methods.run("bulk_qc_filter", a, parts={"rpca_outlier": True})
     assert "robust PCA outlier" in r.obs.loc["Sham_1", "qc_flag"]
     assert (r.obs["mito_percent"] >= 0).all() and r.obs["mito_percent"].max() > 0
     assert set(r.uns["bulk_qc"]["versions"]) >= {"rrcov", "scuttle"}

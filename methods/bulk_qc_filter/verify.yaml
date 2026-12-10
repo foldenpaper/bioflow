@@ -18,7 +18,7 @@ paradigm: [raw_integer_counts, samples_kept]
 toy:
   - data: bulk_counts
   - data: bulk_counts4
-    params: {parts: {rpca_outlier: false, mito: false}}
+    params: {parts: {rpca_outlier: true}}
 reference:
   - id: pasilla_plotpca
     why: DESeq2 vignette QC PCA (blind vst, plotPCA top 500) on pasilla; PCs agree up to sign
