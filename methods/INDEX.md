@@ -39,14 +39,14 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
-| *`bulk_deseq2` | verified | wrapper (R DESeq2 (Bioconductor) DESeq/results/lfcShrink; PyDESeq2 fallback without R) | bulk | Bulk RNA-seq differential expression with DESeq2 |
+| *`bulk_deseq2` | verified | wrapper (R DESeq2 (Bioconductor) DESeq/results/lfcShrink; PyDESeq2 fallback without R) | bulk | Bulk RNA-seq differential expression with DESeq2 (parts: wald, lrt, hidden_batch, ihw) |
 | *`composition_clr_limma` | verified | wrapper (R limma (Bioconductor); BioFlow CLR transform and df cap) | scRNA-seq, snRNA-seq, spatial | Sample-level centered log-ratio composition test |
 | *`limma_moderated_t` | verified | wrapper (R limma (Bioconductor)) | proteomics, metabolomics | Differential abundance with limma-style moderated t (empirical Bayes) |
 | *`pseudobulk_deseq2` | verified | official (pydeseq2 + decoupler) | scRNA-seq, snRNA-seq, spatial | Pseudobulk differential expression with PyDESeq2 |
 | `bulk_de_consensus` | verified | wrapper (R DESeq2, edgeR, limma through bulk_deseq2 / bulk_edger_qlf / bulk_limma_voom; the overlap is set logic) | bulk | Three-method DE consensus (DESeq2, edgeR, limma-voom) (parts: deseq2, edger, limma_voom) |
-| `bulk_edger_qlf` | contract | wrapper (R edgeR (Bioconductor) glmQLFit/glmQLFTest) | bulk, bulk RNA-seq | edgeR quasi-likelihood F-test differential expression |
+| `bulk_edger_qlf` | verified | wrapper (R edgeR (Bioconductor) glmQLFit/glmQLFTest) | bulk, bulk RNA-seq | edgeR quasi-likelihood F-test differential expression |
 | `bulk_limma_voom` | verified | wrapper (R limma (Bioconductor) voom/lmFit/eBayes/topTable + edgeR filterByExpr/normLibSizes) | bulk | Bulk RNA-seq differential expression with limma-voom |
-| `bulk_wilcoxon` | verified | generic | bulk, proteomics, metabolomics | Wilcoxon rank-sum test for large bulk cohorts |
+| `bulk_wilcoxon` | verified | wrapper (R stats wilcox.test + p.adjust, edgeR filterByExpr/calcNormFactors/cpm (Li et al. 2022 procedure)) | bulk, proteomics, metabolomics | Wilcoxon rank-sum test for large bulk cohorts |
 
 ## 05_cell_communication: Ligand-receptor and cell-cell communication
 

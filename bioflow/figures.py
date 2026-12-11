@@ -222,7 +222,8 @@ def gene_label(gene: str) -> str:
 
 def layout(mosaic: str, width: str = "double", height_mm: float | None = 120,
            width_ratios=None, height_ratios=None, letters: bool = True, rows: str = "independent",
-           aspects: dict | None = None, extra_mm: dict | None = None, max_row_mm: float = 75):
+           aspects: dict | None = None, extra_mm: dict | None = None, max_row_mm: float = 75,
+           same_scale: bool | str = False):
     """Create a journal-sized multi-panel figure.
 
     mosaic uses one character per panel and ';' between rows, e.g. "AAB;CDE".
@@ -238,6 +239,10 @@ def layout(mosaic: str, width: str = "double", height_mm: float | None = 120,
     each axes keeps the ratio through set_box_aspect. extra_mm gives a panel's room outside the
     data area for labels, legends and colorbars (default 16 mm across, 14 mm up and down).
     height_mm=None (or any value when aspects are given) is then computed from the rows.
+    same_scale=True gives every multi-panel row the data-area height of the most crowded one, so a
+    row with two panels does not blow them up next to a row of three (rows of one wide panel, such as
+    a heatmap, keep their own height); the spare width stays white. same_scale="ABCD" limits this to
+    the rows made only of those panels (other rows, e.g. bar charts with long labels, size themselves).
     Spacing is solved by matplotlib's constrained layout (legends and colorbars included);
     letters are placed at save time, left of each panel's outermost label.
     Returns (fig, axes_dict).
@@ -251,12 +256,24 @@ def layout(mosaic: str, width: str = "double", height_mm: float | None = 120,
         rows = "independent"
         extra = {k: (v if isinstance(v, (list, tuple)) else (v, 14)) for k, v in (extra_mm or {}).items()}
         heights, ratios, specs = [], [], []
-        for r in row_specs:
+
+        def _fit(r):
             chars = [c for c in r if c != "."]
             ex = [extra.get(c, (16, 14)) for c in chars]
             asp = [float(aspects.get(c, 1.3)) for c in chars]
             free = page_mm - sum(e[0] for e in ex) - lay["wspace_mm"] * max(len(chars) - 1, 0)
-            h = min(max_row_mm, free / sum(asp))  # data-area height of this row
+            return chars, ex, asp, min(max_row_mm, free / sum(asp))
+
+        def _joins(r):
+            chars = [c for c in r if c != "."]
+            return len(chars) > 1 and (not isinstance(same_scale, str) or all(c in same_scale for c in chars))
+
+        multi = [_fit(r)[3] for r in row_specs if _joins(r)]
+        common = min(multi) if same_scale and multi else None
+        for r in row_specs:
+            chars, ex, asp, h = _fit(r)  # h: data-area height of this row
+            if common is not None and _joins(r):
+                h = min(h, common)
             ws = [a * h + e[0] for a, e in zip(asp, ex)]
             left = page_mm - sum(ws) - lay["wspace_mm"] * max(len(chars) - 1, 0)
             spec = list(chars)

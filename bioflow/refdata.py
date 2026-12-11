@@ -79,6 +79,20 @@ def truth_long(a) -> pd.DataFrame:
     return t.melt(id_vars="sample", var_name="cell_type", value_name="true_fraction")
 
 
+def pickrell():
+    """Pickrell et al. 2010: 69 Yoruba lymphoblastoid cell lines (40 female, 29 male), gene counts."""
+    import anndata as ad
+    res = _rscript("ref_data_pickrell.R", {}, ("tweeDEseqCountData", "Biobase"))
+    cnt = res["tables"]["counts"]
+    obs = res["tables"]["samples"].astype(str)
+    obs["sample"] = obs.index.astype(str)
+    return ad.AnnData(cnt.T.astype(float).loc[obs.index], obs=obs[["sample", "condition"]])
+
+
+DATASETS["pickrell"] = pickrell
+DATASET_R["pickrell"] = ("tweeDEseqCountData", "Biobase")
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 
@@ -130,6 +144,9 @@ def toy(name: str):
     if name == "immune_tpm":
         from .bench_cases_bulk import _immune_toy
         return _immune_toy(n=8)[0]
+    if name == "bulk_filtered10":  # a cohort large enough for a rank test (bulk_wilcoxon)
+        from . import toydata
+        return methods.run("bulk_qc_filter", toydata.make_bulk(n_per_group=10, n_background=300), None)
     raise KeyError(f"unknown toy fixture {name}")
 
 

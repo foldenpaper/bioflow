@@ -107,7 +107,7 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 bulk RNA-seq 原始计数，不希望 DEG 列表只依赖一个模型的假设时：只有 DESeq2、edgeR、limma-voom 三者（或至少 min_methods 个）同方向判为显著的基因才算共识 DEG。药物挽救和靶点类文章常报告三者交集。
 
-### [edgeR 拟似然 F 检验的批量差异表达](bulk_edger_qlf/card.zh.yaml) · `bulk_edger_qlf` · contract
+### [edgeR 拟似然 F 检验的批量差异表达](bulk_edger_qlf/card.zh.yaml) · `bulk_edger_qlf` · verified
 
 具有至少 3 个生物学重复/组的 bulk RNA-seq 原始计数队列，需要用 edgeR 原版 R 包的拟似然 F 检验与 PyDESeq2 交叉印证，或用稳健经验贝叶斯 QL 离散度收缩建模过离散计数时使用。
 

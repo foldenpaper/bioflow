@@ -21,7 +21,7 @@ specific to bulk RNA-seq.
 
 | Step (big card) | Default | When the rules change it |
 | --- | --- | --- |
-| qc (01) | `bulk_qc_filter`, parts depth, filter, pca, correlation, rpca_outlier, mito | switch parts in plan.yaml `parts: {id: false}`; flagged samples are reported (notify), never dropped silently |
+| qc (01) | `bulk_qc_filter`, parts depth, filter, pca, correlation, embedding, mito (rpca_outlier off) | switch parts in plan.yaml `parts: {id: false}`; flagged samples are reported (notify), never dropped silently |
 | de (04) | `bulk_deseq2` (R DESeq2; PyDESeq2 only without R) | ≥ 3 per group required for a test; 2 per group = exploratory alternative; design `~ batch + condition` when batches exist and are not confounded; `bulk_edger_qlf` alternative; `bulk_wilcoxon` for human cohorts with ≥ 8 per group |
 | enrichment (11) | `gsea_prerank` on the DE statistic | skipped without curated sets for the organism |
 | activity (11) | `tf_pathway_activity` (CollecTRI, PROGENy) | `netbid2_driver_activity` alternative |
@@ -51,11 +51,11 @@ shows what earlier projects used. Every small part calls its official package (`
 
 **04_differential**: Condition-level differential expression and composition
 
-- *`bulk_deseq2` (verified, wrapper): Bulk RNA-seq differential expression with DESeq2. Use when: Condition comparison of bulk RNA-seq raw counts with at least 3 biological replicates per group (2 is exploratory).
+- *`bulk_deseq2` (verified, wrapper): Bulk RNA-seq differential expression with DESeq2. Use when: Condition comparison of bulk RNA-seq raw counts with at least 3 biological replicates per group (2 is exploratory). Parts: wald, lrt (off), hidden_batch (off), ihw (off).
 - `bulk_de_consensus` (verified, wrapper): Three-method DE consensus (DESeq2, edgeR, limma-voom). Use when: Bulk RNA-seq raw counts when the DEG list should not hang on one model's assumptions: a gene counts as a consensus DEG only when DESeq2, edgeR and limma-voom (… Parts: deseq2, edger, limma_voom.
-- `bulk_edger_qlf` (contract, wrapper): edgeR quasi-likelihood F-test differential expression. Use when: Bulk RNA-seq raw count cohorts (>= 3 biological replicates per group) when cross-checking PyDESeq2 against edgeR quasi-likelihood F-tests (the authors' R packa…
+- `bulk_edger_qlf` (verified, wrapper): edgeR quasi-likelihood F-test differential expression. Use when: Bulk RNA-seq raw count cohorts (>= 3 biological replicates per group) when cross-checking PyDESeq2 against edgeR quasi-likelihood F-tests (the authors' R packa…
 - `bulk_limma_voom` (verified, wrapper): Bulk RNA-seq differential expression with limma-voom. Use when: Bulk RNA-seq raw counts when a linear-model DE is wanted next to DESeq2 and edgeR (the three-method consensus), with designs that need limma's flexibility (pai…
-- `bulk_wilcoxon` (verified, generic): Wilcoxon rank-sum test for large bulk cohorts. Use when: Population-scale human cohorts with at least 8 samples per group, where parametric count models (DESeq2, edgeR) inflate false positives because samples are far…
+- `bulk_wilcoxon` (verified, wrapper): Wilcoxon rank-sum test for large bulk cohorts. Use when: Population-scale human cohorts with at least 8 samples per group, where parametric count models (DESeq2, edgeR) inflate false positives because samples are far…
 
 **11_enrichment**: Gene set enrichment, pathway and transcription-factor activity
 

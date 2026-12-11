@@ -9,6 +9,7 @@ condition has the same color in every figure. Restyle by editing style.json and 
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import matplotlib.patheffects as pe
@@ -99,6 +100,10 @@ def _place_labels_now(ax, items, fontsize, pad_px, leader, center_first):
     if leg is not None:
         b = leg.get_window_extent(r)
         placed.append((b.x0, b.y0, b.x1, b.y1))
+    for t in ax.texts:  # fixed annotations (e.g. the volcano's corner counts) are obstacles too
+        if getattr(t, "_bioflow_keepout", False):
+            b = t.get_window_extent(r)
+            placed.append((b.x0, b.y0, b.x1, b.y1))
     dot = 4.0 * fig.dpi / 72  # labelled points stay visible: no label may cover one
     for x, y, _ in items:
         qx, qy = ax.transData.transform((x, y))
@@ -268,9 +273,16 @@ def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, 
     for mask, lab in ((~(up | down), "NS"), (down, "Down"), (up, "Up")):
         ax.scatter(df.loc[mask, "log2FoldChange"], df.loc[mask, "nlp"], s=s, linewidths=0,
                    color=pal[lab], alpha=0.6 if lab == "NS" else 0.9,
-                   label=f"{lab} ({int(mask.sum())})", rasterized=len(df) > 5000)
+                   rasterized=len(df) > 5000)
     lim = max(abs(df.log2FoldChange).max(), lfc) * 1.18
-    y_top = df["nlp"].max() * 1.08 + 0.1
+    y_top = df["nlp"].max() * 1.22 + 0.1  # headroom for the corner counts
+    # the up and down zones as a faint wash of their colour (behind the points), counts in the top corners
+    ax.axvspan(lfc, lim, color=pal["Up"], alpha=0.07, lw=0, zorder=0)
+    ax.axvspan(-lim, -lfc, color=pal["Down"], alpha=0.07, lw=0, zorder=0)
+    fs = lock()["fonts"]["size_pt"]["annotation"]
+    for xx, ha, txt, col in ((0.03, "left", f"{int(down.sum())} down", pal["Down"]),
+                             (0.97, "right", f"{int(up.sum())} up", pal["Up"])):
+        ax.text(xx, 0.97, txt, transform=ax.transAxes, ha=ha, va="top", color=col, fontsize=fs)._bioflow_keepout = True
     _ref_line(ax, "v", lfc)
     _ref_line(ax, "v", -lfc)
     _ref_line(ax, "h", -np.log10(padj))
@@ -287,7 +299,6 @@ def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, 
                   lock()["fonts"]["size_pt"]["annotation"])
     ax.set_xlabel(r"log$_2$ fold change")
     ax.set_ylabel(r"$-$log$_{10}$ adjusted $P$")
-    ax.legend(loc="upper left", markerscale=max(1.5, (9 / s) ** 0.5), handletextpad=0.1)
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or data)
@@ -389,11 +400,13 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
 
 
 def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", annotate=False,
-            annot=None, annot_data=None, annot_key="sample", kind=None):
+            annot=None, annot_data=None, annot_key="sample", kind=None, transpose=False, italic_cols=False):
     """Matrix heatmap (rows x columns from the CSV). Strict 1:1 square cells and style.json diverging palette.
     annot="condition" (with annot_data, a plot-data table that has annot_key and that column) draws a
     colour strip above the columns, coloured from the project's palette lock."""
     df = _matrix_df(load_plot_data(project, data))
+    if transpose:  # e.g. genes x samples stored, drawn samples x genes (a wide panel; strip on the rows)
+        df = df.T
     fig, ax, own = _start(ax, "single", 55)
     vals = df.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
     kind = kind or "diverging"
@@ -417,7 +430,9 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
                          edgecolors=border, linewidth=0.5)
     ax.set_aspect("equal")
     ax.invert_yaxis()
-    ax.set_xticks(np.arange(df.shape[1]) + 0.5, df.columns.astype(str), rotation=90)
+    ax.set_xticks(np.arange(df.shape[1]) + 0.5,
+                  [gene_label(c) for c in df.columns.astype(str)] if italic_cols else df.columns.astype(str),
+                  rotation=90)
     ax.set_yticks(np.arange(df.shape[0]) + 0.5, df.index.astype(str))
     ax.tick_params(length=0)
     for sp in ax.spines.values():
@@ -427,11 +442,18 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
         grp = meta.set_index(meta[annot_key].astype(str))[annot].astype(str)
         cats = list(dict.fromkeys(grp))
         pal = palette_lock(project, annot, cats)
-        for j, col in enumerate(df.columns.astype(str)):
-            if col in grp:
-                ax.add_patch(plt.Rectangle((j + 0.06, -0.62), 0.88, 0.42, color=pal[grp[col]], clip_on=False,
-                                           linewidth=0))
-        ax.set_ylim(df.shape[0], -0.7)
+        if transpose:
+            for i, row in enumerate(df.index.astype(str)):
+                if row in grp:
+                    ax.add_patch(plt.Rectangle((-0.62, i + 0.06), 0.42, 0.88, color=pal[grp[row]], clip_on=False,
+                                               linewidth=0))
+            ax.set_xlim(-0.7, df.shape[1])
+        else:
+            for j, col in enumerate(df.columns.astype(str)):
+                if col in grp:
+                    ax.add_patch(plt.Rectangle((j + 0.06, -0.62), 0.88, 0.42, color=pal[grp[col]], clip_on=False,
+                                               linewidth=0))
+            ax.set_ylim(df.shape[0], -0.7)
         for c in cats:
             ax.scatter([], [], marker="s", s=25, color=pal[c], label=c)
         ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=len(cats), frameon=False,
@@ -501,19 +523,41 @@ def enrichment(project, data, ax=None, name=None, title=None, term="term", score
     cols = [pal["NS"] if p >= alpha else pal["Up"] if v > 0 else pal["Down"]
             for v, p in zip(df[score], df[padj])]
     ax.barh(range(len(df)), df[score], color=cols, height=0.7, linewidth=0)
-    names = [str(t).removeprefix("HALLMARK_").replace("_", " ").capitalize()
-             if pretty or str(t).startswith("HALLMARK_") or ("_" in str(t) and str(t).isupper()) else str(t)
-             for t in df[term]]
+    names = [_pretty_term(t) if pretty or str(t).startswith("HALLMARK_") or ("_" in str(t) and str(t).isupper())
+             else str(t) for t in df[term]]
     ax.set_yticks(range(len(df)), names)
     ax.axvline(0, color=lock()["lines"]["reference_line_color"], lw=lock()["lines"]["reference_line_pt"])
     ax.set_xlabel(xlabel)
     ax.tick_params(axis="y", length=0)
     ax.spines["left"].set_visible(False)
     handles = [plt.Rectangle((0, 0), 1, 1, color=pal[k]) for k in ("Up", "Down", "NS")]
-    ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="lower right", handlelength=0.8)
+    # outside the bars, so long bars never run under the legend
+    ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="center left", bbox_to_anchor=(1.02, 0.5),
+              handlelength=0.8, frameon=False)
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+_TERM_ACRONYMS = {"TNFA", "NFKB", "KRAS", "WNT", "TGF", "DNA", "RNA", "UV", "MYC", "JAK", "AKT", "MTOR", "IFN",
+                  "ROS", "UPR", "EMT", "NK", "T", "B", "MHC", "ECM", "ATP", "TCA", "NAD", "GPCR", "ER", "HIF"}
+
+
+def _pretty_term(t) -> str:
+    """HALLMARK_G2M_CHECKPOINT -> 'G2M checkpoint', TNFA_SIGNALING_VIA_NFKB -> 'TNFA signaling via NFKB':
+    first word capitalised, gene and complex names (words with a digit, known acronyms) kept upper case,
+    version suffixes (V1) as 'v1'."""
+    words = str(t).removeprefix("HALLMARK_").split("_")
+    out = []
+    for i, w in enumerate(words):
+        u = w.upper()
+        if re.fullmatch(r"V\d+", u):
+            out.append(u.lower())
+        elif u in _TERM_ACRONYMS or (any(c.isdigit() for c in u) and any(c.isalpha() for c in u)):
+            out.append(u)
+        else:
+            out.append(w.lower().capitalize() if i == 0 else w.lower())
+    return " ".join(out)
 
 
 def _split_bounds(label: str) -> tuple[str, str]:
@@ -1534,8 +1578,12 @@ def quadrant(project, data, x="lfc_x", y="lfc_y", gene="gene", label_top=4, ax=N
 
 
 def ma_plot(project, data, mean="baseMean", effect="log2FoldChange", padj="padj",
-            alpha=0.05, lfc=0.0, ax=None, name=None):
-    """MA plot (log abundance vs log2FC) coloring Up, Down, and NS distinctly."""
+            alpha=0.05, lfc=0.0, ax=None, name=None, legend="right"):
+    """MA plot (log abundance vs log2FC) coloring Up, Down, and NS distinctly.
+
+    legend="right" puts a legend outside the axes; legend="corner" writes "N up" / "N down" inside the
+    top and bottom right corners in the regulation colours (the volcano's style), so the panel needs no
+    room beside it in a composite figure."""
     df = load_plot_data(project, data).dropna(subset=[mean, effect])
     df = df[df[mean] > 0]
     fig, ax, own = _start(ax, "single", 60)
@@ -1551,7 +1599,17 @@ def ma_plot(project, data, mean="baseMean", effect="log2FoldChange", padj="padj"
                        alpha=0.6 if key == "NS" else 0.9, color=pal[key], label=f"{lbl} ({len(sub)})")
     ax.set(xscale="log", xlabel="Mean abundance", ylabel=effect)
     _ref_line(ax, "h", 0)
-    _legend_right(ax, markerscale=1.4)
+    if legend == "corner":
+        fs = lock()["fonts"]["size_pt"]["annotation"]
+        lo, hi = ax.get_ylim()
+        m = max(abs(lo), abs(hi)) * 1.18
+        ax.set_ylim(-m, m)
+        ax.text(0.97, 0.97, f"{int(up.sum())} up", transform=ax.transAxes, ha="right", va="top",
+                color=pal["Up"], fontsize=fs)
+        ax.text(0.97, 0.03, f"{int(down.sum())} down", transform=ax.transAxes, ha="right", va="bottom",
+                color=pal["Down"], fontsize=fs)
+    else:
+        _legend_right(ax, markerscale=1.4)
     return _finish(fig, ax, own, project, name or data)
 
 
@@ -1779,4 +1837,38 @@ def sample_density(project, data, sample="sample", color="condition", ax=None, n
     ax.set_ylim(bottom=0)
     if cats and legend:
         ax.legend(frameon=False, loc="upper right", handlelength=1.2)
+    return _finish(fig, ax, own, project, name or data)
+
+
+def pvalue_hist(project, data, pvalue="pvalue", mean="baseMean", min_mean=1.0, bins=20, ax=None, name=None):
+    """Histogram of raw P values (DESeq2 vignette: genes with baseMean > 1, breaks 0:20/20). A flat floor with a
+    peak at 0 is healthy; a hump in the middle or a rise towards 1 points to a mis-specified model or batch."""
+    df = load_plot_data(project, data).dropna(subset=[pvalue])
+    if mean in df and min_mean is not None:
+        df = df[df[mean] > min_mean]
+    fig, ax, own = _start(ax, "single", 50)
+    ax.hist(df[pvalue], bins=np.linspace(0, 1, bins + 1), color=lock()["palettes"]["categorical"][0],
+            edgecolor=lock()["palettes"].get("grid_border", "#FFFFFF"), linewidth=0.3)
+    ax.set_xlim(0, 1)
+    ax.set_xlabel(r"$P$ value")
+    ax.set_ylabel("Genes")
+    return _finish(fig, ax, own, project, name or data)
+
+
+def dispersion(project, data, ax=None, name=None):
+    """DESeq2 plotDispEsts: gene-wise estimates, the fitted trend and the final (shrunken) dispersions
+    against the mean of normalized counts, both log scaled."""
+    df = load_plot_data(project, data)
+    df = df[(df["baseMean"] > 0) & (df["gene_est"] > 0)]
+    fig, ax, own = _start(ax, "single", 55)
+    cat = lock()["palettes"]["categorical"]
+    s = min(max(point_size(len(df), ax) * 2, 0.8), 4.0)
+    ax.scatter(df["baseMean"], df["gene_est"], s=s, color=plt.rcParams["axes.edgecolor"], linewidths=0,
+               alpha=0.5, label="Gene-wise", rasterized=len(df) > 5000)
+    ax.scatter(df["baseMean"], df["final"], s=s, color=cat[6 % len(cat)], linewidths=0, alpha=0.6,
+               label="Final", rasterized=len(df) > 5000)
+    o = df.sort_values("baseMean")
+    ax.plot(o["baseMean"], o["fitted"], color=cat[1], lw=lock()["lines"]["data_line_pt"] * 1.4, label="Fitted")
+    ax.set(xscale="log", yscale="log", xlabel="Mean of normalized counts", ylabel="Dispersion")
+    ax.legend(loc="lower right", bbox_to_anchor=(1.0, 0.1), markerscale=max(1.5, (9 / s) ** 0.5), handletextpad=0.1, frameon=False)
     return _finish(fig, ax, own, project, name or data)

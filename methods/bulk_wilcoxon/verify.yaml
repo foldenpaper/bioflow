@@ -1,0 +1,33 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference.
+package: R stats + edgeR (Bioconductor), Li et al. 2022 procedure
+table: bulk_de
+calls:
+  r:
+    - edgeR::DGEList
+    - edgeR::filterByExpr
+    - edgeR::calcNormFactors
+    - edgeR::cpm
+    - stats::wilcox.test
+    - stats::p.adjust
+allow:
+  - match: 'p\.adjust'
+    reason: stats::p.adjust(fdr) is the published procedure itself (Li et al. 2022); a rank test has no package BH
+  - match: 'norm\.isf'
+    reason: the two-sided P value turned into a signed normal score for ranking only (stat column); P and padj come from R
+paradigm: [raw_integer_counts, explicit_contrast, replicates, de_table, padj_bh_of_tested, filter_by_expr]
+toy:
+  data: bulk_filtered10
+  params: {treated: IR, reference: Sham}
+reference:
+  - id: pickrell_li2022
+    why: Li et al. 2022 published Wilcoxon procedure (rpubs.com/LiYumei/806213) on Pickrell 2010 LCLs, male vs female (29 vs 40)
+    dataset: pickrell
+    before: [bulk_qc_filter]
+    params: {treated: male, reference: female}
+    script: ref_wilcoxon_li2022.R
+    r_packages: [edgeR]
+    r_params: {condition: condition, treated: male, reference: female}
+    checks:
+      - {ours: log2FoldChange, ref: log2foldChange, metric: max_abs_diff, tol: 0.000001}
+      - {ours: pvalue, ref: pValues, metric: max_abs_diff, tol: 0.000000001}
+      - {ours: padj, ref: FDR, metric: max_abs_diff, tol: 0.000000001}

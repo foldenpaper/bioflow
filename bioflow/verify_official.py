@@ -274,6 +274,9 @@ def r_calls(src: str) -> dict:
     loaded = set(re.findall(r"\b(?:library|require|requireNamespace)\s*\(\s*([A-Za-z][\w.]*)", s))
     ns = {(m.group(1), m.group(2)) for m in re.finditer(r"([A-Za-z][\w.]*):::?([A-Za-z.][\w.]*)\s*\(", s)}
     bare = {m.group(1) for m in re.finditer(r"(?<![\w.:$@])([A-Za-z.][\w.]*)\s*\(", s)} - _R_KEYWORDS
+    # functions handed over as arguments (results(dds, filterFun = ihw), sapply(x, FUN = f)) count as called
+    for m in re.finditer(r"\b\w*(?:Fun|FUN)\s*=\s*(?:([A-Za-z][\w.]*)::)?([A-Za-z.][\w.]*)\b(?!\s*\()", s):
+        (ns.add((m.group(1), m.group(2))) if m.group(1) else bare.add(m.group(2)))
     loaded |= {p for p, _ in ns}
     return {"loaded": loaded, "ns": ns, "bare": bare}
 
@@ -598,7 +601,7 @@ def _pc_de_table(card, out, p, key):
     if (np.isfinite(pa) & ~ok).any():
         res.append(("error", "padj given for features without a p value"))
     both = ok & np.isfinite(pa)
-    if (pa[both] < pv[both] - 1e-12).any():
+    if (pa[both] < pv[both] - 1e-12).any() and "padj_bh" not in t:  # IHW weights above 1 can push padj under p
         res.append(("error", "padj smaller than the p value"))
     return res
 
@@ -611,7 +614,8 @@ def _pc_padj_bh(card, out, p, key):
     t = _de_table(out, key)
     if t is None or "padj" not in t:
         return []
-    pv, pa = t["pvalue"].to_numpy(dtype=float), t["padj"].to_numpy(dtype=float)
+    col = "padj_bh" if "padj_bh" in t else "padj"  # IHW (bulk_deseq2 part ihw) keeps plain BH in padj_bh
+    pv, pa = t["pvalue"].to_numpy(dtype=float), t[col].to_numpy(dtype=float)
     fam = np.isfinite(pv) & np.isfinite(pa)
     if fam.sum() < 2:
         return []
@@ -634,7 +638,7 @@ def _pc_shrunk_lfc(card, out, p, key):
 def _pc_filter_by_expr(card, out, p, key):
     if p.get("filter") is False:
         return [("warn", "filterByExpr switched off (edgeR guide: filter before estimateDisp)")]
-    info = out.uns.get("edger") or out.uns.get("limma_voom") or {}
+    info = out.uns.get("edger") or out.uns.get("limma_voom") or out.uns.get("wilcoxon") or {}
     if info.get("n_filtered") is None:
         return [("error", "edgeR did not report how many genes filterByExpr removed")]
     return []

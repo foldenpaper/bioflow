@@ -208,6 +208,43 @@ def bulk_qc_figure(project, ds: str, name: str | None = None) -> Path:
     return out
 
 
+def bulk_de_figure(project, ds: str, title: str | None = None, name: str | None = None) -> Path:
+    """The DE big card on one page: P value histogram, MA (shrunken LFC), volcano, dispersion estimates, top
+    genes heatmap and, when the three-method consensus ran, the method overlap. Panels keep their own proportions."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    full = pd.read_csv(pd_dir / "de_full.csv", nrows=1)
+    rows = ["ABC", "E" if has("de_heatmap") else "",
+            ("D" if has("dispersion") else "") + ("F" if has("de_method_overlap") else "")]
+    n_s = len(pd.read_csv(pd_dir / "de_samples.csv")) if has("de_samples") else 8
+    n_g = len(pd.read_csv(pd_dir / "de_heatmap.csv")) if has("de_heatmap") else 30
+    aspects = {"A": 1.25, "B": 1.25, "C": 1.0, "D": 1.3, "E": n_g / max(n_s, 1), "F": 1.6}
+    extra = {"A": (16, 12), "B": (16, 12), "C": (16, 12), "D": (16, 12), "E": (44, 18), "F": (16, 10)}
+    fig, ax = layout(";".join(r for r in rows if r), width="double", aspects=aspects, extra_mm=extra,
+                     max_row_mm=55, same_scale=True)
+    plots.pvalue_hist(project, P + "de_full", ax=ax["A"])
+    eff = "log2FC_shrunk" if "log2FC_shrunk" in full else "log2FoldChange"
+    mean = "baseMean" if "baseMean" in full else "AveExpr"
+    plots.ma_plot(project, P + "de_full", mean=mean, effect=eff, ax=ax["B"], legend="corner")
+    ax["B"].set_ylabel(r"log$_2$ fold change" + (" (shrunken)" if eff == "log2FC_shrunk" else ""))
+    ax["B"].set_xlabel("Mean of normalized counts" if mean == "baseMean" else "Average log expression")
+    if mean == "AveExpr":
+        ax["B"].set_xscale("linear")
+    plots.volcano(project, P + "de_full", ax=ax["C"], title=title, label_top=10)
+    if "D" in ax:
+        plots.dispersion(project, P + "dispersion", ax=ax["D"])
+    if "E" in ax:
+        plots.heatmap(project, P + "de_heatmap", ax=ax["E"], center=0.0, label="z-score", transpose=True,
+                      italic_cols=True, annot="condition", annot_data=P + "de_samples" if has("de_samples") else None)
+    if "F" in ax:
+        plots.upset(project, P + "de_method_overlap", group="method", ax=ax["F"])
+    out = Path(project) / "results" / "figures" / (name or f"Figure_DE_{ds}")
+    save_figure(fig, out)
+    return out
+
+
 def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Path:
     from . import plots
 
@@ -218,9 +255,20 @@ def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Pat
     has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
     bottom = [k for k, n in (("gsea", "gsea"), ("tf", "tf_activity"), ("nb", "netbid2_da"),
                              ("pw", "pathway_activity"), ("dc", "deconvolution")) if has(n)][:2]
-    fig, ax = layout("AB;CD" + (";" + "EF"[:max(len(bottom), 1)] * (2 // max(len(bottom), 1)) if bottom else ""),
-                     width="double", height_mm=200 if bottom else 140,
-                     height_ratios=[1, 1.1, 0.8] if bottom else [1, 1.1])
+    # every panel keeps its own proportions (rows of the same scale, white space rather than stretching)
+    aspects = {"A": 1.2, "B": 1.0, "C": 1.0, "D": 1.8, "E": 0.75, "F": 0.75}
+    extra = {"A": (40, 12), "B": (48, 24), "C": (16, 16), "D": (16, 30)}
+    for k, kind in zip("EF", bottom):  # bar charts: room for the term names on the left and the legend
+        if kind != "dc":
+            src = {"gsea": "gsea", "tf": "tf_activity", "nb": "netbid2_da", "pw": "pathway_activity"}[kind]
+            try:
+                terms = pd.read_csv(pd_dir / f"{src}.csv", usecols=["term"])["term"].head(10).astype(str)
+            except (ValueError, KeyError):
+                terms = pd.Series([], dtype=str)
+            n = max((len(t.removeprefix("HALLMARK_")) for t in terms), default=12)
+            extra[k] = (min(1.7 * n, 70) + 30, 12)
+    fig, ax = layout("AB;CD" + (";" + "EF"[:len(bottom)] if bottom else ""), width="double",
+                     aspects=aspects, extra_mm=extra, max_row_mm=60, same_scale="ABCD")
     plots.pca(project, P + "pca", ax=ax["A"])
     plots.heatmap(project, P + "sample_correlation", ax=ax["B"], center=None, label="Pearson r")
     if has("volcano"):
