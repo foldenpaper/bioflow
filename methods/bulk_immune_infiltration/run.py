@@ -1,6 +1,8 @@
 """Immune and stromal infiltration of bulk samples with the authors' packages, via official.R.
 
-Parts: mcpcounter (MCPcounter for human, mMCPcounter for mouse; on by default) and cibersort (off by default:
+Parts: mcpcounter (MCPcounter for human, mMCPcounter for mouse; on by default); estimate, quantiseq and epic (off
+by default; quanTIseq and EPIC are human only, EPIC is installed by the user under its academic licence); cibersort
+(off by default:
 CIBERSORT.R and LM22 come with a license from cibersort.stanford.edu and are never stored in this repository;
 point cibersort_r / cibersort_mat or BIOFLOW_CIBERSORT_R / BIOFLOW_CIBERSORT_MAT at the user's own copies).
 This file picks the expression (TPM layer if present, else CPM from raw counts), guesses the species, and writes
@@ -30,7 +32,12 @@ DEFAULTS = dict(
     cibersort_mat=None,
     perm=100,                 # CIBERSORT permutations for its p value (0 = none)
     absolute=False,
+    estimate_platform="illumina",  # ESTIMATE platform: illumina for RNA-seq; purity is only given for affymetrix
+    is_tumor=False,           # quanTIseq is_tumordata (drops genes aberrantly expressed in tumours)
+    epic_reference="TRef",    # EPIC reference profiles: TRef (tumour-infiltrating) or BRef (blood)
 )
+
+HUMAN_ONLY = ("quantiseq", "epic")
 
 
 def expression(adata, p) -> tuple[np.ndarray, str]:
@@ -70,6 +77,14 @@ def run(adata, project=None, **params):
         if species == "mouse" and not p["cibersort_mat"]:
             raise ValueError("cibersort part on mouse data: LM22 is a human signature; give a mouse signature "
                              "matrix (e.g. ImmuCC) as cibersort_mat explicitly")
+    bad = [x for x in HUMAN_ONLY if x in on and species != "human"]
+    if bad:
+        raise ValueError(f"parts {bad} use human signatures (quanTIseq TIL10, EPIC TRef/BRef); switch them off "
+                         "for mouse data (mMCPcounter is the mouse option)")
+    if "epic" in on and rcall.missing(["EPIC"]):
+        raise ValueError("epic part: the EPIC R package (github GfellerLab/EPIC) is licensed for academic "
+                         "non-commercial use only; BioFlow does not install it. Install it yourself after reading "
+                         "its licence, or switch the part off")
     inp = {"expr": ex}
     test = bool(p["treated"] and p["reference"])
     if test:
@@ -79,9 +94,12 @@ def run(adata, project=None, **params):
         "mcpcounter": "mcpcounter" in on, "cibersort": "cibersort" in on, "species": species,
         "mouse_genome": p["mouse_genome"], "cibersort_r": cib_r, "cibersort_mat": cib_m,
         "perm": int(p["perm"]), "absolute": bool(p["absolute"]),
+        "estimate": "estimate" in on, "quantiseq": "quantiseq" in on, "epic": "epic" in on,
+        "estimate_platform": p["estimate_platform"], "is_tumor": bool(p["is_tumor"]),
+        "epic_reference": p["epic_reference"],
         "treated": str(p["treated"]) if test else None, "reference": str(p["reference"]) if test else None})
     long = []
-    for m in ("mcpcounter", "cibersort"):
+    for m in ("mcpcounter", "cibersort", "estimate", "quantiseq", "epic"):
         t = res["tables"].get(m)
         if t is None:
             continue
@@ -107,4 +125,20 @@ def run(adata, project=None, **params):
         if "immune_test" in adata.uns:
             adata.uns["immune_test"].to_csv(table_path(project, "immune_test"), index=False)
         save_plot_data(scores[["method", "cell_type", "sample", "condition", "score"]], project, "immune_scores")
+        if "immune_test" in adata.uns:
+            save_plot_data(adata.uns["immune_test"], project, "immune_test")
+        # heatmap of the score methods (cell types x samples, row z-score for display, samples by condition)
+        order = sorted(samples, key=lambda x: (cond.get(x, ""), list(samples).index(x)))
+        for m in ("mcpcounter", "estimate"):
+            sub = scores[scores["method"] == m]
+            if sub.empty:
+                continue
+            M = sub.pivot(index="cell_type", columns="sample", values="score")[order]
+            if m == "estimate":
+                M = M.drop(index=[r for r in M.index if r == "TumorPurity"])
+            z = M.sub(M.mean(axis=1), axis=0).div(M.std(axis=1, ddof=1).replace(0, np.nan), axis=0)
+            save_plot_data(z.rename_axis("cell_type").reset_index(), project, f"immune_{m}_heatmap")
+        if cond:
+            save_plot_data(pd.DataFrame({"sample": list(samples), "condition": [cond[x] for x in samples]}),
+                           project, "immune_samples")
     return adata

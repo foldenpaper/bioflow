@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import matplotlib.patheffects as pe
+from matplotlib.colors import to_rgba as mpl_colors_to_rgba
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -718,6 +719,106 @@ def activity_bubbles(project, data, ax=None, name=None, title=None, term="term",
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+
+def group_boxes(project, data, method=None, test=None, ax=None, name=None, title=None, feature="cell_type",
+                group="condition", value="score", zscore=True, ylabel=None, order=None):
+    """Per-feature box plots by group with the samples as points (e.g. one box per condition for each immune cell
+    type). zscore=True scales each feature across samples first, so features on their own scales (MCP-counter)
+    share one axis; the shape and the test are unchanged by it. test: a plot-data table (method, cell_type, padj)
+    whose BH padj is written above each feature."""
+    df = load_plot_data(project, data)
+    if method is not None:
+        df = df[df["method"] == method]
+    df = df.dropna(subset=[group])
+    feats = [f for f in order if f in set(df[feature].astype(str))] if order else \
+        list(dict.fromkeys(df[feature].astype(str)))
+    df = df[df[feature].astype(str).isin(feats)]
+    if zscore:
+        df = df.copy()
+        df[value] = df.groupby(feature)[value].transform(lambda v: (v - v.mean()) / (v.std(ddof=1) or 1.0))
+    groups = list(dict.fromkeys(df[group].astype(str)))
+    pal = palette_lock(project, group, groups)
+    fig, ax, own = _start(ax, "double", 55)
+    ln = lock()["lines"]
+    w = 0.8 / max(len(groups), 1)
+    rng = np.random.default_rng(0)
+    for gi, g in enumerate(groups):
+        pos = np.arange(len(feats)) - 0.4 + w * (gi + 0.5)
+        vals = [df[(df[feature].astype(str) == f) & (df[group].astype(str) == g)][value].to_numpy(dtype=float)
+                for f in feats]
+        bp = ax.boxplot(vals, positions=pos, widths=w * 0.8, patch_artist=True, showfliers=False,
+                        medianprops=dict(color=pal[g], lw=ln["data_line_pt"] * 1.4),
+                        whiskerprops=dict(color=pal[g], lw=ln["data_line_pt"]),
+                        capprops=dict(color=pal[g], lw=ln["data_line_pt"]),
+                        boxprops=dict(edgecolor=pal[g], lw=ln["data_line_pt"]))
+        for b in bp["boxes"]:
+            b.set_facecolor(mpl_colors_to_rgba(pal[g], 0.25))
+        for x, v in zip(pos, vals):
+            ax.scatter(x + rng.uniform(-w * 0.2, w * 0.2, len(v)), v, s=6, color=pal[g], zorder=3,
+                       edgecolors="none")
+        ax.scatter([], [], marker="s", s=25, color=pal[g], label=g)
+    if test is not None:
+        t = load_plot_data(project, test)
+        if method is not None and "method" in t:
+            t = t[t["method"] == method]
+        pmap = dict(zip(t["cell_type"].astype(str), t["padj"]))
+        lo, hi = (float(np.nanmin(df[value])), float(np.nanmax(df[value]))) if len(df) else (0.0, 1.0)
+        span = (hi - lo) or 1.0
+        for i, f in enumerate(feats):
+            pv = pmap.get(f)
+            if pv is not None and np.isfinite(pv):
+                ax.text(i, hi + span * 0.06, _fmt_fdr(float(pv)), ha="center", va="bottom",
+                        fontsize=lock()["fonts"]["size_pt"]["annotation"], rotation=90 if len(feats) > 3 else 0)
+        ax.set_ylim(top=hi + span * (0.45 if len(feats) > 3 else 0.2))
+    ax.set_xticks(range(len(feats)), feats, rotation=45 if len(feats) > 2 else 0,
+                  ha="right" if len(feats) > 2 else "center", rotation_mode="anchor")
+    ax.set_xlim(-0.6, len(feats) - 0.4)
+    ax.set_ylabel(ylabel or ("Score (z)" if zscore else value))
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, handletextpad=0.2, borderaxespad=0)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or f"{data}_{method or 'all'}_boxes".replace("/", "_"))
+
+
+def fraction_bars(project, data, method, ax=None, name=None, title=None, samples=None, other_last=True):
+    """Stacked cell-type fractions per sample (quanTIseq, EPIC, CIBERSORT), samples ordered by condition with
+    the condition strip below; colours from the project's 'cell_type' palette lock."""
+    df = load_plot_data(project, data)
+    df = df[df["method"] == method]
+    M = df.pivot_table(index="sample", columns="cell_type", values="score", aggfunc="first").fillna(0.0)
+    cols = sorted(M.columns, key=lambda c: (other_last and str(c).lower().startswith("other"), -M[c].mean()))
+    M = M[cols]
+    meta = df.drop_duplicates("sample").set_index("sample")
+    order = sorted(M.index, key=lambda x: (str(meta.loc[x, "condition"]) if "condition" in meta else "",
+                                           list(M.index).index(x)))
+    M = M.loc[order]
+    fig, ax, own = _start(ax, "single", 55)
+    pal = palette_lock(project, "cell_type", [c for c in cols])
+    bottom = np.zeros(len(M))
+    for c in cols:
+        col = lock()["palettes"].get("na", "#BBBBBB") if str(c).lower().startswith("other") else pal[c]
+        ax.bar(range(len(M)), M[c].to_numpy(dtype=float), bottom=bottom, width=0.85, color=col,
+               label=str(c).replace(".", " "),
+               linewidth=0)
+        bottom += M[c].to_numpy(dtype=float)
+    if "condition" in meta:
+        cats = list(dict.fromkeys(meta.loc[order, "condition"].astype(str)))
+        cp = palette_lock(project, "condition", cats)
+        for i, smp in enumerate(order):
+            ax.add_patch(plt.Rectangle((i - 0.425, -0.06), 0.85, 0.035, color=cp[str(meta.loc[smp, "condition"])],
+                                       clip_on=False, linewidth=0))
+    ax.set_xticks([])
+    ax.set_xlim(-0.6, len(M) - 0.4)
+    ax.set_ylim(0, max(1.0, float(bottom.max())))
+    ax.set_ylabel("Fraction")
+    ax.spines["bottom"].set_visible(False)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, handlelength=0.8, handletextpad=0.3,
+              labelspacing=0.2, borderaxespad=0, fontsize=lock()["fonts"]["size_pt"]["annotation"])
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or f"{method}_fractions")
 
 
 _TERM_ACRONYMS = {"TNFA", "NFKB", "KRAS", "WNT", "TGF", "DNA", "RNA", "UV", "MYC", "JAK", "AKT", "MTOR", "IFN",

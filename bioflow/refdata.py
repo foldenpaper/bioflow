@@ -93,6 +93,25 @@ DATASETS["pickrell"] = pickrell
 DATASET_R["pickrell"] = ("tweeDEseqCountData", "Biobase")
 
 
+def estimate_example():
+    """estimate package example (Yoshihara et al. 2013): 10 ovarian cancer Affymetrix arrays, log2 expression.
+    The card takes linear-scale input, so layer 'tpm' holds 2**log2; ESTIMATE's ssGSEA ranks genes within each sample,
+    so this monotone back-transform leaves the scores unchanged."""
+    import anndata as ad
+    res = _rscript("ref_data_estimate.R", {}, ("estimate",))
+    expr = res["tables"]["expr"]
+    samples = [str(c) for c in expr.columns]
+    obs = pd.DataFrame({"sample": samples, "condition": "all"}, index=samples)
+    a = ad.AnnData(np.power(2.0, expr.T.to_numpy(dtype=float)), obs=obs)
+    a.var_names = expr.index.astype(str)
+    a.layers["tpm"] = a.X.copy()
+    return a
+
+
+DATASETS["estimate_example"] = estimate_example
+DATASET_R["estimate_example"] = ("estimate",)
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 

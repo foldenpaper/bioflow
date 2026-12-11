@@ -84,7 +84,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | --- | --- | --- | --- | --- |
 | *`gsea_prerank` | verified | wrapper (R fgsea (Bioconductor) multilevel) | bulk, scRNA-seq, snRNA-seq, spatial, proteomics | Pre-ranked gene set enrichment (GSEA) on the DE statistic |
 | *`ora_hypergeom` | verified | wrapper (R clusterProfiler enricher / enrichGO + simplify, ReactomePA enrichPathway (Bioconductor)) | metabolomics, proteomics, bulk | Over-representation analysis of significant features (hypergeometric) (parts: sets, go, reactome) |
-| *`tf_pathway_activity` | verified | official (decoupler) | bulk, scRNA-seq, snRNA-seq, spatial | Transcription-factor and pathway activity from the DE statistic (decoupler ULM) |
+| *`tf_pathway_activity` | verified | official (decoupler) | bulk, scRNA-seq, snRNA-seq, spatial | Transcription-factor and pathway activity from the DE statistic (decoupler ULM) (parts: contrast, samples) |
 | `enrichmap_spatial_scoring` | verified | official (enrichmap) | spatial | EnrichMap spatially informed gene set enrichment scoring |
 | `geneset_camera_fry` | verified | wrapper (R limma camera/fry (Bioconductor)) | bulk, bulk RNA-seq, proteomics, metabolomics | Inter-gene correlation-adjusted gene set tests (CAMERA and fry) |
 | `netbid2_driver_activity` | verified | wrapper (R NetBID2 (jyyulab/NetBID)) | bulk, proteomics, multiomics | NetBID2 sample-level hidden driver activity and differential activity (TF/SIG interactomes) |
@@ -100,7 +100,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | *`bulk_deconvolution_music` | verified | wrapper (R MuSiC (github xuranw/MuSiC) music_prop) | bulk | Bulk cell-type composition with MuSiC (multi-subject single-cell reference) |
 | `bayesprism_deconv` | contract | wrapper (R BayesPrism (Danko-Lab/BayesPrism)) | bulk, bulk RNA-seq, scRNA-seq | Bayesian cell-type fraction and expression deconvolution (BayesPrism) |
 | `bulk_deconvolution_nnls` | verified | generic | bulk | Bulk cell-type composition by NNLS on a single-cell signature |
-| `bulk_immune_infiltration` | verified | wrapper (R MCPcounter / mMCPcounter (GitHub, CIT); CIBERSORT.R (licensed, user-supplied) via immunedeconv) | bulk | Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, CIBERSORT) (parts: mcpcounter, cibersort) |
+| `bulk_immune_infiltration` | verified | wrapper (R MCPcounter / mMCPcounter (GitHub, CIT); CIBERSORT.R (licensed, user-supplied) via immunedeconv) | bulk | Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, ESTIMATE, quanTIseq, EPIC, CIBERSORT) (parts: mcpcounter, cibersort, estimate, quantiseq, epic) |
 
 ## 13_targets: Candidate target ranking from combined evidence (hypotheses, not validation)
 

@@ -390,3 +390,49 @@ def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Pat
     out.with_suffix(".caption.md").write_text(cap.strip() + "\n", encoding="utf-8")
     _step(project, ds, "09", "done", "bioflow.plots", out.name)
     return out
+
+
+def bulk_immune_figure(project, ds: str, name: str | None = None) -> Path:
+    """Immune infiltration big-card figure from plot_data only: MCP-counter heatmap (cell types x samples, row
+    z-score) and ESTIMATE heatmap, MCP-counter scores by condition with the Wilcoxon BH padj, and the absolute
+    fractions per sample of the parts that give them (quanTIseq, EPIC, CIBERSORT). Missing parts are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("immune_scores"):
+        raise FileNotFoundError(f"no immune_scores plot data under {pd_dir}")
+    sc = pd.read_csv(pd_dir / "immune_scores.csv")
+    meths = set(sc["method"])
+    frac = [m for m in ("quantiseq", "epic", "cibersort") if m in meths]
+    n_samp = sc["sample"].nunique()
+
+    def _rows(f):
+        return len(pd.read_csv(pd_dir / f"{f}.csv")) if has(f) else 0
+    keys = {"A": "immune_mcpcounter_heatmap"}
+    est = "estimate" in meths and sc["condition"].notna().any()
+    row1 = ("A" if has(keys["A"]) else "") + ("B" if est else "")
+    row2 = "C" if "mcpcounter" in meths and sc["condition"].notna().any() else ""
+    row3 = "".join("DEF"[i] for i in range(len(frac)))
+    rows = [r for r in (row1, row2, row3) if r]
+    aspects = {"A": n_samp / max(_rows(keys["A"]), 1), "B": 0.9, "C": 5.0, "D": 0.9, "E": 0.9, "F": 0.9}
+    extra = {"A": (44, 16), "B": (40, 26), "C": (30, 28), "D": (40, 12), "E": (40, 12), "F": (40, 12)}
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=44)
+    samples_tab = P + "immune_samples" if has("immune_samples") else None
+    if "A" in ax:
+        plots.heatmap(project, P + keys["A"], ax=ax["A"], center=0.0, label="z-score", annot="condition",
+                      annot_data=samples_tab, show_cols=False, title="MCP-counter")
+    if "B" in ax:   # ESTIMATE scores share one scale: raw scores, no z-score
+        plots.group_boxes(project, P + "immune_scores", method="estimate", ax=ax["B"], zscore=False,
+                          test=P + "immune_test" if has("immune_test") else None, ylabel="ESTIMATE score",
+                          order=["StromalScore", "ImmuneScore", "ESTIMATEScore"], title="ESTIMATE")
+    if "C" in ax:
+        plots.group_boxes(project, P + "immune_scores", method="mcpcounter", ax=ax["C"],
+                          test=P + "immune_test" if has("immune_test") else None,
+                          title="MCP-counter by condition (Wilcoxon, BH)")
+    names = {"quantiseq": "quanTIseq", "epic": "EPIC", "cibersort": "CIBERSORT"}
+    for k, m in zip("DEF", frac):
+        plots.fraction_bars(project, P + "immune_scores", m, ax=ax[k], title=names[m])
+    out = Path(project) / "results" / "figures" / (name or f"Figure_immune_{ds}")
+    save_figure(fig, out)
+    return out

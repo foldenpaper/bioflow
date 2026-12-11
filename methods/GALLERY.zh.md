@@ -231,7 +231,7 @@ bulk RNA-seq 原始计数，需要在 DESeq2、edgeR 之外再做一个线性模
 
 当方案中同时拥有同物种、同组织已注释的单细胞数据集时，对 bulk RNA-seq 估计每个样本中各细胞类型的 mRNA 比例，从而区分真实的基因表达变化与细胞组成比例偏移。
 
-### [bulk 样本免疫与基质细胞浸润（MCP-counter / mMCP-counter、CIBERSORT）](bulk_immune_infiltration/card.zh.yaml) · `bulk_immune_infiltration` · verified
+### [bulk 样本免疫与基质细胞浸润（MCP-counter / mMCP-counter、ESTIMATE、quanTIseq、EPIC、CIBERSORT）](bulk_immune_infiltration/card.zh.yaml) · `bulk_immune_infiltration` · verified
 
 组织的 bulk RNA-seq（或芯片），免疫或基质浸润在组间可能不同，例如模型 vs 给药 vs 对照。MCP-counter 分数用于跨样本比较同一种细胞（人和小鼠）；CIBERSORT 给出样本内 22 种人免疫亚群的比例。
 
