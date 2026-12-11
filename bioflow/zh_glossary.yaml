@@ -182,6 +182,9 @@ metrics:
   neutrophil_shift_found: 中性粒细胞比例变化检出
   distinct_modules: 预埋模块各自落入不同模块
   green_most_positive: green 模块与性状正相关最强
+  lasso_recall: LASSO 找回的预埋标志基因比例
+  consensus_precision: 共识基因中预埋标志基因的比例
+  min_consensus_auc: 共识基因的最低 AUC
   brown_most_negative: brown 模块与性状负相关最强
   no_missing_left: 无残留缺失值
   non_expressing_fp_reduction: 非表达基因假阳性降幅

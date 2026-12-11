@@ -76,6 +76,7 @@ shows what earlier projects used. Every small part calls its official package (`
 
 **13_targets**: Candidate target ranking from combined evidence (hypotheses, not validation)
 
+- `bulk_ml_biomarkers` (contract, wrapper): Diagnostic biomarker genes by machine learning (LASSO, random forest, SVM-RFE) with ROC. Use when: Two groups with at least 5 (better 15+) samples each and a list of DE genes, to narrow the list to a few genes that separate the groups (the "LASSO + random fo… Parts: lasso, rf, svm_rfe (off), roc.
 - `target_prioritization` (verified, generic): Multi-evidence candidate target prioritization. Use when: Rank hypothesis-generating candidate targets from replicate-backed differential tables combined with declared external evidence weights.
 
 **14_survival**: Clinical survival, time-to-event, and prognostic modeling
