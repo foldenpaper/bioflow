@@ -169,6 +169,24 @@ def ref_inputs(kind: str, ref: dict, a_in, out) -> dict:
     """What a reference script gets for the input kinds of these cards."""
     if kind == "card_genes":   # the gene list the card itself sent to its package
         return {"genes": pd.DataFrame({"gene": out.uns[ref.get("genes_from", "ppi")]["input_genes"]})}
+    if kind == "values_sets":  # sample x gene values, sample sheet and the gene sets, as the help page built them
+        sets = a_in.uns["_ref_gene_sets"]
+        return {"values": pd.DataFrame(np.asarray(a_in.X, dtype=float), index=a_in.obs_names.astype(str),
+                                       columns=a_in.var_names.astype(str)),
+                "samples": a_in.obs[["condition"]].astype(str),
+                "sets": pd.DataFrame([(k, g) for k, v in sets.items() for g in v], columns=["set", "gene"])}
+    if kind == "de_sets":  # the DE table the card got and the gene sets, long
+        sets = a_in.uns["_ref_gene_sets"]
+        return {"de": a_in.uns["de"][[c for c in ("gene", "entrez", "log2FoldChange") if c in a_in.uns["de"]]],
+                "sets": pd.DataFrame([(k, g) for k, v in sets.items() for g in v], columns=["set", "gene"])}
+    if kind == "de_net":  # the ranking statistic and the very network the card used (bioflow's resource cache)
+        from . import enrich
+        net = enrich.to_net(ref["net"], ref.get("organism", "human"), weighted=True)
+        de = a_in.uns["bulk_de"]
+        net = enrich.match_case(net, de["gene"].astype(str))
+        if "weight" not in net:
+            net["weight"] = 1.0
+        return {"de": de[["gene", "stat"]], "net": net[["source", "target", "weight"]]}
     raise KeyError(f"unknown reference input {kind}")
 
 
@@ -241,3 +259,90 @@ def judge(ref: dict, a_in, out) -> list[tuple]:
                  f"{sum(hits)}/{len(hits)} hallmark programs have an expected {part} regulator in the top {top} "
                  f"(best rank: {'; '.join(ranks)})")]
     raise KeyError(f"unknown judge {kind}")
+
+
+# ---------------------------------------------------------------- help-page / vignette examples for the enrichment cards
+def _values_example(script: str, packages: tuple):
+    """A sample x gene matrix, condition and gene sets built by the package's own example code (R)."""
+    import anndata as ad
+    res = _rscript(script, {}, packages)
+    v = res["tables"]["values"]
+    obs = res["tables"]["samples"].astype(str).loc[v.index.astype(str)]
+    obs["sample"] = obs.index.astype(str)
+    a = ad.AnnData(v.to_numpy(dtype=float), obs=obs)
+    a.obs_names = v.index.astype(str)
+    a.var_names = v.columns.astype(str)
+    st = res["tables"]["sets"]
+    a.uns["_ref_gene_sets"] = st.groupby("set")["gene"].apply(lambda x: [str(g) for g in x]).to_dict()
+    return a
+
+
+def limma_camera_example():
+    """limma ?camera help-page example (1000 genes x 6 samples, set1 DE, set2 not; set.seed(2012) added)."""
+    return _values_example("ref_data_limma_camera.R", ("limma",))
+
+
+def gsva_quickstart():
+    """GSVA vignette quick start (10000 genes x 30 samples, set.seed(123), set1 up by 2 in samples 16-30)."""
+    return _values_example("ref_data_gsva_quickstart.R", ("GSVA",))
+
+
+DATASETS["limma_camera_example"] = limma_camera_example
+DATASET_R["limma_camera_example"] = ("limma",)
+DATASETS["gsva_quickstart"] = gsva_quickstart
+DATASET_R["gsva_quickstart"] = ("GSVA",)
+
+
+def hallmark_sets() -> dict:
+    """All 50 MSigDB hallmark sets (v2024.1, gene symbols), from the Broad's GMT (sha256-checked)."""
+    f = _fetch("h.all.v2024.1.Hs.symbols.gmt", *HALLMARK)
+    return {p[0]: [g for g in p[2:] if g] for p in (ln.split("\t") for ln in f.read_text(encoding="utf-8").splitlines())}
+
+
+def dose_genelist():
+    """DOSE::geneList (clusterProfiler book example) as a DE table (symbols; padj 0, the book filters on the fold
+    change alone) with the MSigDB hallmark sets in uns['_ref_gene_sets']."""
+    import anndata as ad
+    res = _rscript("ref_data_dose_genelist.R", {}, ("DOSE", "clusterProfiler", "org.Hs.eg.db"))
+    de = res["tables"]["de"].copy()
+    de["padj"] = 0.0
+    a = ad.AnnData(np.zeros((1, 1)))
+    a.uns["de"] = de.reset_index(drop=True)
+    a.uns["_ref_gene_sets"] = hallmark_sets()
+    return a
+
+
+DATASETS["dose_genelist"] = dose_genelist
+
+
+def decoupler_bk():
+    """decoupleR's bulk example (bk_data.rds): limma moderated t per gene, as uns['bulk_de']."""
+    import anndata as ad
+    res = _rscript("ref_data_decoupler_bk.R", {}, ("decoupleR",))
+    a = ad.AnnData(np.zeros((1, 1)))
+    a.uns["bulk_de"] = res["tables"]["de"].reset_index(drop=True)
+    return a
+
+
+DATASETS["decoupler_bk"] = decoupler_bk
+DATASET_R["decoupler_bk"] = ("decoupleR",)
+DATASET_R["dose_genelist"] = ("DOSE", "clusterProfiler", "org.Hs.eg.db")
+
+
+def ours_table(kind: str, out) -> pd.DataFrame:
+    """The card's result in the reference script's shape, for cards whose result is not one uns table."""
+    if kind == "gsva_long":   # sample x set scores -> one row per set|sample
+        sc = out.uns["sample_gsva_ssgsea"]["scores"]
+        long = sc.rename_axis("sample").reset_index().melt(id_vars="sample", var_name="set", value_name="score")
+        long.index = long["set"].astype(str) + "|" + long["sample"].astype(str)
+        return long
+    if kind == "gsva_de":
+        return out.uns["sample_gsva_ssgsea"]["de"].set_index("pathway")
+    if kind in ("tf_activity", "pathway_activity"):
+        return out.uns[kind].set_index("source")
+    if kind in ("ora_go", "ora_reactome"):
+        return out.uns[kind].set_index("set")
+    if kind == "ora_up":      # the up-regulated hits' table, one row per set
+        t = out.uns["ora"]
+        return t[t["direction"] == "up"].set_index("set")
+    raise KeyError(f"unknown ours table {kind}")

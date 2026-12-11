@@ -1,0 +1,50 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, help-page reference.
+package: limma (Bioconductor)
+table: camera_results
+calls:
+  r:
+    - limma::ids2indices
+    - {call: limma::camera, when: geneset_camera_fry.methods~camera}
+    - {call: limma::fry, when: geneset_camera_fry.methods~fry}
+paradigm: [log_scale_values, explicit_contrast, replicates]
+toy:
+  data: bulk_logcpm
+  params: {gene_sets: BULK_SETS, treated: IR, reference: Sham, method: both, min_genes: 3}
+reference:
+  - id: limma_camera_helppage
+    why: >
+      limma ?camera example (1000 genes x 6 samples, set1 = genes 1-20 raised by 1 in group 1, set2 = genes 21-40
+      not DE), camera(y, list(set1, set2), design, inter.gene.cor = NA) and fry(y, index, design)
+    dataset: limma_camera_example
+    input: values_sets
+    params: {gene_sets: _ref_gene_sets, treated: B, reference: A, method: camera, inter_gene_cor: null}
+    key: pathway
+    script: ref_limma_camera.R
+    r_packages: [limma]
+    checks:
+      - {ours: PValue, ref: PValue, metric: max_abs_diff, tol: 1.0e-12}
+      - {ours: FDR, ref: FDR, metric: max_abs_diff, tol: 1.0e-12}
+  - id: limma_camera_helppage_preset_cor
+    why: the same help-page data with camera's own default preset inter.gene.cor = 0.01
+    dataset: limma_camera_example
+    input: values_sets
+    params: {gene_sets: _ref_gene_sets, treated: B, reference: A, method: camera, inter_gene_cor: 0.01}
+    r_params: {inter_gene_cor: 0.01}
+    key: pathway
+    script: ref_limma_camera.R
+    r_packages: [limma]
+    checks:
+      - {ours: PValue, ref: PValue, metric: max_abs_diff, tol: 1.0e-12}
+  - id: limma_fry_helppage
+    why: fry(y, index, design) on the help-page data (rotation-free directional test)
+    dataset: limma_camera_example
+    input: values_sets
+    params: {gene_sets: _ref_gene_sets, treated: B, reference: A, method: fry}
+    table: fry_results
+    key: pathway
+    script: ref_limma_camera.R
+    ref_table: fry
+    r_packages: [limma]
+    checks:
+      - {ours: PValue, ref: PValue, metric: max_abs_diff, tol: 1.0e-12}
+      - {ours: PValue.Mixed, ref: PValue.Mixed, metric: max_abs_diff, tol: 1.0e-12}

@@ -1,11 +1,16 @@
-source_hash: 98188c9064ca
+source_hash: 3e65b12131ed
 title: 样本水平基因集变异分析与单样本 GSEA（GSVA / ssGSEA）
 when_to_use: 当需要为条件比较、生存建模或分子分型计算单样本通路活性得分时，用于 bulk RNA-seq、伪 bulk、蛋白组或代谢组样本矩阵。
 when_not_to_use: 零值率超过 85% 的原始稀疏液滴 scRNA-seq 矩阵（应改用 `sc_geneset_scoring` 的 UCell/AUCell）；使用 GSVA 跨样本核密度估计时样本数少于 3 例的队列。
 pitfalls:
 - GSVA 跨样本估计逐基因的高斯核经验累积分布（ECDF），因此得分依赖于队列组成且要求 `>= 3` 个样本；无参考队列的单样本打分应改用 ssGSEA 或 NTP。
 - 不要直接在原始稀疏单细胞 UMI 矩阵上运行 GSVA（大量零值会扭曲核 ECDF 且耗时极慢）。
+- 组间比较得分：打开 limma 小项（默认关）时按 GSVA vignette 用 limma lmFit / eBayes / topTable；不打开时卡片报告 scipy / statsmodels 的 Welch t 检验加 BH（不是某个包自带的检验），uns['sample_gsva_ssgsea']['test']
+  记录用的是哪个。
 benchmark:
   bulk_gsva_planted_pathway: bulk 样本中预埋的上调与下调通路必须准确区分 `treated` 与 `reference` 样本
   bulk_gsva_null_and_sparse_trap: 随机零假设基因集假阳性必须 `<= 5%`，超高稀疏单细胞输入或 `<3` 样本必须拒绝执行
   public_pbmc3k_pseudobulk_gsva: 10x PBMC3k T 细胞对比 B/髓系伪 bulk 重复必须准确还原谱系通路活性
+parts:
+  scores: 每个样本的 GSVA 或 ssGSEA 得分（GSVA::gsva）
+  limma: 用 limma 比较不同条件之间的通路活性得分（lmFit、eBayes、topTable；GSVA vignette）

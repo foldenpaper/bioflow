@@ -113,7 +113,8 @@ def run(adata, project=None, **params):
         if key in res["tables"]:
             df = res["tables"][key].rename_axis("pathway").reset_index()
             adata.uns[f"{key}_results"] = df
-    adata.uns["geneset_camera_fry"] = {"method": method, "backend": backend}
+    adata.uns["geneset_camera_fry"] = {"method": method, "backend": backend,
+                                       "methods": ["camera", "fry"] if method == "both" else [method]}
     do_camera = method in {"camera", "both"}
     do_fry = method in {"fry", "both"}
 

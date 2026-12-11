@@ -83,13 +83,13 @@ Implementation: `official` calls the method's own package (Python package or bin
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | *`gsea_prerank` | verified | wrapper (R fgsea (Bioconductor) multilevel) | bulk, scRNA-seq, snRNA-seq, spatial, proteomics | Pre-ranked gene set enrichment (GSEA) on the DE statistic |
-| *`ora_hypergeom` | contract | wrapper (R clusterProfiler enricher (Bioconductor)) | metabolomics, proteomics, bulk | Over-representation analysis of significant features (hypergeometric) |
+| *`ora_hypergeom` | verified | wrapper (R clusterProfiler enricher / enrichGO + simplify, ReactomePA enrichPathway (Bioconductor)) | metabolomics, proteomics, bulk | Over-representation analysis of significant features (hypergeometric) (parts: sets, go, reactome) |
 | *`tf_pathway_activity` | verified | official (decoupler) | bulk, scRNA-seq, snRNA-seq, spatial | Transcription-factor and pathway activity from the DE statistic (decoupler ULM) |
 | `enrichmap_spatial_scoring` | verified | official (enrichmap) | spatial | EnrichMap spatially informed gene set enrichment scoring |
 | `geneset_camera_fry` | verified | wrapper (R limma camera/fry (Bioconductor)) | bulk, bulk RNA-seq, proteomics, metabolomics | Inter-gene correlation-adjusted gene set tests (CAMERA and fry) |
 | `netbid2_driver_activity` | verified | wrapper (R NetBID2 (jyyulab/NetBID)) | bulk, proteomics, multiomics | NetBID2 sample-level hidden driver activity and differential activity (TF/SIG interactomes) |
 | `phospho_ksea` | contract | wrapper (R KSEAapp (CRAN)) | proteomics | Kinase-substrate enrichment analysis (Wiredja et al. exact KSEA z-score) |
-| `sample_gsva_ssgsea` | verified | wrapper (R GSVA (Bioconductor)) | bulk, bulk RNA-seq, proteomics, metabolomics, multiomics | Sample-level gene set variation and single-sample GSEA (GSVA / ssGSEA) |
+| `sample_gsva_ssgsea` | verified | wrapper (R GSVA (Bioconductor); limma for the limma part) | bulk, bulk RNA-seq, proteomics, metabolomics, multiomics | Sample-level gene set variation and single-sample GSEA (GSVA / ssGSEA) (parts: scores, limma) |
 | `sc_geneset_scoring` | verified | wrapper (R UCell, AUCell (Bioconductor)) | scRNA-seq, snRNA-seq, spatial | Single-cell rank-based gene signature scoring (UCell and AUCell) |
 | `tf_upstream_regulators` | verified | official (ChEA3 REST API (Ma'ayan lab; no package exists); HOMER findMotifs.pl (binary)) | bulk, scRNA-seq, proteomics | Upstream transcription factors of DE genes (ChEA3, HOMER known motifs) (parts: chea3, homer) |
 

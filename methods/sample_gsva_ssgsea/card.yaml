@@ -12,7 +12,15 @@ default: false
 language: python
 implementation:
   kind: wrapper
-  package: R GSVA (Bioconductor)
+  package: R GSVA (Bioconductor); limma for the limma part
+parts:   # small cards of this big card; switch in plan.yaml with parts: {id: true}
+- id: scores
+  title: GSVA or ssGSEA scores per sample (GSVA::gsva)
+  required: true
+- id: limma
+  title: Differential pathway activity between conditions with limma on the scores (lmFit, eBayes, topTable; GSVA vignette)
+  default: false
+  r_packages: [limma]
 origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
   Bulk RNA-seq, pseudobulk, proteomics, or metabolomics sample matrices where per-sample pathway
@@ -42,14 +50,15 @@ outputs:
 pitfalls:
 - GSVA estimates a gene-wise Gaussian kernel ECDF across samples, so scores depend on cohort composition and require >= 3 samples; single-sample scoring without a reference cohort should use ssGSEA or NTP.
 - Do not run GSVA directly on raw sparse single-cell UMI matrices (zero inflation distorts kernel ECDF and is slow).
+- "Condition comparison of the scores: with the limma part (off by default) limma lmFit / eBayes / topTable on the scores, as the GSVA vignette; without it the card reports a Welch t test with BH from scipy / statsmodels (not a package's own test), uns['sample_gsva_ssgsea']['test'] says which."
 source:
   citation: Hanzelmann et al., BMC Bioinformatics, 2013; Barbie et al., Nature, 2009
   doi: 10.1186/1471-2105-14-7
   pmid: '23323831'
   repo: https://github.com/rcastelo/GSVA
 receipts:
-  test: tests/test_wechat_batch1.py::test_sample_gsva_ssgsea
-  verified_on: '2026-12-06'
+  test: tests/test_enrichment_cards.py::test_gsva_limma_part_finds_planted_and_stays_calibrated
+  verified_on: '2026-12-11'
   versions: 
     numpy: '2.4.6'
     pandas: '3.1.2'
@@ -96,3 +105,7 @@ tunable:   # key parameters to adjust per project; `bioflow methods --tuning <ca
   why: "smallest set scored"
 - param: max_genes
   why: "largest set scored"
+- param: covariates
+  why: "limma part: extra design terms (batch, sex) next to condition"
+- param: limma_trend
+  why: "limma part: eBayes(trend = TRUE) when score variance depends on the mean"

@@ -34,6 +34,9 @@ DEFAULTS = dict(
     reference=None,
     layer=None,
     seed=0,
+    parts=None,              # {"limma": true}: limma lmFit / eBayes / topTable on the scores (GSVA vignette)
+    covariates=None,         # limma part: extra design terms (batch, sex ...)
+    limma_trend=False,       # limma part: eBayes(trend = TRUE)
 )
 
 
@@ -93,10 +96,28 @@ def run(adata, project=None, **params):
     sets = _resolve_sets(p["gene_sets"], adata.var_names, p["min_genes"], p["max_genes"])
     set_names = [s[0] for s in sets]
     genes = [str(g) for g in adata.var_names]
-    res = rcall.call(methods.get("sample_gsva_ssgsea"),
-                     {"X": rcall.matrix(X, adata.obs_names, genes, dense=True),
-                      "sets": {name: [genes[j] for j in idx] for name, idx in sets}},
-                     {"method": method, "kcdf": p["kcdf"], "tau": float(p["tau"]), "mx_diff": bool(p["mx_diff"]),
+    parts = methods.parts_enabled(methods.get("sample_gsva_ssgsea"), p.get("parts"))
+    ckey = p["condition_key"]
+    use_limma = "limma" in parts
+    inp = {"X": rcall.matrix(X, adata.obs_names, genes, dense=True),
+           "sets": {name: [genes[j] for j in idx] for name, idx in sets}}
+    if use_limma:
+        if p["treated"] is None or p["reference"] is None or ckey not in adata.obs.columns:
+            raise ValueError("part limma needs condition_key, treated and reference")
+        cols = [ckey] + list(p["covariates"] or [])
+        miss = [c for c in cols if c not in adata.obs.columns]
+        if miss:
+            raise ValueError(f"part limma: columns not in adata.obs: {', '.join(miss)}")
+        smp = adata.obs[cols].astype(str).rename(columns={ckey: "condition"})
+        smp.index = [str(o) for o in adata.obs_names]
+        n = smp["condition"].value_counts()
+        if int(n.get(str(p["treated"]), 0)) < 2 or int(n.get(str(p["reference"]), 0)) < 2:
+            raise ValueError("part limma needs >= 2 samples in both treated and reference")
+        inp["samples"] = smp
+    res = rcall.call(methods.get("sample_gsva_ssgsea"), inp,
+                     {"limma": use_limma, "treated": str(p["treated"]), "reference": str(p["reference"]),
+                      "covariates": list(p["covariates"] or []), "limma_trend": bool(p["limma_trend"]),
+                      "method": method, "kcdf": p["kcdf"], "tau": float(p["tau"]), "mx_diff": bool(p["mx_diff"]),
                       "alpha": float(p["alpha"]), "ssgsea_norm": bool(p["ssgsea_norm"]),
                       "n_cpus": methods.default_n_cpus(p["n_cpus"], n_features=X.shape[0] * len(sets))})
     scores_df = res["tables"]["scores"].reindex(index=[str(o) for o in adata.obs_names], columns=set_names)
@@ -105,8 +126,13 @@ def run(adata, project=None, **params):
     adata.obsm["X_pathway"] = mat.astype(np.float32)
 
     de_df = pd.DataFrame()
-    ckey = p["condition_key"]
-    if p["treated"] is not None and p["reference"] is not None and ckey in adata.obs.columns:
+    if use_limma:  # limma moderated t on the scores (GSVA vignette); same column names as the Welch table
+        tt = res["tables"]["limma"].rename_axis("pathway").reset_index()
+        de_df = pd.DataFrame({"pathway": tt["pathway"].astype(str), "diff": tt["logFC"].astype(float),
+                              "AveExpr": tt["AveExpr"].astype(float), "t_stat": tt["t"].astype(float),
+                              "pval": tt["P.Value"].astype(float), "padj": tt["adj.P.Val"].astype(float),
+                              "B": tt["B"].astype(float), "test": "limma"})
+    elif p["treated"] is not None and p["reference"] is not None and ckey in adata.obs.columns:
         cond = adata.obs[ckey].astype(str).to_numpy()
         m_tr = cond == str(p["treated"])
         m_ref = cond == str(p["reference"])
@@ -130,6 +156,9 @@ def run(adata, project=None, **params):
 
     adata.uns["sample_gsva_ssgsea"] = {
         "method": method,
+        "methods": [method],
+        "parts": parts,
+        "test": "limma" if use_limma else ("welch_t" if not de_df.empty else None),
         "backend": "R GSVA " + res["versions"].get("GSVA", "?"),
         "scores": scores_df,
         "de": de_df,
