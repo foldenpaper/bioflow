@@ -1,0 +1,93 @@
+id: bulk_ml_biomarkers
+title: Diagnostic biomarker genes by machine learning (LASSO, random forest, SVM-RFE) with ROC
+slot: 13_targets
+modalities:
+- bulk
+status: contract
+default: false
+language: python
+implementation:
+  kind: wrapper
+  package: R glmnet cv.glmnet, randomForest, caret rfe (svmRadial), pROC roc/ci.auc
+origin: user decision 2026-12-11 (bulk downstream gaps, machine learning after WGCNA)
+parts:   # small cards; switch in plan.yaml with parts: {id: false}
+- id: lasso
+  title: LASSO logistic regression with cross-validated lambda (glmnet cv.glmnet, family binomial)
+- id: rf
+  title: random forest importance (randomForest, importance = TRUE); top rf_top genes
+- id: svm_rfe
+  title: SVM recursive feature elimination (caret rfe, caretFuncs, method svmRadial)
+  default: false
+  r_packages: [caret, kernlab]
+- id: roc
+  title: ROC curve and DeLong 95% CI of the AUC for each consensus gene (pROC roc, ci.auc)
+when_to_use: >
+  Two groups with at least 5 (better 15+) samples each and a list of DE genes, to narrow the list to a few genes
+  that separate the groups (the "LASSO + random forest + SVM-RFE, intersect, ROC" analysis) as candidates to test in
+  an independent cohort.
+when_not_to_use: >
+  As a validated diagnostic model: selection and ROC on the same samples overstate the AUC; fewer than 5 samples
+  per group; more than two groups (choose one contrast); survival outcomes (use a Cox-based prognostic card).
+requires:
+  layers:
+  - vst
+  packages:
+  - anndata
+  r_packages:
+  - glmnet
+  - randomForest
+  - pROC
+  r_install: install.packages(c("glmnet", "randomForest", "pROC", "caret", "kernlab"))
+inputs:
+- bulk AnnData from bulk_qc_filter (layers['vst']) with obs condition; candidate genes = genes=[...] or the DE table uns['bulk_de'] (padj < padj_cut, |log2FC| >= lfc_cut, at most max_genes)
+outputs:
+- uns['ml_lasso'], uns['ml_lasso_cv'], uns['ml_lasso_path'], uns['ml_rf'], uns['ml_svm_rfe_curve'], uns['ml_selected'] (gene, method), uns['ml_roc'] (gene, auc, ci_low, ci_high), uns['ml_roc_curves'], uns['ml_biomarkers'] (consensus)
+- tables and plot data of the same names
+pitfalls:
+- "Genes are selected and their ROC computed on the same samples, so the AUCs are optimistic (selection bias); report them as discovery-set AUCs and validate the consensus genes in an independent cohort."
+- "LASSO keeps the genes with a non-zero coefficient at lambda.min (cv.glmnet, nfolds 10, seed 123); lambda.1se gives fewer genes. The folds are random: another seed can change the set."
+- "Random forest has no built-in cut-off: the top rf_top (10) genes by MeanDecreaseGini are a BioFlow rule; the importance table holds every gene."
+- "SVM-RFE (caret rfe with an RBF SVM, 10-fold CV) is slow beyond a few hundred genes and is off by default; the popular msvmRFE.R script is not a package and is not used."
+- "Consensus = genes chosen by every selection part that ran; it can be empty. The DE genes passed in already separate the groups, so a high AUC is expected and not evidence on its own."
+- "Benchmark finding (ml_planted_markers, 2026-12-11): with the defaults (lambda.min, rf_top 10) all 4 planted markers were kept, but the LASSO and random-forest consensus also held 2 noise genes (AUC 0.65, DeLong CI crossing 0.5). Read a consensus gene whose CI includes 0.5 as noise."
+- "pROC picks the direction (higher in treated or in reference) from the medians, as its default; the CI is DeLong's."
+source:
+  citation: >
+    Friedman, Hastie & Tibshirani, J Stat Softw 33(1), 2010 (glmnet); Liaw & Wiener, R News 2(3), 2002
+    (randomForest); Guyon et al., Mach Learn 46:389-422, 2002 (SVM-RFE); Kuhn, J Stat Softw 28(5), 2008 (caret);
+    Robin et al., BMC Bioinformatics 12:77, 2011 (pROC)
+  doi: 10.18637/jss.v033.i01
+  pmid: '20808728'
+  repo: https://cran.r-project.org/package=glmnet
+receipts:
+  test: tests/test_ml_biomarkers.py; methods/bulk_ml_biomarkers/verify.yaml (glmnet BinomialExample, pROC aSAH)
+  verified_on: '2026-12-11: R 4.3.3, glmnet 4.1.8, randomForest 4.7.1.1, caret 6.0.94, pROC 1.18.5 (cloud sandbox)'
+  versions: {}
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: genes
+  why: "candidate genes; default the DE genes (padj_cut, lfc_cut, max_genes)"
+- param: lambda_
+  why: "lambda.min (more genes) or lambda.1se (sparser); also accepted as lambda="
+- param: nfolds
+  why: "cross-validation folds for cv.glmnet and rfe"
+- param: seed
+  why: "fold and forest seed (results depend on it)"
+- param: rf_top
+  why: "how many random-forest genes enter the consensus"
+- param: ntree
+  why: "random-forest trees"
+- param: rfe_sizes
+  why: "subset sizes caret rfe tries"
+benchmark:   # cases in bioflow/bench_cases_bulk.py; run: python -m bioflow dev bench bulk_ml_biomarkers
+- case: ml_planted_markers
+  tier: toy
+  why: 20 + 20 samples, 40 genes, 4 planted markers shifted 1.5 SD; LASSO must keep at least 3, the LASSO and random-forest consensus must hold only planted markers, each with AUC at least 0.75
+  pass:
+    lasso_recall: ">= 0.75"
+    consensus_precision: "== 1"
+    min_consensus_auc: ">= 0.75"
+- case: ml_refuses_few_samples
+  tier: trap
+  why: four samples per group, below min_per_group 5, must be refused
+  pass:
+    refused: "== 1"

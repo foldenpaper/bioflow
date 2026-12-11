@@ -1,0 +1,19 @@
+source_hash: f358d6c32f7f
+title: 预后基因签名（LASSO-Cox 风险评分、时间依赖 ROC、列线图）
+when_to_use: 有每个病人随访时间和结局事件的队列（TCGA、带生存信息的 GEO），以及候选基因（genes=[...] 或 survival_cox_km 的单因素 Cox 表），想得到少数基因的风险评分，把病人分成高低风险，用时间依赖 AUC 检验，再与临床变量合成列线图。
+when_not_to_use: 事件数少于 10；样本不是一人一行；没有独立队列却当成已验证的模型（签名、截断值、AUC 和校准都来自同一批病人）；两组诊断问题（用 bulk_ml_biomarkers）。
+pitfalls:
+- 签名、风险截断值、log-rank P、时间依赖 AUC、C 指数和校准都来自同一批病人，结果偏乐观；预后结论需要独立验证队列（把 pm_lasso 的系数用到验证队列上）。
+- 风险评分是 glmnet 在 lambda.min 处的线性预测值（predict type link）；按中位数分高低风险（可用 cutoff= 固定）。不要去找让 log-rank P 最小的截断值。
+- 基准观察（pm_planted_hazard，2026-12-11）：lambda.min 下签名含全部 4 个预埋基因和 16 个噪声基因（40 个里留 20 个）；lambda.1se 留 6 个。签名长不说明每个基因都重要。
+- 交叉验证分折是随机的（seed 123），换 seed 保留的基因可能变；lambda.1se 签名更短。
+- 评估时间默认取事件时间的四分位数（同 timeROC 帮助页例子）；要报 1、3、5 年 AUC 就按队列的时间单位给 times=（如 365、1095、1825 天）。
+- timeROC 用 Kaplan-Meier（marginal）删失权重，iid = TRUE 给置信区间；删失多时后期 AUC 不稳。
+- 校准用 rms calibrate（cmethod KM，200 次 bootstrap，cal_b），每组 m 个病人（cal_m，默认队列的四分之一）；列线图只含风险评分和给定的协变量，不自动挑变量。
+benchmark:
+  pm_planted_hazard: 200 个病人、40 个基因、4 个预埋预后基因（2 个危险、2 个保护）；LASSO-Cox 至少保留 3 个，高风险组预后必须更差（HR > 1，log-rank P < 0.05），中位事件时间的 AUC 至少 0.65
+  pm_refuses_few_events: 只有 6 个事件的队列，低于 min_events 10，必须拒绝
+parts:
+  lasso_cox: LASSO-Cox 签名，交叉验证选 lambda（glmnet cv.glmnet，family cox），风险评分、高低风险分组、KM 曲线和 log-rank（survival）
+  timeroc: 风险评分的时间依赖 ROC 和 AUC 及 95% 置信区间（timeROC，marginal 权重，iid）
+  nomogram: 风险评分加临床协变量的列线图、C 指数和 bootstrap 校准（rms cph、nomogram、calibrate）

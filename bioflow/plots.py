@@ -2311,3 +2311,253 @@ def mm_gs(project, data, module, ax=None, name=None, title=None, mm_cut=0.8, gs_
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or f"{data}_{module}".replace("/", "_"))
+
+
+# ---------------------------------------------------------------- bulk_ml_biomarkers (2026-12-11)
+def lasso_cv(project, data, ax=None, name=None, title=None, ylabel="CV error"):
+    """cv.glmnet curve as glmnet's plot.cv.glmnet draws it: mean CV error with its band against log(lambda),
+    lambda.min and lambda.1se dashed, non-zero coefficients along the top."""
+    df = load_plot_data(project, data).sort_values("lambda")
+    fig, ax, own = _start(ax, "single", 50)
+    ln = lock()["lines"]
+    col = palette()[0]
+    x = np.log(df["lambda"].to_numpy(dtype=float))
+    ax.errorbar(x, df["cvm"], yerr=[df["cvm"] - df["cvlo"], df["cvup"] - df["cvm"]], fmt="o", ms=2.2, color=col,
+                ecolor=mpl_colors_to_rgba(col, 0.45), elinewidth=ln["min_width_pt"], capsize=0)
+    for k in ("lambda_min", "lambda_1se"):
+        if k in df and pd.notna(df[k].iloc[0]):
+            ax.axvline(np.log(float(df[k].iloc[0])), lw=ln["reference_line_pt"], ls=(0, (3, 2)),
+                       color=ln["reference_line_color"])
+    top = ax.secondary_xaxis("top")
+    idx = np.linspace(0, len(df) - 1, min(6, len(df))).astype(int)
+    top.set_xticks(x[idx], [str(int(v)) for v in df["nzero"].to_numpy()[idx]])
+    top.tick_params(length=2)
+    ax.set_xlabel("log(λ)")
+    ax.set_ylabel(ylabel)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+def lasso_path(project, data, selected=(), lam=None, ax=None, name=None, title=None, label_top=6):
+    """LASSO coefficient paths against log(lambda) (glmnet plot(fit, xvar = "lambda")); selected genes coloured and
+    the largest named at the chosen lambda, the rest grey."""
+    df = load_plot_data(project, data)
+    fig, ax, own = _start(ax, "single", 50)
+    ln = lock()["lines"]
+    sel = [str(g) for g in selected]
+    cat = lock()["palettes"]["categorical"]
+    pal = palette_lock(project, "ml_gene", sel[:len(cat)])
+    for i, g in enumerate(sel[len(cat):]):   # long signatures: reuse the colours in order
+        pal[g] = cat[i % len(cat)]
+    na = lock()["palettes"]["na"]
+    ends = []
+    for g, d in df.groupby("gene", sort=False):
+        d = d.sort_values("lambda")
+        x = np.log(d["lambda"].to_numpy(dtype=float))
+        on = str(g) in pal
+        ax.plot(x, d["coef"], lw=ln["data_line_pt"] if on else ln["min_width_pt"], color=pal.get(str(g), na),
+                zorder=3 if on else 1)
+        if on:
+            ends.append((x[0], float(d["coef"].iloc[0]), str(g)))
+    if lam is not None:
+        ax.axvline(np.log(lam), lw=ln["reference_line_pt"], ls=(0, (3, 2)), color=ln["reference_line_color"])
+    ax.axhline(0, lw=ln["min_width_pt"], color=ln["reference_line_color"])
+    ends = sorted(ends, key=lambda e: -abs(e[1]))[:label_top]
+    _place_labels(ax, [(a, b, gene_label(g)) for a, b, g in ends], lock()["fonts"]["size_pt"]["annotation"])
+    ax.set_xlabel("log(λ)")
+    ax.set_ylabel("Coefficient")
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+def importance_bars(project, data, by="MeanDecreaseGini", selected=(), top=15, ax=None, name=None, title=None):
+    """Random-forest importance, top genes as lollipops; the genes that enter the consensus coloured."""
+    df = load_plot_data(project, data).sort_values(by, ascending=False).head(top).iloc[::-1]
+    fig, ax, own = _start(ax, "single", 55)
+    sel = set(map(str, selected))
+    col, na = palette()[0], lock()["palettes"]["na"]
+    cols = [col if str(g) in sel else na for g in df["gene"]]
+    y = np.arange(len(df))
+    ax.hlines(y, 0, df[by], color=cols, lw=lock()["lines"]["data_line_pt"])
+    ax.scatter(df[by], y, color=cols, s=18, zorder=3, edgecolors="none")
+    ax.set_yticks(y, [gene_label(g) for g in df["gene"].astype(str)])
+    ax.set_ylim(-0.7, len(df) - 0.3)
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
+    ax.set_xlabel(by.replace("MeanDecrease", "Mean decrease "))
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+def roc_curves(project, curves, aucs, ax=None, name=None, title=None, max_genes=6):
+    """pROC ROC curves, one per gene (highest AUC first), legend 'gene AUC (95% CI)'; chance diagonal dashed."""
+    c = load_plot_data(project, curves)
+    t = load_plot_data(project, aucs).sort_values("auc", ascending=False).head(max_genes)
+    fig, ax, own = _start(ax, "single", 55)
+    ln = lock()["lines"]
+    pal = palette_lock(project, "ml_gene", list(t["gene"].astype(str)))
+    for _, r in t.iterrows():
+        d = c[c["gene"].astype(str) == str(r["gene"])].sort_values(["specificity", "sensitivity"],
+                                                                     ascending=[False, True])
+        ax.plot(1 - d["specificity"], d["sensitivity"], lw=ln["data_line_pt"], color=pal[str(r["gene"])],
+                label=f"{gene_label(str(r['gene']))} {r['auc']:.2f} ({r['ci_low']:.2f}-{r['ci_high']:.2f})")
+    ax.plot([0, 1], [0, 1], lw=ln["reference_line_pt"], ls=(0, (3, 2)), color=ln["reference_line_color"])
+    ax.set_xlim(-0.01, 1.01)
+    ax.set_ylim(-0.01, 1.01)
+    ax.set_aspect("equal")
+    ax.set_xlabel("1 - Specificity")
+    ax.set_ylabel("Sensitivity")
+    ax.legend(loc="lower right", frameon=False, handlelength=1.2, borderaxespad=0.2,
+              fontsize=lock()["fonts"]["size_pt"]["annotation"], title="AUC (95% CI)",
+              title_fontsize=lock()["fonts"]["size_pt"]["annotation"])
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or curves.replace("/", "_"))
+
+
+# ---------------------------------------------------------------- bulk_prognostic_model (2026-12-11)
+def km_curves(project, data, pvalue=None, hr=None, ax=None, name=None, title=None, group_order=None):
+    """Kaplan-Meier curves as R survfit gave them (plot data: group, time, survival, n_events), censoring ticks,
+    log-rank P and the hazard ratio written from the card's R results (nothing recomputed here)."""
+    df = load_plot_data(project, data)
+    groups = group_order or list(dict.fromkeys(df["group"].astype(str)))
+    pal = palette_lock(project, "risk_group", groups)
+    fig, ax, own = _start(ax, "single", 55)
+    ln = lock()["lines"]
+    for g in groups:
+        d = df[df["group"].astype(str) == g].sort_values("time")
+        n0 = int(d["n_at_risk"].iloc[0]) if len(d) else 0
+        ax.step(d["time"], d["survival"], where="post", color=pal[g], lw=ln["data_line_pt"], label=f"{g} (n = {n0})")
+        c = d[(d["n_events"] == 0) & (d["time"] > 0)]
+        ax.scatter(c["time"], c["survival"], marker="|", s=14, color=pal[g], linewidths=0.6, zorder=3)
+    txt = []
+    if hr is not None:
+        txt.append(f"HR = {hr[0]:.2f} ({hr[1]:.2f}-{hr[2]:.2f})")
+    if pvalue is not None and np.isfinite(pvalue):
+        txt.append(f"Log-rank P = {pvalue:.2g}")
+    ax.legend(loc="upper right", frameon=False, title="\n".join(txt) or None, handlelength=1.2,
+              title_fontsize=lock()["fonts"]["size_pt"]["annotation"])
+    ax.set(xlabel="Time", ylabel="Survival probability", ylim=(0, 1.03))
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+def risk_plot(project, data, cutoff=None, ax=None, name=None, title=None):
+    """Patients ordered by risk score: the score (coloured by risk group, cut-off dashed) above, follow-up time with
+    events and censoring below."""
+    df = load_plot_data(project, data).sort_values("risk_score").reset_index(drop=True)
+    fig, axes, own = _split_panel(ax, 2, 1, height_mm=55, height_ratios=[1, 1.2])
+    groups = ["Low risk", "High risk"]
+    pal = palette_lock(project, "risk_group", groups)
+    x = np.arange(len(df))
+    s = point_size(len(df), axes[0])
+    axes[0].scatter(x, df["risk_score"], s=s, color=[pal[g] for g in df["risk_group"]], edgecolors="none")
+    if cutoff is not None:
+        _ref_line(axes[0], "h", cutoff)
+    n_low = int((df["risk_group"] == "Low risk").sum())
+    for a in axes:
+        a.axvline(n_low - 0.5, lw=lock()["lines"]["reference_line_pt"], ls=(0, (3, 2)),
+                  color=lock()["lines"]["reference_line_color"])
+    axes[0].set_ylabel("Risk score")
+    axes[0].set_xticks([])
+    status = {"Event": palette_lock(project, "event_status", ["Event"])["Event"],
+              "Censored": lock()["palettes"]["na"]}
+    for lab, m in (("Censored", df["event"] == 0), ("Event", df["event"] == 1)):
+        axes[1].scatter(x[m], df.loc[m, "time"], s=s, color=status[lab], edgecolors="none", label=lab)
+    axes[1].set_ylabel("Follow-up time")
+    axes[1].set_xlabel("Patients (by risk score)")
+    axes[1].legend(loc="upper right", frameon=False, handletextpad=0.1, markerscale=1.5)
+    if title:
+        axes[0].set_title(title)
+    if own:
+        return _finish(fig, axes[0], own, project, name or data.replace("/", "_"))
+    return axes[0]
+
+
+def timeroc_curves(project, curves, aucs, ax=None, name=None, title=None, unit=""):
+    """timeROC curves, one per evaluation time, legend 'time: AUC (95% CI)'."""
+    c = load_plot_data(project, curves)
+    t = load_plot_data(project, aucs)
+    labels = [f"t = {v:g}{unit}" for v in t["time"]]
+    pal = palette_lock(project, "eval_time", labels)
+    fig, ax, own = _start(ax, "single", 55)
+    ln = lock()["lines"]
+    for lab, (_, r) in zip(labels, t.iterrows()):
+        d = c[np.isclose(c["time"], r["time"])].sort_values(["fpr", "tpr"])
+        ax.plot(d["fpr"], d["tpr"], lw=ln["data_line_pt"], color=pal[lab],
+                label=f"{lab}: {r['auc']:.2f} ({r['ci_low']:.2f}-{r['ci_high']:.2f})", drawstyle="steps-post")
+    ax.plot([0, 1], [0, 1], lw=ln["reference_line_pt"], ls=(0, (3, 2)), color=ln["reference_line_color"])
+    ax.set(xlim=(-0.01, 1.01), ylim=(-0.01, 1.01), xlabel="1 - Specificity", ylabel="Sensitivity")
+    ax.set_aspect("equal")
+    ax.legend(loc="lower right", frameon=False, handlelength=1.2, title="AUC (95% CI)",
+              fontsize=lock()["fonts"]["size_pt"]["annotation"], title_fontsize=lock()["fonts"]["size_pt"]["annotation"])
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or curves.replace("/", "_"))
+
+
+def nomogram(project, points, total, ax=None, name=None, title=None):
+    """rms nomogram redrawn from its own axis tables: a Points scale, one scale per variable (tick = value at its
+    points), Total points and one survival-probability scale per time."""
+    P = load_plot_data(project, points)
+    T = load_plot_data(project, total)
+    fig, ax, own = _start(ax, "double", 60)
+    fs = lock()["fonts"]["size_pt"]["annotation"]
+    lw = lock()["lines"]["min_width_pt"]
+    col = lock()["lines"]["reference_line_color"]
+    rows = [("Points", np.linspace(0, 100, 11), [f"{v:g}" for v in np.linspace(0, 100, 11)], 100.0)]
+    for v, d in P.groupby("variable", sort=False):
+        rows.append((str(v), d["points"].to_numpy(dtype=float), [str(x) for x in d["value"]], 100.0))
+    tp = T[T["axis"] == "Total points"]
+    tmax = float(tp["points"].max()) if len(tp) else 100.0
+    rows.append(("Total points", tp["points"].to_numpy(dtype=float), [f"{x:g}" for x in tp["value"]], tmax))
+    for k, d in T[T["axis"] != "Total points"].groupby("axis", sort=False):
+        rows.append((str(k), d["points"].to_numpy(dtype=float), [f"{x:g}" for x in d["value"]], tmax))
+    for i, (lab, pos, ticks, scale) in enumerate(rows):
+        y = -i
+        xs = pos / scale * 100.0
+        if len(xs):
+            ax.hlines(y, xs.min(), xs.max(), color="black", lw=lw)
+            ax.vlines(xs, y, y + 0.15, color="black", lw=lw)
+            last = None
+            for x_, t_ in sorted(zip(xs, ticks)):   # skip a label that would touch the previous one
+                if last is None or x_ - last >= 1.2 * max(len(t_), 2):
+                    ax.text(x_, y + 0.22, t_, ha="center", va="bottom", fontsize=fs)
+                    last = x_
+        ax.text(-3, y, lab, ha="right", va="center")
+        if lab == "Total points":
+            ax.axhline(y + 0.55, color=col, lw=lw, ls=(0, (3, 2)))
+    ax.set_xlim(-2, 104)
+    ax.set_ylim(-len(rows) + 0.5, 0.8)
+    ax.axis("off")
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or points.replace("/", "_"))
+
+
+def calibration_plot(project, data, ax=None, name=None, title=None, unit=""):
+    """rms calibrate as plot.calibrate draws it: observed KM survival (95% bars) against the predicted per group,
+    bootstrap-corrected values as crosses, one colour per time; the diagonal dashed."""
+    df = load_plot_data(project, data)
+    times = list(dict.fromkeys(df["time"]))
+    labels = [f"t = {v:g}{unit}" for v in times]
+    pal = palette_lock(project, "eval_time", labels)
+    fig, ax, own = _start(ax, "single", 55)
+    ln = lock()["lines"]
+    for t_, lab in zip(times, labels):
+        d = df[df["time"] == t_].sort_values("predicted")
+        ax.errorbar(d["predicted"], d["observed"], yerr=1.96 * d["se"], color=pal[lab], lw=ln["data_line_pt"],
+                    marker="o", ms=2.5, elinewidth=ln["min_width_pt"], capsize=0, label=lab)
+        ax.scatter(d["predicted"], d["observed_corrected"], marker="x", s=10, color=pal[lab],
+                   linewidths=ln["min_width_pt"], zorder=3)
+    ax.plot([0, 1], [0, 1], lw=ln["reference_line_pt"], ls=(0, (3, 2)), color=ln["reference_line_color"])
+    ax.set(xlim=(0, 1.02), ylim=(0, 1.02), xlabel="Predicted survival", ylabel="Observed survival (KM)")
+    ax.set_aspect("equal")
+    ax.legend(loc="upper left", frameon=False, handlelength=1.2)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))

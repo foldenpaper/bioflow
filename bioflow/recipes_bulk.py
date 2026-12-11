@@ -509,3 +509,155 @@ def bulk_wgcna_figure(project, ds: str, name: str | None = None, traits=None) ->
     out = Path(project) / "results" / "figures" / (name or f"Figure_wgcna_{ds}")
     save_figure(fig, out)
     return out
+
+
+def bulk_ml_figure(project, ds: str, name: str | None = None) -> Path:
+    """Machine-learning biomarker figure from plot_data only: LASSO CV curve and coefficient paths, random-forest
+    importance, overlap of the selected sets (UpSet), ROC curves of the consensus genes (AUC, DeLong CI) and their
+    expression by condition. Missing parts are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("ml_selected") and not has("ml_roc"):
+        raise FileNotFoundError(f"no ml_selected / ml_roc plot data under {pd_dir}")
+    sel = pd.read_csv(pd_dir / "ml_selected.csv") if has("ml_selected") else pd.DataFrame(columns=["gene", "method"])
+    expr = pd.read_csv(pd_dir / "ml_consensus_expression.csv") if has("ml_consensus_expression") else None
+    consensus = list(dict.fromkeys(expr["gene"].astype(str))) if expr is not None else []
+    n_methods = sel["method"].nunique()
+    row1 = ("A" if has("ml_lasso_cv") else "") + ("B" if has("ml_lasso_path") else "")
+    row2 = ("C" if has("ml_rf") else "") + ("D" if n_methods >= 2 else "")
+    row3 = ("E" if has("ml_roc_curves") else "") + ("F" if consensus else "")
+    rows = [r for r in (row1, row2, row3) if r]
+    nf = max(len(consensus), 1)
+    aspects = {"A": 1.5, "B": 1.5, "C": 1.1, "D": 1.4, "E": 1.0, "F": max(1.2, 0.45 * nf)}
+    extra = {"A": (20, 22), "B": (20, 16), "C": (24, 14), "D": (22, 10), "E": (20, 16), "F": (26, 22)}
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=60)
+    if "A" in ax:
+        plots.lasso_cv(project, P + "ml_lasso_cv", ax=ax["A"], title="LASSO cross-validation")
+    if "B" in ax:
+        cv = pd.read_csv(pd_dir / "ml_lasso_cv.csv") if has("ml_lasso_cv") else None
+        lam = float(cv["lambda_used"].iloc[0]) if cv is not None and "lambda_used" in cv else None
+        lasso_genes = sel.loc[sel["method"] == "lasso", "gene"].astype(str).tolist()
+        plots.lasso_path(project, P + "ml_lasso_path", selected=lasso_genes, lam=lam, ax=ax["B"],
+                         title=f"LASSO paths ({len(lasso_genes)} genes kept)")
+    if "C" in ax:
+        plots.importance_bars(project, P + "ml_rf", selected=consensus, ax=ax["C"], title="Random forest")
+    if "D" in ax:
+        bar = plots.upset(project, P + "ml_selected", feature="gene", group="method", ax=ax["D"])
+        if hasattr(bar, "set_title"):
+            bar.set_title(f"Selected genes ({len(consensus)} in all)")
+    if "E" in ax:
+        plots.roc_curves(project, P + "ml_roc_curves", P + "ml_roc", ax=ax["E"], title="ROC (discovery set)")
+    if "F" in ax:
+        plots.group_boxes(project, P + "ml_consensus_expression", feature="gene", value="expression", zscore=False,
+                          ax=ax["F"], ylabel="Expression (VST)", order=consensus, title="Consensus genes")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_ml_{ds}")
+    save_figure(fig, out)
+    return out
+
+
+def bulk_prognostic_figure(project, ds: str, name: str | None = None, unit: str = "") -> Path:
+    """Prognostic-model figure from plot_data only: LASSO-Cox CV curve and paths, risk plot, KM of the risk groups
+    (log-rank P and HR from R), time-dependent ROC, nomogram and calibration. Missing parts are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("pm_risk"):
+        raise FileNotFoundError(f"no pm_risk plot data under {pd_dir}")
+    summ = pd.read_csv(pd_dir / "pm_summary.csv").iloc[0] if has("pm_summary") else None
+    row1 = ("A" if has("pm_lasso_cv") else "") + ("B" if has("pm_lasso_path") else "") + "C"
+    row2 = ("D" if has("pm_km") else "") + ("E" if has("pm_timeroc") else "") + \
+        ("G" if has("pm_calibration") else "")
+    row3 = "F" if has("pm_nomogram_points") else ""
+    rows = [r for r in (row1, row2, row3) if r]
+    aspects = {"A": 1.2, "B": 1.2, "C": 1.1, "D": 1.1, "E": 1.0, "G": 1.0, "F": 3.6}
+    extra = {"A": (20, 22), "B": (20, 16), "C": (20, 16), "D": (20, 14), "E": (20, 16), "G": (24, 16), "F": (30, 6)}
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=52)
+    if "A" in ax:
+        plots.lasso_cv(project, P + "pm_lasso_cv", ax=ax["A"], title="LASSO-Cox cross-validation",
+                       ylabel="Partial likelihood deviance")
+    if "B" in ax:
+        las = pd.read_csv(pd_dir / "pm_lasso.csv")
+        cv = pd.read_csv(pd_dir / "pm_lasso_cv.csv") if has("pm_lasso_cv") else None
+        lam = float(cv["lambda_used"].iloc[0]) if cv is not None and "lambda_used" in cv else None
+        sig = las.loc[las["coef"] != 0, "gene"].astype(str).tolist()
+        plots.lasso_path(project, P + "pm_lasso_path", selected=sig, lam=lam, ax=ax["B"],
+                         title=f"LASSO-Cox paths ({len(sig)} genes kept)")
+    cut = float(summ["cutoff"]) if summ is not None and pd.notna(summ["cutoff"]) else None
+    plots.risk_plot(project, P + "pm_risk", cutoff=cut, ax=ax["C"], title="Risk score")
+    if "D" in ax:
+        hr = (float(summ["hr_high"]), float(summ["hr_ci_low"]), float(summ["hr_ci_high"])) \
+            if summ is not None and pd.notna(summ.get("hr_high")) else None
+        plots.km_curves(project, P + "pm_km", pvalue=float(summ["logrank_pvalue"]) if summ is not None else None,
+                        hr=hr, ax=ax["D"], title="High vs low risk", group_order=["Low risk", "High risk"])
+    if "E" in ax:
+        plots.timeroc_curves(project, P + "pm_timeroc_curves", P + "pm_timeroc", ax=ax["E"],
+                             title="Time-dependent ROC", unit=unit)
+    if "G" in ax:
+        plots.calibration_plot(project, P + "pm_calibration", ax=ax["G"], title="Calibration (bootstrap)", unit=unit)
+    if "F" in ax:
+        c = f", C-index {float(summ['c_index']):.2f}" if summ is not None and pd.notna(summ.get("c_index")) else ""
+        plots.nomogram(project, P + "pm_nomogram_points", P + "pm_nomogram_total", ax=ax["F"], title=f"Nomogram{c}")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_prognostic_{ds}")
+    save_figure(fig, out)
+    return out
+
+
+def bulk_batch_figure(project, ds: str, name: str | None = None) -> Path:
+    """Batch-effect figure from plot_data only: PCA before and after ComBat-seq (colour = condition, shape = batch)
+    and the variance-partition fractions per variable before and after. Missing parts are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("batch_varpart") and not has("batch_pca_before"):
+        raise FileNotFoundError(f"no batch_varpart / batch_pca plot data under {pd_dir}")
+    row1 = ("A" if has("batch_pca_before") else "") + ("B" if has("batch_pca_after") else "")
+    row2 = "C" if has("batch_varpart") else ""
+    rows = [r for r in (row1, row2) if r]
+    aspects = {"A": 1.0, "B": 1.0, "C": 3.6}
+    extra = {"A": (40, 16), "B": (40, 16), "C": (36, 16)}
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=60)
+    bk = "batch"
+    for k, d, t in (("A", "before", "Before correction"), ("B", "after", "After ComBat-seq")):
+        if k in ax:
+            plots.pca(project, P + f"batch_pca_{d}", color="condition", shape=bk, ax=ax[k], title=t)
+    if "C" in ax:
+        vp = pd.read_csv(pd_dir / "batch_varpart.csv")
+        vs = [v for v in dict.fromkeys(vp["variable"].astype(str)) if v != "Residuals"]
+        first = [v for v in ("condition", "batch") if v in vs]   # condition, batch, covariates, residuals
+        order = first + [v for v in vs if v not in first] + ["Residuals"]
+        plots.group_boxes(project, P + "batch_varpart", feature="variable", group="data", value="fraction",
+                          zscore=False, ax=ax["C"], ylabel="Fraction of variance", order=order,
+                          title="Variance partition (per gene)")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_batch_{ds}")
+    save_figure(fig, out)
+    return out
+
+
+def bulk_survival_figure(project, ds: str, name: str | None = None) -> Path:
+    """Survival figure from plot_data only: Kaplan-Meier curves (survfit, log-rank P from survdiff) and the forest
+    plot of the Cox hazard ratios (per 1 SD, 95% CI)."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("survival_hr"):
+        raise FileNotFoundError(f"no survival_hr plot data under {pd_dir}")
+    n_hr = len(pd.read_csv(pd_dir / "survival_hr.csv"))
+    mosaic = ("A" if has("survival_km") else "") + "B"
+    aspects = {"A": 1.2, "B": max(0.9, 6.0 / max(n_hr, 1))}
+    extra = {"A": (20, 16), "B": (40, 16)}
+    fig, ax = layout(mosaic, width="double", aspects=aspects, extra_mm=extra, max_row_mm=70)
+    if "A" in ax:
+        pv = float(pd.read_csv(pd_dir / "survival_km_logrank.csv")["logrank_pvalue"].iloc[0]) \
+            if has("survival_km_logrank") else None
+        plots.km_curves(project, P + "survival_km", pvalue=pv, ax=ax["A"], title="Kaplan-Meier")
+    plots.forest(project, P + "survival_hr", effect="hr", label="feature", null=1, log=True,
+                 xlabel="Hazard ratio (log scale)", ax=ax["B"])
+    ax["B"].set_title("Cox hazard ratios (continuous: per 1 SD)")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_survival_{ds}")
+    save_figure(fig, out)
+    return out

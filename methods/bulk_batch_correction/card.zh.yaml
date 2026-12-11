@@ -1,0 +1,17 @@
+source_hash: 8c5b3e73c178
+title: bulk RNA-seq 批次效应（ComBat-seq 校正计数、方差分解、校正前后 PCA）
+when_to_use: 样本分几批处理（建库、测序批次、日期），且各处理组分散在各批次中：看批次解释了多少变异，并为作图、聚类、WGCNA 或不能把批次当协变量的机器学习步骤提供批次校正后的计数。
+when_not_to_use: 批次与处理组完全混杂（每批只有一个处理组，任何方法都分不开，本卡会拒绝）；批次能放进设计公式时作为 DESeq2 / edgeR / limma 差异分析的输入（那里保留 ~ batch + condition，校正后的计数会低估不确定性）；批次未知（用 bulk_deseq2 的 hidden_batch 小项，svaseq / RUVg）。
+pitfalls:
+- 差异分析把批次放进设计公式（DESeq2 ~ batch + condition）；校正后的计数用于展示、聚类和不能加协变量的步骤。本卡从不替换原来的层。
+- ComBat-seq 保留处理组（group = condition，full_mod = TRUE，同其帮助页）；不保留（keep_condition = false）时，设计不平衡会把部分处理效应当成批次去掉。
+- 批次和处理组不能混杂：每批只含一个处理组时本卡拒绝执行。
+- variancePartition 在 VST 数据上对每个基因拟合线性混合模型：分类变量（处理组、批次、分类协变量）作随机效应，数值协变量作固定效应，同其 vignette 建议；占比按基因计算，与残差加起来为 1。
+- 校正后批次占比小是方法本身决定的，只说明校正运行了，不说明数据没有批次效应。
+benchmark:
+  batch_planted_shift: 玩具 bulk 计数，两个平衡批次（批次 2 每个基因按一个固定倍数偏移）加预埋 IR 基因；ComBat-seq 后批次占比中位数至少减半，预埋基因的处理组占比至少 0.3
+  batch_refuses_confounded: 每批只有一个处理组（混杂设计），必须拒绝
+parts:
+  combat_seq: 保留处理组的 ComBat-seq 校正计数（sva ComBat_seq，group = condition），另存为 counts_combatseq / vst_combatseq 层
+  variance_partition: 校正前后每个基因的方差中处理组、批次和协变量各占多少（variancePartition fitExtractVarPartModel）
+  pca: 校正前后 VST 数据的 PCA（DESeq2 plotPCA，前 500 个基因）

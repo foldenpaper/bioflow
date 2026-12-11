@@ -1,0 +1,58 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+package: glmnet, randomForest, caret (CRAN); pROC (CRAN)
+table: ml_selected
+calls:
+  r:
+    - {call: glmnet::cv.glmnet, when: ml_biomarkers.parts~lasso}
+    - {call: randomForest::randomForest, when: ml_biomarkers.parts~rf}
+    - {call: randomForest::importance, when: ml_biomarkers.parts~rf}
+    - {call: caret::rfe, when: ml_biomarkers.parts~svm_rfe}
+    - {call: pROC::roc, when: ml_biomarkers.parts~roc}
+    - {call: pROC::ci.auc, when: ml_biomarkers.parts~roc}
+allow: []
+paradigm: []
+toy:
+  data: ml_toy
+  params: {genes: _ref_genes}
+reference:
+  - id: glmnet_vignette_binomial_lasso
+    why: >
+      glmnet vignette, logistic regression on BinomialExample with cv.glmnet(type.measure = "class") (seed 123
+      added): the card's LASSO coefficients at lambda.min
+    dataset: glmnet_binomial
+    input: none
+    ours: ml_lasso
+    params: {genes: [V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30],
+             reference: '0', treated: '1', type_measure: class, parts: {lasso: true, rf: false, roc: false}}
+    script: ref_ml.R
+    r_packages: [glmnet]
+    r_params: {which: lasso, seed: 123}
+    checks:
+      - {ours: coef, ref: coef, metric: max_abs_diff, tol: 0.000001}
+      - {ours: coef, ref: coef, metric: same_rows, tol: 1}
+  - id: randomforest_binomial_importance
+    why: "randomForest(x, y, importance = TRUE) on the same data (seed 123), against the card's importance table"
+    dataset: glmnet_binomial
+    input: none
+    ours: ml_rf
+    params: {genes: [V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30],
+             reference: '0', treated: '1', parts: {lasso: false, rf: true, roc: false}}
+    script: ref_ml.R
+    r_packages: [randomForest]
+    r_params: {which: rf, seed: 123}
+    checks:
+      - {ours: MeanDecreaseGini, ref: MeanDecreaseGini, metric: max_abs_diff, tol: 0.000001}
+      - {ours: MeanDecreaseAccuracy, ref: MeanDecreaseAccuracy, metric: max_abs_diff, tol: 0.000001}
+  - id: proc_asah_roc
+    why: "pROC help example roc(aSAH$outcome, aSAH$s100b) (AUC 0.7314, DeLong CI 0.6301-0.8326) and ndka"
+    dataset: proc_asah
+    input: none
+    ours: ml_roc
+    params: {genes: [s100b, ndka], reference: Good, treated: Poor, parts: {lasso: false, rf: false, roc: true}}
+    script: ref_ml.R
+    r_packages: [pROC]
+    r_params: {which: roc}
+    checks:
+      - {ours: auc, ref: auc, metric: max_abs_diff, tol: 0.000001}
+      - {ours: ci_low, ref: ci_low, metric: max_abs_diff, tol: 0.000001}
+      - {ours: ci_high, ref: ci_high, metric: max_abs_diff, tol: 0.000001}

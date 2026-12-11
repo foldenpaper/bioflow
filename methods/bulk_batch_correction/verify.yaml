@@ -1,0 +1,42 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+package: sva, variancePartition, DESeq2 (Bioconductor)
+table: batch_varpart
+calls:
+  r:
+    - {call: sva::ComBat_seq, when: batch_correction.parts~combat_seq}
+    - {call: DESeq2::varianceStabilizingTransformation, when: batch_correction.parts~combat_seq}
+    - {call: variancePartition::fitExtractVarPartModel, when: batch_correction.parts~variance_partition}
+    - {call: DESeq2::plotPCA, when: batch_correction.parts~pca}
+allow: []
+paradigm: []
+toy:
+  data: batch_toy
+  params: {}
+reference:
+  - id: combatseq_help_example
+    why: "sva ComBat_seq help page, count_matrix (seeded), batch 1/2, group 0/1, full_mod = TRUE: every corrected count"
+    dataset: combatseq_example
+    input: none
+    ours: combatseq_counts
+    params: {parts: {combat_seq: true, variance_partition: false, pca: false}}
+    script: ref_batch.R
+    r_packages: [sva]
+    r_params: {which: combatseq}
+    checks:
+      - {ours: count, ref: count, metric: max_abs_diff, tol: 0.000001}
+      - {ours: count, ref: count, metric: same_rows, tol: 1}
+  - id: variancepartition_help_example
+    why: >
+      variancePartition help / vignette: fitExtractVarPartModel(geneExpr, ~ Age + (1|Individual) + (1|Tissue), info),
+      geneExpr as the card received it (varPartData after the JSON round trip)
+    dataset: varpart_example
+    input: values
+    ours: batch_varpart
+    params: {condition_key: Individual, batch_key: Tissue, covariates: [Age], n_cpus: 1,
+             parts: {combat_seq: false, variance_partition: true, pca: false}}
+    script: ref_batch.R
+    r_packages: [variancePartition]
+    r_params: {which: varpart}
+    checks:
+      - {ours: fraction, ref: fraction, metric: max_abs_diff, tol: 0.000001}
+      - {ours: fraction, ref: fraction, metric: same_rows, tol: 1}

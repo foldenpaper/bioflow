@@ -1,0 +1,60 @@
+{
+ "card": "bulk_ml_biomarkers",
+ "latest": {
+  "ml_planted_markers": {
+   "case": "ml_planted_markers",
+   "tier": "toy",
+   "why": "20 + 20 samples, 40 genes, 4 planted markers shifted 1.5 SD; LASSO must keep at least 3, the LASSO and random-forest consensus must hold only planted markers, each with AUC at least 0.75",
+   "metrics": {
+    "lasso_recall": {
+     "value": 1.0,
+     "rule": ">= 0.75",
+     "ok": true
+    },
+    "consensus_precision": {
+     "value": 0.6667,
+     "rule": "== 1",
+     "ok": false
+    },
+    "min_consensus_auc": {
+     "value": 0.6475,
+     "rule": ">= 0.75",
+     "ok": false
+    }
+   },
+   "ok": false,
+   "seconds": 6.8,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-11T15:11:56+00:00"
+  },
+  "ml_refuses_few_samples": {
+   "case": "ml_refuses_few_samples",
+   "tier": "trap",
+   "why": "four samples per group, below min_per_group 5, must be refused",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.5,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-11T15:11:56+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-11T15:11:56+00:00",
+   "bioflow": "0.68.0",
+   "commit": "2d364e5c09cf01959bbf39ca8362c016f2f2e123",
+   "cases": {
+    "ml_planted_markers": "fail",
+    "ml_refuses_few_samples": "pass"
+   }
+  }
+ ]
+}

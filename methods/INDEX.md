@@ -15,6 +15,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | *`prot_qc_normalize` | verified | generic | proteomics | Proteomics intensity QC, valid-value filter and median normalization |
 | *`qc_mad_filtering` | verified | official (scanpy) | scRNA-seq, snRNA-seq | Adaptive MAD-based cell QC |
 | `ambient_decontx` | contract | wrapper (R decontX) | scRNA-seq, snRNA-seq | Bayesian ambient RNA decontamination with decontX |
+| `bulk_batch_correction` | contract | wrapper (R sva ComBat_seq, variancePartition fitExtractVarPartModel, DESeq2 varianceStabilizingTransformation / plotPCA) | bulk | Batch effect in bulk RNA-seq (ComBat-seq corrected counts, variance partition, PCA before and after) (parts: combat_seq, variance_partition, pca) |
 | `cell_calling_emptydrops` | contract | wrapper (R DropletUtils) | scRNA-seq, snRNA-seq | EmptyDrops raw droplet cell calling |
 | `doublet_scdblfinder` | contract | wrapper (R scDblFinder) | scRNA-seq, snRNA-seq | scDblFinder per-sample doublet detection |
 | `doublet_scrublet` | contract | official (scanpy pp.scrublet) | scRNA-seq, snRNA-seq | Scrublet doublet detection per sample |
@@ -106,6 +107,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
+| `bulk_ml_biomarkers` | contract | wrapper (R glmnet cv.glmnet, randomForest, caret rfe (svmRadial), pROC roc/ci.auc) | bulk | Diagnostic biomarker genes by machine learning (LASSO, random forest, SVM-RFE) with ROC (parts: lasso, rf, svm_rfe, roc) |
 | `target_prioritization` | verified | generic | bulk RNA-seq, proteomics, metabolomics | Multi-evidence candidate target prioritization |
 
 ## 14_survival: Clinical survival, time-to-event, and prognostic modeling
@@ -113,6 +115,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | *`survival_cox_km` | verified | wrapper (R survival (Therneau) survfit/survdiff/coxph/cox.zph) | bulk, bulk RNA-seq, proteomics, metabolomics, multiomics | Kaplan-Meier, log-rank and multivariable Cox proportional-hazards survival analysis |
+| `bulk_prognostic_model` | contract | wrapper (R glmnet cv.glmnet (family cox), survival, timeROC, rms cph / nomogram / calibrate) | bulk | Prognostic gene signature (LASSO-Cox risk score, time-dependent ROC, nomogram) (parts: lasso_cox, timeroc, nomogram) |
 
 ## 15_spatial_genes: Spatially variable genes
 
