@@ -9,6 +9,7 @@ condition has the same color in every figure. Restyle by editing style.json and 
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import matplotlib.patheffects as pe
@@ -522,19 +523,41 @@ def enrichment(project, data, ax=None, name=None, title=None, term="term", score
     cols = [pal["NS"] if p >= alpha else pal["Up"] if v > 0 else pal["Down"]
             for v, p in zip(df[score], df[padj])]
     ax.barh(range(len(df)), df[score], color=cols, height=0.7, linewidth=0)
-    names = [str(t).removeprefix("HALLMARK_").replace("_", " ").capitalize()
-             if pretty or str(t).startswith("HALLMARK_") or ("_" in str(t) and str(t).isupper()) else str(t)
-             for t in df[term]]
+    names = [_pretty_term(t) if pretty or str(t).startswith("HALLMARK_") or ("_" in str(t) and str(t).isupper())
+             else str(t) for t in df[term]]
     ax.set_yticks(range(len(df)), names)
     ax.axvline(0, color=lock()["lines"]["reference_line_color"], lw=lock()["lines"]["reference_line_pt"])
     ax.set_xlabel(xlabel)
     ax.tick_params(axis="y", length=0)
     ax.spines["left"].set_visible(False)
     handles = [plt.Rectangle((0, 0), 1, 1, color=pal[k]) for k in ("Up", "Down", "NS")]
-    ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="lower right", handlelength=0.8)
+    # outside the bars, so long bars never run under the legend
+    ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="center left", bbox_to_anchor=(1.02, 0.5),
+              handlelength=0.8, frameon=False)
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+_TERM_ACRONYMS = {"TNFA", "NFKB", "KRAS", "WNT", "TGF", "DNA", "RNA", "UV", "MYC", "JAK", "AKT", "MTOR", "IFN",
+                  "ROS", "UPR", "EMT", "NK", "T", "B", "MHC", "ECM", "ATP", "TCA", "NAD", "GPCR", "ER", "HIF"}
+
+
+def _pretty_term(t) -> str:
+    """HALLMARK_G2M_CHECKPOINT -> 'G2M checkpoint', TNFA_SIGNALING_VIA_NFKB -> 'TNFA signaling via NFKB':
+    first word capitalised, gene and complex names (words with a digit, known acronyms) kept upper case,
+    version suffixes (V1) as 'v1'."""
+    words = str(t).removeprefix("HALLMARK_").split("_")
+    out = []
+    for i, w in enumerate(words):
+        u = w.upper()
+        if re.fullmatch(r"V\d+", u):
+            out.append(u.lower())
+        elif u in _TERM_ACRONYMS or (any(c.isdigit() for c in u) and any(c.isalpha() for c in u)):
+            out.append(u)
+        else:
+            out.append(w.lower().capitalize() if i == 0 else w.lower())
+    return " ".join(out)
 
 
 def _split_bounds(label: str) -> tuple[str, str]:
@@ -1555,8 +1578,12 @@ def quadrant(project, data, x="lfc_x", y="lfc_y", gene="gene", label_top=4, ax=N
 
 
 def ma_plot(project, data, mean="baseMean", effect="log2FoldChange", padj="padj",
-            alpha=0.05, lfc=0.0, ax=None, name=None):
-    """MA plot (log abundance vs log2FC) coloring Up, Down, and NS distinctly."""
+            alpha=0.05, lfc=0.0, ax=None, name=None, legend="right"):
+    """MA plot (log abundance vs log2FC) coloring Up, Down, and NS distinctly.
+
+    legend="right" puts a legend outside the axes; legend="corner" writes "N up" / "N down" inside the
+    top and bottom right corners in the regulation colours (the volcano's style), so the panel needs no
+    room beside it in a composite figure."""
     df = load_plot_data(project, data).dropna(subset=[mean, effect])
     df = df[df[mean] > 0]
     fig, ax, own = _start(ax, "single", 60)
@@ -1572,7 +1599,17 @@ def ma_plot(project, data, mean="baseMean", effect="log2FoldChange", padj="padj"
                        alpha=0.6 if key == "NS" else 0.9, color=pal[key], label=f"{lbl} ({len(sub)})")
     ax.set(xscale="log", xlabel="Mean abundance", ylabel=effect)
     _ref_line(ax, "h", 0)
-    _legend_right(ax, markerscale=1.4)
+    if legend == "corner":
+        fs = lock()["fonts"]["size_pt"]["annotation"]
+        lo, hi = ax.get_ylim()
+        m = max(abs(lo), abs(hi)) * 1.18
+        ax.set_ylim(-m, m)
+        ax.text(0.97, 0.97, f"{int(up.sum())} up", transform=ax.transAxes, ha="right", va="top",
+                color=pal["Up"], fontsize=fs)
+        ax.text(0.97, 0.03, f"{int(down.sum())} down", transform=ax.transAxes, ha="right", va="bottom",
+                color=pal["Down"], fontsize=fs)
+    else:
+        _legend_right(ax, markerscale=1.4)
     return _finish(fig, ax, own, project, name or data)
 
 
@@ -1833,5 +1870,5 @@ def dispersion(project, data, ax=None, name=None):
     o = df.sort_values("baseMean")
     ax.plot(o["baseMean"], o["fitted"], color=cat[1], lw=lock()["lines"]["data_line_pt"] * 1.4, label="Fitted")
     ax.set(xscale="log", yscale="log", xlabel="Mean of normalized counts", ylabel="Dispersion")
-    ax.legend(loc="upper right", markerscale=max(1.5, (9 / s) ** 0.5), handletextpad=0.1, frameon=False)
+    ax.legend(loc="lower right", bbox_to_anchor=(1.0, 0.1), markerscale=max(1.5, (9 / s) ** 0.5), handletextpad=0.1, frameon=False)
     return _finish(fig, ax, own, project, name or data)
