@@ -245,6 +245,82 @@ def bulk_de_figure(project, ds: str, title: str | None = None, name: str | None 
     return out
 
 
+def bulk_enrichment_figure(project, ds: str, name: str | None = None) -> Path:
+    """The enrichment big card on one page, from whatever ran: GSEA (hallmark NES), GSVA scores of the most
+    changed pathways (limma), GO and Reactome over-representation dot plots, TF (CollecTRI) and pathway
+    (PROGENy) activity. Panels keep their own proportions; missing analyses are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    hm_e = "tf_activity_samples_heatmap" if has("tf_activity_samples_heatmap") else None
+    hm_f = "pathway_activity_samples_heatmap" if has("pathway_activity_samples_heatmap") else None
+    rows = ["".join(k for k, n in (("A", "gsea"), ("E", "tf_activity"), ("F", "pathway_activity")) if has(n)),
+            "D" if has("sample_pathway_heatmap") else "",
+            "B" if has("ora_go") else "", "C" if has("ora_reactome") else ""]
+    rows = [r for r in rows if r]
+    if not rows:
+        raise FileNotFoundError(f"no enrichment plot data under {pd_dir}")
+    n_p, n_s = 20, 8
+    if has("sample_pathway_heatmap"):
+        hm = pd.read_csv(pd_dir / "sample_pathway_heatmap.csv")
+        n_p, n_s = len(hm), hm.shape[1] - 1
+    top_ora = 6  # terms per direction in the dot plots
+
+    def _n_terms(f):
+        d = pd.read_csv(pd_dir / f"{f}.csv")
+        return int(d.groupby("direction").size().clip(upper=top_ora).sum()) if "direction" in d else min(len(d), top_ora)
+
+    def _shape(f):  # (terms, samples) of a terms x samples heatmap table
+        d = pd.read_csv(pd_dir / f"{f}.csv")
+        return len(d), d.shape[1] - 1
+    n_go = _n_terms("ora_go") if has("ora_go") else 12
+    n_rc = _n_terms("ora_reactome") if has("ora_reactome") else 12
+    # row 1: GSEA running-score curves, then TF and PROGENy activity per sample as heatmaps (lollipops /
+    # bubbles of the contrast when the per-sample part did not run); row 2 the GSVA heatmap (samples x
+    # pathways); rows 3-4 the GO and Reactome dot plots, each with a narrow data area
+    curves = has("gsea_curves") and has("gsea_stats") and has("gsea_ticks")
+    aspects = {"A": 1.25 if curves else 0.75, "D": n_p / max(n_s, 1),
+               "B": 0.7 * 14 / max(n_go, 4), "C": 0.7 * 14 / max(n_rc, 4)}
+    extra = {"A": (16, 12) if curves else (44, 12), "D": (46, 34), "B": (105, 12), "C": (105, 12)}
+    for k, f in (("E", hm_e), ("F", hm_f)):
+        if f:
+            nt, ns = _shape(f)
+            aspects[k], extra[k] = ns / max(nt, 1), (34, 18)
+        else:
+            aspects[k], extra[k] = 0.7, (36 if k == "E" else 40, 12)
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=36)
+    if "A" in ax:
+        if curves:
+            plots.gsea_curves(project, P + "gsea", ax=ax["A"], title="GSEA hallmark (NES)")
+        else:
+            plots.enrichment(project, P + "gsea", ax=ax["A"], title="GSEA hallmark (NES)", xlabel="NES",
+                             pretty=True, legend=False)
+    samples_tab = P + "activity_samples" if has("activity_samples") else None
+    for k, f, contrast, title in (("E", hm_e, "tf_activity", "TF activity (CollecTRI)"),
+                                  ("F", hm_f, "pathway_activity", "Pathways (PROGENy)")):
+        if k not in ax:
+            continue
+        if f:
+            plots.heatmap(project, P + f, ax=ax[k], center=0.0, label="ULM z-score", annot="condition",
+                          annot_data=samples_tab, show_cols=False, title=title)
+        elif k == "E":
+            plots.lollipop(project, P + contrast, ax=ax[k], title=title, xlabel="ULM t")
+        else:
+            plots.activity_bubbles(project, P + contrast, ax=ax[k], title=title, xlabel="ULM t")
+    if "D" in ax:
+        plots.heatmap(project, P + "sample_pathway_heatmap", ax=ax["D"], center=0.0, label="GSVA z-score",
+                      transpose=True, pretty_names=True, annot="condition",
+                      annot_data=P + "sample_pathway_samples" if has("sample_pathway_samples") else None)
+    if "B" in ax:
+        plots.ora_dotplot(project, P + "ora_go", ax=ax["B"], title="GO biological process (ORA)", top=top_ora)
+    if "C" in ax:
+        plots.ora_dotplot(project, P + "ora_reactome", ax=ax["C"], title="Reactome (ORA)", top=top_ora)
+    out = Path(project) / "results" / "figures" / (name or f"Figure_enrichment_{ds}")
+    save_figure(fig, out)
+    return out
+
+
 def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Path:
     from . import plots
 
@@ -313,4 +389,123 @@ def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Pat
         cap += " With fewer than three replicates per group the DE results are exploratory."
     out.with_suffix(".caption.md").write_text(cap.strip() + "\n", encoding="utf-8")
     _step(project, ds, "09", "done", "bioflow.plots", out.name)
+    return out
+
+
+def bulk_immune_figure(project, ds: str, name: str | None = None) -> Path:
+    """Immune infiltration big-card figure from plot_data only: MCP-counter heatmap (cell types x samples, row
+    z-score), ESTIMATE scores by condition, ssGSEA-28 and xCell heatmaps, MCP-counter scores by condition with the Wilcoxon BH padj, and the absolute
+    fractions per sample of the parts that give them (quanTIseq, EPIC, CIBERSORT). The ssGSEA-28 and xCell heatmaps
+    (samples x cell types) go to a second figure, <name>_celltypes. Missing parts are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("immune_scores"):
+        raise FileNotFoundError(f"no immune_scores plot data under {pd_dir}")
+    sc = pd.read_csv(pd_dir / "immune_scores.csv")
+    meths = set(sc["method"])
+    frac = [m for m in ("quantiseq", "epic", "cibersort") if m in meths]
+    n_samp = sc["sample"].nunique()
+
+    def _rows(f):
+        return len(pd.read_csv(pd_dir / f"{f}.csv")) if has(f) else 0
+    keys = {"A": "immune_mcpcounter_heatmap", "G": "immune_ssgsea28_heatmap", "H": "immune_xcell_heatmap"}
+    est = "estimate" in meths and sc["condition"].notna().any()
+    row1 = ("A" if has(keys["A"]) else "") + ("B" if est else "")
+    row2 = "C" if "mcpcounter" in meths and sc["condition"].notna().any() else ""
+    row3 = "".join("DEF"[i] for i in range(len(frac)))
+    rows = [r for r in (row1, row2, row3) if r]
+    # ssGSEA-28 and xCell (many cell types) go to a second figure, drawn samples x cell types
+    rows_b = [k for k in "GH" if has(keys[k])]
+    aspects = {"A": n_samp / max(_rows(keys["A"]), 1), "B": 0.9, "C": 5.0, "D": 0.9, "E": 0.9, "F": 0.9,
+               "G": _rows(keys["G"]) / n_samp, "H": _rows(keys["H"]) / n_samp}   # G, H: samples x cell types
+    extra = {"A": (44, 16), "B": (40, 26), "C": (30, 28), "D": (40, 12), "E": (40, 12), "F": (40, 12),
+             "G": (30, 50), "H": (30, 54)}
+    samples_tab = P + "immune_samples" if has("immune_samples") else None
+    if rows_b:
+        fig_b, ax_b = layout(";".join(rows_b), width="double", aspects=aspects, extra_mm=extra, max_row_mm=34)
+        for k, title in (("G", "ssGSEA, 28 immune cell types (Charoentong 2017)"),
+                         ("H", "xCell (25 most variable cell types)")):
+            if k in ax_b:
+                plots.heatmap(project, P + keys[k], ax=ax_b[k], center=0.0, label="z-score", annot="condition",
+                              annot_data=samples_tab, transpose=True, show_rows=False, title=title)
+        save_figure(fig_b, Path(project) / "results" / "figures" / f"{name or f'Figure_immune_{ds}'}_celltypes")
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=44)
+    if "A" in ax:
+        plots.heatmap(project, P + keys["A"], ax=ax["A"], center=0.0, label="z-score", annot="condition",
+                      annot_data=samples_tab, show_cols=False, title="MCP-counter")
+    if "B" in ax:   # ESTIMATE scores share one scale: raw scores, no z-score
+        plots.group_boxes(project, P + "immune_scores", method="estimate", ax=ax["B"], zscore=False,
+                          test=P + "immune_test" if has("immune_test") else None, ylabel="ESTIMATE score",
+                          order=["StromalScore", "ImmuneScore", "ESTIMATEScore"], title="ESTIMATE")
+    if "C" in ax:
+        plots.group_boxes(project, P + "immune_scores", method="mcpcounter", ax=ax["C"],
+                          test=P + "immune_test" if has("immune_test") else None,
+                          title="MCP-counter by condition (Wilcoxon, BH)")
+    names = {"quantiseq": "quanTIseq", "epic": "EPIC", "cibersort": "CIBERSORT"}
+    for k, m in zip("DEF", frac):
+        plots.fraction_bars(project, P + "immune_scores", m, ax=ax[k], title=names[m])
+    out = Path(project) / "results" / "figures" / (name or f"Figure_immune_{ds}")
+    save_figure(fig, out)
+    return out
+
+
+def bulk_wgcna_figure(project, ds: str, name: str | None = None, traits=None) -> Path:
+    """WGCNA big-card figure from plot_data only: soft-threshold fit, gene tree with module colours, module-trait
+    heatmap (r and BH padj), membership against significance for the module most linked to the gene-significance
+    trait, and module eigengenes by condition (when there are conditions). Missing parts are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("wgcna_modules"):
+        raise FileNotFoundError(f"no wgcna_modules plot data under {pd_dir}")
+    mods = pd.read_csv(pd_dir / "wgcna_modules.csv")
+    n_mod = mods["label"].nunique()
+    mt = pd.read_csv(pd_dir / "wgcna_module_trait.csv") if has("wgcna_module_trait") else None
+    mm = pd.read_csv(pd_dir / "wgcna_membership.csv") if has("wgcna_membership") else None
+    focus = None
+    if mm is not None and mt is not None and len(mm):
+        gs = str(mm["trait"].iloc[0])
+        t = mt[(mt["trait"] == gs) & ~mt["label"].astype(str).str.startswith("M0")]
+        focus = str(t.loc[t["pvalue"].idxmin(), "label"]) if len(t) else None
+    eig = pd.read_csv(pd_dir / "wgcna_eigengenes_long.csv") if has("wgcna_eigengenes_long") else None
+    by_cond = eig is not None and eig["condition"].notna().any() and eig["condition"].nunique() > 1
+    if traits:
+        trs = list(traits)
+    elif mt is not None:   # at most 8 traits: those with the strongest module link (smallest padj), in table order
+        best = mt.groupby("trait")["padj"].min()
+        keep = set(best.nsmallest(8).index)
+        trs = [t for t in dict.fromkeys(mt["trait"]) if t in keep]
+    else:
+        trs = []
+    row1 = "A" + ("B" if has("wgcna_gene_tree") else "")
+    few = len(trs) <= 3   # a narrow heatmap shares its row with the membership panel
+    row2 = ("C" if mt is not None else "") + ("D" if focus and few else "")
+    row3 = ("D" if focus and not few else "") + ("E" if by_cond else "")
+    rows = [r for r in (row1, row2, row3) if r]
+    aspects = {"A": 2.6, "B": 2.4, "C": 5.5 * len(trs) / max(n_mod, 1), "D": 1.0, "E": max(n_mod, 2) * 0.5}
+    extra = {"A": (24, 16), "B": (14, 10), "C": (40, 26), "D": (26, 18), "E": (30, 24)}
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=60)
+    sft = pd.read_csv(pd_dir / "wgcna_soft_threshold.csv")
+    power = None
+    if has("wgcna_power"):
+        power = float(pd.read_csv(pd_dir / "wgcna_power.csv")["power"].iloc[0])
+    plots.soft_threshold(project, P + "wgcna_soft_threshold", power=power, ax=ax["A"])
+    del sft
+    if "B" in ax:
+        plots.gene_dendrogram(project, P + "wgcna_gene_tree", P + "wgcna_modules", ax=ax["B"],
+                              title=f"{len(mods)} genes, {n_mod - int(mods['label'].astype(str).str.startswith('M0').any())} modules")
+    if "C" in ax:
+        plots.module_trait(project, P + "wgcna_module_trait", traits=trs, ax=ax["C"], title="Module-trait (r, BH padj)")
+    if "D" in ax:
+        plots.mm_gs(project, P + "wgcna_membership", focus, ax=ax["D"], title=f"{focus}: hub genes")
+    if "E" in ax:
+        plots.group_boxes(project, P + "wgcna_eigengenes_long", feature="label", value="score", zscore=False,
+                          ax=ax["E"], ylabel="Module eigengene", order=sorted(
+                              set(eig["label"].astype(str)), key=lambda m: (m.startswith("M0"), len(m), m)),
+                          title="Module eigengenes by condition")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_wgcna_{ds}")
+    save_figure(fig, out)
     return out

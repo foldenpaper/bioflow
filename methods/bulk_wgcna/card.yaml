@@ -1,0 +1,91 @@
+id: bulk_wgcna
+title: Weighted gene co-expression network modules and module-trait links (WGCNA)
+slot: 19_network
+modalities:
+- bulk
+status: verified
+default: false
+language: python
+implementation:
+  kind: wrapper
+  package: R WGCNA (CRAN) pickSoftThreshold / blockwiseModules / moduleEigengenes / corPvalueStudent
+origin: user decision 2026-12-11 (bulk downstream gaps, WGCNA first)
+parts:   # small cards; switch in plan.yaml with parts: {id: false}
+- id: modules
+  title: soft threshold (pickSoftThreshold) and modules (blockwiseModules), eigengenes (moduleEigengenes, orderMEs)
+  required: true
+- id: traits
+  title: module-trait correlation (cor, corPvalueStudent; BH over the table) with the condition as 0/1 traits (one for two groups) plus chosen obs columns
+- id: membership
+  title: module membership (kME) and gene significance for one trait; hub genes by |MM| and |GS| cut-offs
+when_to_use: >
+  At least 15 bulk samples (better 20+) with a phenotype or several conditions, to group thousands of genes into
+  co-expressed modules, relate each module's eigengene to traits and pick hub genes of the trait-linked module.
+when_not_to_use: >
+  Fewer than 15 samples; a two-group design of a handful of replicates per group (use DE and gene-set tests);
+  as proof that a hub gene drives the trait (membership and correlation only).
+requires:
+  layers:
+  - vst
+  packages:
+  - anndata
+  r_packages:
+  - WGCNA
+  r_install: BiocManager::install(c("WGCNA", "GO.db", "impute", "preprocessCore"))
+inputs:
+- bulk AnnData from bulk_qc_filter (layers['vst']; log_cpm as fallback), obs condition and optional numeric traits
+outputs:
+- uns['wgcna_genes'] (gene, module, color), uns['wgcna_mes'], uns['wgcna_sft'], uns['wgcna_module_trait'], uns['wgcna_membership'] (MM, GS, is_hub), uns['wgcna']
+- tables and plot data wgcna_modules, wgcna_eigengenes, wgcna_soft_threshold, wgcna_module_trait, wgcna_membership
+pitfalls:
+- "Input is the vst layer (WGCNA FAQ: variance-stabilised or log counts, never raw counts); the n_top_genes most variable genes (default 5000) enter, as the FAQ allows; never pre-filter by differential expression."
+- "The defaults are the FemaleLiver tutorial's (unsigned network, minModuleSize 30, mergeCutHeight 0.25). The WGCNA FAQ prefers a signed or signed hybrid network for most data; switch network_type and tom_type per project and record it."
+- "power: pickSoftThreshold's powerEstimate (first power with scale-free R^2 >= rsquared_cut 0.85); when no power reaches it, the FAQ table by sample size (unsigned 9/8/7/6, signed 18/16/14/12 for <20/20-30/30-40/40+ samples) and uns['wgcna'].power_source says so. Strong batch or condition effects also block a scale-free fit."
+- "Module-trait p values are corPvalueStudent's (the tutorial's), with BH over the whole module x trait table in padj; samples are the unit, so a condition trait with 3 vs 3 samples gives little power."
+- "Hub genes are a rule, not WGCNA output: |MM| >= mm_cut (0.8) and |GS| >= gs_cut (0.2) for gs_trait, grey module excluded."
+- "Sample outliers are not removed here (the tutorial cuts its tree by eye at height 15); check the QC card's PCA and clustering first."
+source:
+  citation: Langfelder & Horvath, BMC Bioinformatics 9:559, 2008 (WGCNA)
+  doi: 10.1186/1471-2105-9-559
+  pmid: '19114008'
+  repo: https://cran.r-project.org/package=WGCNA
+receipts:
+  test: tests/test_wgcna.py::test_wgcna_recovers_planted_modules_and_trait_links; methods/bulk_wgcna/verify.yaml (FemaleLiver tutorial)
+  verified_on: '2026-12-11: R 4.3.3, WGCNA 1.74 (cloud sandbox); FemaleLiver tutorial modules, module-trait r/p and MM/GS reproduced exactly; simulation tutorial 5/5 modules'
+  versions: {}
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: network_type
+  why: "unsigned (tutorial), signed or signed hybrid (FAQ's preference); set tom_type to match"
+- param: power
+  why: "soft-thresholding power; None = pickSoftThreshold powerEstimate, else the FAQ table"
+- param: n_top_genes
+  why: "most variable genes that enter the network (None = all)"
+- param: min_module_size
+  why: "smallest module (tutorial 30)"
+- param: merge_cut_height
+  why: "eigengene dissimilarity below which modules merge (tutorial 0.25)"
+- param: deep_split
+  why: "dynamic tree cut sensitivity 0-4 (WGCNA default 2)"
+- param: cor_type
+  why: "pearson or bicor (robust to outliers)"
+- param: traits
+  why: "numeric obs columns used as traits besides the condition"
+- param: gs_trait
+  why: "trait for gene significance and hub genes"
+- param: mm_cut
+  why: "|module membership| a hub needs"
+- param: gs_cut
+  why: "|gene significance| a hub needs"
+benchmark:   # cases in bioflow/bench_cases_bulk.py; run: python -m bioflow dev bench bulk_wgcna
+- case: wgcna_simulated_modules
+  tier: toy
+  why: WGCNA's own simulation tutorial (simulateDatExpr5Modules, five planted modules, trait y followed by green and opposed by brown)
+  pass:
+    distinct_modules: "== 1"
+    green_most_positive: "== 1"
+    brown_most_negative: "== 1"
+- case: wgcna_refuses_few_samples
+  tier: trap
+  why: ten samples, below the FAQ's minimum of 15, must be refused
+  pass:
+    refused: "== 1"

@@ -19,6 +19,13 @@ when_to_use: 'The default after condition-level DE, for any dataset size: summar
   context-matched interactome, when you want per-sample activity or drivers whose own level is flat.'
 when_not_to_use: 'Proteomics or metabolomics tables (regulons and footprints are transcriptional);
   organisms without human/mouse orthologs; DE from cell-level tests.'
+parts:   # small cards of this big card; switch in plan.yaml with parts: {id: true}
+- id: contrast
+  title: TF / pathway activity change from the DE statistic (decoupler mt.ulm on the contrast)
+  required: true
+- id: samples
+  title: Per-sample TF / pathway activity (the same mt.ulm on each sample's vst profile), drawn as heatmaps
+  default: true
 requires:
   packages:
   - decoupler>=2.0
@@ -28,9 +35,14 @@ inputs:
 outputs:
 - results/tables/tf_activity[_<group>].csv, pathway_activity[_<group>].csv (source, score, pvalue, padj)
 - plot data tf_activity[_<group>], pathway_activity[_<group>]
+- part samples - results/tables/tf_activity_per_sample.csv, pathway_activity_per_sample.csv (ULM t per sample);
+  plot data tf_activity_samples_heatmap, pathway_activity_samples_heatmap (top terms by contrast padj, row z-score),
+  activity_samples
 pitfalls:
 - PROGENy uses the top 500 footprint genes per pathway by default (decoupler); the score is a t-value.
 - Activity is inferred from targets, not measured; a TF up by activity may be flat at mRNA level.
+- Per-sample scores (part samples) are for display and sample-level patterns; the condition effect and its padj
+  come from the contrast part (the DE statistic), never from testing per-sample scores cell- or sample-wise here.
 - In decoupler>=2.0, dc.mt.ulm() returns BH-adjusted FDR as its second output (padj); never apply BH a second time. Raw two-sided p-values are reconstructed from the ULM t-statistic (df = n_nonzero_genes - 2).
 source:
   citation: Badia-i-Mompel et al., Bioinform Adv, 2022 (decoupler); Müller-Dott et al., Nucleic Acids Res,
@@ -54,3 +66,7 @@ tunable:   # key parameters to adjust per project; `bioflow methods --tuning <ca
   why: "TF regulon resource (CollecTRI by default)"
 - param: tmin
   why: "smallest regulon scored"
+- param: sample_layer
+  why: "normalised layer the per-sample activity is scored on (vst by default, log_cpm as fallback)"
+- param: heatmap_top
+  why: "terms per heatmap (the most changed by contrast padj)"

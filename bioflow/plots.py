@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 
 import matplotlib.patheffects as pe
+from matplotlib.colors import to_rgba as mpl_colors_to_rgba
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
@@ -400,13 +401,18 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
 
 
 def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", annotate=False,
-            annot=None, annot_data=None, annot_key="sample", kind=None, transpose=False, italic_cols=False):
+            annot=None, annot_data=None, annot_key="sample", kind=None, transpose=False, italic_cols=False,
+            pretty_names=False, show_cols=True, title=None, show_rows=True):
     """Matrix heatmap (rows x columns from the CSV). Strict 1:1 square cells and style.json diverging palette.
     annot="condition" (with annot_data, a plot-data table that has annot_key and that column) draws a
-    colour strip above the columns, coloured from the project's palette lock."""
+    colour strip above the columns, coloured from the project's palette lock. show_cols=False hides the
+    column names (e.g. sample ids beside a condition strip); with a title the strip's key goes below."""
     df = _matrix_df(load_plot_data(project, data))
     if transpose:  # e.g. genes x samples stored, drawn samples x genes (a wide panel; strip on the rows)
         df = df.T
+    if pretty_names:  # MSigDB-style names (HALLMARK_TNFA_SIGNALING_VIA_NFKB) -> "TNFA signaling via NFKB"
+        nice = lambda t: _pretty_term(t) if str(t).isupper() and len(str(t)) > 3 else str(t)  # noqa: E731
+        df = df.rename(index=nice, columns=nice)
     fig, ax, own = _start(ax, "single", 55)
     vals = df.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
     kind = kind or "diverging"
@@ -430,10 +436,17 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
                          edgecolors=border, linewidth=0.5)
     ax.set_aspect("equal")
     ax.invert_yaxis()
-    ax.set_xticks(np.arange(df.shape[1]) + 0.5,
-                  [gene_label(c) for c in df.columns.astype(str)] if italic_cols else df.columns.astype(str),
-                  rotation=90)
-    ax.set_yticks(np.arange(df.shape[0]) + 0.5, df.index.astype(str))
+    if show_cols:
+        import textwrap
+        cols = [gene_label(c) for c in df.columns.astype(str)] if italic_cols else \
+            ["\n".join(textwrap.wrap(c, 22)) if len(c) > 26 else c for c in df.columns.astype(str)]
+        ax.set_xticks(np.arange(df.shape[1]) + 0.5, cols, rotation=90)
+    else:
+        ax.set_xticks([])
+    if show_rows:
+        ax.set_yticks(np.arange(df.shape[0]) + 0.5, df.index.astype(str))
+    else:
+        ax.set_yticks([])
     ax.tick_params(length=0)
     for sp in ax.spines.values():
         sp.set_visible(False)
@@ -456,8 +469,11 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
             ax.set_ylim(df.shape[0], -0.7)
         for c in cats:
             ax.scatter([], [], marker="s", s=25, color=pal[c], label=c)
-        ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=len(cats), frameon=False,
-                  handletextpad=0.2, columnspacing=0.8, borderaxespad=0.1)
+        below = bool(title) and not show_cols and not transpose
+        ax.legend(loc="upper left" if below else "lower left", bbox_to_anchor=(0, -0.02) if below else (0, 1.0),
+                  ncol=len(cats), frameon=False, handletextpad=0.2, columnspacing=0.8, borderaxespad=0.1)
+    if title:
+        ax.set_title(title)
     cb = ax.figure.colorbar(mesh, ax=ax, shrink=0.6, aspect=10, pad=0.03)
     cb.set_label(label, labelpad=2)
     cb.outline.set_linewidth(0.4)
@@ -511,7 +527,7 @@ def pca(project, data="pca", color="condition", label="sample", ax=None, name=No
 
 
 def enrichment(project, data, ax=None, name=None, title=None, term="term", score="score", padj="padj",
-               top=10, alpha=0.05, xlabel="Score", pretty=False):
+               top=10, alpha=0.05, xlabel="Score", pretty=False, legend=True):
     """Horizontal bars of signed enrichment / activity scores, top terms by padj.
 
     Bars use the 'regulation' palette (Up / Down; non-significant terms in NS grey);
@@ -531,12 +547,282 @@ def enrichment(project, data, ax=None, name=None, title=None, term="term", score
     ax.tick_params(axis="y", length=0)
     ax.spines["left"].set_visible(False)
     handles = [plt.Rectangle((0, 0), 1, 1, color=pal[k]) for k in ("Up", "Down", "NS")]
-    # outside the bars, so long bars never run under the legend
-    ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="center left", bbox_to_anchor=(1.02, 0.5),
-              handlelength=0.8, frameon=False)
+    if legend:  # outside the bars, so long bars never run under the legend
+        ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="center left", bbox_to_anchor=(1.02, 0.5),
+                  handlelength=0.8, frameon=False)
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+def ora_dotplot(project, data, ax=None, name=None, title=None, x="gene_ratio", size="overlap", padj="padj",
+                top=8, wrap=34, max_size=60):
+    """Over-representation dot plot (clusterProfiler/enrichplot style): one row per term, x = gene ratio
+    (hits in the term / hits tested), dot size = overlapping genes, colour = -log10 padj. With up and down
+    hits tested apart (direction column) the up terms sit above the down terms, split by a dashed line and
+    labelled in the regulation colours."""
+    import textwrap
+    df = load_plot_data(project, data)
+    fig, ax, own = _start(ax, "single", 60)
+    pal = palette_lock(project, "regulation", ["Up", "Down", "NS"])
+    dirs = [d for d in ("up", "down", "all") if "direction" in df and (df["direction"] == d).any()] or ["all"]
+    blocks = []
+    for d in dirs:
+        sub = df[df["direction"] == d] if "direction" in df else df
+        blocks.append((d, sub.sort_values(padj, kind="stable").head(top)))
+    rows, labels, starts = [], [], []   # display order, top to bottom: each block by padj
+    for d, sub in blocks:
+        starts.append((d, len(rows), len(sub)))
+        for _, r in sub.iterrows():
+            t = str(r.get("description", r.get("term", "")))
+            t = _pretty_term(t) if t.isupper() and "_" in t else t[:1].upper() + t[1:]
+            rows.append(r)
+            labels.append(textwrap.shorten(t, width=wrap, placeholder="…"))
+    n = len(rows)
+    ys = np.arange(n)[::-1].astype(float)   # row i is drawn at y = n - 1 - i
+    d_all = pd.DataFrame(rows).reset_index(drop=True)
+    yv = ys
+    nl = -np.log10(np.clip(d_all[padj].to_numpy(dtype=float), 1e-300, 1))
+    sz = d_all[size].to_numpy(dtype=float)
+    smax = max(sz.max(), 1.0)
+    ax._bioflow_continuous = True
+    sc = ax.scatter(d_all[x].to_numpy(dtype=float), yv, s=sz / smax * max_size + 4, c=nl, cmap=cmap("sequential"),
+                    vmin=0, edgecolors="none", zorder=3)
+    ax.set_yticks(yv, labels)
+    ax.tick_params(axis="y", length=0)
+    ax.set_ylim(-0.7, n - 0.3)
+    lo, hi = float(d_all[x].min()), float(d_all[x].max())
+    pad = (hi - lo) * 0.15 or hi * 0.15 or 0.05
+    ax.set_xlim(max(0.0, lo - pad), hi + pad)
+    ax.set_xlabel("Gene ratio" if x == "gene_ratio" else x)
+    ln = lock()["lines"]
+    fs = lock()["fonts"]["size_pt"]["annotation"]
+    if len(blocks) > 1:
+        for d, s0, k in starts[1:]:
+            ax.axhline(ys[s0] + 0.5, color=ln["reference_line_color"], lw=ln["reference_line_pt"], ls="--")
+        for d, s0, k in starts:
+            if k:
+                ax.text(1.015, (ys[s0] - (k - 1) / 2 + 0.7) / n, d.capitalize(), transform=ax.transAxes,
+                        ha="left", va="center", color=pal["Up" if d == "up" else "Down"], fontsize=fs,
+                        rotation=-90)
+    cb = root_figure(ax).colorbar(sc, ax=ax, shrink=0.45, aspect=12, pad=0.12 if len(blocks) > 1 else 0.04,
+                                  anchor=(0.0, 0.0))
+    cb.set_label(r"$-$log$_{10}$ padj")
+    vals = sorted({int(round(v)) for v in np.quantile(sz, [0.0, 0.5, 1.0])})
+    handles = [ax.scatter([], [], s=v / smax * max_size + 4, color=ln.get("reference_line_color", "grey"))
+               for v in vals]
+    ax.legend(handles, [str(v) for v in vals], title="Genes", loc="upper left",
+              bbox_to_anchor=(1.16 if len(blocks) > 1 else 1.04, 1.0),
+              frameon=False, handletextpad=0.2, labelspacing=0.6, borderaxespad=0)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+
+def gsea_curves(project, prefix="gsea", ax=None, name=None, title=None, n_up=2, n_down=1, comparison=None):
+    """Compact GSEA enrichment plot for a composite: running enrichment score of the top up (and down) sets
+    by padj in one panel, with each set's hit barcode below the curves (fgsea plotEnrichment style).
+    Colours come from the project's 'pathway' palette lock; the key (name, NES) sits in headroom above the curves."""
+    import textwrap
+    stats = load_plot_data(project, f"{prefix}_stats")
+    curves = load_plot_data(project, f"{prefix}_curves")
+    ticks = load_plot_data(project, f"{prefix}_ticks")
+    cmp_ = comparison or str(stats["comparison"].iloc[0])
+    st = stats[stats["comparison"].astype(str) == cmp_].sort_values("padj", kind="stable")
+    pws = list(st[st["nes"] > 0]["pathway"].head(n_up)) + list(st[st["nes"] < 0]["pathway"].head(n_down))
+    fig, ax, own = _start(ax, "single", 55)
+    pal = palette_lock(project, "pathway", pws)
+    ln = lock()["lines"]
+    cv = curves[curves["comparison"].astype(str) == cmp_]
+    tk = ticks[ticks["comparison"].astype(str) == cmp_]
+    lo = min(0.0, float(cv[cv["pathway"].isin(pws)]["es"].min()))
+    hi = max(0.0, float(cv[cv["pathway"].isin(pws)]["es"].max()))
+    span = hi - lo or 1.0
+    band = span * 0.09   # height of one barcode row under the curves
+    for i, pw in enumerate(pws):
+        c = cv[cv["pathway"] == pw].sort_values("rank")
+        r = st[st["pathway"] == pw].iloc[0]
+        ax.plot(c["rank"], c["es"], color=pal[pw], lw=ln.get("data_line_pt", 1.0),
+                label=f"{textwrap.shorten(_pretty_term(pw), width=18, placeholder='…')} {r['nes']:.2f}")
+        y0 = lo - span * 0.06 - (i + 1) * band
+        ax.vlines(tk[tk["pathway"] == pw]["rank"], y0 + band * 0.15, y0 + band * 0.85, color=pal[pw], lw=0.3)
+    ax.axhline(0, color=ln["reference_line_color"], lw=ln["reference_line_pt"])
+    ax.set_ylim(lo - span * 0.06 - (len(pws) + 0.2) * band, hi + span * (0.15 + 0.22 * len(pws)))
+    yt = [t for t in ax.get_yticks() if lo - 1e-9 <= t <= hi + 1e-9]   # no ticks in the key or barcode rows
+    ax.set_yticks(yt)
+    ax.set_xlim(0, float(cv["rank"].max()))
+    ax.set_xlabel("Gene rank")
+    ax.set_ylabel("Enrichment score")
+    # the key (name, NES) goes in headroom above the curves, so it costs no width in a composite row
+    ax.legend(loc="upper right", frameon=False, handlelength=0.8, handletextpad=0.4, borderaxespad=0.1,
+              labelspacing=0.2,
+              fontsize=lock()["fonts"]["size_pt"]["annotation"])
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or f"{prefix}_curves_panel")
+
+
+def lollipop(project, data, ax=None, name=None, title=None, term="term", score="score", padj="padj",
+             top=10, alpha=0.05, xlabel="Score", legend=True):
+    """Lollipops of signed activity / enrichment scores (stem from 0, dot at the score), top terms by padj;
+    regulation palette (Up / Down, NS grey)."""
+    df = load_plot_data(project, data).head(top)
+    df = df.iloc[np.argsort(df[score].values)]
+    fig, ax, own = _start(ax, "single", 55)
+    pal = palette_lock(project, "regulation", ["Up", "Down", "NS"])
+    cols = [pal["NS"] if p >= alpha else pal["Up"] if v > 0 else pal["Down"] for v, p in zip(df[score], df[padj])]
+    y = np.arange(len(df))
+    ax.hlines(y, 0, df[score], color=cols, lw=lock()["lines"].get("data_line_pt", 1.0))
+    ax.scatter(df[score], y, color=cols, s=22, zorder=3, edgecolors="none")
+    names = [_pretty_term(t) if "_" in str(t) and str(t).isupper() else str(t) for t in df[term]]
+    ax.set_yticks(y, names)
+    ax.set_ylim(-0.7, len(df) - 0.3)
+    ax.axvline(0, color=lock()["lines"]["reference_line_color"], lw=lock()["lines"]["reference_line_pt"])
+    ax.set_xlabel(xlabel)
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
+    if legend:
+        handles = [plt.Line2D([], [], marker="o", ls="", color=pal[k]) for k in ("Up", "Down", "NS")]
+        ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="center left", bbox_to_anchor=(1.02, 0.5),
+                  handletextpad=0.2, frameon=False)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+def activity_bubbles(project, data, ax=None, name=None, title=None, term="term", score="score", padj="padj",
+                     top=10, xlabel="Score", max_size=70):
+    """Signed activity as bubbles: x = score, colour = score on the diverging map (centred at 0),
+    size = -log10 padj; the first `top` rows of the table (by padj), ordered by score."""
+    df = load_plot_data(project, data).head(top)
+    df = df.iloc[np.argsort(df[score].values)]
+    fig, ax, own = _start(ax, "single", 55)
+    v = df[score].to_numpy(dtype=float)
+    nl = -np.log10(np.clip(df[padj].to_numpy(dtype=float), 1e-300, 1))
+    m = float(np.abs(v).max()) or 1.0
+    smax = max(nl.max(), 1.0)
+    y = np.arange(len(df))
+    ln = lock()["lines"]
+    ax._bioflow_continuous = True
+    ax.scatter(v, y, s=nl / smax * max_size + 6, c=v, cmap=cmap("diverging"), vmin=-m, vmax=m,
+               edgecolors=ln["reference_line_color"], linewidths=0.3, zorder=3)
+    ax.set_yticks(y, [str(t) for t in df[term]])
+    ax.set_ylim(-0.7, len(df) - 0.3)
+    ax.set_xlim(-m * 1.15, m * 1.15)
+    ax.axvline(0, color=ln["reference_line_color"], lw=ln["reference_line_pt"])
+    for yy in y:
+        ax.axhline(yy, color=ln["reference_line_color"], lw=0.3, ls=":", zorder=0)
+    ax.set_xlabel(xlabel)
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
+    vals = sorted({max(1, int(round(q))) for q in np.quantile(nl, [0.5, 1.0])})
+    handles = [ax.scatter([], [], s=q / smax * max_size + 6, color=ln["reference_line_color"]) for q in vals]
+    ax.legend(handles, [str(q) for q in vals], title=r"$-$log$_{10}$ padj", loc="center left",
+              bbox_to_anchor=(1.02, 0.5), frameon=False, handletextpad=0.2, labelspacing=0.8)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+
+def group_boxes(project, data, method=None, test=None, ax=None, name=None, title=None, feature="cell_type",
+                group="condition", value="score", zscore=True, ylabel=None, order=None):
+    """Per-feature box plots by group with the samples as points (e.g. one box per condition for each immune cell
+    type). zscore=True scales each feature across samples first, so features on their own scales (MCP-counter)
+    share one axis; the shape and the test are unchanged by it. test: a plot-data table (method, cell_type, padj)
+    whose BH padj is written above each feature."""
+    df = load_plot_data(project, data)
+    if method is not None:
+        df = df[df["method"] == method]
+    df = df.dropna(subset=[group])
+    feats = [f for f in order if f in set(df[feature].astype(str))] if order else \
+        list(dict.fromkeys(df[feature].astype(str)))
+    df = df[df[feature].astype(str).isin(feats)]
+    if zscore:
+        df = df.copy()
+        df[value] = df.groupby(feature)[value].transform(lambda v: (v - v.mean()) / (v.std(ddof=1) or 1.0))
+    groups = list(dict.fromkeys(df[group].astype(str)))
+    pal = palette_lock(project, group, groups)
+    fig, ax, own = _start(ax, "double", 55)
+    ln = lock()["lines"]
+    w = 0.8 / max(len(groups), 1)
+    rng = np.random.default_rng(0)
+    for gi, g in enumerate(groups):
+        pos = np.arange(len(feats)) - 0.4 + w * (gi + 0.5)
+        vals = [df[(df[feature].astype(str) == f) & (df[group].astype(str) == g)][value].to_numpy(dtype=float)
+                for f in feats]
+        bp = ax.boxplot(vals, positions=pos, widths=w * 0.8, patch_artist=True, showfliers=False,
+                        medianprops=dict(color=pal[g], lw=ln["data_line_pt"] * 1.4),
+                        whiskerprops=dict(color=pal[g], lw=ln["data_line_pt"]),
+                        capprops=dict(color=pal[g], lw=ln["data_line_pt"]),
+                        boxprops=dict(edgecolor=pal[g], lw=ln["data_line_pt"]))
+        for b in bp["boxes"]:
+            b.set_facecolor(mpl_colors_to_rgba(pal[g], 0.25))
+        for x, v in zip(pos, vals):
+            ax.scatter(x + rng.uniform(-w * 0.2, w * 0.2, len(v)), v, s=6, color=pal[g], zorder=3,
+                       edgecolors="none")
+        ax.scatter([], [], marker="s", s=25, color=pal[g], label=g)
+    if test is not None:
+        t = load_plot_data(project, test)
+        if method is not None and "method" in t:
+            t = t[t["method"] == method]
+        pmap = dict(zip(t["cell_type"].astype(str), t["padj"]))
+        lo, hi = (float(np.nanmin(df[value])), float(np.nanmax(df[value]))) if len(df) else (0.0, 1.0)
+        span = (hi - lo) or 1.0
+        for i, f in enumerate(feats):
+            pv = pmap.get(f)
+            if pv is not None and np.isfinite(pv):
+                ax.text(i, hi + span * 0.06, _fmt_fdr(float(pv)), ha="center", va="bottom",
+                        fontsize=lock()["fonts"]["size_pt"]["annotation"], rotation=90 if len(feats) > 3 else 0)
+        ax.set_ylim(top=hi + span * (0.45 if len(feats) > 3 else 0.2))
+    ax.set_xticks(range(len(feats)), feats, rotation=45 if len(feats) > 2 else 0,
+                  ha="right" if len(feats) > 2 else "center", rotation_mode="anchor")
+    ax.set_xlim(-0.6, len(feats) - 0.4)
+    ax.set_ylabel(ylabel or ("Score (z)" if zscore else value))
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, handletextpad=0.2, borderaxespad=0)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or f"{data}_{method or 'all'}_boxes".replace("/", "_"))
+
+
+def fraction_bars(project, data, method, ax=None, name=None, title=None, samples=None, other_last=True):
+    """Stacked cell-type fractions per sample (quanTIseq, EPIC, CIBERSORT), samples ordered by condition with
+    the condition strip below; colours from the project's 'cell_type' palette lock."""
+    df = load_plot_data(project, data)
+    df = df[df["method"] == method]
+    M = df.pivot_table(index="sample", columns="cell_type", values="score", aggfunc="first").fillna(0.0)
+    cols = sorted(M.columns, key=lambda c: (other_last and str(c).lower().startswith("other"), -M[c].mean()))
+    M = M[cols]
+    meta = df.drop_duplicates("sample").set_index("sample")
+    order = sorted(M.index, key=lambda x: (str(meta.loc[x, "condition"]) if "condition" in meta else "",
+                                           list(M.index).index(x)))
+    M = M.loc[order]
+    fig, ax, own = _start(ax, "single", 55)
+    pal = palette_lock(project, "cell_type", [c for c in cols])
+    bottom = np.zeros(len(M))
+    for c in cols:
+        col = lock()["palettes"].get("na", "#BBBBBB") if str(c).lower().startswith("other") else pal[c]
+        ax.bar(range(len(M)), M[c].to_numpy(dtype=float), bottom=bottom, width=0.85, color=col,
+               label=str(c).replace(".", " "),
+               linewidth=0)
+        bottom += M[c].to_numpy(dtype=float)
+    if "condition" in meta:
+        cats = list(dict.fromkeys(meta.loc[order, "condition"].astype(str)))
+        cp = palette_lock(project, "condition", cats)
+        for i, smp in enumerate(order):
+            ax.add_patch(plt.Rectangle((i - 0.425, -0.06), 0.85, 0.035, color=cp[str(meta.loc[smp, "condition"])],
+                                       clip_on=False, linewidth=0))
+    ax.set_xticks([])
+    ax.set_xlim(-0.6, len(M) - 0.4)
+    ax.set_ylim(0, max(1.0, float(bottom.max())))
+    ax.set_ylabel("Fraction")
+    ax.spines["bottom"].set_visible(False)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, handlelength=0.8, handletextpad=0.3,
+              labelspacing=0.2, borderaxespad=0, fontsize=lock()["fonts"]["size_pt"]["annotation"])
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or f"{method}_fractions")
 
 
 _TERM_ACRONYMS = {"TNFA", "NFKB", "KRAS", "WNT", "TGF", "DNA", "RNA", "UV", "MYC", "JAK", "AKT", "MTOR", "IFN",
@@ -1872,3 +2158,156 @@ def dispersion(project, data, ax=None, name=None):
     ax.set(xscale="log", yscale="log", xlabel="Mean of normalized counts", ylabel="Dispersion")
     ax.legend(loc="lower right", bbox_to_anchor=(1.0, 0.1), markerscale=max(1.5, (9 / s) ** 0.5), handletextpad=0.1, frameon=False)
     return _finish(fig, ax, own, project, name or data)
+
+
+# ---------------------------------------------------------------- WGCNA (bulk_wgcna)
+def _module_colors(project, labels) -> dict:
+    """Module colours from the palette lock (key 'wgcna_module'); M0 (grey, no module) in the style's na colour."""
+    mods = [m for m in dict.fromkeys(str(x) for x in labels) if not m.startswith("M0")]
+    mods.sort(key=lambda m: int(m[1:]) if m[1:].isdigit() else 999)
+    cat = lock()["palettes"]["categorical"]
+    pal = palette_lock(project, "wgcna_module", mods[:len(cat)])
+    for i, m in enumerate(mods[len(cat):]):   # more modules than palette colours: reuse them in order
+        pal[m] = cat[i % len(cat)]
+    for m in dict.fromkeys(str(x) for x in labels):
+        if m.startswith("M0"):
+            pal[m] = lock()["palettes"].get("na", "#BDBDBD")
+    return pal
+
+
+def soft_threshold(project, data, power=None, r2_cut=0.85, ax=None, name=None):
+    """pickSoftThreshold fit: signed scale-free R^2 and mean connectivity against the power, chosen power marked."""
+    df = load_plot_data(project, data)
+    fig, axes, own = _split_panel(ax, 1, 2, height_mm=45)
+    ln = lock()["lines"]
+    col = palette()[0]
+    x = df["Power"].to_numpy(dtype=float)
+    r2 = (-np.sign(df["slope"]) * df["SFT.R.sq"]).to_numpy(dtype=float)
+    k = df["mean.k."].to_numpy(dtype=float)
+    for a, y, lab in ((axes[0], r2, "Scale-free fit (signed R²)"), (axes[1], k, "Mean connectivity")):
+        a.plot(x, y, color=col, lw=ln["data_line_pt"], marker="o", ms=2.5)
+        if power is not None:
+            a.axvline(power, lw=ln["reference_line_pt"], ls=(0, (3, 2)), color=ln["reference_line_color"])
+        a.set_xlabel("Soft-threshold power")
+        a.set_ylabel(lab)
+    _ref_line(axes[0], "h", r2_cut)
+    if own:
+        return _finish(fig, axes[0], own, project, name or data)
+    return axes[0]
+
+
+def gene_dendrogram(project, tree, modules, ax=None, name=None, title=None):
+    """Gene clustering tree (WGCNA's TOM dendrogram, R hclust merge/height) with the module colour bar below."""
+    from scipy.cluster.hierarchy import dendrogram as _dend
+    t = load_plot_data(project, tree)
+    g = load_plot_data(project, modules)
+    n = len(t) + 1
+    a_, b_ = t["a"].to_numpy(dtype=int), t["b"].to_numpy(dtype=int)
+    idx = lambda v: (-v - 1) if v < 0 else (n + v - 1)  # noqa: E731  R merge -> scipy linkage ids
+    size = np.ones(2 * n - 1)
+    Z = np.zeros((n - 1, 4))
+    for i in range(n - 1):
+        p, q = idx(a_[i]), idx(b_[i])
+        size[n + i] = size[p] + size[q]
+        Z[i] = (p, q, t["height"].iloc[i], size[n + i])
+    fig, axes, own = _split_panel(ax, 2, 1, height_mm=50, height_ratios=[5, 1])
+    ln = lock()["lines"]
+    import sys
+    if sys.getrecursionlimit() < 4 * n + 1000:   # scipy walks the tree recursively; gene trees are deep
+        sys.setrecursionlimit(4 * n + 1000)
+    with plt.rc_context({"lines.linewidth": ln["min_width_pt"]}):
+        d = _dend(Z, ax=axes[0], no_labels=True, color_threshold=0, above_threshold_color="#5A5A5A")
+    axes[0].set_ylabel("Height (1 - TOM)")
+    axes[0].set_xticks([])
+    for sp in ("top", "right", "bottom"):
+        axes[0].spines[sp].set_visible(False)
+    pal = _module_colors(project, g["label"])
+    labs = g["label"].astype(str).to_numpy()[d["leaves"]]
+    axes[1].imshow(np.array([[mpl_colors_to_rgba(pal[x]) for x in labs]]), aspect="auto", interpolation="nearest")
+    axes[1].set_yticks([0], ["Module"])
+    axes[1].set_xticks([])
+    for sp in axes[1].spines.values():
+        sp.set_visible(False)
+    if title:
+        axes[0].set_title(title)
+    if own:
+        return _finish(fig, axes[0], own, project, name or tree)
+    return axes[0]
+
+
+def module_trait(project, data, traits=None, ax=None, name=None, title=None, max_traits=12):
+    """Module-trait heatmap as in the WGCNA tutorial: eigengene-trait correlation coloured on the diverging palette,
+    each cell written 'r (BH padj)'; module colours on the left."""
+    df = load_plot_data(project, data)
+    if traits is not None:
+        df = df[df["trait"].isin(traits)]
+    trs = list(dict.fromkeys(df["trait"].astype(str)))[:max_traits]
+    df = df[df["trait"].astype(str).isin(trs)]
+    mods = [m for m in dict.fromkeys(df["label"].astype(str))]
+    mods.sort(key=lambda m: (m.startswith("M0"), int(m[1:].split()[0]) if m[1:].split()[0].isdigit() else 999))
+    M = df.pivot_table(index="label", columns="trait", values="cor").reindex(index=mods, columns=trs)
+    Q = df.pivot_table(index="label", columns="trait", values="padj").reindex(index=mods, columns=trs)
+    fig, ax, own = _start(ax, "single", 60)
+    cm = plt.get_cmap(cmap("diverging"))
+    mesh = ax.pcolormesh(M.to_numpy(dtype=float), cmap=cm, vmin=-1, vmax=1,
+                         edgecolors=lock()["palettes"].get("grid_border", "#FFFFFF"), linewidth=0.5)
+    ax.invert_yaxis()
+    fs = lock()["fonts"]["size_pt"]["annotation"]   # one line per cell
+    for i in range(M.shape[0]):
+        for j in range(M.shape[1]):
+            r, q = M.iat[i, j], Q.iat[i, j]
+            if np.isfinite(r):
+                ax.text(j + 0.5, i + 0.5, f"{r:.2f} ({_fmt_q(q)})", ha="center",
+                        va="center", fontsize=fs, color="white" if abs(r) > 0.6 else "black")
+    pal = _module_colors(project, mods)
+    for i, m in enumerate(mods):
+        ax.add_patch(plt.Rectangle((-0.45, i + 0.08), 0.35, 0.84, color=pal[m], clip_on=False, linewidth=0))
+    ax.set_xlim(-0.5, len(trs))
+    ax.set_yticks(np.arange(len(mods)) + 0.5, mods)
+    ax.tick_params(axis="y", pad=12, length=0)
+    ax.set_xticks(np.arange(len(trs)) + 0.5, trs, rotation=45 if len(trs) > 2 else 0,
+                  ha="right" if len(trs) > 2 else "center", rotation_mode="anchor")
+    ax.tick_params(axis="x", length=0)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    cb = ax.figure.colorbar(mesh, ax=ax, shrink=0.6, aspect=10, pad=0.03)
+    cb.set_label("Correlation (r)", labelpad=2)
+    cb.outline.set_linewidth(0.4)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data)
+
+
+def _fmt_q(q: float) -> str:
+    if not np.isfinite(q):
+        return "NA"
+    return f"{q:.0e}".replace("e-0", "e-") if q < 0.001 else f"{q:.3f}" if q < 0.01 else f"{q:.2f}"
+
+
+def mm_gs(project, data, module, ax=None, name=None, title=None, mm_cut=0.8, gs_cut=0.2, label_top=5):
+    """Module membership against gene significance for one module (WGCNA tutorial 03), hub area dashed, top hubs
+    named."""
+    df = load_plot_data(project, data)
+    df = df[df["label"].astype(str) == str(module)]
+    fig, ax, own = _start(ax, "single", 55)
+    pal = _module_colors(project, [module])
+    x, y = df["MM"].abs().to_numpy(dtype=float), df["GS"].abs().to_numpy(dtype=float)
+    ax.scatter(x, y, s=point_size(len(df), ax), color=pal[module], alpha=point_alpha(len(df)), edgecolors="none")
+    _ref_line(ax, "v", mm_cut)
+    _ref_line(ax, "h", gs_cut)
+    hub = df[(df["MM"].abs() >= mm_cut) & (df["GS"].abs() >= gs_cut)]
+    top = hub.assign(s=hub["MM"].abs() * hub["GS"].abs()).nlargest(label_top, "s")
+    _place_labels(ax, [(a, b, gene_label(g)) for a, b, g in
+                       zip(top["MM"].abs(), top["GS"].abs(), top["gene"].astype(str))],
+                  lock()["fonts"]["size_pt"]["annotation"])
+    r = np.corrcoef(x, y)[0, 1] if len(df) > 2 else np.nan
+    ax.text(0.02, 0.98, f"r = {r:.2f}, {len(hub)} hubs", transform=ax.transAxes, ha="left", va="top",
+            fontsize=lock()["fonts"]["size_pt"]["annotation"])
+    tr = str(df["trait"].iloc[0]) if "trait" in df and len(df) else "trait"
+    ax.set_xlabel(f"Module membership |MM| ({module})")
+    ax.set_ylabel(f"Gene significance |GS| ({tr})")
+    ax.set_xlim(0, 1.02)
+    ax.set_ylim(0, max(1e-3, float(np.nanmax(y)) if len(y) else 1) * 1.15)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or f"{data}_{module}".replace("/", "_"))

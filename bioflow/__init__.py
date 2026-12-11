@@ -1,2 +1,2 @@
 """BioFlow: topic-driven, cross-agent bioinformatics workbench."""
-__version__ = "0.64.1"
+__version__ = "0.68.0"

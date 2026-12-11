@@ -181,7 +181,7 @@ bulk RNA-seq 原始计数，需要在 DESeq2、edgeR 之外再做一个线性模
 
 左：富集得分（红上调、蓝下调、灰色不显著）；右：GSEA 跑分曲线和每个基因在排序里的位置。
 
-### [显著特征过表征富集分析（超几何检验 ORA）](ora_hypergeom/card.zh.yaml) · `ora_hypergeom` · contract
+### [显著特征过表征富集分析（超几何检验 ORA）](ora_hypergeom/card.zh.yaml) · `ora_hypergeom` · verified
 
 代谢组学（基于实测代谢物的通路集合）或任何仅有显著命中列表才有意义的组学；分别针对上调和下调命中列表，以全部实测特征为背景进行检验。
 
@@ -231,7 +231,7 @@ bulk RNA-seq 原始计数，需要在 DESeq2、edgeR 之外再做一个线性模
 
 当方案中同时拥有同物种、同组织已注释的单细胞数据集时，对 bulk RNA-seq 估计每个样本中各细胞类型的 mRNA 比例，从而区分真实的基因表达变化与细胞组成比例偏移。
 
-### [bulk 样本免疫与基质细胞浸润（MCP-counter / mMCP-counter、CIBERSORT）](bulk_immune_infiltration/card.zh.yaml) · `bulk_immune_infiltration` · verified
+### [bulk 样本免疫与基质细胞浸润（MCP-counter / mMCP-counter、ESTIMATE、quanTIseq、EPIC、xCell、ssGSEA-28、CIBERSORT）](bulk_immune_infiltration/card.zh.yaml) · `bulk_immune_infiltration` · verified
 
 组织的 bulk RNA-seq（或芯片），免疫或基质浸润在组间可能不同，例如模型 vs 给药 vs 对照。MCP-counter 分数用于跨样本比较同一种细胞（人和小鼠）；CIBERSORT 给出样本内 22 种人免疫亚群的比例。
 
@@ -280,6 +280,10 @@ bulk RNA-seq 有正常对照、未处理的疾病模型和给药模型（如 NC 
 ### [STRING 蛋白互作网络与枢纽基因（STRINGdb + igraph）](ppi_stringdb_hubs/card.zh.yaml) · `ppi_stringdb_hubs` · verified
 
 一份差异基因列表（bulk、伪 bulk 或蛋白组；人、小鼠或大鼠），其产物可能协同作用时：画出它们之间的 STRING 网络，并把连接最多的基因（hub）作为后续验证候选，即常见的“PPI + hub 基因”图。
+
+### [加权基因共表达网络模块与模块-性状关联（WGCNA）](bulk_wgcna/card.zh.yaml) · `bulk_wgcna` · verified
+
+至少 15 个 bulk 样本（最好 20 个以上），带表型或多个处理组时，用它把几千个基因分成共表达模块，把每个模块的特征基因（eigengene）和性状做相关，并挑出与性状相关模块里的 hub 基因。
 
 ## 23_multiomics · 多组学与多模态整合
 

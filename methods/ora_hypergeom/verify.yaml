@@ -1,0 +1,67 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, book reference.
+package: clusterProfiler (Bioconductor)
+table: ora
+calls:
+  r:
+    - {call: clusterProfiler::enricher, when: ora_parts.sets_backend~clusterProfiler}
+    - {call: clusterProfiler::enrichGO, when: ora_parts.parts~go}
+    - {call: clusterProfiler::simplify, when: ora_parts.parts~go}
+    - {call: clusterProfiler::bitr, when: ora_parts.parts~reactome}
+    - {call: ReactomePA::enrichPathway, when: ora_parts.parts~reactome}
+allow:
+  - match: 'hypergeom'
+    reason: backend scipy only, used when clusterProfiler is missing; the same one-sided test with enricher's conventions (tests/test_bulk_official.py checks both agree)
+  - match: 'bh'
+    reason: backend scipy only (BH as enricher's pAdjustMethod = "BH"); the R backend takes p.adjust from enricher
+paradigm: []
+toy:
+  data: bulk_de
+  params: {sets: BULK_SETS, de_key: bulk_de, padj: 0.05, lfc: 0.0, min_size: 3, backend: clusterProfiler}
+reference:
+  - id: clusterprofiler_book_msigdb
+    why: >
+      clusterProfiler book, MSigDB analysis: DOSE::geneList, genes with log2FC > 2, enricher(gene, TERM2GENE =
+      hallmark gs_name/gene_symbol) with universe = all genes of geneList; minGSSize 10 (enricher default)
+    dataset: dose_genelist
+    input: de_sets
+    params: {sets: _ref_gene_sets, de_key: de, padj: 0.05, lfc: 2, min_size: 10, backend: clusterProfiler}
+    r_params: {lfc: 2}
+    ours: ora_up
+    script: ref_clusterprofiler_enricher.R
+    r_packages: [clusterProfiler]
+    checks:
+      - {ours: pvalue, ref: pvalue, metric: max_abs_diff, tol: 1.0e-12}
+      - {ours: padj, ref: p.adjust, metric: max_abs_diff, tol: 1.0e-12}
+      - {ours: overlap, ref: Count, metric: max_abs_diff, tol: 0}
+      - {ours: padj, ref: p.adjust, metric: call_agreement, alpha: 0.05, tol: 1.0}
+  - id: clusterprofiler_book_go
+    why: >
+      clusterProfiler book GO example: DOSE::geneList, |log2FC| > 2, enrichGO(ont = "BP", pvalueCutoff = 0.01,
+      qvalueCutoff = 0.05, universe = names(geneList), readable = TRUE) then simplify(); the book keys on Entrez,
+      the card on symbols, so the kept terms and their P values must agree
+    dataset: dose_genelist
+    input: de_sets
+    params: {de_key: de, padj: 0.05, lfc: 2, min_size: 10, parts: {sets: false, go: true}, directions: combined, go_cutoff: 0.01}
+    r_params: {lfc: 2}
+    ours: ora_go
+    script: ref_clusterprofiler_go.R
+    r_packages: [clusterProfiler, org.Hs.eg.db]
+    checks:
+      - {ours: pvalue, ref: pvalue, metric: same_rows, tol: 0.9}
+      - {ours: pvalue, ref: pvalue, metric: log10_r, tol: 0.99}
+      - {ours: overlap, ref: Count, metric: median_abs_diff, tol: 0}
+  - id: reactomepa_vignette
+    why: >
+      ReactomePA vignette: DOSE::geneList, |log2FC| > 1.5, enrichPathway(pvalueCutoff = 0.05, readable = TRUE) with
+      the measured genes as universe (the card's rule); Entrez in the vignette, symbols mapped by bitr in the card
+    dataset: dose_genelist
+    input: de_sets
+    params: {de_key: de, padj: 0.05, lfc: 1.5, min_size: 10, parts: {sets: false, reactome: true}, directions: combined}
+    r_params: {lfc: 1.5}
+    ours: ora_reactome
+    script: ref_reactomepa.R
+    r_packages: [ReactomePA]
+    checks:
+      - {ours: pvalue, ref: pvalue, metric: log10_r, tol: 0.99}
+      - {ours: overlap, ref: Count, metric: median_abs_diff, tol: 0}
+      - {ours: padj, ref: p.adjust, metric: call_agreement, alpha: 0.05, tol: 0.95}

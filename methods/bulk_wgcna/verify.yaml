@@ -1,0 +1,62 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+package: WGCNA (CRAN, GPL-2 | GPL-3)
+table: wgcna_genes
+calls:
+  r:
+    - {call: WGCNA::goodSamplesGenes}
+    - {call: WGCNA::pickSoftThreshold}
+    - {call: WGCNA::blockwiseModules}
+    - {call: WGCNA::moduleEigengenes}
+    - {call: WGCNA::orderMEs}
+    - {call: WGCNA::corPvalueStudent, when: wgcna.parts~traits}
+    - {call: stats::p.adjust, when: wgcna.parts~traits}
+allow:
+  - match: 'p\.adjust'
+    reason: base R stats::p.adjust (BH) over the module x trait table; the tutorial reports corPvalueStudent unadjusted
+paradigm: []
+toy:
+  data: wgcna_toy
+  params: {}
+reference:
+  - id: wgcna_tutorial_modules
+    why: >
+      WGCNA FemaleLiver tutorial 01-02 (automatic construction, power 6, unsigned, minModuleSize 30,
+      mergeCutHeight 0.25): the card, given the tutorial's samples and all 3600 probes, must put every probe in the
+      tutorial's module
+    dataset: wgcna_female_liver
+    input: wgcna_files
+    ours: wgcna_genes
+    params: {n_top_genes: null, power: 6, traits: _ref_traits, gs_trait: weight_g, n_cpus: 1}
+    script: ref_wgcna.R
+    r_packages: [WGCNA]
+    r_params: {n_threads: 1}
+    checks:
+      - {ours: module, ref: module, metric: max_abs_diff, tol: 0}
+      - {ours: module, ref: module, metric: same_rows, tol: 1}
+  - id: wgcna_tutorial_module_traits
+    why: WGCNA FemaleLiver tutorial 03, module-trait correlations and Student p values over all 26 traits
+    dataset: wgcna_female_liver
+    input: wgcna_files
+    ours: wgcna_module_trait
+    params: {n_top_genes: null, power: 6, traits: _ref_traits, gs_trait: weight_g, n_cpus: 1}
+    script: ref_wgcna.R
+    ref_table: module_trait
+    r_packages: [WGCNA]
+    r_params: {n_threads: 1}
+    checks:
+      - {ours: cor, ref: cor, metric: max_abs_diff, tol: 0.000001}
+      - {ours: pvalue, ref: pvalue, metric: max_abs_diff, tol: 0.000001}
+      - {ours: cor, ref: cor, metric: same_rows, tol: 1}
+  - id: wgcna_tutorial_membership
+    why: WGCNA FemaleLiver tutorial 03, module membership in each probe's own module and gene significance for body weight
+    dataset: wgcna_female_liver
+    input: wgcna_files
+    ours: wgcna_membership
+    params: {n_top_genes: null, power: 6, traits: _ref_traits, gs_trait: weight_g, n_cpus: 1}
+    script: ref_wgcna.R
+    ref_table: membership
+    r_packages: [WGCNA]
+    r_params: {n_threads: 1}
+    checks:
+      - {ours: MM, ref: MM, metric: max_abs_diff, tol: 0.000001}
+      - {ours: GS, ref: GS, metric: max_abs_diff, tol: 0.000001}

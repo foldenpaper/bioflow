@@ -5,12 +5,24 @@ modalities:
 - "metabolomics"
 - "proteomics"
 - "bulk"
-status: contract
+status: verified
 default: true
 language: python
 implementation:
   kind: wrapper
-  package: R clusterProfiler enricher (Bioconductor)
+  package: R clusterProfiler enricher / enrichGO + simplify, ReactomePA enrichPathway (Bioconductor)
+parts:   # small cards of this big ORA card; switch in plan.yaml with parts: {id: true}
+- id: sets
+  title: Over-representation in the plan's gene sets (clusterProfiler::enricher; MSigDB hallmark, KEGG/SMPDB, a GMT)
+  default: true
+- id: go
+  title: GO over-representation on the organism's OrgDb (clusterProfiler::enrichGO), redundancy removed with clusterProfiler::simplify (clusterProfiler book)
+  default: false
+  r_packages: [clusterProfiler]   # plus the organism's OrgDb (org.Hs.eg.db, org.Mm.eg.db, org.Rn.eg.db), checked at run time
+- id: reactome
+  title: Reactome over-representation (ReactomePA::enrichPathway, Entrez ids mapped with clusterProfiler::bitr)
+  default: false
+  r_packages: [ReactomePA]
 when_to_use: "Metabolomics (pathway sets of measured metabolites), or any omics where only a list of hits is
   meaningful; up and down hits are tested separately against the measured features as background."
 when_not_to_use: "When a full ranking exists and features number in the thousands (gsea_prerank uses more
@@ -25,11 +37,12 @@ requires:
 inputs:
 - "AnnData with a DE table in uns[de_key]; sets {name: [feature ids]} (e.g. KEGG / SMPDB pathways mapped to the table's metabolite ids)"
 outputs:
-- "results/tables/ora.csv (set, direction, overlap, set_size, pvalue, padj, features), plot data ora"
+- "results/tables/ora.csv (set, description, direction, overlap, set_size, pvalue, padj, features), plot data ora; ora_go.csv / ora_reactome.csv from the go / reactome parts"
 pitfalls:
 - "Metabolite ids must match the sets (name, KEGG, HMDB, RefMet); unmatched features silently shrink the
   sets, so the table reports set_size after matching."
-- "contract since v0.56: the clusterProfiler version has not run yet (it could not be installed in the cloud sandbox); run `bioflow bench ora_hypergeom` and tests/test_bulk_official.py where clusterProfiler is installed before relying on it."
+- "GO part: enrichGO with keyType SYMBOL on org.Hs.eg.db / org.Mm.eg.db / org.Rn.eg.db and the tested genes as universe; simplify() keeps the most significant of semantically similar terms (Wang measure), so the table is shorter than the raw GO result. Reactome part maps symbols to Entrez with bitr; unmapped genes leave the test (the table's n_background shows what was kept)."
+- "Installing clusterProfiler on R 4.3 / Bioconductor 3.18 needs tidytree 0.4.6, ggplot2 3.5 and ggiraph 0.8.10 from the CRAN archive (newer ones break treeio, ggtree and enrichplot there); current R / Bioconductor install cleanly."
 - "backend auto (default) uses clusterProfiler when installed, else a scipy fallback with enricher's conventions; uns['ora_backend'] records which ran. Report the backend in Methods."
 - "Runs clusterProfiler::enricher per direction in R (official.R): background = tested features that belong to at least one set (enricher's rule), padj = BH within each direction, only sets with at least one hit are returned. Before v0.56 a scipy rewrite used all tested features as background, BH over both directions together, and listed sets with no hit."
 - "Hypergeometric P assumes independent features, which pathway members are not; treat P as a ranking."
@@ -40,8 +53,8 @@ source:
   pmid: ''
   repo: https://bioconductor.org/packages/clusterProfiler
 receipts:
-  test: tests/test_omics.py::test_metabolomics_pipeline_recovers_planted
-  verified_on: "2026-11-29: Python 3.13 (scipy), toy metabolite sets with one planted pathway"
+  test: tests/test_enrichment_cards.py::test_ora_go_and_reactome_parts_on_the_clusterprofiler_example
+  verified_on: "2026-12-11: R 4.3.3, clusterProfiler 4.10.1, ReactomePA 1.46.0; clusterProfiler book (MSigDB, GO) and ReactomePA vignette examples agree (verify.yaml), scipy fallback agrees with enricher (tests/test_bulk_official.py)"
   versions: {}
 benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench ora_hypergeom
   - case: ora_planted_pathway
@@ -57,3 +70,13 @@ tunable:   # key parameters to adjust per project; `bioflow methods --tuning <ca
   why: "absolute log2 fold change cut-off for those genes"
 - param: min_size
   why: "smallest set tested"
+- param: directions
+  why: "split (up and down hits tested apart, default) or combined (one list, as the clusterProfiler book examples)"
+- param: go_ont
+  why: "GO part: BP (default), MF, CC or ALL"
+- param: go_simplify
+  why: "GO part: semantic similarity cut-off of clusterProfiler::simplify (0.7 as the book; null keeps every term)"
+- param: go_cutoff
+  why: "GO part: only terms with p and BH padj below it are kept and simplified (0.05; simplify compares every pair, so all terms would not finish)"
+- param: max_size
+  why: "go / reactome parts: largest set tested (500, enrichGO's default; the sets part keeps all sizes)"

@@ -34,8 +34,10 @@ outputs:
 - obsm['cell_fractions'], results/tables/deconvolution.csv (sample, condition, cell_type, fraction)
 - plot data deconvolution
 pitfalls:
-- Fractions are MuSiC's Est.prop.weighted from music_prop run in R (official.R) on raw counts of the genes shared
-  by bulk and reference; genes are matched case-insensitively.
+- Fractions are MuSiC's Est.prop.weighted from music_prop run in R (official.R) on the full raw counts of bulk and
+  reference (MuSiC matches the genes and computes each cell's relative abundance over all its genes). Genes match
+  exactly as in MuSiC; only when the two use different case conventions (exact matches < 90% of case-insensitive
+  ones) are reference genes renamed to the bulk's spelling.
 - The reference needs cells from at least two subjects (min_ref_subjects); a signature table is refused.
 - Fractions are compared descriptively between conditions (one value per sample); no cell-level test.
 - Install MuSiC from a git clone when the GitHub API is rate-limited (remotes::install_local), as in
@@ -47,7 +49,7 @@ source:
   repo: https://github.com/xuranw/MuSiC
 receipts:
   test: tests/test_bulk_official.py::test_music_recovers_planted_fractions
-  verified_on: '2026-12-07: R 4.3.3, MuSiC 1.0.0, toy bulk mixtures (r = 0.99, MAE 0.014) and one-subject trap'
+  verified_on: '2026-12-07: R 4.3.3, MuSiC 1.0.0, toy bulk mixtures (r = 0.99, MAE 0.014) and one-subject trap; 2026-12-11: MuSiC 1.0.0 (f21fe67), tutorial GSE50244 + EMTAB reference reproduced (max diff <= 1e-6)'
   versions: {}
 benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bulk_deconvolution_music
 - case: bulk_music_planted_fractions
@@ -67,3 +69,5 @@ tunable:   # key parameters to adjust per project; `bioflow methods --tuning <ca
   why: "reference cell types left out (doublets, unassigned)"
 - param: min_ref_subjects
   why: "reference subjects needed to estimate cross-subject variance"
+- param: cell_types
+  why: "music_prop select.ct: the reference cell types to estimate (the tutorial keeps the six main islet types); empty = all"

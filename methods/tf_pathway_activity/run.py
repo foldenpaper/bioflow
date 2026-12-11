@@ -5,22 +5,39 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from bioflow import enrich
+from bioflow import enrich, methods
 from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
 DEFAULTS = dict(de_key="bulk_de", tf_net="collectri", pathway_net="progeny", organism="human",
-                stat="stat", tmin=5, top=12)
+                stat="stat", tmin=5, top=12,
+                parts=None,              # {"samples": false} skips the per-sample activity (heatmap)
+                sample_layer="vst",      # per-sample input: a normalised log-scale layer (vst, else log_cpm)
+                condition="condition", heatmap_top=10)
 
 
 def _safe(s):
     return str(s).replace(" ", "_").replace("/", "_")
 
 
+def _sample_matrix(adata, layer):
+    """Samples x genes of a normalised log-scale layer (decoupler's bulk tutorial scores ULM on such a matrix)."""
+    for lay in (layer, "vst", "log_cpm"):
+        if lay and lay in adata.layers:
+            X = adata.layers[lay]
+            X = X.toarray() if hasattr(X, "toarray") else np.asarray(X)
+            return pd.DataFrame(X.astype(float), index=[str(o) for o in adata.obs_names],
+                                columns=[str(g) for g in adata.var_names]), lay
+    return None, None
+
+
 def run(adata, project=None, **params):
     import decoupler as dc
 
     p = {**DEFAULTS, **params}
+    parts = methods.parts_enabled(methods.get("tf_pathway_activity"), p.get("parts"))
+    mat, used_layer = _sample_matrix(adata, p["sample_layer"]) if "samples" in parts else (None, None)
+    ran = ["contrast"]
     res = {}
     for kind, src in (("tf_activity", p["tf_net"]), ("pathway_activity", p["pathway_net"])):
         if src is None:
@@ -57,6 +74,29 @@ def run(adata, project=None, **params):
                 t.to_csv(table_path(project, f"{kind}{suffix}"), index=False)
                 top = t.head(p["top"]).rename(columns={"source": "term"})
                 save_plot_data(top[["term", "score", "padj"]], project, f"{kind}{suffix}")
+        if mat is not None:
+            # per-sample activity: the same ULM on each sample's normalised profile (decoupler bulk tutorial)
+            net = enrich.match_case(net0, mat.columns)
+            if "weight" not in net:
+                net["weight"] = 1.0
+            es_s, _ = dc.mt.ulm(mat, net, tmin=p["tmin"])
+            adata.uns[f"{kind}_samples"] = es_s
+            if "samples" not in ran:
+                ran.append("samples")
+            if project is not None:
+                es_s.rename_axis("sample").reset_index().to_csv(table_path(project, f"{kind}_per_sample"), index=False)
+                first = next(iter(res.get(kind, {}).values()), None)
+                terms = [x for x in (first["source"] if first is not None else es_s.columns) if x in es_s.columns]
+                sc = es_s[terms[: int(p["heatmap_top"])]]
+                ck = p["condition"]
+                obs = adata.obs.assign(_s=[str(o) for o in adata.obs_names])
+                order = (obs.sort_values(ck, kind="stable")["_s"] if ck in obs.columns else obs["_s"]).tolist()
+                z = ((sc - sc.mean()) / sc.std(ddof=1).replace(0, np.nan)).T[order]   # row z-score for display
+                save_plot_data(z.rename_axis("term").reset_index(), project, f"{kind}_samples_heatmap")
+                if ck in obs.columns:
+                    save_plot_data(pd.DataFrame({"sample": obs["_s"].values, "condition": obs[ck].astype(str).values}),
+                                   project, "activity_samples")
     for kind, d in res.items():
         adata.uns[kind] = d[""] if list(d) == [""] else d
+    adata.uns["tf_pathway_activity"] = {"parts": ran, "sample_layer": used_layer}
     return adata

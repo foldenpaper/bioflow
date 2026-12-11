@@ -240,3 +240,38 @@ def tf_refuses_tiny_list(params, workdir, cache):
     except ValueError as err:
         return {"refused": float("fewer than 5" in str(err))}
     return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- bulk_wgcna (2026-12-11)
+@case("wgcna_simulated_modules", packages=("anndata",))
+def wgcna_simulated_modules(params, workdir, cache):
+    """WGCNA's own simulation (simulateDatExpr5Modules): the five planted modules must land in five distinct found
+    modules (each planted module's majority), the green module must correlate most positively and the brown module
+    most negatively with the trait, as the simulation built them."""
+    from . import refdata
+    a = refdata.wgcna_simulated()
+    a = _run("bulk_wgcna", a, workdir, **{"gs_trait": "condition_high", **params})
+    g = a.uns["wgcna_genes"]
+    truth = pd.Series(a.var["truth"].to_numpy(), index=g.index)
+    tab = pd.crosstab(truth, g["color"])
+    planted = [m for m in ("turquoise", "blue", "brown", "yellow", "green") if m in tab.index]
+    found = tab.drop(columns="grey", errors="ignore")
+    best = {m: found.loc[m].idxmax() for m in planted}
+    mt = a.uns["wgcna_module_trait"]
+    mt = mt[mt["trait"] == "condition_high"].set_index("module")["cor"].drop("MEgrey", errors="ignore")
+    # the found module that holds most of the planted green / brown genes
+    return {"distinct_modules": float(len(set(best.values())) == len(planted)),
+            "green_most_positive": float(mt.idxmax() == "ME" + best["green"]),
+            "brown_most_negative": float(mt.idxmin() == "ME" + best["brown"])}
+
+
+@case("wgcna_refuses_few_samples", packages=("anndata",))
+def wgcna_refuses_few_samples(params, workdir, cache):
+    """Ten samples: WGCNA's FAQ advises against fewer than 15, so the card must refuse."""
+    from . import refdata
+    a = refdata.wgcna_simulated()[:10].copy()
+    try:
+        _run("bulk_wgcna", a, workdir, **params)
+    except ValueError as err:
+        return {"refused": float("samples" in str(err))}
+    return {"refused": 0.0}

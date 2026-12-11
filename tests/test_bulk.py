@@ -111,6 +111,16 @@ def test_tf_activity_finds_planted_regulator(bulk):
     t = pd.read_csv(proj / "results/tables/tf_activity.csv").set_index("source")
     assert t.loc["TF_IR", "score"] > 0 and t.loc["TF_IR", "padj"] < 0.01
     assert t.loc["TF_NULL", "padj"] > 0.05
+    # part samples: the same ULM per sample on the vst layer; the planted TF separates the conditions
+    ps = pd.read_csv(proj / "results/tables/tf_activity_per_sample.csv").set_index("sample")
+    assert a.uns["tf_pathway_activity"]["parts"] == ["contrast", "samples"]
+    cond = a.obs.set_index(a.obs_names.astype(str))["condition"].reindex(ps.index)
+    assert ps.loc[cond == "IR", "TF_IR"].min() > ps.loc[cond == "Sham", "TF_IR"].max()
+    hm = pd.read_csv(proj / "results/figures/plot_data/tf_activity_samples_heatmap.csv")
+    assert hm["term"].iloc[0] == "TF_IR" and hm.shape[1] == a.n_obs + 1
+    b = methods.run("tf_pathway_activity", a, None, tf_net=toydata.BULK_NET, pathway_net=None,
+                    parts={"samples": False})
+    assert b.uns["tf_pathway_activity"]["parts"] == ["contrast"]
 
 
 def test_tf_activity_no_double_bh(tmp_path):

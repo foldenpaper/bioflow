@@ -60,11 +60,11 @@ shows what earlier projects used. Every small part calls its official package (`
 **11_enrichment**: Gene set enrichment, pathway and transcription-factor activity
 
 - *`gsea_prerank` (verified, wrapper): Pre-ranked gene set enrichment (GSEA) on the DE statistic. Use when: After any condition-level DE (bulk, pseudobulk per cell type, proteomics), ranking all tested genes by the Wald / t statistic and tests gene sets (MSigDB Hallm…
-- *`ora_hypergeom` (contract, wrapper): Over-representation analysis of significant features (hypergeometric). Use when: Metabolomics (pathway sets of measured metabolites), or any omics where only a list of hits is meaningful;
-- *`tf_pathway_activity` (verified, official): Transcription-factor and pathway activity from the DE statistic (decoupler ULM). Use when: The default after condition-level DE, for any dataset size: summarise thousands of genes into the activity change of transcription factors (CollecTRI regulons)…
+- *`ora_hypergeom` (verified, wrapper): Over-representation analysis of significant features (hypergeometric). Use when: Metabolomics (pathway sets of measured metabolites), or any omics where only a list of hits is meaningful; Parts: sets, go (off), reactome (off).
+- *`tf_pathway_activity` (verified, official): Transcription-factor and pathway activity from the DE statistic (decoupler ULM). Use when: The default after condition-level DE, for any dataset size: summarise thousands of genes into the activity change of transcription factors (CollecTRI regulons)… Parts: contrast, samples.
 - `geneset_camera_fry` (verified, wrapper): Inter-gene correlation-adjusted gene set tests (CAMERA and fry). Use when: Testing whether pre-defined gene sets are differentially regulated between two conditions while explicitly accounting for inter-gene correlation among co-expre…
 - `netbid2_driver_activity` (verified, wrapper): NetBID2 sample-level hidden driver activity and differential activity (TF/SIG interactomes). Use when: Bulk RNA-seq, proteomics, or matched multi-omics cohorts when you want sample-level regulatory activity scores and replicate-level Differential Activity (DA) f…
-- `sample_gsva_ssgsea` (verified, wrapper): Sample-level gene set variation and single-sample GSEA (GSVA / ssGSEA). Use when: Bulk RNA-seq, pseudobulk, proteomics, or metabolomics sample matrices where per-sample pathway activity scores are needed for condition comparisons, survival m…
+- `sample_gsva_ssgsea` (verified, wrapper): Sample-level gene set variation and single-sample GSEA (GSVA / ssGSEA). Use when: Bulk RNA-seq, pseudobulk, proteomics, or metabolomics sample matrices where per-sample pathway activity scores are needed for condition comparisons, survival m… Parts: scores, limma.
 - `tf_upstream_regulators` (verified, official): Upstream transcription factors of DE genes (ChEA3, HOMER known motifs). Use when: A DE gene list (up and down queried separately) when the question is which transcription factors might sit upstream of the change, e.g. Parts: chea3, homer (off).
 
 **12_composition**: Cell-type composition of bulk samples (deconvolution)
@@ -72,7 +72,7 @@ shows what earlier projects used. Every small part calls its official package (`
 - *`bulk_deconvolution_music` (verified, wrapper): Bulk cell-type composition with MuSiC (multi-subject single-cell reference). Use when: Bulk RNA-seq of a tissue for which the plan also holds a same-organism, same-tissue annotated single-cell dataset from at least two subjects (samples), to esti…
 - `bayesprism_deconv` (contract, wrapper): Bayesian cell-type fraction and expression deconvolution (BayesPrism). Use when: Deconvolving bulk RNA-seq raw or linear counts against a single-cell reference using a two-stage Bayesian multinomial-Dirichlet Gibbs sampler (initial cell-typ…
 - `bulk_deconvolution_nnls` (verified, generic): Bulk cell-type composition by NNLS on a single-cell signature. Use when: Bulk RNA-seq of a tissue for which the plan also holds a same-organism, same-tissue single-cell dataset (annotated), and estimates each sample's cell-type mRNA…
-- `bulk_immune_infiltration` (verified, wrapper): Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, CIBERSORT). Use when: Bulk RNA-seq (or array) of tissue where immune or stromal infiltration differs between groups, e.g. Parts: mcpcounter, cibersort (off).
+- `bulk_immune_infiltration` (verified, wrapper): Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, ESTIMATE, quanTIseq, EPIC, xCell, ssGSEA-28, CIBERSORT). Use when: Bulk RNA-seq (or array) of tissue where immune or stromal infiltration differs between groups, e.g. Parts: mcpcounter, cibersort (off), estimate (off), quantiseq (off), epic (off), xcell (off), ssgsea28 (off).
 
 **13_targets**: Candidate target ranking from combined evidence (hypotheses, not validation)
 
@@ -97,5 +97,6 @@ shows what earlier projects used. Every small part calls its official package (`
 **19_network**: Protein-protein interaction networks and hub genes
 
 - *`ppi_stringdb_hubs` (verified, wrapper): STRING protein-protein interaction network and hub genes (STRINGdb + igraph). Use when: A DE gene list (bulk, pseudobulk or proteomics;
+- `bulk_wgcna` (verified, wrapper): Weighted gene co-expression network modules and module-trait links (WGCNA). Use when: At least 15 bulk samples (better 20+) with a phenotype or several conditions, to group thousands of genes into co-expressed modules, relate each module's eigen… Parts: modules, traits, membership.
 
 <!-- /cards -->

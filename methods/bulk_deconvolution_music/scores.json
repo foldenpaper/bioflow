@@ -23,10 +23,10 @@
     }
    },
    "ok": true,
-   "seconds": 17.8,
+   "seconds": 26.6,
    "error": "",
    "skipped": "",
-   "date": "2026-12-07T08:46:49+00:00"
+   "date": "2026-12-11T12:27:32+00:00"
   },
   "bulk_music_single_subject_refused": {
    "case": "bulk_music_single_subject_refused",
@@ -40,13 +40,22 @@
     }
    },
    "ok": true,
-   "seconds": 0.2,
+   "seconds": 0.4,
    "error": "",
    "skipped": "",
-   "date": "2026-12-07T08:46:49+00:00"
+   "date": "2026-12-11T12:27:32+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-11T12:27:32+00:00",
+   "bioflow": "0.66.0",
+   "commit": "2e0a56b62eae64577b29ebf1e4b1a0a4c70c1edb",
+   "cases": {
+    "bulk_music_planted_fractions": "pass",
+    "bulk_music_single_subject_refused": "pass"
+   }
+  },
   {
    "date": "2026-12-07T08:46:49+00:00",
    "bioflow": "0.55.0",

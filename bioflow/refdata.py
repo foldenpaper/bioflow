@@ -93,10 +93,186 @@ DATASETS["pickrell"] = pickrell
 DATASET_R["pickrell"] = ("tweeDEseqCountData", "Biobase")
 
 
+def estimate_example():
+    """estimate package example (Yoshihara et al. 2013): 10 ovarian cancer Affymetrix arrays, log2 expression.
+    The card takes linear-scale input, so layer 'tpm' holds 2**log2; ESTIMATE's ssGSEA ranks genes within each sample,
+    so this monotone back-transform leaves the scores unchanged."""
+    import anndata as ad
+    res = _rscript("ref_data_estimate.R", {}, ("estimate",))
+    expr = res["tables"]["expr"]
+    samples = [str(c) for c in expr.columns]
+    obs = pd.DataFrame({"sample": samples, "condition": "all"}, index=samples)
+    a = ad.AnnData(np.power(2.0, expr.T.to_numpy(dtype=float)), obs=obs)
+    a.var_names = expr.index.astype(str)
+    a.layers["tpm"] = a.X.copy()
+    return a
+
+
+DATASETS["estimate_example"] = estimate_example
+DATASET_R["estimate_example"] = ("estimate",)
+
+
+XCELL = "https://raw.githubusercontent.com/dviraran/xCell/20e2919eefd37e15af35f29f4944e30697098a28/vignettes/"
+XCELL_SHA = {"sdy420.rds": "f44f8014713e4cf4bcaf2c74f4d05deecfa70669042339560954ad1a61e7a6a0"}
+
+
+def xcell_sdy420():
+    """xCell vignette 'Validating xCell with CyTOF immunoprofilings': ImmPort SDY420, 104 PBMC Illumina arrays
+    (log2 expression) with CyTOF cell fractions in uns['truth']. Layer 'tpm' holds 2**log2 for the card (xCell's
+    ssGSEA ranks genes within each sample, so the back-transform leaves its scores unchanged)."""
+    import anndata as ad
+    f = _fetch("xcell_sdy420.rds", XCELL + "sdy420.rds", XCELL_SHA["sdy420.rds"])
+    res = _rscript("ref_data_xcell.R", {"rds": str(f)})
+    expr = res["tables"]["expr"]
+    samples = [str(c) for c in expr.columns]
+    obs = pd.DataFrame({"sample": samples, "condition": "all"}, index=samples)
+    a = ad.AnnData(np.power(2.0, expr.T.to_numpy(dtype=float)), obs=obs)
+    a.var_names = expr.index.astype(str)
+    a.layers["tpm"] = a.X.copy()
+    a.uns["truth"] = res["tables"]["fcs"]
+    a.uns["xcell_rds"] = str(f)
+    return a
+
+
+DATASETS["xcell_sdy420"] = xcell_sdy420
+
+
+MUSIC = "https://raw.githubusercontent.com/xuranw/MuSiC/0f8e5aa71d6fe76d346c913a823b9f1e6d6bb800/data/"
+MUSIC_SHA = {"GSE50244bulkeset.rds": "f69d2da109da630e0654b736bbe5ddaa1bb834288901d087ffedf9b3165c2db3",
+             "EMTABsce_healthy.rds": "83e28865bb11e322d198fb10a3486f3644f17a2c09ad16f327d88a43ed11e94e"}
+
+
+def music_gse50244():
+    """MuSiC tutorial 'Estimation of cell type proportions': GSE50244 bulk human islets (89 samples, read counts,
+    HbA1c in obs) and the EMTAB-5061 healthy single-cell reference (1097 cells, 6 donors) in uns['_ref_reference']."""
+    import tempfile
+
+    import anndata as ad
+    import scipy.io
+    from scipy import sparse
+    fb = _fetch("music_GSE50244bulkeset.rds", MUSIC + "GSE50244bulkeset.rds", MUSIC_SHA["GSE50244bulkeset.rds"])
+    fs = _fetch("music_EMTABsce_healthy.rds", MUSIC + "EMTABsce_healthy.rds", MUSIC_SHA["EMTABsce_healthy.rds"])
+    with tempfile.TemporaryDirectory(prefix="bioflow_music_") as tmp:
+        mtx = str(Path(tmp) / "sc.mtx")
+        res = _rscript("ref_data_music.R", {"bulk": str(fb), "sc": str(fs), "sc_mtx": mtx},
+                       packages=("Biobase", "SingleCellExperiment"))
+        sc = sparse.csr_matrix(scipy.io.mmread(mtx).T)
+    bulk = res["tables"]["bulk"]
+    pheno = res["tables"]["pheno"]
+    samples = [str(c) for c in bulk.columns]
+    obs = pd.DataFrame({"sample": samples, "condition": "all"}, index=samples)
+    obs["hba1c"] = pd.to_numeric(pheno.reindex(samples)["hba1c"], errors="coerce").to_numpy()
+    a = ad.AnnData(bulk.T.to_numpy(dtype=float), obs=obs)
+    a.var_names = bulk.index.astype(str)
+    a.layers["counts"] = a.X.copy()
+    cells = res["tables"]["cells"]
+    ref = ad.AnnData(sc, obs=pd.DataFrame({"cell_type": cells["cell_type"].astype(str).to_numpy(),
+                                           "sample": cells["sample"].astype(str).to_numpy()},
+                                          index=cells.index.astype(str)))
+    ref.var_names = res["tables"]["genes"]["gene"].astype(str).to_numpy()
+    ref.layers["counts"] = ref.X.copy()
+    a.uns["_ref_reference"] = ref
+    a.uns["music_files"] = {"bulk": str(fb), "sc": str(fs)}
+    return a
+
+
+DATASETS["music_gse50244"] = music_gse50244
+
+
+BAYESPRISM = ("https://raw.githubusercontent.com/Danko-Lab/BayesPrism/19052052a6f30833b27e2148294459b0ba2f923e/"
+              "tutorial.dat/tutorial.gbm.rdata")
+BAYESPRISM_SHA = "6c2b00f86549e0b5803f4bc7d6f7f05ddd305db03d15002f554c01db3eda0708"
+BAYESPRISM_N_BULK = 2   # the tutorial runs all 169 TCGA mixtures (46 min on 50 cores); two keep the check to minutes
+
+
+def bayesprism_gbm():
+    """BayesPrism tutorial data: the first BAYESPRISM_N_BULK TCGA GBM bulk mixtures (read counts, Ensembl IDs) and
+    the GBM single-cell reference (23793 cells, cell types and cell states) in uns['_ref_reference']."""
+    import tempfile
+
+    import anndata as ad
+    import scipy.io
+    from scipy import sparse
+    f = _fetch("bayesprism_tutorial.gbm.rdata", BAYESPRISM, BAYESPRISM_SHA)
+    with tempfile.TemporaryDirectory(prefix="bioflow_bp_") as tmp:
+        mtx = str(Path(tmp) / "sc.mtx")
+        res = _rscript("ref_data_bayesprism.R", {"rdata": str(f), "n_bulk": BAYESPRISM_N_BULK, "sc_mtx": mtx})
+        sc = sparse.csr_matrix(scipy.io.mmread(mtx))
+    bulk = res["tables"]["bulk"]
+    samples = [str(i) for i in bulk.index]
+    a = ad.AnnData(bulk.to_numpy(dtype=float), obs=pd.DataFrame({"sample": samples, "condition": "all"},
+                                                                 index=samples))
+    a.var_names = [str(c) for c in bulk.columns]
+    a.layers["counts"] = a.X.copy()
+    cells = res["tables"]["cells"]
+    ref = ad.AnnData(sc, obs=pd.DataFrame({"cell_type": cells["cell_type"].astype(str).to_numpy(),
+                                           "cell_state": cells["cell_state"].astype(str).to_numpy()},
+                                          index=cells.index.astype(str)))
+    ref.var_names = res["tables"]["genes"]["gene"].astype(str).to_numpy()
+    a.uns["_ref_reference"] = ref
+    a.uns["bayesprism_files"] = {"rdata": str(f), "n_bulk": BAYESPRISM_N_BULK}
+    return a
+
+
+DATASETS["bayesprism_gbm"] = bayesprism_gbm
+
+
+WGCNA_TUTORIAL = ("https://raw.githubusercontent.com/edo98811/WGCNA_official_documentation/"
+                  "3869709d4b412cd927ffcbb4f5b62b8f7c33ba50/FemaleLiver-Data.zip")
+WGCNA_TUTORIAL_SHA = "bd4c9d182e7a47bba1bf2a6eb94f4c47c30eab64e3f002520b3a8aaf5cf57d17"
+
+
+def wgcna_female_liver():
+    """WGCNA tutorial 'Network analysis of liver expression data in female mice' (Horvath lab; the lab's site is
+    mirrored unchanged in github edo98811/WGCNA_official_documentation): step 01 as written, 134 samples x 3600
+    probes in layer 'vst' and the 26 clinical traits in obs."""
+    import zipfile
+
+    import anndata as ad
+    z = _fetch("wgcna_FemaleLiver-Data.zip", WGCNA_TUTORIAL, WGCNA_TUTORIAL_SHA)
+    d = z.parent / "wgcna_FemaleLiver-Data"
+    if not (d / "LiverFemale3600.csv").exists():
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(d)
+    res = _rscript("ref_data_wgcna.R", {"dir": str(d)}, ("WGCNA",))
+    expr, traits = res["tables"]["expr"], res["tables"]["traits"]
+    samples = [str(s) for s in expr.index]
+    obs = traits.reindex(expr.index).copy()
+    obs.index = samples
+    obs["sample"] = samples
+    obs["condition"] = "all"
+    a = ad.AnnData(expr.to_numpy(dtype=float), obs=obs)
+    a.var_names = [str(c) for c in expr.columns]
+    a.layers["vst"] = a.X.copy()   # the tutorial's log-scale array expression, in the layer the card reads
+    a.uns["wgcna_files"] = {"dir": str(d)}
+    a.uns["_ref_traits"] = [str(c) for c in traits.columns]
+    return a
+
+
+DATASETS["wgcna_female_liver"] = wgcna_female_liver
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 
 # ---------------------------------------------------------------- toy fixtures (verify-official paradigm gate, bench)
+def wgcna_simulated():
+    """WGCNA's own simulation tutorial (Simulated-01, simulateDatExpr5Modules, seed 1): 50 samples x 3000 genes in
+    layer 'vst', var['truth'] = planted module colour ('grey' = background), obs condition = the binary trait y
+    ('low' / 'high'), which the green module follows and the brown module opposes."""
+    import anndata as ad
+    res = _rscript("ref_data_wgcna_sim.R", {}, ("WGCNA",))
+    expr = res["tables"]["expr"]
+    y = res["tables"]["y"].reindex(expr.index)["y"].to_numpy()
+    samples = [str(s) for s in expr.index]
+    obs = pd.DataFrame({"sample": samples, "condition": np.where(y == 2, "high", "low")}, index=samples)
+    a = ad.AnnData(expr.to_numpy(dtype=float), obs=obs)
+    a.var_names = [str(c) for c in expr.columns]
+    a.var["truth"] = res["tables"]["truth"].reindex(a.var_names)["module"].astype(str).to_numpy()
+    a.layers["vst"] = a.X.copy()
+    return a
+
+
 def make_three_group(n_per_group: int = 4, n_background: int = 400, seed: int = 3, rescue: bool = True):
     """Control / Model / Drug raw counts. 20 genes up and 20 down by log2 2 in Model; in Drug the first 10 of each
     return to the control level (planted rescue, var['truth'] = rescued), the rest stay changed (not_rescued);
@@ -141,6 +317,8 @@ def toy(name: str):
     if name == "empty":   # for cards that take an explicit gene list
         import anndata as ad
         return ad.AnnData(np.zeros((1, 1)))
+    if name == "wgcna_toy":
+        return wgcna_simulated()
     if name == "immune_tpm":
         from .bench_cases_bulk import _immune_toy
         return _immune_toy(n=8)[0]
@@ -169,6 +347,36 @@ def ref_inputs(kind: str, ref: dict, a_in, out) -> dict:
     """What a reference script gets for the input kinds of these cards."""
     if kind == "card_genes":   # the gene list the card itself sent to its package
         return {"genes": pd.DataFrame({"gene": out.uns[ref.get("genes_from", "ppi")]["input_genes"]})}
+    if kind == "values_sets":  # sample x gene values, sample sheet and the gene sets, as the help page built them
+        sets = a_in.uns["_ref_gene_sets"]
+        return {"values": pd.DataFrame(np.asarray(a_in.X, dtype=float), index=a_in.obs_names.astype(str),
+                                       columns=a_in.var_names.astype(str)),
+                "samples": a_in.obs[["condition"]].astype(str),
+                "sets": pd.DataFrame([(k, g) for k, v in sets.items() for g in v], columns=["set", "gene"])}
+    if kind == "de_sets":  # the DE table the card got and the gene sets, long
+        sets = a_in.uns["_ref_gene_sets"]
+        return {"de": a_in.uns["de"][[c for c in ("gene", "entrez", "log2FoldChange") if c in a_in.uns["de"]]],
+                "sets": pd.DataFrame([(k, g) for k, v in sets.items() for g in v], columns=["set", "gene"])}
+    if kind == "de_net":  # the ranking statistic and the very network the card used (bioflow's resource cache)
+        from . import enrich
+        net = enrich.to_net(ref["net"], ref.get("organism", "human"), weighted=True)
+        de = a_in.uns["bulk_de"]
+        net = enrich.match_case(net, de["gene"].astype(str))
+        if "weight" not in net:
+            net["weight"] = 1.0
+        return {"de": de[["gene", "stat"]], "net": net[["source", "target", "weight"]]}
+    if kind == "values_charoentong":  # samples x genes TPM the card got and the 28 published immune metagene sets
+        from .enrich import charoentong_immune_sets
+        X = a_in.layers["tpm"] if "tpm" in a_in.layers else a_in.X
+        return {"values": pd.DataFrame(np.asarray(X, dtype=float), index=a_in.obs_names.astype(str),
+                                       columns=a_in.var_names.astype(str)),
+                "sets": charoentong_immune_sets()[["set", "gene"]]}
+    if kind == "music_files":  # the tutorial's own files (pinned copies the dataset fetched)
+        return {"files": a_in.uns["music_files"]}
+    if kind == "bayesprism_files":
+        return {"files": a_in.uns["bayesprism_files"]}
+    if kind == "wgcna_files":
+        return {"files": a_in.uns["wgcna_files"]}
     raise KeyError(f"unknown reference input {kind}")
 
 
@@ -241,3 +449,103 @@ def judge(ref: dict, a_in, out) -> list[tuple]:
                  f"{sum(hits)}/{len(hits)} hallmark programs have an expected {part} regulator in the top {top} "
                  f"(best rank: {'; '.join(ranks)})")]
     raise KeyError(f"unknown judge {kind}")
+
+
+# ---------------------------------------------------------------- help-page / vignette examples for the enrichment cards
+def _values_example(script: str, packages: tuple):
+    """A sample x gene matrix, condition and gene sets built by the package's own example code (R)."""
+    import anndata as ad
+    res = _rscript(script, {}, packages)
+    v = res["tables"]["values"]
+    obs = res["tables"]["samples"].astype(str).loc[v.index.astype(str)]
+    obs["sample"] = obs.index.astype(str)
+    a = ad.AnnData(v.to_numpy(dtype=float), obs=obs)
+    a.obs_names = v.index.astype(str)
+    a.var_names = v.columns.astype(str)
+    st = res["tables"]["sets"]
+    a.uns["_ref_gene_sets"] = st.groupby("set")["gene"].apply(lambda x: [str(g) for g in x]).to_dict()
+    return a
+
+
+def limma_camera_example():
+    """limma ?camera help-page example (1000 genes x 6 samples, set1 DE, set2 not; set.seed(2012) added)."""
+    return _values_example("ref_data_limma_camera.R", ("limma",))
+
+
+def gsva_quickstart():
+    """GSVA vignette quick start (10000 genes x 30 samples, set.seed(123), set1 up by 2 in samples 16-30)."""
+    return _values_example("ref_data_gsva_quickstart.R", ("GSVA",))
+
+
+DATASETS["limma_camera_example"] = limma_camera_example
+DATASET_R["limma_camera_example"] = ("limma",)
+DATASETS["gsva_quickstart"] = gsva_quickstart
+DATASET_R["gsva_quickstart"] = ("GSVA",)
+
+
+def hallmark_sets() -> dict:
+    """All 50 MSigDB hallmark sets (v2024.1, gene symbols), from the Broad's GMT (sha256-checked)."""
+    f = _fetch("h.all.v2024.1.Hs.symbols.gmt", *HALLMARK)
+    return {p[0]: [g for g in p[2:] if g] for p in (ln.split("\t") for ln in f.read_text(encoding="utf-8").splitlines())}
+
+
+def dose_genelist():
+    """DOSE::geneList (clusterProfiler book example) as a DE table (symbols; padj 0, the book filters on the fold
+    change alone) with the MSigDB hallmark sets in uns['_ref_gene_sets']."""
+    import anndata as ad
+    res = _rscript("ref_data_dose_genelist.R", {}, ("DOSE", "clusterProfiler", "org.Hs.eg.db"))
+    de = res["tables"]["de"].copy()
+    de["padj"] = 0.0
+    a = ad.AnnData(np.zeros((1, 1)))
+    a.uns["de"] = de.reset_index(drop=True)
+    a.uns["_ref_gene_sets"] = hallmark_sets()
+    return a
+
+
+DATASETS["dose_genelist"] = dose_genelist
+
+
+def decoupler_bk():
+    """decoupleR's bulk example (bk_data.rds): limma moderated t per gene, as uns['bulk_de']."""
+    import anndata as ad
+    res = _rscript("ref_data_decoupler_bk.R", {}, ("decoupleR",))
+    a = ad.AnnData(np.zeros((1, 1)))
+    a.uns["bulk_de"] = res["tables"]["de"].reset_index(drop=True)
+    return a
+
+
+DATASETS["decoupler_bk"] = decoupler_bk
+DATASET_R["decoupler_bk"] = ("decoupleR",)
+DATASET_R["dose_genelist"] = ("DOSE", "clusterProfiler", "org.Hs.eg.db")
+
+
+def ours_table(kind: str, out) -> pd.DataFrame:
+    """The card's result in the reference script's shape, for cards whose result is not one uns table."""
+    if kind == "gsva_long":   # sample x set scores -> one row per set|sample
+        sc = out.uns["sample_gsva_ssgsea"]["scores"]
+        long = sc.rename_axis("sample").reset_index().melt(id_vars="sample", var_name="set", value_name="score")
+        long.index = long["set"].astype(str) + "|" + long["sample"].astype(str)
+        return long
+    if kind == "gsva_de":
+        return out.uns["sample_gsva_ssgsea"]["de"].set_index("pathway")
+    if kind in ("tf_activity", "pathway_activity"):
+        return out.uns[kind].set_index("source")
+    if kind in ("ora_go", "ora_reactome"):
+        return out.uns[kind].set_index("set")
+    if kind == "ora_up":      # the up-regulated hits' table, one row per set
+        t = out.uns["ora"]
+        return t[t["direction"] == "up"].set_index("set")
+    if kind in ("fractions_long", "bayesprism_long"):  # obsm fractions -> one row per sample|cell_type
+        F = out.obsm["cell_fractions" if kind == "fractions_long" else "bayesprism_theta"]
+        long = F.rename_axis("sample").reset_index().melt(id_vars="sample", var_name="cell_type",
+                                                          value_name="fraction")
+        long.index = long["sample"].astype(str) + "|" + long["cell_type"].astype(str)
+        return long
+    if kind == "wgcna_genes":
+        return out.uns["wgcna_genes"].set_index("gene")
+    if kind == "wgcna_module_trait":
+        t = out.uns["wgcna_module_trait"]
+        return t.set_index(t["module"].astype(str) + "|" + t["trait"].astype(str))
+    if kind == "wgcna_membership":
+        return out.uns["wgcna_membership"].set_index("gene")
+    raise KeyError(f"unknown ours table {kind}")

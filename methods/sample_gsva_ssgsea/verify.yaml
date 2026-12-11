@@ -1,0 +1,53 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
+package: GSVA (Bioconductor)
+table: sample_gsva_ssgsea
+calls:
+  r:
+    - GSVA::gsva
+    - {call: GSVA::gsvaParam, when: sample_gsva_ssgsea.methods~gsva}
+    - {call: GSVA::ssgseaParam, when: sample_gsva_ssgsea.methods~ssgsea}
+    - {call: limma::lmFit, when: sample_gsva_ssgsea.parts~limma}
+    - {call: limma::eBayes, when: sample_gsva_ssgsea.parts~limma}
+    - {call: limma::topTable, when: sample_gsva_ssgsea.parts~limma}
+paradigm: [log_scale_values]
+toy:
+  data: bulk_logcpm
+  params: {gene_sets: BULK_SETS, method: gsva}
+reference:
+  - id: gsva_vignette_quickstart
+    why: GSVA vignette quick start (10000 x 30 N(0,1), set.seed(123), set1 raised by 2 in samples 16-30), gsva(gsvaParam(y, geneSets))
+    dataset: gsva_quickstart
+    input: values_sets
+    params: {gene_sets: _ref_gene_sets, method: gsva, min_genes: 1}
+    ours: gsva_long
+    script: ref_gsva_quickstart.R
+    r_packages: [GSVA]
+    checks:
+      - {ours: score, ref: score, metric: max_abs_diff, tol: 1.0e-10}
+  - id: ssgsea_vignette_quickstart
+    why: the same data with ssgseaParam(y, geneSets) (ssGSEA, Barbie et al. 2009, normalised as GSVA does by default)
+    dataset: gsva_quickstart
+    input: values_sets
+    params: {gene_sets: _ref_gene_sets, method: ssgsea, min_genes: 1}
+    r_params: {method: ssgsea}
+    ours: gsva_long
+    script: ref_gsva_quickstart.R
+    r_packages: [GSVA]
+    checks:
+      - {ours: score, ref: score, metric: max_abs_diff, tol: 1.0e-10}
+  - id: gsva_vignette_limma
+    why: >
+      GSVA vignette differential pathway step on the quick-start scores: mod <- model.matrix(~ group);
+      fit <- eBayes(lmFit(es, mod)); topTable(fit, coef = 2, number = Inf)
+    dataset: gsva_quickstart
+    input: values_sets
+    params: {gene_sets: _ref_gene_sets, method: gsva, min_genes: 1, parts: {limma: true}, treated: B, reference: A}
+    r_params: {limma: true}
+    ours: gsva_de
+    script: ref_gsva_quickstart.R
+    ref_table: limma
+    r_packages: [GSVA, limma]
+    checks:
+      - {ours: t_stat, ref: t, metric: max_abs_diff, tol: 1.0e-10}
+      - {ours: pval, ref: P.Value, metric: max_abs_diff, tol: 1.0e-12}
+      - {ours: padj, ref: adj.P.Val, metric: max_abs_diff, tol: 1.0e-12}

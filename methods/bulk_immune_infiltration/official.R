@@ -5,6 +5,16 @@
 #  - cibersort: the licensed CIBERSORT.R (Newman et al. 2015) with the user's signature matrix (LM22), through
 #    immunedeconv::deconvolute_cibersort when immunedeconv is installed, else CIBERSORT() itself with
 #    immunedeconv's RNA-seq settings (QN = FALSE, perm, absolute / sig.score).
+#  - estimate: estimate::filterCommonGenes + estimate::estimateScore (Yoshihara et al. 2013): stromal, immune and
+#    ESTIMATE scores (ssGSEA, rank based within each sample), tumour purity on the affymetrix platform only;
+#  - quantiseq: quantiseqr::run_quantiseq (Finotello et al. 2019), TIL10 signature, mRNA scaling, absolute
+#    fractions of 10 immune types plus "Other" (human);
+#  - epic: EPIC::EPIC (Racle et al. 2017), TRef / BRef reference, absolute fractions incl. "otherCells" (human;
+#    academic non-commercial licence, installed by the user, never by BioFlow).
+#  - xcell: xCell::xCellAnalysis (Aran et al. 2017), 64 immune and stromal cell types plus ImmuneScore,
+#    StromaScore and MicroenvironmentScore (human), rnaseq = TRUE for RNA-seq;
+#  - ssgsea28: GSVA::ssgseaParam + GSVA::gsva (GSVA vignette) with the 28 immune cell metagenes of Charoentong
+#    et al. 2017 (Table S6) on log2(x + 1).
 # Then, when two groups are given, stats::wilcox.test per cell type and stats::p.adjust (BH).
 main <- function(inp, params) {
   X <- as.matrix(inp$expr)                                    # genes x samples, linear scale (TPM or CPM)
@@ -43,6 +53,44 @@ main <- function(inp, params) {
       vals$cibersort_backend <- "CIBERSORT.R (sourced directly; immunedeconv not installed)"
     }
     tabs$cibersort <- as.data.frame(as.matrix(r))
+  }
+  if (isTRUE(params$estimate)) {
+    suppressPackageStartupMessages(library(estimate))
+    fin <- tempfile(fileext = ".txt"); fgc <- tempfile(fileext = ".gct"); fout <- tempfile(fileext = ".gct")
+    write.table(data.frame(GeneSymbol = rownames(X), X, check.names = FALSE), fin, sep = "\t", quote = FALSE,
+                row.names = FALSE)
+    estimate::filterCommonGenes(input.f = fin, output.f = fgc, id = "GeneSymbol")
+    estimate::estimateScore(input.ds = fgc, output.ds = fout, platform = params$estimate_platform)
+    e <- read.delim(fout, skip = 2, check.names = FALSE)
+    M <- as.matrix(e[, -(1:2), drop = FALSE]); rownames(M) <- e$NAME
+    stopifnot(ncol(M) == ncol(X))
+    colnames(M) <- colnames(X)   # the GCT keeps the sample order; read.delim may have mangled the names
+    tabs$estimate <- as.data.frame(M)
+    pk <- c(pk, "estimate")
+  }
+  if (isTRUE(params$quantiseq)) {
+    q <- quantiseqr::run_quantiseq(expression_data = X, signature_matrix = "TIL10", is_arraydata = FALSE,
+                                   is_tumordata = isTRUE(params$is_tumor), scale_mRNA = TRUE)
+    M <- t(as.matrix(q[, setdiff(colnames(q), "Sample"), drop = FALSE])); colnames(M) <- q$Sample
+    tabs$quantiseq <- as.data.frame(M)
+    pk <- c(pk, "quantiseqr")
+  }
+  if (isTRUE(params$epic)) {
+    r <- EPIC::EPIC(bulk = X, reference = params$epic_reference)
+    tabs$epic <- as.data.frame(t(r$cellFractions))
+    pk <- c(pk, "EPIC")
+  }
+  if (isTRUE(params$xcell)) {
+    suppressPackageStartupMessages(library(xCell))
+    r <- xCell::xCellAnalysis(X, rnaseq = isTRUE(params$xcell_rnaseq), parallel.sz = as.integer(params$n_cpus))
+    tabs$xcell <- as.data.frame(as.matrix(r))
+    pk <- c(pk, "xCell")
+  }
+  if (isTRUE(params$ssgsea28)) {
+    sets <- split(as.character(inp$sets$gene), as.character(inp$sets$set))
+    sp <- GSVA::ssgseaParam(log2(X + 1), sets)
+    tabs$ssgsea28 <- as.data.frame(as.matrix(GSVA::gsva(sp, verbose = FALSE, BPPARAM = bioflow_bpparam())))
+    pk <- c(pk, "GSVA")
   }
   g <- inp$groups
   if (!is.null(g) && length(params$treated) == 1) {

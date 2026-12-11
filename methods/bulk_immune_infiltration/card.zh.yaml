@@ -1,5 +1,5 @@
-source_hash: cea720ba64f8
-title: bulk 样本免疫与基质细胞浸润（MCP-counter / mMCP-counter、CIBERSORT）
+source_hash: 5cb19e74a791
+title: bulk 样本免疫与基质细胞浸润（MCP-counter / mMCP-counter、ESTIMATE、quanTIseq、EPIC、xCell、ssGSEA-28、CIBERSORT）
 when_to_use: 组织的 bulk RNA-seq（或芯片），免疫或基质浸润在组间可能不同，例如模型 vs 给药 vs 对照。MCP-counter 分数用于跨样本比较同一种细胞（人和小鼠）；CIBERSORT 给出样本内 22 种人免疫亚群的比例。
 when_not_to_use: 用 MCP-counter 比较同一样本里的两种细胞（分数不在同一尺度）；分选或单细胞数据；小鼠数据用 CIBERSORT LM22 却没有小鼠签名矩阵；log 尺度输入（卡片自己做 log 转换）。
 pitfalls:
@@ -7,6 +7,14 @@ pitfalls:
 - MCPcounter 每次调用都会从 GitHub 下载标记基因表（包的默认行为）；离线运行会失败。
 - 组间检验是每种细胞的 stats::wilcox.test，并在每种方法内做 BH；3 vs 3 时精确检验最小 p 为 0.1，不可能过 0.05。要报告分数并说明检验没有检出力。
 - CIBERSORT 文件受许可保护。绝不能把 CIBERSORT.R 或 LM22.txt 提交进仓库；运行记录会写明是哪个后端加载的。
+- ESTIMATE 分数是 ssGSEA 富集分数（在每个样本内按秩计算）：只用于样本间比较，不要跨研究比绝对值。TumorPurity 只在 platform 为 affymetrix 时计算；RNA-seq（illumina）没有纯度。
+- quanTIseq 和 EPIC 给出的是包含 'Other' / 'otherCells'（肿瘤或其他未建模细胞）份额的绝对比例；两者都用人的签名，所以卡片在小鼠数据上拒绝运行。
+- EPIC 仅限学术非商业用途免费（Ludwig Institute 许可协议）；BioFlow 和 CI 都不会安装它。用户读过许可后自行安装，否则该小项保持关闭。
+- xCell 和 ssGSEA-28 的分数是富集分数（在每个样本内按秩计算）：只比较同一种细胞在样本间的差异，不比较不同细胞类型。xCell 的溢出补偿在样本多、异质性大时效果最好（作者不建议用于少量、同质的样本）。在 vignette 的
+  SDY420（104 个 PBMC 芯片，全部 64 种细胞）上，与 CyTOF 的 Pearson r 为：B 细胞 0.67、CD4 T 0.54、单核细胞 0.50、NK 0.41、CD8 T 0.23、Tregs -0.11（2026-12-11）；vignette
+  把溢出补偿限制在实测的细胞类型上，一致性更好。热图只显示变异最大的 25 种。
+- ssGSEA-28 使用 Charoentong et al. 2017（Table S6）的 28 组元基因，完全按原文，连细胞类型名称也保留原样（例如 'Effector memeory CD8 T cell'）；从期刊下载并用 SHA-256
+  固定。
 - 优先用 TPM（immunedeconv 示例如此）。由计数算 CPM 忽略基因长度，对所有样本影响相同，因此不影响 MCP-counter 的跨样本比较，但会改变 CIBERSORT 比例。
 benchmark:
   immune_mcp_planted: 人基因符号的 bulk 混合样本，预埋的 B / T / NK / 单核细胞比例在样本间变化；每种细胞的 MCP-counter 分数必须随预埋比例升高
@@ -14,3 +22,8 @@ benchmark:
 parts:
   mcpcounter: MCP-counter 丰度分数（人 MCPcounter，小鼠 mMCPcounter）
   cibersort: CIBERSORT + LM22 比例（许可文件由用户自备）
+  estimate: ESTIMATE 基质、免疫和 ESTIMATE 分数（`estimate::estimateScore`；只有 affymetrix 芯片给纯度）
+  quantiseq: quanTIseq 给出 10 种免疫细胞加其他细胞的绝对比例（`quantiseqr::run_quantiseq`，仅人）
+  epic: EPIC 给出包括其他（肿瘤）细胞在内的绝对比例（`EPIC::EPIC`，仅人；学术许可，由用户自行安装）
+  xcell: xCell 给出 64 种免疫和基质细胞的富集分数（`xCell::xCellAnalysis`，仅人）
+  ssgsea28: 28 种免疫细胞的 ssGSEA 分数（Charoentong 2017 元基因；GSVA `ssgseaParam` + `gsva`，仅人）

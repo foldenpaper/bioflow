@@ -1,0 +1,46 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
+# decoupler (Python, saezlab) is the official implementation; the reference runs the authors' R package decoupleR
+# on its own bulk example with the same network, so the two implementations must agree.
+package: decoupler (PyPI, saezlab); decoupleR (Bioconductor) for the reference
+table: tf_activity
+calls:
+  python: [decoupler.mt.ulm]
+allow:
+  - match: 'stats\.t\.sf'
+    reason: decoupler >= 2 returns only BH-adjusted p values from mt.ulm; the raw two-sided t p value of the same ULM t is rebuilt (df = n - 2, as decoupler) and checked against decoupler's own padj in run.py
+  - match: 'false_discovery_control'
+    reason: BH of those raw p values, asserted equal to decoupler's padj (float64 instead of decoupler's float32 copy)
+paradigm: [signed_full_ranking]
+toy:
+  data: bulk_de
+  params: {tf_net: collectri, pathway_net: progeny, organism: human}
+reference:
+  - id: decoupler_vignette_tf_bk
+    why: >
+      decoupleR vignette "TF activity inference in bulk": bk_data.rds limma t, run_ulm(mat = deg, net = CollecTRI,
+      minsize = 5); CollecTRI is the card's own cached copy (OmnipathR is not needed)
+    dataset: decoupler_bk
+    input: de_net
+    net: collectri
+    params: {tf_net: collectri, pathway_net: null, organism: human, tmin: 5}
+    r_params: {minsize: 5}
+    ours: tf_activity
+    script: ref_decoupler_ulm.R
+    r_packages: [decoupleR]
+    checks:
+      - {ours: score, ref: score, metric: max_abs_diff, tol: 1.0e-9}
+      - {ours: pvalue, ref: p_value, metric: log10_r, tol: 0.9999}
+      - {ours: score, ref: score, metric: same_rows, tol: 1.0}
+  - id: decoupler_vignette_progeny_bk
+    why: the same data with the PROGENy pathway footprints (vignette "pathway activity in bulk"; ULM as the card uses)
+    dataset: decoupler_bk
+    input: de_net
+    net: progeny
+    params: {tf_net: null, pathway_net: progeny, organism: human, tmin: 5}
+    r_params: {minsize: 5}
+    ours: pathway_activity
+    script: ref_decoupler_ulm.R
+    r_packages: [decoupleR]
+    checks:
+      - {ours: score, ref: score, metric: max_abs_diff, tol: 1.0e-9}
+      - {ours: pvalue, ref: p_value, metric: log10_r, tol: 0.9999}
