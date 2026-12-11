@@ -607,6 +607,112 @@ def ora_dotplot(project, data, ax=None, name=None, title=None, x="gene_ratio", s
     return _finish(fig, ax, own, project, name or data.replace("/", "_"))
 
 
+
+def gsea_curves(project, prefix="gsea", ax=None, name=None, title=None, n_up=2, n_down=1, comparison=None):
+    """Compact GSEA enrichment plot for a composite: running enrichment score of the top up (and down) sets
+    by padj in one panel, with each set's hit barcode below the curves (fgsea plotEnrichment style).
+    Colours come from the project's 'pathway' palette lock; the key (name, NES) sits in headroom above the curves."""
+    import textwrap
+    stats = load_plot_data(project, f"{prefix}_stats")
+    curves = load_plot_data(project, f"{prefix}_curves")
+    ticks = load_plot_data(project, f"{prefix}_ticks")
+    cmp_ = comparison or str(stats["comparison"].iloc[0])
+    st = stats[stats["comparison"].astype(str) == cmp_].sort_values("padj", kind="stable")
+    pws = list(st[st["nes"] > 0]["pathway"].head(n_up)) + list(st[st["nes"] < 0]["pathway"].head(n_down))
+    fig, ax, own = _start(ax, "single", 55)
+    pal = palette_lock(project, "pathway", pws)
+    ln = lock()["lines"]
+    cv = curves[curves["comparison"].astype(str) == cmp_]
+    tk = ticks[ticks["comparison"].astype(str) == cmp_]
+    lo = min(0.0, float(cv[cv["pathway"].isin(pws)]["es"].min()))
+    hi = max(0.0, float(cv[cv["pathway"].isin(pws)]["es"].max()))
+    span = hi - lo or 1.0
+    band = span * 0.09   # height of one barcode row under the curves
+    for i, pw in enumerate(pws):
+        c = cv[cv["pathway"] == pw].sort_values("rank")
+        r = st[st["pathway"] == pw].iloc[0]
+        ax.plot(c["rank"], c["es"], color=pal[pw], lw=ln.get("data_line_pt", 1.0),
+                label=f"{textwrap.shorten(_pretty_term(pw), width=18, placeholder='…')} {r['nes']:.2f}")
+        y0 = lo - span * 0.06 - (i + 1) * band
+        ax.vlines(tk[tk["pathway"] == pw]["rank"], y0 + band * 0.15, y0 + band * 0.85, color=pal[pw], lw=0.3)
+    ax.axhline(0, color=ln["reference_line_color"], lw=ln["reference_line_pt"])
+    ax.set_ylim(lo - span * 0.06 - (len(pws) + 0.2) * band, hi + span * (0.15 + 0.22 * len(pws)))
+    yt = [t for t in ax.get_yticks() if lo - 1e-9 <= t <= hi + 1e-9]   # no ticks in the key or barcode rows
+    ax.set_yticks(yt)
+    ax.set_xlim(0, float(cv["rank"].max()))
+    ax.set_xlabel("Gene rank")
+    ax.set_ylabel("Enrichment score")
+    # the key (name, NES) goes in headroom above the curves, so it costs no width in a composite row
+    ax.legend(loc="upper right", frameon=False, handlelength=0.8, handletextpad=0.4, borderaxespad=0.1,
+              labelspacing=0.2,
+              fontsize=lock()["fonts"]["size_pt"]["annotation"])
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or f"{prefix}_curves_panel")
+
+
+def lollipop(project, data, ax=None, name=None, title=None, term="term", score="score", padj="padj",
+             top=10, alpha=0.05, xlabel="Score", legend=True):
+    """Lollipops of signed activity / enrichment scores (stem from 0, dot at the score), top terms by padj;
+    regulation palette (Up / Down, NS grey)."""
+    df = load_plot_data(project, data).head(top)
+    df = df.iloc[np.argsort(df[score].values)]
+    fig, ax, own = _start(ax, "single", 55)
+    pal = palette_lock(project, "regulation", ["Up", "Down", "NS"])
+    cols = [pal["NS"] if p >= alpha else pal["Up"] if v > 0 else pal["Down"] for v, p in zip(df[score], df[padj])]
+    y = np.arange(len(df))
+    ax.hlines(y, 0, df[score], color=cols, lw=lock()["lines"].get("data_line_pt", 1.0))
+    ax.scatter(df[score], y, color=cols, s=22, zorder=3, edgecolors="none")
+    names = [_pretty_term(t) if "_" in str(t) and str(t).isupper() else str(t) for t in df[term]]
+    ax.set_yticks(y, names)
+    ax.set_ylim(-0.7, len(df) - 0.3)
+    ax.axvline(0, color=lock()["lines"]["reference_line_color"], lw=lock()["lines"]["reference_line_pt"])
+    ax.set_xlabel(xlabel)
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
+    if legend:
+        handles = [plt.Line2D([], [], marker="o", ls="", color=pal[k]) for k in ("Up", "Down", "NS")]
+        ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="center left", bbox_to_anchor=(1.02, 0.5),
+                  handletextpad=0.2, frameon=False)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+def activity_bubbles(project, data, ax=None, name=None, title=None, term="term", score="score", padj="padj",
+                     top=10, xlabel="Score", max_size=70):
+    """Signed activity as bubbles: x = score, colour = score on the diverging map (centred at 0),
+    size = -log10 padj; the first `top` rows of the table (by padj), ordered by score."""
+    df = load_plot_data(project, data).head(top)
+    df = df.iloc[np.argsort(df[score].values)]
+    fig, ax, own = _start(ax, "single", 55)
+    v = df[score].to_numpy(dtype=float)
+    nl = -np.log10(np.clip(df[padj].to_numpy(dtype=float), 1e-300, 1))
+    m = float(np.abs(v).max()) or 1.0
+    smax = max(nl.max(), 1.0)
+    y = np.arange(len(df))
+    ln = lock()["lines"]
+    ax._bioflow_continuous = True
+    ax.scatter(v, y, s=nl / smax * max_size + 6, c=v, cmap=cmap("diverging"), vmin=-m, vmax=m,
+               edgecolors=ln["reference_line_color"], linewidths=0.3, zorder=3)
+    ax.set_yticks(y, [str(t) for t in df[term]])
+    ax.set_ylim(-0.7, len(df) - 0.3)
+    ax.set_xlim(-m * 1.15, m * 1.15)
+    ax.axvline(0, color=ln["reference_line_color"], lw=ln["reference_line_pt"])
+    for yy in y:
+        ax.axhline(yy, color=ln["reference_line_color"], lw=0.3, ls=":", zorder=0)
+    ax.set_xlabel(xlabel)
+    ax.tick_params(axis="y", length=0)
+    ax.spines["left"].set_visible(False)
+    vals = sorted({max(1, int(round(q))) for q in np.quantile(nl, [0.5, 1.0])})
+    handles = [ax.scatter([], [], s=q / smax * max_size + 6, color=ln["reference_line_color"]) for q in vals]
+    ax.legend(handles, [str(q) for q in vals], title=r"$-$log$_{10}$ padj", loc="center left",
+              bbox_to_anchor=(1.02, 0.5), frameon=False, handletextpad=0.2, labelspacing=0.8)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
 _TERM_ACRONYMS = {"TNFA", "NFKB", "KRAS", "WNT", "TGF", "DNA", "RNA", "UV", "MYC", "JAK", "AKT", "MTOR", "IFN",
                   "ROS", "UPR", "EMT", "NK", "T", "B", "MHC", "ECM", "ATP", "TCA", "NAD", "GPCR", "ER", "HIF"}
 

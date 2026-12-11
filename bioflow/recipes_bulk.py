@@ -270,19 +270,26 @@ def bulk_enrichment_figure(project, ds: str, name: str | None = None) -> Path:
         return int(d.groupby("direction").size().clip(upper=top_ora).sum()) if "direction" in d else min(len(d), top_ora)
     n_go = _n_terms("ora_go") if has("ora_go") else 12
     n_rc = _n_terms("ora_reactome") if has("ora_reactome") else 12
-    # bars: one shared Up / Down legend on the GSEA panel; the heatmap is drawn samples x pathways (wide);
+    # row 1 mixes three chart types: GSEA running-score curves (bars if the curves were not saved),
+    # TF lollipops, PROGENy bubbles; the heatmap is drawn samples x pathways (wide);
     # dot plots get ~3.4 mm per term
-    first = rows[0][0]
-    aspects = {"A": 0.75, "E": 0.75, "F": 0.75, "D": n_p / max(n_s, 1),
+    curves = has("gsea_curves") and has("gsea_stats") and has("gsea_ticks")
+    aspects = {"A": 1.25 if curves else 0.75, "E": 0.7, "F": 0.7, "D": n_p / max(n_s, 1),
                "B": 1.4 * 14 / max(n_go, 4), "C": 1.4 * 14 / max(n_rc, 4)}
-    extra = {"A": (62 if first == "A" else 44, 12), "E": (22 if first != "E" else 40, 12), "F": (22, 12),
+    extra = {"A": (16, 12) if curves else (44, 12), "E": (36, 12), "F": (40, 12),
              "D": (46, 34), "B": (105, 12), "C": (105, 12)}
-    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=38)
-    for k, data, title, xl in (("A", "gsea", "GSEA hallmark (NES)", "NES"),
-                               ("E", "tf_activity", "TF activity (CollecTRI)", "ULM t"),
-                               ("F", "pathway_activity", "Pathways (PROGENy)", "ULM t")):
-        if k in ax:
-            plots.enrichment(project, P + data, ax=ax[k], title=title, xlabel=xl, pretty=k == "A", legend=k == first)
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=36)
+    if "A" in ax:
+        if curves:
+            plots.gsea_curves(project, P + "gsea", ax=ax["A"], title="GSEA hallmark (NES)")
+        else:
+            plots.enrichment(project, P + "gsea", ax=ax["A"], title="GSEA hallmark (NES)", xlabel="NES",
+                             pretty=True, legend=False)
+    if "E" in ax:
+        plots.lollipop(project, P + "tf_activity", ax=ax["E"], title="TF activity (CollecTRI)", xlabel="ULM t")
+    if "F" in ax:
+        plots.activity_bubbles(project, P + "pathway_activity", ax=ax["F"], title="Pathways (PROGENy)",
+                               xlabel="ULM t")
     if "D" in ax:
         plots.heatmap(project, P + "sample_pathway_heatmap", ax=ax["D"], center=0.0, label="GSVA z-score",
                       transpose=True, pretty_names=True, annot="condition",

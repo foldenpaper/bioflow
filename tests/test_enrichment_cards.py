@@ -97,8 +97,21 @@ def test_bulk_enrichment_figure_from_plot_data(tmp_path):
                       "padj": rng.uniform(1e-5, 0.05, n), "set": [f"ID:{i}" for i in range(n)], "description": desc,
                       "direction": dirn, "overlap": ov, "n_hits": 300, "gene_ratio": ov / 300,
                       "fold_enrichment": rng.uniform(1, 4, n)}).to_csv(d / f"{stem}.csv", index=False)
-    out = recipes_bulk.bulk_enrichment_figure(proj, "toy")
+    out = recipes_bulk.bulk_enrichment_figure(proj, "toy")   # no GSEA curves saved: bars in panel a
     assert out.with_suffix(".png").exists()
+    # with running-score curves saved (gsea_prerank does), panel a becomes the enrichment-score plot
+    ranks = np.arange(200)
+    rows, ticks, stats = [], [], []
+    for i, h in enumerate(hall[:3]):
+        es = np.sin(ranks / 200 * np.pi) * (0.5 if i < 2 else -0.4)
+        rows += [("contrast", h, r, e) for r, e in zip(ranks, es)]
+        ticks += [("contrast", h, int(r)) for r in rng.choice(200, 15, replace=False)]
+        stats.append(("contrast", h, 1.8 if i < 2 else -1.5, es.max(), 1e-4, 1e-3, 15, 5))
+    pd.DataFrame(rows, columns=["comparison", "pathway", "rank", "es"]).to_csv(d / "gsea_curves.csv", index=False)
+    pd.DataFrame(ticks, columns=["comparison", "pathway", "rank"]).to_csv(d / "gsea_ticks.csv", index=False)
+    pd.DataFrame(stats, columns=["comparison", "pathway", "nes", "es", "pvalue", "padj", "n_genes",
+                                 "n_leading_edge"]).to_csv(d / "gsea_stats.csv", index=False)
+    out = recipes_bulk.bulk_enrichment_figure(proj, "toy")
     from PIL import Image
     w, h = Image.open(out.with_suffix(".png")).size
     assert h / w < 247 / 183 + 0.01
