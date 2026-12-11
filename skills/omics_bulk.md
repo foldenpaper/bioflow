@@ -52,7 +52,9 @@ shows what earlier projects used. Every small part calls its official package (`
 **04_differential**: Condition-level differential expression and composition
 
 - *`bulk_deseq2` (verified, wrapper): Bulk RNA-seq differential expression with DESeq2. Use when: Condition comparison of bulk RNA-seq raw counts with at least 3 biological replicates per group (2 is exploratory).
+- `bulk_de_consensus` (verified, wrapper): Three-method DE consensus (DESeq2, edgeR, limma-voom). Use when: Bulk RNA-seq raw counts when the DEG list should not hang on one model's assumptions: a gene counts as a consensus DEG only when DESeq2, edgeR and limma-voom (… Parts: deseq2, edger, limma_voom.
 - `bulk_edger_qlf` (contract, wrapper): edgeR quasi-likelihood F-test differential expression. Use when: Bulk RNA-seq raw count cohorts (>= 3 biological replicates per group) when cross-checking PyDESeq2 against edgeR quasi-likelihood F-tests (the authors' R packa…
+- `bulk_limma_voom` (verified, wrapper): Bulk RNA-seq differential expression with limma-voom. Use when: Bulk RNA-seq raw counts when a linear-model DE is wanted next to DESeq2 and edgeR (the three-method consensus), with designs that need limma's flexibility (pai…
 - `bulk_wilcoxon` (verified, generic): Wilcoxon rank-sum test for large bulk cohorts. Use when: Population-scale human cohorts with at least 8 samples per group, where parametric count models (DESeq2, edgeR) inflate false positives because samples are far…
 
 **11_enrichment**: Gene set enrichment, pathway and transcription-factor activity
@@ -63,12 +65,14 @@ shows what earlier projects used. Every small part calls its official package (`
 - `geneset_camera_fry` (verified, wrapper): Inter-gene correlation-adjusted gene set tests (CAMERA and fry). Use when: Testing whether pre-defined gene sets are differentially regulated between two conditions while explicitly accounting for inter-gene correlation among co-expre…
 - `netbid2_driver_activity` (verified, wrapper): NetBID2 sample-level hidden driver activity and differential activity (TF/SIG interactomes). Use when: Bulk RNA-seq, proteomics, or matched multi-omics cohorts when you want sample-level regulatory activity scores and replicate-level Differential Activity (DA) f…
 - `sample_gsva_ssgsea` (verified, wrapper): Sample-level gene set variation and single-sample GSEA (GSVA / ssGSEA). Use when: Bulk RNA-seq, pseudobulk, proteomics, or metabolomics sample matrices where per-sample pathway activity scores are needed for condition comparisons, survival m…
+- `tf_upstream_regulators` (verified, official): Upstream transcription factors of DE genes (ChEA3, HOMER known motifs). Use when: A DE gene list (up and down queried separately) when the question is which transcription factors might sit upstream of the change, e.g. Parts: chea3, homer (off).
 
 **12_composition**: Cell-type composition of bulk samples (deconvolution)
 
 - *`bulk_deconvolution_music` (verified, wrapper): Bulk cell-type composition with MuSiC (multi-subject single-cell reference). Use when: Bulk RNA-seq of a tissue for which the plan also holds a same-organism, same-tissue annotated single-cell dataset from at least two subjects (samples), to esti…
 - `bayesprism_deconv` (contract, wrapper): Bayesian cell-type fraction and expression deconvolution (BayesPrism). Use when: Deconvolving bulk RNA-seq raw or linear counts against a single-cell reference using a two-stage Bayesian multinomial-Dirichlet Gibbs sampler (initial cell-typ…
 - `bulk_deconvolution_nnls` (verified, generic): Bulk cell-type composition by NNLS on a single-cell signature. Use when: Bulk RNA-seq of a tissue for which the plan also holds a same-organism, same-tissue single-cell dataset (annotated), and estimates each sample's cell-type mRNA…
+- `bulk_immune_infiltration` (verified, wrapper): Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, CIBERSORT). Use when: Bulk RNA-seq (or array) of tissue where immune or stromal infiltration differs between groups, e.g. Parts: mcpcounter, cibersort (off).
 
 **13_targets**: Candidate target ranking from combined evidence (hypotheses, not validation)
 
@@ -85,5 +89,13 @@ shows what earlier projects used. Every small part calls its official package (`
 **17_phenotype_link**: Linking bulk phenotypes or outcomes to single-cell subpopulations
 
 - `scissor_phenotype_cells` (verified, wrapper): Bulk phenotype-to-single-cell subpopulation mapping (Scissor). Use when: Identifying phenotype-associated single-cell subpopulations (Scissor+ and Scissor- cells) by integrating single-cell transcriptomes with bulk RNA-seq clinical…
+
+**18_multigroup**: Three-group designs (control / model / drug): rescue, rank-rank overlap, expression patterns
+
+- *`bulk_multigroup_rescue` (verified, wrapper): Control / model / drug rescue analysis (rescue rate, RRHO2, Mfuzz patterns). Use when: Bulk RNA-seq with a normal control, an untreated disease model and a drug-treated model (e.g. Parts: rescue, rrho2, mfuzz.
+
+**19_network**: Protein-protein interaction networks and hub genes
+
+- *`ppi_stringdb_hubs` (verified, wrapper): STRING protein-protein interaction network and hub genes (STRINGdb + igraph). Use when: A DE gene list (bulk, pseudobulk or proteomics;
 
 <!-- /cards -->

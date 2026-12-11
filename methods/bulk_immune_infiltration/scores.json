@@ -1,0 +1,50 @@
+{
+ "card": "bulk_immune_infiltration",
+ "latest": {
+  "immune_mcp_planted": {
+   "case": "immune_mcp_planted",
+   "tier": "toy",
+   "why": "human-symbol bulk mixtures whose planted B / T / NK / monocyte fractions vary between samples; each MCP-counter score must rise with its planted fraction\n",
+   "metrics": {
+    "median_spearman": {
+     "value": 0.979,
+     "rule": ">= 0.8",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 3.6,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:24:20+00:00"
+  },
+  "immune_refuses_log_values": {
+   "case": "immune_refuses_log_values",
+   "tier": "trap",
+   "why": "log2 values handed in as TPM must be refused (the card log-transforms itself)",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:24:20+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-10T14:24:20+00:00",
+   "bioflow": "0.59.0",
+   "commit": "f164c118d97592a0aa4cf9afb88678ae880abf0d",
+   "cases": {
+    "immune_mcp_planted": "pass",
+    "immune_refuses_log_values": "pass"
+   }
+  }
+ ]
+}

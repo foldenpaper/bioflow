@@ -31,10 +31,20 @@ slots:
   15_spatial_genes: 空间可变基因检测
   16_subtyping: 分子分型：共识聚类与模板预测
   17_phenotype_link: 批量表型或临床结局关联单细胞亚群
+  18_multigroup: 三组设计（对照 / 模型 / 给药）：挽救率、秩秩重叠、表达模式
+  19_network: 蛋白互作网络与枢纽基因
   23_multiomics: 多组学与多模态整合
   24_docking: 分子对接与基于结构的虚拟筛选
 
 metrics:
+  complex_in_one_component: 已知复合物落在同一连通分量
+  expected_tf_in_top5: 预期转录因子进入前 5
+  hub_precision: 枢纽基因准确率
+  median_spearman: Spearman 相关中位数
+  rescue_rate: 挽救率
+  rescue_rate_error: 挽救率误差
+  rescued_precision: 被挽救基因精确率
+  rescued_recall: 被挽救基因召回率
   absent_type_leakage: 缺失类型错误渗漏比例
   accuracy: 准确率
   ari: 调整兰德指数（ARI）

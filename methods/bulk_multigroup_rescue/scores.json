@@ -1,0 +1,78 @@
+{
+ "card": "bulk_multigroup_rescue",
+ "latest": {
+  "rescue_planted": {
+   "case": "rescue_planted",
+   "tier": "toy",
+   "why": "4 per group; 40 disease genes, the drug brings 20 of them back to control level",
+   "metrics": {
+    "rescue_rate_error": {
+     "value": 0.0455,
+     "rule": "<= 0.1",
+     "ok": true
+    },
+    "rescued_recall": {
+     "value": 1.0,
+     "rule": ">= 0.9",
+     "ok": true
+    },
+    "rescued_precision": {
+     "value": 1.0,
+     "rule": ">= 0.9",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 30.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:31:36+00:00"
+  },
+  "rescue_null_drug": {
+   "case": "rescue_null_drug",
+   "tier": "trap",
+   "why": "the drug changes nothing (drug arm = model arm); the rescue rate must stay near 0",
+   "metrics": {
+    "rescue_rate": {
+     "value": 0.0,
+     "rule": "<= 0.05",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 29.4,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:31:36+00:00"
+  },
+  "rescue_requires_roles": {
+   "case": "rescue_requires_roles",
+   "tier": "trap",
+   "why": "control / model / drug not named must be refused, never guessed from level order",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 8.2,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-10T14:31:36+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-10T14:31:36+00:00",
+   "bioflow": "0.59.0",
+   "commit": "f164c118d97592a0aa4cf9afb88678ae880abf0d",
+   "cases": {
+    "rescue_planted": "pass",
+    "rescue_null_drug": "pass",
+    "rescue_requires_roles": "pass"
+   }
+  }
+ ]
+}

@@ -86,6 +86,7 @@ cluster purity (03). Add them as plan steps only when the question needs them.
 - *`gsea_prerank` (verified, wrapper): Pre-ranked gene set enrichment (GSEA) on the DE statistic. Use when: After any condition-level DE (bulk, pseudobulk per cell type, proteomics), ranking all tested genes by the Wald / t statistic and tests gene sets (MSigDB Hallm…
 - *`tf_pathway_activity` (verified, official): Transcription-factor and pathway activity from the DE statistic (decoupler ULM). Use when: The default after condition-level DE, for any dataset size: summarise thousands of genes into the activity change of transcription factors (CollecTRI regulons)…
 - `sc_geneset_scoring` (verified, wrapper): Single-cell rank-based gene signature scoring (UCell and AUCell). Use when: Scoring functional gene signatures, cell-state programs, or metabolic gene sets per cell or spot independently of dataset cell composition (UCell Mann-Whitney…
+- `tf_upstream_regulators` (verified, official): Upstream transcription factors of DE genes (ChEA3, HOMER known motifs). Use when: A DE gene list (up and down queried separately) when the question is which transcription factors might sit upstream of the change, e.g. Parts: chea3, homer (off).
 
 **12_composition**: Cell-type composition of bulk samples (deconvolution)
 
@@ -94,5 +95,9 @@ cluster purity (03). Add them as plan steps only when the question needs them.
 **17_phenotype_link**: Linking bulk phenotypes or outcomes to single-cell subpopulations
 
 - `scissor_phenotype_cells` (verified, wrapper): Bulk phenotype-to-single-cell subpopulation mapping (Scissor). Use when: Identifying phenotype-associated single-cell subpopulations (Scissor+ and Scissor- cells) by integrating single-cell transcriptomes with bulk RNA-seq clinical…
+
+**19_network**: Protein-protein interaction networks and hub genes
+
+- *`ppi_stringdb_hubs` (verified, wrapper): STRING protein-protein interaction network and hub genes (STRINGdb + igraph). Use when: A DE gene list (bulk, pseudobulk or proteomics;
 
 <!-- /cards -->

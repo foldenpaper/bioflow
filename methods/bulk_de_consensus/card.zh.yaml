@@ -1,0 +1,15 @@
+source_hash: f238b5079fa0
+title: 三方法差异表达共识（DESeq2、edgeR、limma-voom）
+when_to_use: bulk RNA-seq 原始计数，不希望 DEG 列表只依赖一个模型的假设时：只有 DESeq2、edgeR、limma-voom 三者（或至少 min_methods 个）同方向判为显著的基因才算共识 DEG。药物挽救和靶点类文章常报告三者交集。
+when_not_to_use: 用来弥补重复数不足或设计错误（三种方法在混杂设计上会一致地报告混杂因素）；给 GSEA 排序基因（用一种方法的统计量，即主表）；每组少于 2 个重复。
+pitfalls:
+- 每种方法用自己的官方流程和表达过滤（DESeq2 独立过滤、edgeR/limma filterByExpr），某个基因可能在一种方法里未被检验，此时它不能计入共识。
+- '`lfc_cut` 作用在每种方法 BH 之后的未收缩 log2FC 上，是重叠的判定规则，不是检验（要正式检验倍数用 bulk_limma_voom 的 treat_lfc）。'
+- 交集是保守的，但不是校准过的 FDR：报告为“三者都判为显著”，不要写成 q 值。
+benchmark:
+  consensus_planted_de: 每组 4 只动物，30 个基因上调、30 个下调 log2 1.5；共识必须保留它们并去掉背景噪声
+  consensus_null: 无预埋变化；三种方法不能在噪声上达成一致
+parts:
+  deseq2: DESeq2 Wald 检验（bulk_deseq2）
+  edger: edgeR 拟似然 F 检验（bulk_edger_qlf）
+  limma_voom: limma-voom 调节 t 检验（bulk_limma_voom）

@@ -1,0 +1,41 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, vignette reference.
+package: limma + edgeR (Bioconductor)
+table: bulk_de
+calls:
+  r:
+    - edgeR::DGEList
+    - edgeR::filterByExpr
+    - edgeR::normLibSizes | edgeR::calcNormFactors
+    - limma::voom | limma::voomWithQualityWeights
+    - limma::lmFit
+    - limma::eBayes | limma::treat
+    - limma::topTable | limma::topTreat
+paradigm: [raw_integer_counts, explicit_contrast, replicates, de_table, padj_bh_of_tested, filter_by_expr]
+toy:
+  data: bulk_filtered
+  params: {treated: IR, reference: Sham}
+reference:
+  - id: pasilla_voom_guide
+    why: limma User's Guide RNA-seq chapter (voom) on pasilla, design ~ type + condition
+    dataset: pasilla
+    before: [bulk_qc_filter]
+    params: {treated: treated, reference: untreated, covariates: [type]}
+    script: ref_limma_voom_guide.R
+    r_packages: [limma, edgeR]
+    r_params: {condition: condition, treated: treated, reference: untreated, covariates: [type]}
+    checks:
+      - {ours: log2FoldChange, ref: logFC, metric: max_abs_diff, tol: 0.000001}
+      - {ours: stat, ref: t, metric: max_abs_diff, tol: 0.00001}
+      - {ours: padj, ref: adj.P.Val, metric: max_abs_diff, tol: 0.000001}
+  - id: airway_voom_guide
+    why: airway (Himes et al. 2014), dexamethasone vs untreated, paired by donor (~ cell + dex)
+    dataset: airway
+    before: [bulk_qc_filter]
+    params: {treated: trt, reference: untrt, covariates: [cell]}
+    script: ref_limma_voom_guide.R
+    r_packages: [limma, edgeR]
+    r_params: {condition: condition, treated: trt, reference: untrt, covariates: [cell]}
+    checks:
+      - {ours: log2FoldChange, ref: logFC, metric: max_abs_diff, tol: 0.000001}
+      - {ours: stat, ref: t, metric: max_abs_diff, tol: 0.00001}
+      - {ours: padj, ref: adj.P.Val, metric: max_abs_diff, tol: 0.000001}

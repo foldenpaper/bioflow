@@ -1,0 +1,13 @@
+source_hash: 80e9cfa16268
+title: limma-voom 的 bulk RNA-seq 差异表达
+when_to_use: bulk RNA-seq 原始计数，需要在 DESeq2、edgeR 之外再做一个线性模型差异分析（三方法共识），或设计需要 limma 的灵活性（配对供体、多个协变量、对比），或某个重复明显更嘈杂时用样本质量权重（quality_weights）。
+when_not_to_use: 只有标准化后的值（TPM/FPKM/log）：改用 limma_moderated_t 处理 log 值；单细胞细胞级矩阵（先做伪 bulk）；每组只有一个样本。
+pitfalls:
+- 通过 official.R 在 R 里按 limma 用户指南 RNA-seq 章节原样运行（filterByExpr、TMM、voom、lmFit、eBayes、topTable）；需要 Rscript、limma 和 edgeR。
+- 被 filterByExpr 去掉的基因留在表里，统计量为 NA；padj 是 limma 在检验过的基因上做的 BH。
+- '`treat_lfc` > 0 时改用 limma treat/topTreat（检验 |log2FC| > treat_lfc），比 eBayes 之后再按倍数筛更严格；不要事后按倍数筛还称之为 treat。'
+- voomWithQualityWeights 给嘈杂样本降权而不是删除；要报告权重（uns['limma_voom']）。
+benchmark:
+  voom_planted_de: 每组 4 只动物，30 个基因上调、30 个下调 log2 1.5（与 bulk_planted_de 同一数据）
+  voom_null: 无预埋变化、两组细胞组成相同；FDR 必须保持校准
+  voom_refuses_log_values: 把 log CPM 当计数传入必须被拒绝（voom 需要计数）

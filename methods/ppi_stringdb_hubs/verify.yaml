@@ -1,0 +1,33 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+# Needs the STRING download (about 100 MB per species, cached in ~/.cache/bioflow/stringdb or BIOFLOW_STRINGDB_CACHE).
+package: STRINGdb (Bioconductor) + igraph (CRAN)
+table: ppi_nodes
+calls:
+  r:
+    - STRINGdb::STRINGdb
+    - igraph::graph_from_data_frame
+    - igraph::simplify
+    - igraph::degree
+    - igraph::betweenness
+    - igraph::closeness
+    - igraph::eigen_centrality
+    - igraph::components
+paradigm: []
+toy:
+  data: empty
+  params: {species: human, genes: [PSMA1, PSMA2, PSMA3, PSMB1, PSMB2, PSMC1, PSMC2, PSMD1, TP53, MDM2, CDKN1A]}
+reference:
+  - id: stringdb_vignette_example1
+    why: >
+      STRINGdb vignette data diff_exp_example1 (human), the 200 genes with the smallest p values, STRING v12
+      medium confidence; the vignette's map + get_interactions must give the same nodes and degrees as the card
+    dataset: stringdb_example
+    input: card_genes
+    key: gene
+    params: {rank_by: pvalue, alpha: 1.01, lfc_cut: 0, max_genes: 200, species: human, score_threshold: 400}
+    script: ref_stringdb_vignette.R
+    r_packages: [STRINGdb]
+    r_params: {taxon: 9606, score_threshold: 400, version: '12.0', cache_dir: ~/.cache/bioflow/stringdb}
+    checks:
+      - {ours: degree, ref: degree, metric: max_abs_diff, tol: 0}
+      - {ours: degree, ref: degree, metric: same_rows, tol: 1}

@@ -1,0 +1,82 @@
+id: tf_upstream_regulators
+title: Upstream transcription factors of DE genes (ChEA3, HOMER known motifs)
+slot: 11_enrichment
+modalities:
+- bulk
+- scRNA-seq
+- proteomics
+status: verified
+default: false
+language: python
+implementation:
+  kind: official
+  package: ChEA3 REST API (Ma'ayan lab; no package exists); HOMER findMotifs.pl (binary)
+parts:   # small cards of this big TF card; switch in plan.yaml with parts: {id: false}
+- id: chea3
+  title: ChEA3 TF enrichment (ChIP-seq, co-expression, literature libraries; integrated mean rank)
+- id: homer
+  title: HOMER known-motif enrichment in the promoters (-400..+100)
+  default: false
+when_to_use: >
+  A DE gene list (up and down queried separately) when the question is which transcription factors might sit
+  upstream of the change, e.g. the TF slide of a drug-mechanism PPT. ChEA3 ranks TFs by target-set overlap across
+  ChIP-seq and co-expression libraries; HOMER checks whether their binding motifs are over-represented in the promoters.
+when_not_to_use: >
+  TF activity per sample from expression (use tf_pathway_activity, decoupler with CollecTRI); claims that a TF
+  drives the change without perturbation data; species other than human / mouse for HOMER without its promoter package.
+requires:
+  packages:
+  - requests
+  r_packages: []
+  r_install: none for chea3 (web API, needs internet); homer - perl configureHomer.pl -install homer human-p (or mouse-p), set BIOFLOW_HOMER to its bin
+inputs:
+- "AnnData with a DE table in uns['bulk_de'] (gene, padj, log2FoldChange), or an explicit genes list, or a dict of named lists"
+outputs:
+- uns['tf_regulators'] (part, query, library, Rank, TF, Score or pvalue / qvalue, overlap genes), uns['tf_regulators_top'] (integrated meanRank and HOMER top_n), uns['tf_upstream']
+- table tf_regulators.csv; plot data tf_regulators_top
+pitfalls:
+- "ChEA3 is a web service: results change when its libraries are updated, so record the date (the run record
+  does). It needs internet; offline runs fail."
+- "ChEA3 libraries are human. Mouse genes are sent upper-cased; genes without a same-name human ortholog drop out."
+- "HOMER default background is all promoters of the organism; homer_background tested uses every tested gene of
+  the DE table (fairer when the tissue expresses a narrow gene set)."
+- "A motif family (e.g. bHLH E-box) is shared by many TFs; report the family, not one member, unless other data
+  single it out."
+- "Promoter motifs can miss a regulator whose sites lie in enhancers or are too common: on HALLMARK_MYC_TARGETS_V1
+  the top motifs were E2F/ETS and c-Myc E-box was only rank 20, while ChEA3 ranked MYC 12. Read HOMER and ChEA3
+  together."
+source:
+  citation: Keenan et al., Nucleic Acids Res 2019 (ChEA3); Heinz et al., Mol Cell 2010 (HOMER)
+  doi: 10.1093/nar/gkz446
+  pmid: '31114921'
+  repo: https://maayanlab.cloud/chea3/
+receipts:
+  test: methods/tf_upstream_regulators/verify.yaml (MSigDB hallmark programs with known regulators); bench tf_chea3_interferon
+  verified_on: '2026-12-10: ChEA3 API (maayanlab.cloud), HOMER v5 human-p (cloud sandbox)'
+  results: 'ChEA3 expected TF in top 10 for 5/7 hallmarks (IFN 4, E2F 3, cholesterol 2, hypoxia 6, UPR 5; MYC 12, P53 24).
+    HOMER expected motif family in top 10 for 6/7 (IFN 1, E2F 1, hypoxia 1, P53 1, cholesterol 2, UPR 3; MYC 20).'
+  versions: {}
+benchmark:
+- case: tf_chea3_interferon
+  tier: toy
+  why: interferon-stimulated genes must give STAT1 / STAT2 / IRF family in the ChEA3 top 5 (needs internet)
+  pass:
+    expected_tf_in_top5: '== 1'
+- case: tf_refuses_tiny_list
+  tier: trap
+  why: fewer than 5 genes in every query must be refused
+  pass:
+    refused: '== 1'
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
+- param: direction
+  why: "split (up and down separately, default) or all"
+- param: max_genes
+  why: "most significant DE genes per query"
+- param: lfc_cut
+  why: "|log2FC| a gene must reach to enter a query"
+- param: homer_start
+  why: "promoter window start relative to the TSS (default -400)"
+- param: homer_end
+  why: "promoter window end (default +100)"
+- param: homer_background
+  why: "promoters (HOMER default) or tested genes"

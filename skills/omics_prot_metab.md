@@ -56,6 +56,7 @@ workflow is in `bioflow-workflow`; this skill is what is specific to protein and
 - `netbid2_driver_activity` (verified, wrapper): NetBID2 sample-level hidden driver activity and differential activity (TF/SIG interactomes). Use when: Bulk RNA-seq, proteomics, or matched multi-omics cohorts when you want sample-level regulatory activity scores and replicate-level Differential Activity (DA) f…
 - `phospho_ksea` (contract, wrapper): Kinase-substrate enrichment analysis (Wiredja et al. exact KSEA z-score). Use when: Replicated phosphoproteomics differential abundance tables with localized single-site identifiers (GENE_S123) and a curated kinase-substrate network (e.g.
 - `sample_gsva_ssgsea` (verified, wrapper): Sample-level gene set variation and single-sample GSEA (GSVA / ssGSEA). Use when: Bulk RNA-seq, pseudobulk, proteomics, or metabolomics sample matrices where per-sample pathway activity scores are needed for condition comparisons, survival m…
+- `tf_upstream_regulators` (verified, official): Upstream transcription factors of DE genes (ChEA3, HOMER known motifs). Use when: A DE gene list (up and down queried separately) when the question is which transcription factors might sit upstream of the change, e.g. Parts: chea3, homer (off).
 
 **13_targets**: Candidate target ranking from combined evidence (hypotheses, not validation)
 
@@ -68,5 +69,9 @@ workflow is in `bioflow-workflow`; this skill is what is specific to protein and
 **16_subtyping**: Molecular subtypes: consensus clustering and template prediction
 
 - `subtype_consensus_ntp` (verified, wrapper): Consensus clustering molecular subtyping and Nearest Template Prediction (NTP). Use when: Discovering robust molecular subtypes via bootstrap consensus clustering with PAC k-selection (Wilkerson & Hayes 2010) and predicting subtype labels in indepen…
+
+**19_network**: Protein-protein interaction networks and hub genes
+
+- *`ppi_stringdb_hubs` (verified, wrapper): STRING protein-protein interaction network and hub genes (STRINGdb + igraph). Use when: A DE gene list (bulk, pseudobulk or proteomics;
 
 <!-- /cards -->

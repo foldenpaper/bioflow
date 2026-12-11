@@ -1,0 +1,99 @@
+id: bulk_multigroup_rescue
+title: Control / model / drug rescue analysis (rescue rate, RRHO2, Mfuzz patterns)
+slot: 18_multigroup
+modalities:
+- bulk
+status: verified
+default: true
+language: python
+implementation:
+  kind: wrapper
+  package: DE through a BioFlow DE card (R DESeq2 by default); R RRHO2 (GitHub); R Mfuzz (Bioconductor); rescue rate is plain arithmetic
+parts:   # small cards of this big three-group card; switch in plan.yaml with parts: {id: false}
+- id: rescue
+  title: Rescue rate and % recovery of the disease genes (no package; arithmetic on the two DE tables)
+  required: true
+- id: rrho2
+  title: RRHO2 rank-rank hypergeometric overlap, model vs control against drug vs model
+  r_packages: [RRHO2]
+- id: mfuzz
+  title: Mfuzz soft clustering of group-mean expression (control -> model -> drug)
+  r_packages: [Mfuzz]
+when_to_use: >
+  Bulk RNA-seq with a normal control, an untreated disease model and a drug-treated model (e.g. NC / Model /
+  Drug): which disease genes the drug reverses, how strongly, whether the whole ranked signatures run in
+  opposite directions, and which expression shapes (rise and fall back, rise and stay ...) the DE genes follow.
+when_not_to_use: >
+  Two-group designs (use a DE card); dose or time series with many points (use a dedicated time-course model);
+  designs where the drug arm has no untreated model arm to compare with.
+requires:
+  layers:
+  - counts
+  obs:
+  - sample
+  - condition
+  min_reps_per_group: 2
+  packages:
+  - anndata
+  r_packages:
+  - DESeq2
+  r_install: BiocManager::install(c("DESeq2", "Mfuzz")); remotes::install_github("RRHO2/RRHO2")
+inputs:
+- AnnData from bulk_qc_filter (layers['counts'], layers['vst'] or ['log_cpm'], obs['condition'] holding the three groups)
+outputs:
+- uns['multigroup_rescue'] (per gene - both log2FC / padj, disease_gene, drug_gene, rescued, aggravated, recovery_pct, rrho quadrant membership, Mfuzz cluster) and uns['multigroup_summary'] (rescue_rate, counts, RRHO2 overlaps)
+- uns['rrho2_hypermat'], uns['mfuzz_centers']; tables multigroup_rescue.csv, de_model_vs_control.csv, de_drug_vs_model.csv
+- plot data rescue_scatter, rrho2_hypermat, mfuzz_centers
+pitfalls:
+- "Rescue rate = rescued / disease genes, where rescued means significant in drug vs model with the opposite sign
+  to model vs control. It is a descriptive share with no null model: always give the counts, the alpha and the
+  lfc_cut it used."
+- "recovery_pct over 100 means overshoot past the control level; it is noisy for small model fold changes, so
+  summarise it on disease genes only (the card does) and prefer the median."
+- "RRHO2 has no p value for a whole quadrant; its numbers are the largest -log10 hypergeometric p on the map,
+  uncorrected (multipleTesting none, as the vignette). Rescue shows in the ud and du quadrants."
+- "Mfuzz on three group means finds at most a handful of real shapes; more clusters split the same shape.
+  Results depend on the seed (fixed) and on m (mestimate by default)."
+source:
+  citation: Cahill et al., Sci Rep 2018 (RRHO2); Kumar & Futschik, Bioinformation 2007 (Mfuzz); Love et al. 2014 (DESeq2)
+  doi: 10.1038/s41598-018-27903-2
+  pmid: '29967450'
+  repo: https://github.com/RRHO2/RRHO2
+receipts:
+  test: methods/bulk_multigroup_rescue/verify.yaml (parathyroidSE 48 h, Haglund et al. 2012); bench rescue_planted, rescue_null_drug
+  verified_on: '2026-12-10: R 4.3.3, DESeq2 1.42, RRHO2 1.0, Mfuzz 2.62 (cloud sandbox)'
+  versions: {}
+benchmark:
+- case: rescue_planted
+  tier: toy
+  why: 4 per group; 40 disease genes, the drug brings 20 of them back to control level
+  params: {control: Control, model: Model, drug: Drug}
+  pass:
+    rescue_rate_error: '<= 0.1'
+    rescued_recall: '>= 0.9'
+    rescued_precision: '>= 0.9'
+- case: rescue_null_drug
+  tier: trap
+  why: the drug changes nothing (drug arm = model arm); the rescue rate must stay near 0
+  params: {control: Control, model: Model, drug: Drug}
+  pass:
+    rescue_rate: '<= 0.05'
+- case: rescue_requires_roles
+  tier: trap
+  why: control / model / drug not named must be refused, never guessed from level order
+  params: {}
+  pass:
+    refused: '== 1'
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
+- param: alpha
+  why: "padj cut-off for disease and drug genes"
+- param: lfc_cut
+  why: "|log2FC| a disease or drug gene must also reach (PPTs often use 1)"
+- param: de_card
+  why: "bulk_deseq2 (default), bulk_edger_qlf or bulk_limma_voom for the two contrasts"
+- param: mfuzz_c
+  why: "number of Mfuzz clusters (3 group means support few real shapes)"
+- param: mfuzz_genes
+  why: "any (DE in either contrast) or disease (model vs control only)"
+- param: covariates
+  why: "design terms besides condition (litter, batch)"

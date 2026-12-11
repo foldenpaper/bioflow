@@ -1,0 +1,34 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+package: DESeq2 (through bulk_deseq2), RRHO2 (GitHub), Mfuzz (Bioconductor)
+table: multigroup_rescue
+calls:
+  python: [bioflow.methods.run]
+  r:
+    - {call: RRHO2::RRHO2_initialize, when: multigroup_summary.parts~rrho2}
+    - {call: Mfuzz::standardise, when: multigroup_summary.parts~mfuzz}
+    - {call: Mfuzz::mestimate, when: multigroup_summary.parts~mfuzz}
+    - {call: Mfuzz::mfuzz, when: multigroup_summary.parts~mfuzz}
+    - {call: Mfuzz::filter.std, when: multigroup_summary.parts~mfuzz}
+paradigm: []
+toy:
+  data: three_group
+  params: {control: Control, model: Model, drug: Drug}
+reference:
+  - id: parathyroid_three_group
+    why: >
+      parathyroidSE 48 h (Haglund et al. 2012; DESeq2 / DEXSeq vignette data), Control / OHT / DPN paired by
+      patient, standing in for control / model / drug; the DESeq2, RRHO2 and Mfuzz vignette code in R must give the
+      same rescued genes, % recovery, RRHO2 discordant-quadrant genes and Mfuzz clusters
+    dataset: parathyroid
+    before: [bulk_qc_filter]
+    key: gene
+    params: {control: Control, model: OHT, drug: DPN, covariates: [patient]}
+    script: ref_multigroup_rescue.R
+    r_packages: [DESeq2, RRHO2, Mfuzz]
+    r_params: {condition: condition, control: Control, model: OHT, drug: DPN, covariates: [patient], alpha: 0.05}
+    checks:
+      - {ours: rescued, ref: rescued, metric: max_abs_diff, tol: 0}
+      - {ours: recovery_pct, ref: recovery_pct, metric: max_abs_diff, tol: 0.000001}
+      - {ours: rrho_ud, ref: rrho_ud, metric: max_abs_diff, tol: 0}
+      - {ours: rrho_du, ref: rrho_du, metric: max_abs_diff, tol: 0}
+      - {ours: mfuzz_cluster, ref: mfuzz_cluster, metric: max_abs_diff, tol: 0}

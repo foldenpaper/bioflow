@@ -103,9 +103,17 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 在某一细胞类型内对任意两组实验条件（`treated` vs `reference`）做比较，且每组至少有 2 个（更好 3 个以上）生物学重复。
 
+### [三方法差异表达共识（DESeq2、edgeR、limma-voom）](bulk_de_consensus/card.zh.yaml) · `bulk_de_consensus` · verified
+
+bulk RNA-seq 原始计数，不希望 DEG 列表只依赖一个模型的假设时：只有 DESeq2、edgeR、limma-voom 三者（或至少 min_methods 个）同方向判为显著的基因才算共识 DEG。药物挽救和靶点类文章常报告三者交集。
+
 ### [edgeR 拟似然 F 检验的批量差异表达](bulk_edger_qlf/card.zh.yaml) · `bulk_edger_qlf` · contract
 
 具有至少 3 个生物学重复/组的 bulk RNA-seq 原始计数队列，需要用 edgeR 原版 R 包的拟似然 F 检验与 PyDESeq2 交叉印证，或用稳健经验贝叶斯 QL 离散度收缩建模过离散计数时使用。
+
+### [limma-voom 的 bulk RNA-seq 差异表达](bulk_limma_voom/card.zh.yaml) · `bulk_limma_voom` · verified
+
+bulk RNA-seq 原始计数，需要在 DESeq2、edgeR 之外再做一个线性模型差异分析（三方法共识），或设计需要 limma 的灵活性（配对供体、多个协变量、对比），或某个重复明显更嘈杂时用样本质量权重（quality_weights）。
 
 ### [大样本量批量队列的 Wilcoxon 秩和差异检验](bulk_wilcoxon/card.zh.yaml) · `bulk_wilcoxon` · verified
 
@@ -205,6 +213,10 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 独立于数据集细胞组成构成，按单细胞或空间位点对功能基因签名、细胞状态程序或代谢基因集打分（UCell Mann-Whitney U 秩统计量或 AUCell 顶部排序恢复 AUC）。在跨子集或跨实验条件比较打分时优于 Seurat `AddModuleScore`。
 
+### [差异基因的上游转录因子（ChEA3、HOMER 已知 motif）](tf_upstream_regulators/card.zh.yaml) · `tf_upstream_regulators` · verified
+
+一份差异基因列表（上调和下调分开查询），问题是哪些转录因子可能位于变化上游，例如药物机制 PPT 里的转录因子页。ChEA3 按 ChIP-seq 和共表达等库的靶基因重叠给转录因子排序；HOMER 检查其结合 motif 是否在启动子中富集。
+
 ## 12_composition · 批量样本细胞比例去卷积
 
 ### [用 MuSiC 估计 bulk 样本的细胞类型组成（多个体单细胞参考）](bulk_deconvolution_music/card.zh.yaml) · `bulk_deconvolution_music` · verified
@@ -218,6 +230,10 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 ### [基于单细胞特征签名与 NNLS 的批量样本细胞组成去卷积](bulk_deconvolution_nnls/card.zh.yaml) · `bulk_deconvolution_nnls` · verified
 
 当方案中同时拥有同物种、同组织已注释的单细胞数据集时，对 bulk RNA-seq 估计每个样本中各细胞类型的 mRNA 比例，从而区分真实的基因表达变化与细胞组成比例偏移。
+
+### [bulk 样本免疫与基质细胞浸润（MCP-counter / mMCP-counter、CIBERSORT）](bulk_immune_infiltration/card.zh.yaml) · `bulk_immune_infiltration` · verified
+
+组织的 bulk RNA-seq（或芯片），免疫或基质浸润在组间可能不同，例如模型 vs 给药 vs 对照。MCP-counter 分数用于跨样本比较同一种细胞（人和小鼠）；CIBERSORT 给出样本内 22 种人免疫亚群的比例。
 
 ## 13_targets · 多证据融合候选靶点排序（假设非验证）
 
@@ -252,6 +268,18 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 ### [批量表型关联单细胞亚群识别（Scissor）](scissor_phenotype_cells/card.zh.yaml) · `scissor_phenotype_cells` · verified
 
 将单细胞转录组与 bulk RNA-seq 临床表型（二分类响应、连续表型或 Cox 生存结局）通过网络正则化稀疏回归及置换检验可靠性评估进行整合，识别与表型正相关或负相关的单细胞亚群（Scissor+ 与 Scissor- 细胞）。
+
+## 18_multigroup · 三组设计（对照 / 模型 / 给药）：挽救率、秩秩重叠、表达模式
+
+### [对照 / 模型 / 给药三组挽救分析（挽救率、RRHO2、Mfuzz 模式）](bulk_multigroup_rescue/card.zh.yaml) · `bulk_multigroup_rescue` · verified
+
+bulk RNA-seq 有正常对照、未处理的疾病模型和给药模型（如 NC / Model / Drug）时：药物逆转了哪些疾病基因、逆转多少、整个排序签名是否方向相反，以及差异基因沿哪些表达形状变化（升高后回落、升高后保持……）。
+
+## 19_network · 蛋白互作网络与枢纽基因
+
+### [STRING 蛋白互作网络与枢纽基因（STRINGdb + igraph）](ppi_stringdb_hubs/card.zh.yaml) · `ppi_stringdb_hubs` · verified
+
+一份差异基因列表（bulk、伪 bulk 或蛋白组；人、小鼠或大鼠），其产物可能协同作用时：画出它们之间的 STRING 网络，并把连接最多的基因（hub）作为后续验证候选，即常见的“PPI + hub 基因”图。
 
 ## 23_multiomics · 多组学与多模态整合
 

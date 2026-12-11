@@ -1,0 +1,13 @@
+source_hash: a8be49898907
+title: STRING 蛋白互作网络与枢纽基因（STRINGdb + igraph）
+when_to_use: 一份差异基因列表（bulk、伪 bulk 或蛋白组；人、小鼠或大鼠），其产物可能协同作用时：画出它们之间的 STRING 网络，并把连接最多的基因（hub）作为后续验证候选，即常见的“PPI + hub 基因”图。
+when_not_to_use: 作为 hub 驱动表型的证据（STRING 混合了文本挖掘、共表达和实验，度数偏向研究多的基因）；少于约 20 个基因的列表；STRING 不覆盖的物种。
+pitfalls:
+- cytoHubba 的 MCC（以及 MNC、DMNC）只有 Cytoscape 插件，没有 R 或 Python 包，所以本卡不计算；hub 按 igraph 中心性排序（默认度数）。除非网络导出到 Cytoscape 并在那里排序，否则方法里不要写
+  MCC。
+- STRING score_threshold 400 是中等置信度（STRING 默认），700 是高置信度。要报告版本（12.0）、阈值和 network_type（full 或 physical）。
+- 首次运行每个物种要从 STRING 下载约 100 MB（有缓存）；离线机器需要把缓存拷进去。
+- 基因符号通过 STRING 别名映射；未映射上的基因会丢掉（看 uns['ppi'] 的 n_input 与 n_mapped）。
+benchmark:
+  ppi_known_complex: 26S 蛋白酶体亚基（PSMA1-7、PSMB1-7、PSMC1-6、PSMD1-4）混入 40 个无关基因；蛋白酶体亚基必须形成一个致密模块并占满前 10 个 hub
+  ppi_refuses_tiny_list: 通过筛选的基因少于 5 个；拒绝而不是用 2 个基因画网络

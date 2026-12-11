@@ -1,0 +1,83 @@
+id: bulk_limma_voom
+title: Bulk RNA-seq differential expression with limma-voom
+slot: 04_differential
+modalities:
+- bulk
+status: verified
+default: false
+language: python
+implementation:
+  kind: wrapper
+  package: R limma (Bioconductor) voom/lmFit/eBayes/topTable + edgeR filterByExpr/normLibSizes
+when_to_use: >
+  Bulk RNA-seq raw counts when a linear-model DE is wanted next to DESeq2 and edgeR (the three-method
+  consensus), with designs that need limma's flexibility (paired donors, several covariates, contrasts) or
+  sample quality weights when one replicate is noisier than the rest (quality_weights).
+when_not_to_use: >
+  Normalized values only (TPM/FPKM/log): use limma_moderated_t on log values instead; single-cell cell-level
+  matrices (pseudobulk first); one sample per group.
+requires:
+  layers:
+  - counts
+  obs:
+  - sample
+  - condition
+  min_reps_per_group: 2
+  packages:
+  - anndata
+  r_packages:
+  - limma
+  - edgeR
+  r_install: BiocManager::install(c("limma", "edgeR"))
+inputs:
+- AnnData from bulk_qc_filter (layers['counts'] raw integer counts, obs['sample'], obs['condition'])
+outputs:
+- uns['bulk_de'] (same columns as bulk_deseq2), uns['limma_voom']; table de_limma_voom.csv; plot data volcano, top_genes
+pitfalls:
+- Runs limma in R through official.R exactly as the limma User's Guide RNA-seq chapter (filterByExpr, TMM, voom,
+  lmFit, eBayes, topTable); needs Rscript, limma and edgeR.
+- Genes removed by filterByExpr stay in the table with NA statistics; padj is limma's BH over the tested genes.
+- treat_lfc > 0 switches to limma treat/topTreat (tests |log2FC| > treat_lfc), which is stricter than filtering
+  eBayes results by fold change afterwards; never filter by fold change after the fact and call it treat.
+- voomWithQualityWeights down-weights noisy samples instead of dropping them; report the weights (uns['limma_voom']).
+source:
+  citation: Law, Chen, Shi & Smyth, Genome Biol 2014 (voom); Ritchie et al., Nucleic Acids Res 2015 (limma)
+  doi: 10.1186/gb-2014-15-2-r29
+  pmid: '24485249'
+  repo: https://bioconductor.org/packages/limma
+receipts:
+  test: methods/bulk_limma_voom/verify.yaml (pasilla, limma User's Guide); bench voom_planted_de, voom_null
+  verified_on: '2026-12-10: R 4.3.3, limma 3.58, edgeR 4.0 (cloud sandbox)'
+  versions: {}
+benchmark:
+- case: voom_planted_de
+  tier: toy
+  why: 4 vs 4 animals, 30 genes up and 30 down by log2 1.5 (the same data as bulk_planted_de)
+  params: {treated: IR, reference: Sham}
+  pass:
+    planted_recall: '>= 0.9'
+    median_lfc_error: '<= 0.35'
+    background_false_positive_share: '<= 0.05'
+- case: voom_null
+  tier: trap
+  why: no planted change and the same cell mixture in both groups; FDR must stay calibrated
+  params: {treated: IR, reference: Sham}
+  pass:
+    false_positive_share: '<= 0.05'
+- case: voom_refuses_log_values
+  tier: trap
+  why: log CPM handed in as counts must be refused (voom needs counts)
+  params: {treated: IR, reference: Sham}
+  pass:
+    refused: '== 1'
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
+- param: quality_weights
+  why: "voomWithQualityWeights when one replicate is visibly noisier (keeps it, down-weights it)"
+- param: robust
+  why: "robust eBayes for hypervariable genes"
+- param: treat_lfc
+  why: "limma treat threshold (log2) when only changes above a fold change matter"
+- param: covariates
+  why: "design terms besides condition (donor, batch)"
+- param: alpha
+  why: "FDR cut-off"
