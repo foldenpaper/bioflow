@@ -34,6 +34,22 @@ def write_outputs(adata, res, project, p, name="de"):
                      condition=adata.obs[p["condition_key"]].astype(str).values)
     save_plot_data(long.melt(id_vars=["sample", "condition"], var_name="gene", value_name="log_cpm"),
                    project, "top_genes")
+    # DE figure data (bioflow.recipes_bulk.bulk_de_figure): every tested gene, and the top genes per sample
+    cols = [c for c in ("gene", "baseMean", "AveExpr", "log2FoldChange", "log2FC_shrunk", "pvalue", "padj")
+            if c in res.columns]
+    save_plot_data(res[cols], project, "de_full")
+    top_n = list(sig["gene"].head(p.get("heatmap_genes", 30)))
+    if len(top_n) >= 2:
+        lc_all = pd.DataFrame(adata.layers["log_cpm"] if "log_cpm" in adata.layers else
+                              np.log2(adata.layers["counts"] / adata.layers["counts"].sum(1, keepdims=True) * 1e6 + 1),
+                              index=adata.obs[p["sample_key"]].astype(str).values, columns=adata.var_names)[top_n]
+        order = adata.obs.assign(_s=adata.obs[p["sample_key"]].astype(str).values).sort_values(
+            p["condition_key"], kind="stable")["_s"].tolist()
+        z = ((lc_all - lc_all.mean()) / lc_all.std(ddof=1).replace(0, np.nan)).T[order]  # genes x samples, row z-score
+        save_plot_data(z.rename_axis("gene").reset_index(), project, "de_heatmap")
+        save_plot_data(pd.DataFrame({"sample": adata.obs[p["sample_key"]].astype(str).values,
+                                     "condition": adata.obs[p["condition_key"]].astype(str).values}),
+                       project, "de_samples")
 
 
 def subset(adata, p):

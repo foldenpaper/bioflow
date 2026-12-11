@@ -64,3 +64,17 @@ def test_deseq2_parts_hidden_batch_ihw_lrt():
     assert len(lrt) == g.n_vars and (lrt.padj.dropna() < 0.05).sum() >= 30
     with pytest.raises(ValueError, match="3 or more condition levels"):
         methods.run("bulk_deseq2", a, treated="IR", reference="Sham", parts={"lrt": True})
+
+
+def test_bulk_de_figure_panels(tmp_path):
+    """The DE big-card figure: P value histogram, MA, volcano, heatmap, dispersion (DESeq2 data)."""
+    from bioflow import recipes_bulk
+    from bioflow.project import init_project
+    proj = init_project("de_fig", tmp_path)
+    a = methods.run("bulk_qc_filter", toydata.make_bulk(n_per_group=4, n_background=300, seed=5), proj, dataset="toy")
+    methods.run("bulk_deseq2", a, proj, dataset="toy", treated="IR", reference="Sham")
+    pd_dir = proj / "results" / "figures" / "plot_data" / "toy"
+    for f in ("de_full", "de_heatmap", "de_samples", "dispersion"):
+        assert (pd_dir / f"{f}.csv").exists(), f
+    out = recipes_bulk.bulk_de_figure(proj, "toy")
+    assert out.with_suffix(".png").exists()

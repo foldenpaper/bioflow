@@ -389,11 +389,13 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
 
 
 def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", annotate=False,
-            annot=None, annot_data=None, annot_key="sample", kind=None):
+            annot=None, annot_data=None, annot_key="sample", kind=None, transpose=False, italic_cols=False):
     """Matrix heatmap (rows x columns from the CSV). Strict 1:1 square cells and style.json diverging palette.
     annot="condition" (with annot_data, a plot-data table that has annot_key and that column) draws a
     colour strip above the columns, coloured from the project's palette lock."""
     df = _matrix_df(load_plot_data(project, data))
+    if transpose:  # e.g. genes x samples stored, drawn samples x genes (a wide panel; strip on the rows)
+        df = df.T
     fig, ax, own = _start(ax, "single", 55)
     vals = df.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
     kind = kind or "diverging"
@@ -417,7 +419,9 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
                          edgecolors=border, linewidth=0.5)
     ax.set_aspect("equal")
     ax.invert_yaxis()
-    ax.set_xticks(np.arange(df.shape[1]) + 0.5, df.columns.astype(str), rotation=90)
+    ax.set_xticks(np.arange(df.shape[1]) + 0.5,
+                  [gene_label(c) for c in df.columns.astype(str)] if italic_cols else df.columns.astype(str),
+                  rotation=90)
     ax.set_yticks(np.arange(df.shape[0]) + 0.5, df.index.astype(str))
     ax.tick_params(length=0)
     for sp in ax.spines.values():
@@ -427,11 +431,18 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
         grp = meta.set_index(meta[annot_key].astype(str))[annot].astype(str)
         cats = list(dict.fromkeys(grp))
         pal = palette_lock(project, annot, cats)
-        for j, col in enumerate(df.columns.astype(str)):
-            if col in grp:
-                ax.add_patch(plt.Rectangle((j + 0.06, -0.62), 0.88, 0.42, color=pal[grp[col]], clip_on=False,
-                                           linewidth=0))
-        ax.set_ylim(df.shape[0], -0.7)
+        if transpose:
+            for i, row in enumerate(df.index.astype(str)):
+                if row in grp:
+                    ax.add_patch(plt.Rectangle((-0.62, i + 0.06), 0.42, 0.88, color=pal[grp[row]], clip_on=False,
+                                               linewidth=0))
+            ax.set_xlim(-0.7, df.shape[1])
+        else:
+            for j, col in enumerate(df.columns.astype(str)):
+                if col in grp:
+                    ax.add_patch(plt.Rectangle((j + 0.06, -0.62), 0.88, 0.42, color=pal[grp[col]], clip_on=False,
+                                               linewidth=0))
+            ax.set_ylim(df.shape[0], -0.7)
         for c in cats:
             ax.scatter([], [], marker="s", s=25, color=pal[c], label=c)
         ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=len(cats), frameon=False,
@@ -1779,4 +1790,38 @@ def sample_density(project, data, sample="sample", color="condition", ax=None, n
     ax.set_ylim(bottom=0)
     if cats and legend:
         ax.legend(frameon=False, loc="upper right", handlelength=1.2)
+    return _finish(fig, ax, own, project, name or data)
+
+
+def pvalue_hist(project, data, pvalue="pvalue", mean="baseMean", min_mean=1.0, bins=20, ax=None, name=None):
+    """Histogram of raw P values (DESeq2 vignette: genes with baseMean > 1, breaks 0:20/20). A flat floor with a
+    peak at 0 is healthy; a hump in the middle or a rise towards 1 points to a mis-specified model or batch."""
+    df = load_plot_data(project, data).dropna(subset=[pvalue])
+    if mean in df and min_mean is not None:
+        df = df[df[mean] > min_mean]
+    fig, ax, own = _start(ax, "single", 50)
+    ax.hist(df[pvalue], bins=np.linspace(0, 1, bins + 1), color=lock()["palettes"]["categorical"][0],
+            edgecolor=lock()["palettes"].get("grid_border", "#FFFFFF"), linewidth=0.3)
+    ax.set_xlim(0, 1)
+    ax.set_xlabel(r"$P$ value")
+    ax.set_ylabel("Genes")
+    return _finish(fig, ax, own, project, name or data)
+
+
+def dispersion(project, data, ax=None, name=None):
+    """DESeq2 plotDispEsts: gene-wise estimates, the fitted trend and the final (shrunken) dispersions
+    against the mean of normalized counts, both log scaled."""
+    df = load_plot_data(project, data)
+    df = df[(df["baseMean"] > 0) & (df["gene_est"] > 0)]
+    fig, ax, own = _start(ax, "single", 55)
+    cat = lock()["palettes"]["categorical"]
+    s = min(max(point_size(len(df), ax) * 2, 0.8), 4.0)
+    ax.scatter(df["baseMean"], df["gene_est"], s=s, color=plt.rcParams["axes.edgecolor"], linewidths=0,
+               alpha=0.5, label="Gene-wise", rasterized=len(df) > 5000)
+    ax.scatter(df["baseMean"], df["final"], s=s, color=cat[6 % len(cat)], linewidths=0, alpha=0.6,
+               label="Final", rasterized=len(df) > 5000)
+    o = df.sort_values("baseMean")
+    ax.plot(o["baseMean"], o["fitted"], color=cat[1], lw=lock()["lines"]["data_line_pt"] * 1.4, label="Fitted")
+    ax.set(xscale="log", yscale="log", xlabel="Mean of normalized counts", ylabel="Dispersion")
+    ax.legend(loc="upper right", markerscale=max(1.5, (9 / s) ** 0.5), handletextpad=0.1, frameon=False)
     return _finish(fig, ax, own, project, name or data)

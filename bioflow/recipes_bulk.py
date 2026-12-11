@@ -208,6 +208,43 @@ def bulk_qc_figure(project, ds: str, name: str | None = None) -> Path:
     return out
 
 
+def bulk_de_figure(project, ds: str, title: str | None = None, name: str | None = None) -> Path:
+    """The DE big card on one page: P value histogram, MA (shrunken LFC), volcano, dispersion estimates, top
+    genes heatmap and, when the three-method consensus ran, the method overlap. Panels keep their own proportions."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    full = pd.read_csv(pd_dir / "de_full.csv", nrows=1)
+    rows = ["ABC", "E" if has("de_heatmap") else "",
+            ("D" if has("dispersion") else "") + ("F" if has("de_method_overlap") else "")]
+    n_s = len(pd.read_csv(pd_dir / "de_samples.csv")) if has("de_samples") else 8
+    n_g = len(pd.read_csv(pd_dir / "de_heatmap.csv")) if has("de_heatmap") else 30
+    aspects = {"A": 1.25, "B": 1.25, "C": 1.0, "D": 1.3, "E": n_g / max(n_s, 1), "F": 1.6}
+    extra = {"A": (16, 12), "B": (16, 12), "C": (16, 12), "D": (16, 12), "E": (44, 18), "F": (16, 10)}
+    fig, ax = layout(";".join(r for r in rows if r), width="double", aspects=aspects, extra_mm=extra,
+                     max_row_mm=55)
+    plots.pvalue_hist(project, P + "de_full", ax=ax["A"])
+    eff = "log2FC_shrunk" if "log2FC_shrunk" in full else "log2FoldChange"
+    mean = "baseMean" if "baseMean" in full else "AveExpr"
+    plots.ma_plot(project, P + "de_full", mean=mean, effect=eff, ax=ax["B"])
+    ax["B"].set_ylabel(r"log$_2$ fold change" + (" (shrunken)" if eff == "log2FC_shrunk" else ""))
+    ax["B"].set_xlabel("Mean of normalized counts" if mean == "baseMean" else "Average log expression")
+    if mean == "AveExpr":
+        ax["B"].set_xscale("linear")
+    plots.volcano(project, P + "de_full", ax=ax["C"], title=title, label_top=10)
+    if "D" in ax:
+        plots.dispersion(project, P + "dispersion", ax=ax["D"])
+    if "E" in ax:
+        plots.heatmap(project, P + "de_heatmap", ax=ax["E"], center=0.0, label="z-score", transpose=True,
+                      italic_cols=True, annot="condition", annot_data=P + "de_samples" if has("de_samples") else None)
+    if "F" in ax:
+        plots.upset(project, P + "de_method_overlap", group="method", ax=ax["F"])
+    out = Path(project) / "results" / "figures" / (name or f"Figure_DE_{ds}")
+    save_figure(fig, out)
+    return out
+
+
 def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Path:
     from . import plots
 
