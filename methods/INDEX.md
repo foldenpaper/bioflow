@@ -15,6 +15,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | *`prot_qc_normalize` | verified | generic | proteomics | Proteomics intensity QC, valid-value filter and median normalization |
 | *`qc_mad_filtering` | verified | official (scanpy) | scRNA-seq, snRNA-seq | Adaptive MAD-based cell QC |
 | `ambient_decontx` | contract | wrapper (R decontX) | scRNA-seq, snRNA-seq | Bayesian ambient RNA decontamination with decontX |
+| `bulk_batch_correction` | contract | wrapper (R sva ComBat_seq, variancePartition fitExtractVarPartModel, DESeq2 varianceStabilizingTransformation / plotPCA) | bulk | Batch effect in bulk RNA-seq (ComBat-seq corrected counts, variance partition, PCA before and after) (parts: combat_seq, variance_partition, pca) |
 | `cell_calling_emptydrops` | contract | wrapper (R DropletUtils) | scRNA-seq, snRNA-seq | EmptyDrops raw droplet cell calling |
 | `doublet_scdblfinder` | contract | wrapper (R scDblFinder) | scRNA-seq, snRNA-seq | scDblFinder per-sample doublet detection |
 | `doublet_scrublet` | contract | official (scanpy pp.scrublet) | scRNA-seq, snRNA-seq | Scrublet doublet detection per sample |

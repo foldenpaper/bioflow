@@ -603,3 +603,35 @@ def bulk_prognostic_figure(project, ds: str, name: str | None = None, unit: str 
     out = Path(project) / "results" / "figures" / (name or f"Figure_prognostic_{ds}")
     save_figure(fig, out)
     return out
+
+
+def bulk_batch_figure(project, ds: str, name: str | None = None) -> Path:
+    """Batch-effect figure from plot_data only: PCA before and after ComBat-seq (colour = condition, shape = batch)
+    and the variance-partition fractions per variable before and after. Missing parts are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("batch_varpart") and not has("batch_pca_before"):
+        raise FileNotFoundError(f"no batch_varpart / batch_pca plot data under {pd_dir}")
+    row1 = ("A" if has("batch_pca_before") else "") + ("B" if has("batch_pca_after") else "")
+    row2 = "C" if has("batch_varpart") else ""
+    rows = [r for r in (row1, row2) if r]
+    aspects = {"A": 1.0, "B": 1.0, "C": 3.6}
+    extra = {"A": (40, 16), "B": (40, 16), "C": (36, 16)}
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=60)
+    bk = "batch"
+    for k, d, t in (("A", "before", "Before correction"), ("B", "after", "After ComBat-seq")):
+        if k in ax:
+            plots.pca(project, P + f"batch_pca_{d}", color="condition", shape=bk, ax=ax[k], title=t)
+    if "C" in ax:
+        vp = pd.read_csv(pd_dir / "batch_varpart.csv")
+        vs = [v for v in dict.fromkeys(vp["variable"].astype(str)) if v != "Residuals"]
+        first = [v for v in ("condition", "batch") if v in vs]   # condition, batch, covariates, residuals
+        order = first + [v for v in vs if v not in first] + ["Residuals"]
+        plots.group_boxes(project, P + "batch_varpart", feature="variable", group="data", value="fraction",
+                          zscore=False, ax=ax["C"], ylabel="Fraction of variance", order=order,
+                          title="Variance partition (per gene)")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_batch_{ds}")
+    save_figure(fig, out)
+    return out

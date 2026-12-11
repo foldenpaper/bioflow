@@ -314,6 +314,40 @@ DATASETS["survival_pbc"] = survival_pbc
 DATASETS["survival_lung"] = survival_lung
 
 
+def _batch_example(which: str):
+    import anndata as ad
+    res = _rscript("ref_data_batch.R", {"which": which}, ("sva",) if which == "combatseq" else ("variancePartition",))
+    x, obs = res["tables"]["x"], res["tables"]["obs"]
+    x.index = [str(i) for i in x.index]
+    obs.index = [str(i) for i in obs.index]
+    lev = res["tables"].get("levels")
+    if lev is not None:
+        for v, d in lev.groupby("variable", sort=False):
+            obs[v] = pd.Categorical(obs[v].astype(str), categories=d["level"].astype(str).tolist())
+    a = ad.AnnData(x.reindex(obs.index).to_numpy(dtype=float), obs=obs)
+    a.var_names = [str(c) for c in x.columns]
+    if which == "combatseq":
+        a.layers["counts"] = a.X.copy()
+        a.layers["vst"] = np.log2(a.X + 1.0)   # only for the PCA / variance parts, not compared
+    else:
+        a.layers["vst"] = a.X.copy()
+    return a
+
+
+def combatseq_example():
+    """sva ComBat_seq help example (seeded): 8 samples x 50 genes of counts, obs batch 1 / 2, condition 0 / 1."""
+    return _batch_example("combatseq")
+
+
+def varpart_example():
+    """variancePartition varPartData: 100 samples x 200 genes (layer vst), obs Age, Individual, Tissue, Batch."""
+    return _batch_example("varpart")
+
+
+DATASETS["combatseq_example"] = combatseq_example
+DATASETS["varpart_example"] = varpart_example
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 
@@ -414,6 +448,26 @@ def pm_toy(n: int = 200, n_genes: int = 40, seed: int = 11, events: int | None =
     return a
 
 
+def batch_toy(n_per_cell: int = 3, seed: int = 5, n_background: int = 300):
+    """Toy bulk counts with a real batch effect: 2 conditions x 2 batches x n_per_cell samples (balanced); batch B2
+    multiplies every gene by one fixed factor exp(N(0, 0.5)) (the same for all B2 samples), on top of the planted
+    IR genes of toydata.make_bulk. (make_bulk(batches=True) draws a new factor per sample, which is noise, not a
+    batch.) Returns the bulk_qc_filter output (layers counts, vst)."""
+    from . import methods, toydata
+    a = toydata.make_bulk(n_per_group=2 * n_per_cell, n_background=n_background, seed=seed)
+    rng = np.random.default_rng(seed + 100)
+    shift = np.exp(rng.normal(0.0, 0.5, a.n_vars))
+    batch = np.array([f"B{1 + (i % 2)}" for i in range(a.n_obs)])
+    X = np.asarray(a.X, dtype=float)
+    r = 1 / 0.04
+    for i in np.flatnonzero(batch == "B2"):   # redraw B2 counts around the shifted means
+        mu = X[i] * shift
+        X[i] = rng.negative_binomial(r, r / (r + mu))
+    a.X = X.astype(np.float32)
+    a.obs["batch"] = pd.Categorical(batch)
+    return methods.run("bulk_qc_filter", a, None)
+
+
 def toy(name: str):
     """Toy fixtures named in verify.yaml that bioflow.verify_official._toy does not know."""
     from . import methods
@@ -428,6 +482,8 @@ def toy(name: str):
         return ml_toy()
     if name == "pm_toy":
         return pm_toy()
+    if name == "batch_toy":
+        return batch_toy()
     if name == "immune_tpm":
         from .bench_cases_bulk import _immune_toy
         return _immune_toy(n=8)[0]
@@ -652,6 +708,16 @@ def ours_table(kind: str, out) -> pd.DataFrame:
                                                           value_name="fraction")
         long.index = long["sample"].astype(str) + "|" + long["cell_type"].astype(str)
         return long
+    if kind == "combatseq_counts":
+        M = pd.DataFrame(out.layers["counts_combatseq"], index=out.obs_names.astype(str),
+                         columns=out.var_names.astype(str))
+        long = M.T.stack()
+        return pd.DataFrame({"count": long.to_numpy()}, index=[f"{g}|{s_}" for g, s_ in long.index])
+    if kind == "batch_varpart":
+        v = out.uns["batch_varpart"]
+        v = v[v["data"] == "before"]
+        return pd.DataFrame({"fraction": v["fraction"].to_numpy()},
+                            index=(v["gene"].astype(str) + "|" + v["variable"].astype(str)).to_numpy())
     if kind == "pm_lasso":
         return out.uns[kind].set_index("gene")
     if kind in ("pm_cph", "pm_timeroc", "pm_nomogram_points", "pm_calibration"):

@@ -1,0 +1,64 @@
+{
+ "card": "bulk_batch_correction",
+ "latest": {
+  "batch_planted_shift": {
+   "case": "batch_planted_shift",
+   "tier": "toy",
+   "why": "toy bulk counts with two balanced batches (batch 2 shifted per gene) and planted IR genes; after ComBat-seq the median batch fraction must drop by at least half, and the planted genes must keep a condition fraction of at least 0.3",
+   "metrics": {
+    "batch_fraction_ratio": {
+     "value": 0.0,
+     "rule": "<= 0.5",
+     "ok": true
+    },
+    "planted_condition_fraction": {
+     "value": 0.7978,
+     "rule": ">= 0.3",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 39.9,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-11T15:42:45+00:00"
+  },
+  "batch_refuses_confounded": {
+   "case": "batch_refuses_confounded",
+   "tier": "trap",
+   "why": "each batch holds one condition (confounded design); the card must refuse",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 13.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-11T15:42:45+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-11T15:42:45+00:00",
+   "bioflow": "0.69.0",
+   "commit": "b2cdfdd690736141b7c2722af17cd99df4767128",
+   "cases": {
+    "batch_planted_shift": "pass",
+    "batch_refuses_confounded": "pass"
+   }
+  },
+  {
+   "date": "2026-12-11T15:40:05+00:00",
+   "bioflow": "0.69.0",
+   "commit": "b2cdfdd690736141b7c2722af17cd99df4767128",
+   "cases": {
+    "batch_planted_shift": "fail",
+    "batch_refuses_confounded": "pass"
+   }
+  }
+ ]
+}
