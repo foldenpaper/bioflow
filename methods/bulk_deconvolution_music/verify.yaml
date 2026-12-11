@@ -1,0 +1,26 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+package: MuSiC (GitHub xuranw/MuSiC, GPL-3)
+table: deconvolution
+calls:
+  r:
+    - {call: MuSiC::music_prop}
+allow: []
+paradigm: []
+toy:
+  data: bulk_filtered
+  params: {reference: TOY_SC_REFERENCE}
+reference:
+  - id: music_tutorial_gse50244
+    why: >
+      MuSiC tutorial "Estimation of cell type proportions": GSE50244 bulk islets (89 samples) on the EMTAB-5061
+      healthy reference with select.ct alpha, beta, delta, gamma, acinar, ductal; the card must give the
+      tutorial's Est.prop.weighted
+    dataset: music_gse50244
+    input: music_files
+    ours: fractions_long
+    params: {reference: _ref_reference, cell_types: [alpha, beta, delta, gamma, acinar, ductal], exclude: []}
+    script: ref_music.R
+    r_packages: [MuSiC, Biobase, SingleCellExperiment]
+    checks:
+      - {ours: fraction, ref: fraction, metric: max_abs_diff, tol: 0.000001}
+      - {ours: fraction, ref: fraction, metric: same_rows, tol: 1}

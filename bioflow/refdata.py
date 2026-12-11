@@ -137,6 +137,48 @@ def xcell_sdy420():
 DATASETS["xcell_sdy420"] = xcell_sdy420
 
 
+MUSIC = "https://raw.githubusercontent.com/xuranw/MuSiC/0f8e5aa71d6fe76d346c913a823b9f1e6d6bb800/data/"
+MUSIC_SHA = {"GSE50244bulkeset.rds": "f69d2da109da630e0654b736bbe5ddaa1bb834288901d087ffedf9b3165c2db3",
+             "EMTABsce_healthy.rds": "83e28865bb11e322d198fb10a3486f3644f17a2c09ad16f327d88a43ed11e94e"}
+
+
+def music_gse50244():
+    """MuSiC tutorial 'Estimation of cell type proportions': GSE50244 bulk human islets (89 samples, read counts,
+    HbA1c in obs) and the EMTAB-5061 healthy single-cell reference (1097 cells, 6 donors) in uns['_ref_reference']."""
+    import tempfile
+
+    import anndata as ad
+    import scipy.io
+    from scipy import sparse
+    fb = _fetch("music_GSE50244bulkeset.rds", MUSIC + "GSE50244bulkeset.rds", MUSIC_SHA["GSE50244bulkeset.rds"])
+    fs = _fetch("music_EMTABsce_healthy.rds", MUSIC + "EMTABsce_healthy.rds", MUSIC_SHA["EMTABsce_healthy.rds"])
+    with tempfile.TemporaryDirectory(prefix="bioflow_music_") as tmp:
+        mtx = str(Path(tmp) / "sc.mtx")
+        res = _rscript("ref_data_music.R", {"bulk": str(fb), "sc": str(fs), "sc_mtx": mtx},
+                       packages=("Biobase", "SingleCellExperiment"))
+        sc = sparse.csr_matrix(scipy.io.mmread(mtx).T)
+    bulk = res["tables"]["bulk"]
+    pheno = res["tables"]["pheno"]
+    samples = [str(c) for c in bulk.columns]
+    obs = pd.DataFrame({"sample": samples, "condition": "all"}, index=samples)
+    obs["hba1c"] = pd.to_numeric(pheno.reindex(samples)["hba1c"], errors="coerce").to_numpy()
+    a = ad.AnnData(bulk.T.to_numpy(dtype=float), obs=obs)
+    a.var_names = bulk.index.astype(str)
+    a.layers["counts"] = a.X.copy()
+    cells = res["tables"]["cells"]
+    ref = ad.AnnData(sc, obs=pd.DataFrame({"cell_type": cells["cell_type"].astype(str).to_numpy(),
+                                           "sample": cells["sample"].astype(str).to_numpy()},
+                                          index=cells.index.astype(str)))
+    ref.var_names = res["tables"]["genes"]["gene"].astype(str).to_numpy()
+    ref.layers["counts"] = ref.X.copy()
+    a.uns["_ref_reference"] = ref
+    a.uns["music_files"] = {"bulk": str(fb), "sc": str(fs)}
+    return a
+
+
+DATASETS["music_gse50244"] = music_gse50244
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 
@@ -237,6 +279,8 @@ def ref_inputs(kind: str, ref: dict, a_in, out) -> dict:
         return {"values": pd.DataFrame(np.asarray(X, dtype=float), index=a_in.obs_names.astype(str),
                                        columns=a_in.var_names.astype(str)),
                 "sets": charoentong_immune_sets()[["set", "gene"]]}
+    if kind == "music_files":  # the tutorial's own files (pinned copies the dataset fetched)
+        return {"files": a_in.uns["music_files"]}
     raise KeyError(f"unknown reference input {kind}")
 
 
@@ -395,4 +439,10 @@ def ours_table(kind: str, out) -> pd.DataFrame:
     if kind == "ora_up":      # the up-regulated hits' table, one row per set
         t = out.uns["ora"]
         return t[t["direction"] == "up"].set_index("set")
+    if kind == "fractions_long":  # obsm cell_fractions -> one row per sample|cell_type
+        F = out.obsm["cell_fractions"]
+        long = F.rename_axis("sample").reset_index().melt(id_vars="sample", var_name="cell_type",
+                                                          value_name="fraction")
+        long.index = long["sample"].astype(str) + "|" + long["cell_type"].astype(str)
+        return long
     raise KeyError(f"unknown ours table {kind}")

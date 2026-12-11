@@ -793,6 +793,11 @@ def _toy_params(toy: dict) -> dict:
     for k, v in list(p.items()):
         if v == "BULK_SETS":
             p[k] = toydata.BULK_SETS
+        if v == "TOY_SC_REFERENCE":  # multi-subject annotated single-cell reference (deconvolution cards)
+            ref = toydata.make_sc(cells_per_sample=80)
+            ref.obs["cell_type"] = ref.obs["true_cell_type"]
+            ref.layers["counts"] = ref.X.copy()
+            p[k] = ref
     return p
 
 
@@ -1083,8 +1088,8 @@ def reference_check(card_id: str, spec: dict | None = None, only: str | None = N
                     a.X = np.asarray(a.layers[ref["values_layer"]], dtype=float)
                 params = dict(ref.get("params") or {})
                 for k_, v_ in list(params.items()):
-                    if v_ == "_ref_gene_sets":
-                        params[k_] = a.uns["_ref_gene_sets"]
+                    if isinstance(v_, str) and v_.startswith("_ref_") and v_ in a.uns:  # e.g. _ref_gene_sets
+                        params[k_] = a.uns[v_]
                 a_in = a.copy()
                 res_card = methods.run(card_id, a, None, **params)
                 if ref.get("judge"):  # known-answer check in Python (bioflow/refdata.py), no R script

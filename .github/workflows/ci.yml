@@ -51,6 +51,10 @@ jobs:
           sudo Rscript -e 'install.packages(c("pracma", "quadprog", "GSEABase"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org"))'
           git clone -q https://github.com/dviraran/xCell && git -C xCell checkout -q 20e2919eefd37e15af35f29f4944e30697098a28
           sudo R CMD INSTALL --no-build-vignettes xCell
+          # MuSiC (GPL-3, GitHub only): needs TOAST (Bioconductor) and MCMCpack (CRAN)
+          sudo Rscript -e 'install.packages(c("MCMCpack", "nnls", "ggplot2", "TOAST", "SingleCellExperiment", "Biobase"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org"))'
+          git clone -q https://github.com/xuranw/MuSiC && git -C MuSiC checkout -q f21fe67f5670d5e9fca0ad7550abaae3423eb59c
+          sudo R CMD INSTALL --no-build-vignettes MuSiC
       # STRING v12 network files (~100 MB per species) and pinned public fixtures, reused between runs
       - uses: actions/cache@v4
         with:
