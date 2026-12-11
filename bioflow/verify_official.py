@@ -899,7 +899,38 @@ def _airway():
     obs = res["tables"]["samples"].astype(str)
     obs["sample"] = obs.index.astype(str)
     obs = obs.rename(columns={"dex": "condition"})
-    return ad.AnnData(cnt.T.astype(float).loc[obs.index], obs=obs[["sample", "condition", "cell"]])
+    a = ad.AnnData(cnt.T.astype(float).loc[obs.index], obs=obs[["sample", "condition", "cell"]])
+    genes = res["tables"].get("genes")
+    if genes is not None:  # seqnames of each gene from rowRanges(airway)
+        a.var["chromosome"] = genes["chromosome"].reindex(a.var_names.astype(str)).astype(str).to_numpy()
+    return a
+
+
+GSE120279 = "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE120279&format=file"
+GSE120279_SHA = "f1d1b0a4c75b2c5f9a5f9c79a4af29e8d7724bcb0acf2ddae58591c374445bf6"
+
+
+def _gse120279():
+    """Chen et al. 2020's outlier data set: EGL of 6 wild-type and 6 SnoN knockout mice, HTSeq counts from GEO."""
+    import gzip
+    import io
+    import tarfile
+
+    import anndata as ad
+    import pandas as pd
+
+    from .bench_cases import _fetch_public_bench
+    tar = _fetch_public_bench("GSE120279_RAW.tar", GSE120279, GSE120279_SHA)
+    cols = {}
+    with tarfile.open(tar) as tf:
+        for m in sorted(tf.getmembers(), key=lambda m: m.name):
+            name = m.name.split("_")[1]  # GSM..._WT1_ACTTGA_WT_EGL_5.HTseq_out.txt.gz -> WT1
+            raw = gzip.decompress(tf.extractfile(m).read()).decode()
+            s = pd.read_csv(io.StringIO(raw), sep="\t", header=None, index_col=0)[1]
+            cols[name] = s[~s.index.astype(str).str.startswith("__")]
+    cnt = pd.DataFrame(cols)
+    obs = pd.DataFrame({"sample": cnt.columns, "condition": [c[:2] for c in cnt.columns]}, index=cnt.columns)
+    return ad.AnnData(cnt.T.astype(float), obs=obs)
 
 
 def _fgsea_example():
@@ -915,7 +946,7 @@ def _fgsea_example():
     return a
 
 
-DATASETS = {"pasilla": _pasilla, "airway": _airway, "fgsea_example": _fgsea_example}
+DATASETS = {"pasilla": _pasilla, "airway": _airway, "fgsea_example": _fgsea_example, "gse120279": _gse120279}
 DATASET_R = {"airway": ("airway", "SummarizedExperiment"), "fgsea_example": ("fgsea",)}
 
 
@@ -935,8 +966,12 @@ def _ref_inputs(ref: dict, a_in, out):
     M = _counts_matrix(a_in) if kind == "counts" else _matrix(a_in)
     samples = a_in.obs.copy()
     samples.index = a_in.obs_names.astype(str)
-    return {kind: rcall.matrix(M.T, a_in.var_names.astype(str), samples.index, dense=True),
-            "samples": samples.astype(str)}
+    res = {kind: rcall.matrix(M.T, a_in.var_names.astype(str), samples.index, dense=True),
+           "samples": samples.astype(str)}
+    if "chromosome" in a_in.var:  # gene annotation for references that select genes by chromosome
+        res["genes"] = pd.DataFrame({"gene": a_in.var_names.astype(str),
+                                     "chromosome": a_in.var["chromosome"].astype(str).to_numpy()})
+    return res
 
 
 def _ours_table(ref: dict, out):
@@ -946,6 +981,8 @@ def _ours_table(ref: dict, out):
         t = next(iter(t.values()))
     if ref.get("table") == "obsm:X_pca":
         return pd.DataFrame(out.obsm["X_pca"][:, :2], index=out.obs_names.astype(str), columns=["PC1", "PC2"])
+    if ref.get("table") == "obs":
+        return out.obs.set_axis(out.obs_names.astype(str))
     if ref.get("table") == "var_names":
         return pd.DataFrame({"kept": True}, index=out.var_names.astype(str))
     return t.set_index(ref.get("key", "gene")) if ref.get("key", "gene") in t else t

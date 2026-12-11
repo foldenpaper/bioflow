@@ -1,0 +1,178 @@
+{
+  "version": "1.0",
+  "name": "okabe_ito",
+  "note": "Colour-blind safe preset built on the Okabe-Ito palette (Okabe & Ito 2008); same typography as style.json.",
+  "changelog": [
+    "1.0 (2026-12-10): colour preset; fonts, lines, markers and layout identical to style.json, only palettes differ."
+  ],
+  "fonts": {
+    "family": [
+      "Arial",
+      "Liberation Sans",
+      "Helvetica"
+    ],
+    "forbidden": [
+      "DejaVu Sans"
+    ],
+    "size_pt": {
+      "base": 8,
+      "title": 8,
+      "label": 8,
+      "tick": 8,
+      "legend": 8,
+      "annotation": 8,
+      "panel_letter": 8
+    },
+    "min_pt": 8,
+    "title_weight": "normal",
+    "italic_genes": false,
+    "forbid_bold": true
+  },
+  "lines": {
+    "axis_width_pt": 0.6,
+    "tick_length_pt": 2.5,
+    "tick_width_pt": 0.6,
+    "data_line_pt": 0.9,
+    "reference_line_pt": 0.5,
+    "reference_line_color": "#9E9E9E",
+    "min_width_pt": 0.25
+  },
+  "markers": {
+    "scatter_size_by_n": [
+      [
+        1000,
+        5
+      ],
+      [
+        5000,
+        2
+      ],
+      [
+        20000,
+        0.6
+      ],
+      [
+        100000,
+        0.25
+      ],
+      [
+        1000000000000.0,
+        0.1
+      ]
+    ],
+    "strip_size": 9,
+    "edge": false,
+    "scatter_alpha_by_n": [
+      [
+        5000,
+        1.0
+      ],
+      [
+        20000,
+        0.85
+      ],
+      [
+        100000,
+        0.7
+      ],
+      [
+        1000000000000.0,
+        0.5
+      ]
+    ],
+    "reference_panel_mm": [
+      60,
+      60
+    ]
+  },
+  "layout": {
+    "panel_letters": "lower",
+    "panel_letter_weight": "normal",
+    "panel_letter_offset_mm": [
+      -4,
+      2
+    ],
+    "wspace_mm": 9,
+    "hspace_mm": 10,
+    "margin_mm": 2
+  },
+  "export": {
+    "formats": [
+      "pdf",
+      "png"
+    ],
+    "dpi": 300,
+    "rasterize_points_over": 15000,
+    "transparent": false
+  },
+  "figure_width_mm": {
+    "single": 89,
+    "one_and_half": 120,
+    "double": 183
+  },
+  "max_height_mm": 247,
+  "palettes": {
+    "categorical": [
+      "#0072B2",
+      "#E69F00",
+      "#009E73",
+      "#CC79A7",
+      "#56B4E9",
+      "#D55E00",
+      "#F0E442",
+      "#000000",
+      "#999999",
+      "#004C77",
+      "#9A6A00",
+      "#006A4D",
+      "#8A4F70",
+      "#3A7A9E",
+      "#8F3F00",
+      "#A39A2D"
+    ],
+    "condition": {
+      "Sham": "#999999",
+      "Control": "#999999",
+      "WT": "#999999",
+      "IR": "#D55E00",
+      "Treatment": "#0072B2",
+      "KO": "#E69F00"
+    },
+    "regulation": {
+      "Up": "#D55E00",
+      "Down": "#0072B2",
+      "NS": "#D0D0D0"
+    },
+    "diverging": [
+      "#0072B2",
+      "#7FB8D8",
+      "#F2F2F2",
+      "#F0B27F",
+      "#D55E00"
+    ],
+    "sequential": [
+      "#F2F2F2",
+      "#BFD9EA",
+      "#6FAED4",
+      "#2C7FB8",
+      "#004C77"
+    ],
+    "dotplot_sequential": [
+      "#FFFFFF",
+      "#FDE5C8",
+      "#F5B266",
+      "#E07B12",
+      "#B35400"
+    ],
+    "sequential_warm": [
+      "#F2F2F2",
+      "#F6D7B0",
+      "#EBA65E",
+      "#D55E00",
+      "#8F3F00"
+    ],
+    "na": "#D9D9D9",
+    "grid_border": "#FFFFFF",
+    "empty_group": "#EFEFEF"
+  }
+}

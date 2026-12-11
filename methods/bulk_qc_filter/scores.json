@@ -4,7 +4,7 @@
   "bulk_outlier_sample": {
    "case": "bulk_outlier_sample",
    "tier": "trap",
-   "why": "one Sham sample has a scrambled profile; QC must flag it and no other sample",
+   "why": "one Sham sample has a scrambled profile; robust PCA must flag it and no other sample",
    "metrics": {
     "outlier_flagged": {
      "value": 1.0,
@@ -18,13 +18,45 @@
     }
    },
    "ok": true,
-   "seconds": 10.4,
+   "seconds": 12.9,
    "error": "",
    "skipped": "",
-   "date": "2026-12-09T15:24:57+00:00"
+   "date": "2026-12-10T14:42:48+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-10T14:42:48+00:00",
+   "bioflow": "0.60.0",
+   "commit": "2e4eeeafc4970ddaa1dd7a40a7f9b246c998c03a",
+   "cases": {
+    "bulk_outlier_sample": "pass"
+   }
+  },
+  {
+   "date": "2026-12-10T14:05:11+00:00",
+   "bioflow": "0.60.0",
+   "commit": "da41bfc03eebe5fa0324bb4f9e762f37a0194859",
+   "cases": {
+    "bulk_outlier_sample": "pass"
+   }
+  },
+  {
+   "date": "2026-12-10T13:32:46+00:00",
+   "bioflow": "0.60.0",
+   "commit": "b1b7f7e098b65394313576904224ab439b10a8ae",
+   "cases": {
+    "bulk_outlier_sample": "pass"
+   }
+  },
+  {
+   "date": "2026-12-10T08:25:57+00:00",
+   "bioflow": "0.59.0",
+   "commit": "f164c118d97592a0aa4cf9afb88678ae880abf0d",
+   "cases": {
+    "bulk_outlier_sample": "pass"
+   }
+  },
   {
    "date": "2026-12-09T15:24:57+00:00",
    "bioflow": "0.57.0",

@@ -47,7 +47,7 @@ shows what earlier projects used. Every small part calls its official package (`
 
 **01_qc_preprocessing**: QC, ambient RNA, doublets, normalization
 
-- *`bulk_qc_filter` (verified, wrapper): Bulk RNA-seq sample QC, expression filter and PCA. Use when: Every bulk RNA-seq count matrix (samples x genes, raw integer counts) before differential expression. Parts: depth, filter, pca, correlation, rpca_outlier (off), mito.
+- *`bulk_qc_filter` (verified, wrapper): Bulk RNA-seq sample QC, expression filter and PCA. Use when: Every bulk RNA-seq count matrix (samples x genes, raw integer counts) before differential expression. Parts: depth, filter, pca, correlation, embedding, rpca_outlier (off), mito.
 
 **04_differential**: Condition-level differential expression and composition
 

@@ -220,8 +220,9 @@ def gene_label(gene: str) -> str:
 
 # ---------------- multi-panel layout ----------------
 
-def layout(mosaic: str, width: str = "double", height_mm: float = 120,
-           width_ratios=None, height_ratios=None, letters: bool = True, rows: str = "independent"):
+def layout(mosaic: str, width: str = "double", height_mm: float | None = 120,
+           width_ratios=None, height_ratios=None, letters: bool = True, rows: str = "independent",
+           aspects: dict | None = None, extra_mm: dict | None = None, max_row_mm: float = 75):
     """Create a journal-sized multi-panel figure.
 
     mosaic uses one character per panel and ';' between rows, e.g. "AAB;CDE".
@@ -230,6 +231,13 @@ def layout(mosaic: str, width: str = "double", height_mm: float = 120,
     labels in one row (a dot plot) does not push the margins of panels in other rows;
     width_ratios may then be a list per row. rows="shared" keeps one column grid for all
     rows (use when panels must line up vertically).
+
+    aspects={"A": 1.0, "B": 1.6, ...} (data-area width / height) keeps every panel in its own
+    proportions instead of stretching panels to fill a row: each row gets the height its panels
+    need, a row that cannot fill the page width is left short (white space on the right), and
+    each axes keeps the ratio through set_box_aspect. extra_mm gives a panel's room outside the
+    data area for labels, legends and colorbars (default 16 mm across, 14 mm up and down).
+    height_mm=None (or any value when aspects are given) is then computed from the rows.
     Spacing is solved by matplotlib's constrained layout (legends and colorbars included);
     letters are placed at save time, left of each panel's outermost label.
     Returns (fig, axes_dict).
@@ -237,8 +245,32 @@ def layout(mosaic: str, width: str = "double", height_mm: float = 120,
     apply_style()
     L = lock()
     lay = L["layout"]
-    w_in, h_in = fig_size(width, height_mm)
     row_specs = mosaic.split(";")
+    page_mm = L["figure_width_mm"][width]
+    if aspects:
+        rows = "independent"
+        extra = {k: (v if isinstance(v, (list, tuple)) else (v, 14)) for k, v in (extra_mm or {}).items()}
+        heights, ratios, specs = [], [], []
+        for r in row_specs:
+            chars = [c for c in r if c != "."]
+            ex = [extra.get(c, (16, 14)) for c in chars]
+            asp = [float(aspects.get(c, 1.3)) for c in chars]
+            free = page_mm - sum(e[0] for e in ex) - lay["wspace_mm"] * max(len(chars) - 1, 0)
+            h = min(max_row_mm, free / sum(asp))  # data-area height of this row
+            ws = [a * h + e[0] for a, e in zip(asp, ex)]
+            left = page_mm - sum(ws) - lay["wspace_mm"] * max(len(chars) - 1, 0)
+            spec = list(chars)
+            if left > 4:  # keep proportions: leave the rest of the row empty instead of stretching
+                spec.append(".")
+                ws.append(left)
+            ratios.append(ws)
+            specs.append("".join(spec))
+            heights.append(h + max(e[1] for e in ex))
+        row_specs = specs
+        width_ratios, height_ratios = ratios, heights
+        height_mm = sum(heights) + lay["hspace_mm"] * (len(heights) - 1)
+    height_mm = height_mm or 120
+    w_in, h_in = fig_size(width, height_mm)
     pad = dict(w_pad=lay["margin_mm"] * MM, h_pad=lay["margin_mm"] * MM,
                wspace=lay["wspace_mm"] / L["figure_width_mm"][width])
     if rows == "independent" and len(row_specs) > 1:
@@ -255,10 +287,17 @@ def layout(mosaic: str, width: str = "double", height_mm: float = 120,
                 wr = None
             axd.update(sf.subplot_mosaic([list(r)], empty_sentinel=".", width_ratios=wr))
     else:
+        if width_ratios is not None and len(width_ratios) and isinstance(width_ratios[0], (list, tuple)):
+            width_ratios = width_ratios[0]
         fig, axd = mpl.pyplot.subplot_mosaic(
             [list(r) for r in row_specs], figsize=(w_in, h_in), empty_sentinel=".",
             width_ratios=width_ratios, height_ratios=height_ratios, layout="constrained")
         fig.get_layout_engine().set(**pad, hspace=lay["hspace_mm"] / height_mm)
+    if aspects:
+        for k, a in aspects.items():
+            if k in axd and a:
+                axd[k].set_box_aspect(1 / float(a))
+                axd[k]._bioflow_aspect = float(a)
     order = []
     for ch in "".join(row_specs):
         if ch not in order and ch != ".":
@@ -521,9 +560,14 @@ def save_figure(
             jobs.pop(0)()
     if check:
         issues = check_figure(fig)
+        used, wanted = _font(), lock()["fonts"]["family"][0]
+        if used != wanted:  # metric-compatible fallback: same layout, different letter shapes
+            print(f"[figure check] {stem.name}: font fallback - {wanted} is not installed here, the figure "
+                  f"uses {used}; re-render where {wanted} is installed before judging the look")
         stem.with_suffix(".check.json").write_text(
             json.dumps({
                 "figure": stem.name,
+                "font": used,
                 "panels": [t.get_text() for t in fig.texts if t.get_gid() == "panel_letter"],
                 "style_version": lock()["version"],
                 "ok": not [x for x in issues if not x.startswith("note:")],
@@ -597,15 +641,18 @@ def load_plot_data(project, name: str):
 def palette_lock(project, key: str, categories, refresh: bool = False) -> dict:
     """Stable colors for a categorical variable across every figure of a project.
 
-    Stored in <project>/palette_lock.json. Existing categories keep their color; new ones
-    get the next unused color from style.json (keys that match a named palette in
-    style.json, e.g. 'condition' or 'regulation', use it first). refresh=True drops the
-    stored colors for this key, e.g. after style.json changed.
+    Stored in <project>/palette_lock.json, always in terms of the default style.json: existing
+    categories keep their color; new ones get the next unused color from style.json (keys that match
+    a named palette in style.json, e.g. 'condition' or 'regulation', use it first). refresh=True drops
+    the stored colors for this key, e.g. after style.json changed. Under another style preset
+    (use_style, `bioflow report fig style`) each stored colour moves to the same slot of that preset, so a
+    category keeps one colour within a preset and switching presets needs no recompute; colours the
+    user picked by hand (not a slot of style.json) stay as they are.
     """
     path = Path(project) / "palette_lock.json"
     lockd = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     current = {} if refresh else lockd.get(key, {})
-    P = lock()["palettes"]
+    P = _read_style(LOCK, LOCK.stat().st_mtime_ns)["palettes"]
     preferred = P[key] if isinstance(P.get(key), dict) else {}
     used = set(current.values())
     pool = [c for c in P["categorical"] if c not in used]
@@ -624,7 +671,49 @@ def palette_lock(project, key: str, categories, refresh: bool = False) -> dict:
             pool.remove(color)
     lockd[key] = current
     path.write_text(json.dumps(lockd, indent=2, ensure_ascii=False), encoding="utf-8")
-    return current
+    return _translate_palette(key, current, P, lock()["palettes"])
+
+
+def _translate_palette(key: str, colors: dict, base: dict, active: dict) -> dict:
+    """Map colours locked under the default style to the same slots of the active preset."""
+    if active is base or active == base:
+        return dict(colors)
+    named0 = base.get(key) if isinstance(base.get(key), dict) else {}
+    named1 = active.get(key) if isinstance(active.get(key), dict) else {}
+    cat0 = [c.upper() for c in base["categorical"]]
+    out = {}
+    for cat, col in colors.items():
+        if named0.get(cat, "").upper() == str(col).upper() and cat in named1:
+            out[cat] = named1[cat]
+        elif str(col).upper() in cat0 and cat0.index(str(col).upper()) < len(active["categorical"]):
+            out[cat] = active["categorical"][cat0.index(str(col).upper())]
+        else:
+            out[cat] = col
+    return out
+
+
+STYLE_CHOICE = "figure_style.txt"
+
+
+def project_style(project) -> str | None:
+    """The colour preset chosen for a project (`bioflow report fig style`), or None for style.json."""
+    f = Path(project) / STYLE_CHOICE
+    if not f.is_file():
+        return None
+    name = f.read_text(encoding="utf-8").strip()
+    return None if name in ("", "default") else name
+
+
+def set_project_style(project, name: str | None) -> str:
+    """Choose the colour preset for every later figure of a project; None or 'default' resets."""
+    name = (name or "default").strip()
+    resolve_style_path(name)  # unknown presets raise
+    f = Path(project) / STYLE_CHOICE
+    if name == "default":
+        f.unlink(missing_ok=True)
+    else:
+        f.write_text(name + "\n", encoding="utf-8")
+    return name
 
 
 def redraw_project(
@@ -666,6 +755,7 @@ def redraw_project(
         if ":gate:" in str(d.get("key", ""))
     }
     report = {}
+    style = style or project_style(project)
     note = version_note or f"redraw ({style or 'default'})"
     meta_tok = _SAVE_META.set({"by": version_by, "note": note})
     try:
