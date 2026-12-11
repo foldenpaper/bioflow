@@ -66,8 +66,8 @@ receipts:
 tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
 - param: genes
   why: "candidate genes; default the DE genes (padj_cut, lfc_cut, max_genes)"
-- param: lambda
-  why: "lambda.min (more genes) or lambda.1se (sparser)"
+- param: lambda_
+  why: "lambda.min (more genes) or lambda.1se (sparser); also accepted as lambda="
 - param: nfolds
   why: "cross-validation folds for cv.glmnet and rfe"
 - param: seed
