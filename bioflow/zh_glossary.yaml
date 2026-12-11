@@ -187,6 +187,8 @@ metrics:
   min_consensus_auc: 共识基因的最低 AUC
   high_risk_worse: 高风险组预后更差（HR > 1 且 log-rank P < 0.05）
   auc_median_time: 中位事件时间的时间依赖 AUC
+  batch_fraction_ratio: 校正后与校正前批次方差占比中位数之比
+  planted_condition_fraction: 预埋基因校正后的处理组方差占比
   brown_most_negative: brown 模块与性状负相关最强
   no_missing_left: 无残留缺失值
   non_expressing_fp_reduction: 非表达基因假阳性降幅

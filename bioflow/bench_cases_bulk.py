@@ -335,3 +335,34 @@ def pm_refuses_few_events(params, workdir, cache):
     except ValueError as err:
         return {"refused": float("events" in str(err))}
     return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- bulk_batch_correction (2026-12-11)
+@case("batch_planted_shift", packages=("anndata",))
+def batch_planted_shift(params, workdir, cache):
+    """Toy bulk counts, 6 + 6 samples in two balanced batches (batch 2 shifted by one fixed factor per gene,
+    refdata.batch_toy) with planted IR genes: after ComBat-seq the median batch fraction must at least halve and the
+    planted genes must keep their condition fraction."""
+    from . import refdata, toydata
+    a = refdata.batch_toy()
+    a = _run("bulk_batch_correction", a, workdir, **{"n_cpus": 1, "parts": {"pca": False}, **params})
+    vp = a.uns["batch_varpart"]
+    med = vp[vp["variable"] == "batch"].groupby("data")["fraction"].median()
+    planted = set(toydata.BULK_UP + toydata.BULK_DOWN)
+    after = vp[(vp["data"] == "after") & (vp["variable"] == "condition") & vp["gene"].isin(planted)]
+    return {"batch_fraction_ratio": float(med["after"] / med["before"]) if med["before"] > 0 else 1.0,
+            "planted_condition_fraction": float(after["fraction"].median()) if len(after) else 0.0}
+
+
+@case("batch_refuses_confounded", packages=("anndata",))
+def batch_refuses_confounded(params, workdir, cache):
+    """Each batch holds one condition: batch and condition cannot be separated, the card must refuse."""
+    from . import methods as M
+    from . import toydata
+    a = M.run("bulk_qc_filter", toydata.make_bulk(n_per_group=4, n_background=300), None)
+    a.obs["batch"] = a.obs["condition"].astype(str).map({"Sham": "B1", "IR": "B2"})
+    try:
+        _run("bulk_batch_correction", a, workdir, **params)
+    except ValueError as err:
+        return {"refused": float("confounded" in str(err))}
+    return {"refused": 0.0}

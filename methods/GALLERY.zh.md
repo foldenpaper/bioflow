@@ -37,6 +37,10 @@ agent 只读英文的 card.yaml；这里由 `python -m bioflow methods --gallery
 
 存在裂解细胞环境 RNA 游离污染（ambient RNA soup）的液滴式 scRNA-seq 或 snRNA-seq 文库（例如受损或缺血实质组织向免疫液滴释放 `Alb`/`Saa1`/`S100a8`/`Hba`，或 10x/C4 运行的高 UMI 背景）。在剔除非免疫细胞、双细胞共表达门控或伪 bulk 差异表达之前，按样本（批次）在原始整数计数上运行，可选传入真实空液滴作为背景。
 
+### [bulk RNA-seq 批次效应（ComBat-seq 校正计数、方差分解、校正前后 PCA）](bulk_batch_correction/card.zh.yaml) · `bulk_batch_correction` · contract
+
+样本分几批处理（建库、测序批次、日期），且各处理组分散在各批次中：看批次解释了多少变异，并为作图、聚类、WGCNA 或不能把批次当协变量的机器学习步骤提供批次校正后的计数。
+
 ### [基于 EmptyDrops 的原始液滴真细胞识别](cell_calling_emptydrops/card.zh.yaml) · `cell_calling_emptydrops` · contract
 
 在质控过滤前对未过滤的原始液滴计数矩阵（如 10x Cell Ranger `raw_feature_bc_matrix` 或 DNBelab C4 原始条形码矩阵）识别真实细胞，尤其适合同时包含高 UMI 大实质细胞（肝细胞、心肌细胞、上皮细胞）和低 UMI 小免疫细胞（T/NK 细胞、中性粒细胞、血小板）的组织，避免固定 UMI 阈值或拐点（knee）过滤丢弃小细胞。同时从未过滤空液滴估计经验环境 RNA 谱，供下游 `ambient_decontx` 使用。
