@@ -27,7 +27,7 @@ jobs:
           cache: pip
       # R + limma: omics.moderated_t (the default DE card) calls the official limma since v0.53.0;
       # cards whose other R packages are missing skip their benchmark tests
-      - run: sudo apt-get update && sudo apt-get install -y fonts-liberation r-base-core r-cran-matrix r-cran-jsonlite r-bioc-limma r-bioc-edger r-bioc-deseq2 r-cran-survival r-cran-factominer r-cran-matrixstats r-bioc-pcamethods r-bioc-impute r-cran-tmvtnorm r-bioc-scuttle r-cran-rrcov r-cran-rtsne r-cran-uwot r-bioc-biocparallel
+      - run: sudo apt-get update && sudo apt-get install -y fonts-liberation libcurl4-openssl-dev libbz2-dev liblzma-dev zlib1g-dev libdeflate-dev libssl-dev libxml2-dev r-base-core r-cran-matrix r-cran-jsonlite r-bioc-limma r-bioc-edger r-bioc-deseq2 r-cran-survival r-cran-factominer r-cran-matrixstats r-bioc-pcamethods r-bioc-impute r-cran-tmvtnorm r-bioc-scuttle r-cran-rrcov r-cran-rtsne r-cran-uwot r-bioc-biocparallel
       # Bioconductor packages without an apt build come straight from the Bioc repo matching R 4.5 (BiocManager's pinned 3.20 refuses R 4.5)
       - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("fgsea", "imputeLCMD"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org")); stopifnot(requireNamespace("imputeLCMD"), requireNamespace("fgsea"))'
       # cards added after the bulk PPT review (v0.61.0): limma-voom / consensus, MCP-counter, RRHO2, Mfuzz, STRINGdb + igraph.
