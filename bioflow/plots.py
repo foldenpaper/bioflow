@@ -99,6 +99,10 @@ def _place_labels_now(ax, items, fontsize, pad_px, leader, center_first):
     if leg is not None:
         b = leg.get_window_extent(r)
         placed.append((b.x0, b.y0, b.x1, b.y1))
+    for t in ax.texts:  # fixed annotations (e.g. the volcano's corner counts) are obstacles too
+        if getattr(t, "_bioflow_keepout", False):
+            b = t.get_window_extent(r)
+            placed.append((b.x0, b.y0, b.x1, b.y1))
     dot = 4.0 * fig.dpi / 72  # labelled points stay visible: no label may cover one
     for x, y, _ in items:
         qx, qy = ax.transData.transform((x, y))
@@ -268,9 +272,16 @@ def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, 
     for mask, lab in ((~(up | down), "NS"), (down, "Down"), (up, "Up")):
         ax.scatter(df.loc[mask, "log2FoldChange"], df.loc[mask, "nlp"], s=s, linewidths=0,
                    color=pal[lab], alpha=0.6 if lab == "NS" else 0.9,
-                   label=f"{lab} ({int(mask.sum())})", rasterized=len(df) > 5000)
+                   rasterized=len(df) > 5000)
     lim = max(abs(df.log2FoldChange).max(), lfc) * 1.18
-    y_top = df["nlp"].max() * 1.08 + 0.1
+    y_top = df["nlp"].max() * 1.22 + 0.1  # headroom for the corner counts
+    # the up and down zones as a faint wash of their colour (behind the points), counts in the top corners
+    ax.axvspan(lfc, lim, color=pal["Up"], alpha=0.07, lw=0, zorder=0)
+    ax.axvspan(-lim, -lfc, color=pal["Down"], alpha=0.07, lw=0, zorder=0)
+    fs = lock()["fonts"]["size_pt"]["annotation"]
+    for xx, ha, txt, col in ((0.03, "left", f"{int(down.sum())} down", pal["Down"]),
+                             (0.97, "right", f"{int(up.sum())} up", pal["Up"])):
+        ax.text(xx, 0.97, txt, transform=ax.transAxes, ha=ha, va="top", color=col, fontsize=fs)._bioflow_keepout = True
     _ref_line(ax, "v", lfc)
     _ref_line(ax, "v", -lfc)
     _ref_line(ax, "h", -np.log10(padj))
@@ -287,7 +298,6 @@ def volcano(project, data, lfc=1.0, padj=0.05, label_top=6, ax=None, name=None, 
                   lock()["fonts"]["size_pt"]["annotation"])
     ax.set_xlabel(r"log$_2$ fold change")
     ax.set_ylabel(r"$-$log$_{10}$ adjusted $P$")
-    ax.legend(loc="upper left", markerscale=max(1.5, (9 / s) ** 0.5), handletextpad=0.1)
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or data)
