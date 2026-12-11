@@ -24,6 +24,14 @@ DEFAULTS = dict(
     outlier_fraction=0.1,
     min_shared_genes=20,
     seed=0,
+    cell_state_key=None,     # new.prism cell.state.labels (obs column; e.g. tumour subclusters), None = types only
+    key=None,                # new.prism key: the malignant cell type (its states are kept per sample)
+    cleanup=False,           # the tutorial's cleanup.genes + select.gene.type on the reference
+    species="hs",
+    gene_groups=("Rb", "Mrp", "other_Rb", "chrM", "MALAT1", "chrX", "chrY"),
+    exp_cells=5,
+    gene_type=("protein_coding",),
+    n_cpus=None,
 )
 
 
@@ -31,7 +39,12 @@ def _to_dense(X) -> np.ndarray:
     return X.toarray().astype(np.float64) if sparse.issparse(X) else np.asarray(X, dtype=np.float64)
 
 
-def _check_linear_matrix(X: np.ndarray, label: str) -> None:
+def _check_linear_matrix(X, label: str) -> None:
+    if sparse.issparse(X):        # check the stored values only (a cells x genes reference is too big to densify)
+        X = sparse.csr_matrix(X)
+        if X.nnz == 0:
+            raise ValueError(f"{label} matrix is empty")
+        X = np.asarray(X.data, dtype=np.float64)
     if X.size == 0:
         raise ValueError(f"{label} matrix is empty")
     if not np.all(np.isfinite(X)):
@@ -53,39 +66,56 @@ def run(adata, project=None, **params):
     _check_linear_matrix(X_bulk, "bulk")
 
     ref = p["reference"]
+    states = []
     if ref is None:
         raise ValueError("reference is required for bayesprism_deconv (pass annotated sc AnnData or genes x cell_types DataFrame)")
     if isinstance(ref, pd.DataFrame):          # genes x cell types expression profiles
         if ref.empty or ref.shape[1] < 2:
             raise ValueError("reference DataFrame must be genes x cell_types with >= 2 cell types")
         _check_linear_matrix(ref.to_numpy(dtype=np.float64), "reference")
-        ref_mat = ref.T
+        ref_mat = rcall.matrix(ref.to_numpy(dtype=np.float64), ref.index.astype(str), ref.columns.astype(str),
+                               dense=True)
         labels = [str(c) for c in ref.columns]
+        ref_genes = set(ref.index.astype(str))
         input_type = "GEP"
     else:
         if not hasattr(ref, "obs") or not hasattr(ref, "var_names"):
             raise ValueError("reference must be an AnnData or pandas DataFrame")
         if p["cell_type_key"] not in ref.obs.columns:
             raise ValueError(f"cell_type_key {p['cell_type_key']!r} not found in reference.obs")
-        Xr = _to_dense(ref.layers[p["ref_layer"]] if (p["ref_layer"] and p["ref_layer"] in ref.layers) else ref.X)
+        Xr = ref.layers[p["ref_layer"]] if (p["ref_layer"] and p["ref_layer"] in ref.layers) else ref.X
+        Xr = sparse.csr_matrix(Xr, dtype=np.float64) if sparse.issparse(Xr) else np.asarray(Xr, dtype=np.float64)
         _check_linear_matrix(Xr, "reference")
         labels = ref.obs[p["cell_type_key"]].astype(str).tolist()
         if len(set(labels)) < 2:
             raise ValueError("reference must contain at least 2 distinct cell types")
-        ref_mat = pd.DataFrame(Xr, index=[f"c{i}" for i in range(Xr.shape[0])], columns=list(ref.var_names.astype(str)))
+        if p["cell_state_key"] is not None:
+            if p["cell_state_key"] not in ref.obs.columns:
+                raise ValueError(f"cell_state_key {p['cell_state_key']!r} not found in reference.obs")
+            states = ref.obs[p["cell_state_key"]].astype(str).tolist()
+        ref_mat = rcall.matrix(sparse.csr_matrix(Xr).T.tocsr(), ref.var_names.astype(str),
+                               [f"c{i}" for i in range(Xr.shape[0])])
+        ref_genes = set(ref.var_names.astype(str))
         input_type = "count.matrix"
-    common = [str(g) for g in adata.var_names if str(g) in set(ref_mat.columns)]
+    if p["key"] is not None and str(p["key"]) not in set(labels):
+        raise ValueError(f"key {p['key']!r} is not one of the reference cell types")
+    common = [str(g) for g in adata.var_names if str(g) in ref_genes]
     if len(common) < int(p["min_shared_genes"]):
         raise ValueError(f"Only {len(common)} shared genes between bulk and reference (< min_shared_genes={p['min_shared_genes']})")
-    mix = pd.DataFrame(X_bulk, index=adata.obs_names.astype(str), columns=adata.var_names.astype(str))
+    mix = rcall.matrix(np.asarray(X_bulk, dtype=float).T, adata.var_names.astype(str), adata.obs_names.astype(str),
+                       dense=True)
     burn, thin = int(p["gibbs_burnin"]), max(1, int(p["gibbs_thin"]))
+    n_cpus = int(p["n_cpus"] or methods.default_n_cpus())
     res = rcall.call(methods.get("bayesprism_deconv"),
-                     {"ref": ref_mat, "mix": mix, "labels": labels},
+                     {"ref": ref_mat, "mix": mix, "labels": labels, "states": states},
                      {"input_type": input_type, "outlier_cut": float(p["outlier_cut"]),
                       "outlier_fraction": float(p["outlier_fraction"]), "pseudo_min": float(p["pseudo_min"]),
                       "chain_length": burn + int(p["gibbs_samples"]) * thin, "burn_in": burn, "thinning": thin,
                       "seed": int(p["seed"]), "alpha": float(p["alpha"]),
-                      "update_reference": bool(p["update_reference"])})
+                      "update_reference": bool(p["update_reference"]), "key": str(p["key"] or ""),
+                      "cleanup": bool(p["cleanup"]) and input_type == "count.matrix", "species": p["species"],
+                      "gene_groups": list(p["gene_groups"] or []), "exp_cells": int(p["exp_cells"]),
+                      "gene_type": list(p["gene_type"] or []), "n_cpus": n_cpus})
     tb = res["tables"]
     cell_types = [str(c) for c in res["values"]["cell_types"]]
     samples = adata.obs_names.astype(str)

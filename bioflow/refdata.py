@@ -179,6 +179,44 @@ def music_gse50244():
 DATASETS["music_gse50244"] = music_gse50244
 
 
+BAYESPRISM = ("https://raw.githubusercontent.com/Danko-Lab/BayesPrism/19052052a6f30833b27e2148294459b0ba2f923e/"
+              "tutorial.dat/tutorial.gbm.rdata")
+BAYESPRISM_SHA = "6c2b00f86549e0b5803f4bc7d6f7f05ddd305db03d15002f554c01db3eda0708"
+BAYESPRISM_N_BULK = 2   # the tutorial runs all 169 TCGA mixtures (46 min on 50 cores); two keep the check to minutes
+
+
+def bayesprism_gbm():
+    """BayesPrism tutorial data: the first BAYESPRISM_N_BULK TCGA GBM bulk mixtures (read counts, Ensembl IDs) and
+    the GBM single-cell reference (23793 cells, cell types and cell states) in uns['_ref_reference']."""
+    import tempfile
+
+    import anndata as ad
+    import scipy.io
+    from scipy import sparse
+    f = _fetch("bayesprism_tutorial.gbm.rdata", BAYESPRISM, BAYESPRISM_SHA)
+    with tempfile.TemporaryDirectory(prefix="bioflow_bp_") as tmp:
+        mtx = str(Path(tmp) / "sc.mtx")
+        res = _rscript("ref_data_bayesprism.R", {"rdata": str(f), "n_bulk": BAYESPRISM_N_BULK, "sc_mtx": mtx})
+        sc = sparse.csr_matrix(scipy.io.mmread(mtx))
+    bulk = res["tables"]["bulk"]
+    samples = [str(i) for i in bulk.index]
+    a = ad.AnnData(bulk.to_numpy(dtype=float), obs=pd.DataFrame({"sample": samples, "condition": "all"},
+                                                                 index=samples))
+    a.var_names = [str(c) for c in bulk.columns]
+    a.layers["counts"] = a.X.copy()
+    cells = res["tables"]["cells"]
+    ref = ad.AnnData(sc, obs=pd.DataFrame({"cell_type": cells["cell_type"].astype(str).to_numpy(),
+                                           "cell_state": cells["cell_state"].astype(str).to_numpy()},
+                                          index=cells.index.astype(str)))
+    ref.var_names = res["tables"]["genes"]["gene"].astype(str).to_numpy()
+    a.uns["_ref_reference"] = ref
+    a.uns["bayesprism_files"] = {"rdata": str(f), "n_bulk": BAYESPRISM_N_BULK}
+    return a
+
+
+DATASETS["bayesprism_gbm"] = bayesprism_gbm
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 
@@ -281,6 +319,8 @@ def ref_inputs(kind: str, ref: dict, a_in, out) -> dict:
                 "sets": charoentong_immune_sets()[["set", "gene"]]}
     if kind == "music_files":  # the tutorial's own files (pinned copies the dataset fetched)
         return {"files": a_in.uns["music_files"]}
+    if kind == "bayesprism_files":
+        return {"files": a_in.uns["bayesprism_files"]}
     raise KeyError(f"unknown reference input {kind}")
 
 
@@ -439,8 +479,8 @@ def ours_table(kind: str, out) -> pd.DataFrame:
     if kind == "ora_up":      # the up-regulated hits' table, one row per set
         t = out.uns["ora"]
         return t[t["direction"] == "up"].set_index("set")
-    if kind == "fractions_long":  # obsm cell_fractions -> one row per sample|cell_type
-        F = out.obsm["cell_fractions"]
+    if kind in ("fractions_long", "bayesprism_long"):  # obsm fractions -> one row per sample|cell_type
+        F = out.obsm["cell_fractions" if kind == "fractions_long" else "bayesprism_theta"]
         long = F.rename_axis("sample").reset_index().melt(id_vars="sample", var_name="cell_type",
                                                           value_name="fraction")
         long.index = long["sample"].astype(str) + "|" + long["cell_type"].astype(str)

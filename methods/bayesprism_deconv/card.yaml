@@ -39,6 +39,7 @@ outputs:
 - results/tables/bayesprism_fractions.csv and plot_data/bayesprism_fractions.csv (when project is provided)
 pitfalls:
 - 2026-12-06 switched to the official R BayesPrism: the toy benchmark fails (fraction r 0.42 with the case's short chain, 0.73 with the default 1000-step chain; needs 0.95; same on Colab 2026-12-07) because new.prism's default outlier filter (genes over 1% of reads in over 10% of mixtures) removes the marker genes of the 275-gene toy; with outlier_cut=1 r = 0.99. Kept the official defaults and moved the card back to contract; a realistic-size benchmark is needed to re-verify.
+- 2026-12-11: the card now runs the tutorial's full chain (optional cleanup.genes + select.gene.type, cell states, key) and passes the reference sparse until the clean-up (the GBM tutorial reference is 23793 x 60294); verify.yaml compares it with the tutorial on the first two TCGA mixtures (needs BIOFLOW_BIG_REFERENCES, ~12 GB RAM; not in CI).
 - Never pass log-normalized bulk or reference matrices to BayesPrism; the multinomial observation likelihood strictly assumes additive linear mRNA proportions.
 - Reference cell types must cover all major populations in the bulk tissue; inspect bayesprism_theta_cv for posterior uncertainty.
 source:
@@ -78,3 +79,14 @@ benchmark:
   pass:
     fraction_correlation: '>= 0.95'
     fraction_mae: '<= 0.05'
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: cell_state_key
+  why: "new.prism cell.state.labels: reference obs column with sub-states (e.g. tumour subclusters per patient); the tutorial uses them"
+- param: key
+  why: "new.prism key: the malignant cell type, whose expression is re-estimated per mixture (tutorial: tumor); None for non-tumour tissue"
+- param: cleanup
+  why: "tutorial gene clean-up: cleanup.genes (gene_groups, exp_cells) then select.gene.type (gene_type, human only)"
+- param: outlier_cut
+  why: "new.prism outlier filter: genes over this share of reads in over outlier_fraction of mixtures are dropped (removes markers on small gene panels)"
+- param: seed
+  why: "Gibbs seed set per mixture (BayesPrism default 123; the card's default 0); results do not depend on n_cpus"

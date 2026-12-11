@@ -1,0 +1,34 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+package: BayesPrism (GitHub Danko-Lab/BayesPrism, GPL-2 | GPL-3)
+table: bayesprism
+calls:
+  r:
+    - {call: BayesPrism::cleanup.genes, when: cleanup}
+    - {call: BayesPrism::select.gene.type, when: cleanup}
+    - {call: BayesPrism::new.prism}
+    - {call: BayesPrism::run.prism}
+    - {call: BayesPrism::get.fraction}
+allow: []
+paradigm: []
+toy:
+  data: bulk_filtered
+  params: {reference: TOY_SC_REFERENCE, gibbs_burnin: 50, gibbs_samples: 50, n_cpus: 1}
+reference:
+  - id: bayesprism_tutorial_gbm
+    why: >
+      BayesPrism deconvolution tutorial: TCGA GBM bulk against the GBM single-cell reference with cleanup.genes,
+      protein-coding genes, cell states and key "tumor"; the card must give the tutorial's final theta. Only the
+      first two of the 169 mixtures (the tutorial needs 46 min on 50 cores), so the outlier-gene filter sees two
+      mixtures; the Gibbs seed is set per mixture, so the cores do not change the result
+    dataset: bayesprism_gbm
+    input: bayesprism_files
+    ours: bayesprism_long
+    params: {reference: _ref_reference, cell_state_key: cell_state, key: tumor, cleanup: true, seed: 123, n_cpus: 2,
+             layer: counts}
+    script: ref_bayesprism.R
+    r_packages: [BayesPrism]
+    r_params: {n_cores: 2}
+    requires_env: BIOFLOW_BIG_REFERENCES
+    checks:
+      - {ours: fraction, ref: fraction, metric: max_abs_diff, tol: 0.000001}
+      - {ours: fraction, ref: fraction, metric: same_rows, tol: 1}
