@@ -57,6 +57,10 @@ jobs:
           sudo Rscript -e 'install.packages(c("MCMCpack", "nnls", "ggplot2", "TOAST", "SingleCellExperiment", "Biobase"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org"))'
           git clone -q https://github.com/xuranw/MuSiC && git -C MuSiC checkout -q f21fe67f5670d5e9fca0ad7550abaae3423eb59c
           sudo R CMD INSTALL --no-build-vignettes MuSiC
+          # BayesPrism (GPL-2 | GPL-3, GitHub only): needs snowfall, NMF, gplots, scran
+          sudo Rscript -e 'options(Ncpus = 4); install.packages(c("snowfall", "NMF", "gplots", "scran"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org"))'
+          git clone -q https://github.com/Danko-Lab/BayesPrism bp && git -C bp checkout -q 19052052a6f30833b27e2148294459b0ba2f923e
+          sudo R CMD INSTALL --no-build-vignettes bp/BayesPrism
       # STRING v12 network files (~100 MB per species) and pinned public fixtures, reused between runs
       - uses: actions/cache@v4
         with:
