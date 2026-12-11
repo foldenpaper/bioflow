@@ -252,6 +252,33 @@ def wgcna_female_liver():
 DATASETS["wgcna_female_liver"] = wgcna_female_liver
 
 
+def _ml_example(which: str):
+    import anndata as ad
+    res = _rscript("ref_data_ml.R", {"which": which}, ("glmnet",) if which == "binomial" else ("pROC",))
+    x, y = res["tables"]["x"], res["tables"]["y"]
+    samples = [str(i) for i in x.index]
+    obs = pd.DataFrame({"sample": samples, "condition": y.reindex(x.index)["y"].astype(str).to_numpy()},
+                       index=samples)
+    a = ad.AnnData(x.to_numpy(dtype=float), obs=obs)
+    a.var_names = [str(c) for c in x.columns]
+    a.layers["vst"] = a.X.copy()   # already on the scale the packages use; the card reads this layer
+    return a
+
+
+def glmnet_binomial():
+    """glmnet's BinomialExample: 100 samples x 30 predictors (V1..V30), condition = y ('0' / '1')."""
+    return _ml_example("binomial")
+
+
+def proc_asah():
+    """pROC's aSAH: 113 patients, condition = outcome (Good / Poor), markers s100b and ndka."""
+    return _ml_example("asah")
+
+
+DATASETS["glmnet_binomial"] = glmnet_binomial
+DATASETS["proc_asah"] = proc_asah
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 
@@ -309,6 +336,24 @@ def make_three_group(n_per_group: int = 4, n_background: int = 400, seed: int = 
     return a
 
 
+def ml_toy(n_per_group: int = 20, n_genes: int = 40, n_markers: int = 4, shift: float = 1.5, seed: int = 7):
+    """Two groups on a log scale: the first n_markers genes (var truth) shift by `shift` SD in group B, the rest
+    are noise. The candidate list is every gene (uns ml_toy_genes), so selection runs without a DE table."""
+    import anndata as ad
+    rng = np.random.default_rng(seed)
+    n = 2 * n_per_group
+    X = rng.normal(8.0, 1.0, (n, n_genes))
+    X[n_per_group:, :n_markers] += shift
+    genes = [f"G{i + 1:02d}" for i in range(n_genes)]
+    samples = [f"S{i + 1:02d}" for i in range(n)]
+    obs = pd.DataFrame({"sample": samples, "condition": ["A"] * n_per_group + ["B"] * n_per_group}, index=samples)
+    a = ad.AnnData(X.copy(), obs=obs, var=pd.DataFrame({"truth": [i < n_markers for i in range(n_genes)]},
+                                                         index=genes))
+    a.layers["vst"] = X
+    a.uns["_ref_genes"] = genes
+    return a
+
+
 def toy(name: str):
     """Toy fixtures named in verify.yaml that bioflow.verify_official._toy does not know."""
     from . import methods
@@ -319,6 +364,8 @@ def toy(name: str):
         return ad.AnnData(np.zeros((1, 1)))
     if name == "wgcna_toy":
         return wgcna_simulated()
+    if name == "ml_toy":
+        return ml_toy()
     if name == "immune_tpm":
         from .bench_cases_bulk import _immune_toy
         return _immune_toy(n=8)[0]
@@ -375,6 +422,8 @@ def ref_inputs(kind: str, ref: dict, a_in, out) -> dict:
         return {"files": a_in.uns["music_files"]}
     if kind == "bayesprism_files":
         return {"files": a_in.uns["bayesprism_files"]}
+    if kind == "none":   # the reference script loads the package's own example data itself
+        return {}
     if kind == "wgcna_files":
         return {"files": a_in.uns["wgcna_files"]}
     raise KeyError(f"unknown reference input {kind}")
@@ -541,6 +590,8 @@ def ours_table(kind: str, out) -> pd.DataFrame:
                                                           value_name="fraction")
         long.index = long["sample"].astype(str) + "|" + long["cell_type"].astype(str)
         return long
+    if kind in ("ml_lasso", "ml_rf", "ml_roc"):
+        return out.uns[kind].set_index("gene")
     if kind == "wgcna_genes":
         return out.uns["wgcna_genes"].set_index("gene")
     if kind == "wgcna_module_trait":

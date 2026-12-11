@@ -106,6 +106,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
+| `bulk_ml_biomarkers` | contract | wrapper (R glmnet cv.glmnet, randomForest, caret rfe (svmRadial), pROC roc/ci.auc) | bulk | Diagnostic biomarker genes by machine learning (LASSO, random forest, SVM-RFE) with ROC (parts: lasso, rf, svm_rfe, roc) |
 | `target_prioritization` | verified | generic | bulk RNA-seq, proteomics, metabolomics | Multi-evidence candidate target prioritization |
 
 ## 14_survival: Clinical survival, time-to-event, and prognostic modeling

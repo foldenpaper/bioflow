@@ -509,3 +509,49 @@ def bulk_wgcna_figure(project, ds: str, name: str | None = None, traits=None) ->
     out = Path(project) / "results" / "figures" / (name or f"Figure_wgcna_{ds}")
     save_figure(fig, out)
     return out
+
+
+def bulk_ml_figure(project, ds: str, name: str | None = None) -> Path:
+    """Machine-learning biomarker figure from plot_data only: LASSO CV curve and coefficient paths, random-forest
+    importance, overlap of the selected sets (UpSet), ROC curves of the consensus genes (AUC, DeLong CI) and their
+    expression by condition. Missing parts are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("ml_selected") and not has("ml_roc"):
+        raise FileNotFoundError(f"no ml_selected / ml_roc plot data under {pd_dir}")
+    sel = pd.read_csv(pd_dir / "ml_selected.csv") if has("ml_selected") else pd.DataFrame(columns=["gene", "method"])
+    expr = pd.read_csv(pd_dir / "ml_consensus_expression.csv") if has("ml_consensus_expression") else None
+    consensus = list(dict.fromkeys(expr["gene"].astype(str))) if expr is not None else []
+    n_methods = sel["method"].nunique()
+    row1 = ("A" if has("ml_lasso_cv") else "") + ("B" if has("ml_lasso_path") else "")
+    row2 = ("C" if has("ml_rf") else "") + ("D" if n_methods >= 2 else "")
+    row3 = ("E" if has("ml_roc_curves") else "") + ("F" if consensus else "")
+    rows = [r for r in (row1, row2, row3) if r]
+    nf = max(len(consensus), 1)
+    aspects = {"A": 1.5, "B": 1.5, "C": 1.1, "D": 1.4, "E": 1.0, "F": max(1.2, 0.45 * nf)}
+    extra = {"A": (20, 22), "B": (20, 16), "C": (24, 14), "D": (22, 10), "E": (20, 16), "F": (26, 22)}
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=60)
+    if "A" in ax:
+        plots.lasso_cv(project, P + "ml_lasso_cv", ax=ax["A"], title="LASSO cross-validation")
+    if "B" in ax:
+        cv = pd.read_csv(pd_dir / "ml_lasso_cv.csv") if has("ml_lasso_cv") else None
+        lam = float(cv["lambda_used"].iloc[0]) if cv is not None and "lambda_used" in cv else None
+        lasso_genes = sel.loc[sel["method"] == "lasso", "gene"].astype(str).tolist()
+        plots.lasso_path(project, P + "ml_lasso_path", selected=lasso_genes, lam=lam, ax=ax["B"],
+                         title=f"LASSO paths ({len(lasso_genes)} genes kept)")
+    if "C" in ax:
+        plots.importance_bars(project, P + "ml_rf", selected=consensus, ax=ax["C"], title="Random forest")
+    if "D" in ax:
+        bar = plots.upset(project, P + "ml_selected", feature="gene", group="method", ax=ax["D"])
+        if hasattr(bar, "set_title"):
+            bar.set_title(f"Selected genes ({len(consensus)} in all)")
+    if "E" in ax:
+        plots.roc_curves(project, P + "ml_roc_curves", P + "ml_roc", ax=ax["E"], title="ROC (discovery set)")
+    if "F" in ax:
+        plots.group_boxes(project, P + "ml_consensus_expression", feature="gene", value="expression", zscore=False,
+                          ax=ax["F"], ylabel="Expression (VST)", order=consensus, title="Consensus genes")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_ml_{ds}")
+    save_figure(fig, out)
+    return out

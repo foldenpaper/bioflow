@@ -237,6 +237,10 @@ bulk RNA-seq 原始计数，需要在 DESeq2、edgeR 之外再做一个线性模
 
 ## 13_targets · 多证据融合候选靶点排序（假设非验证）
 
+### [机器学习筛诊断标志基因（LASSO、随机森林、SVM-RFE）与 ROC](bulk_ml_biomarkers/card.zh.yaml) · `bulk_ml_biomarkers` · contract
+
+两组、每组至少 5 个（最好 15 个以上）样本，已有差异基因列表，想把列表缩到几个能区分两组的基因（即"LASSO + 随机森林 + SVM-RFE 取交集再画 ROC"），作为到独立队列里验证的候选。
+
 ### [多证据融合候选靶点优先级排序](target_prioritization/card.zh.yaml) · `target_prioritization` · verified
 
 将基于生物学重复算出的差异表达表与显式声明的外部证据权重结合，用于生成假说性的候选靶点排序。

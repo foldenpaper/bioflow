@@ -275,3 +275,33 @@ def wgcna_refuses_few_samples(params, workdir, cache):
     except ValueError as err:
         return {"refused": float("samples" in str(err))}
     return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- bulk_ml_biomarkers (2026-12-11)
+@case("ml_planted_markers", packages=("anndata",))
+def ml_planted_markers(params, workdir, cache):
+    """20 + 20 samples, 40 genes, the first 4 shifted by 1.5 SD in group B: LASSO must keep most planted markers,
+    the consensus of LASSO and random forest must hold only planted markers, and their ROC AUCs must be high."""
+    from . import refdata
+    a = refdata.ml_toy()
+    a = _run("bulk_ml_biomarkers", a, workdir, **{"genes": a.uns["_ref_genes"], **params})
+    truth = set(a.var_names[a.var["truth"].to_numpy()])
+    sel = a.uns["ml_selected"]
+    lasso = set(sel.loc[sel["method"] == "lasso", "gene"])
+    cons = a.uns["ml_biomarkers"]["consensus"]
+    roc = a.uns["ml_roc"] if "ml_roc" in a.uns else pd.DataFrame({"auc": [0.0]})
+    return {"lasso_recall": len(lasso & truth) / len(truth),
+            "consensus_precision": (len(set(cons) & truth) / len(cons)) if cons else 0.0,
+            "min_consensus_auc": float(roc["auc"].min())}
+
+
+@case("ml_refuses_few_samples", packages=("anndata",))
+def ml_refuses_few_samples(params, workdir, cache):
+    """Four samples per group cannot carry 10-fold cross-validated selection: the card must refuse."""
+    from . import refdata
+    a = refdata.ml_toy(n_per_group=4)
+    try:
+        _run("bulk_ml_biomarkers", a, workdir, **{"genes": a.uns["_ref_genes"], **params})
+    except ValueError as err:
+        return {"refused": float("samples per group" in str(err))}
+    return {"refused": 0.0}
