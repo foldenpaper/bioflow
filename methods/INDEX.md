@@ -114,6 +114,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | *`survival_cox_km` | verified | wrapper (R survival (Therneau) survfit/survdiff/coxph/cox.zph) | bulk, bulk RNA-seq, proteomics, metabolomics, multiomics | Kaplan-Meier, log-rank and multivariable Cox proportional-hazards survival analysis |
+| `bulk_prognostic_model` | contract | wrapper (R glmnet cv.glmnet (family cox), survival, timeROC, rms cph / nomogram / calibrate) | bulk | Prognostic gene signature (LASSO-Cox risk score, time-dependent ROC, nomogram) (parts: lasso_cox, timeroc, nomogram) |
 
 ## 15_spatial_genes: Spatially variable genes
 

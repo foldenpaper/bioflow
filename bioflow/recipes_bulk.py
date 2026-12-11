@@ -555,3 +555,51 @@ def bulk_ml_figure(project, ds: str, name: str | None = None) -> Path:
     out = Path(project) / "results" / "figures" / (name or f"Figure_ml_{ds}")
     save_figure(fig, out)
     return out
+
+
+def bulk_prognostic_figure(project, ds: str, name: str | None = None, unit: str = "") -> Path:
+    """Prognostic-model figure from plot_data only: LASSO-Cox CV curve and paths, risk plot, KM of the risk groups
+    (log-rank P and HR from R), time-dependent ROC, nomogram and calibration. Missing parts are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("pm_risk"):
+        raise FileNotFoundError(f"no pm_risk plot data under {pd_dir}")
+    summ = pd.read_csv(pd_dir / "pm_summary.csv").iloc[0] if has("pm_summary") else None
+    row1 = ("A" if has("pm_lasso_cv") else "") + ("B" if has("pm_lasso_path") else "") + "C"
+    row2 = ("D" if has("pm_km") else "") + ("E" if has("pm_timeroc") else "") + \
+        ("G" if has("pm_calibration") else "")
+    row3 = "F" if has("pm_nomogram_points") else ""
+    rows = [r for r in (row1, row2, row3) if r]
+    aspects = {"A": 1.2, "B": 1.2, "C": 1.1, "D": 1.1, "E": 1.0, "G": 1.0, "F": 3.6}
+    extra = {"A": (20, 22), "B": (20, 16), "C": (20, 16), "D": (20, 14), "E": (20, 16), "G": (24, 16), "F": (30, 6)}
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=52)
+    if "A" in ax:
+        plots.lasso_cv(project, P + "pm_lasso_cv", ax=ax["A"], title="LASSO-Cox cross-validation",
+                       ylabel="Partial likelihood deviance")
+    if "B" in ax:
+        las = pd.read_csv(pd_dir / "pm_lasso.csv")
+        cv = pd.read_csv(pd_dir / "pm_lasso_cv.csv") if has("pm_lasso_cv") else None
+        lam = float(cv["lambda_used"].iloc[0]) if cv is not None and "lambda_used" in cv else None
+        sig = las.loc[las["coef"] != 0, "gene"].astype(str).tolist()
+        plots.lasso_path(project, P + "pm_lasso_path", selected=sig, lam=lam, ax=ax["B"],
+                         title=f"LASSO-Cox paths ({len(sig)} genes kept)")
+    cut = float(summ["cutoff"]) if summ is not None and pd.notna(summ["cutoff"]) else None
+    plots.risk_plot(project, P + "pm_risk", cutoff=cut, ax=ax["C"], title="Risk score")
+    if "D" in ax:
+        hr = (float(summ["hr_high"]), float(summ["hr_ci_low"]), float(summ["hr_ci_high"])) \
+            if summ is not None and pd.notna(summ.get("hr_high")) else None
+        plots.km_curves(project, P + "pm_km", pvalue=float(summ["logrank_pvalue"]) if summ is not None else None,
+                        hr=hr, ax=ax["D"], title="High vs low risk", group_order=["Low risk", "High risk"])
+    if "E" in ax:
+        plots.timeroc_curves(project, P + "pm_timeroc_curves", P + "pm_timeroc", ax=ax["E"],
+                             title="Time-dependent ROC", unit=unit)
+    if "G" in ax:
+        plots.calibration_plot(project, P + "pm_calibration", ax=ax["G"], title="Calibration (bootstrap)", unit=unit)
+    if "F" in ax:
+        c = f", C-index {float(summ['c_index']):.2f}" if summ is not None and pd.notna(summ.get("c_index")) else ""
+        plots.nomogram(project, P + "pm_nomogram_points", P + "pm_nomogram_total", ax=ax["F"], title=f"Nomogram{c}")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_prognostic_{ds}")
+    save_figure(fig, out)
+    return out

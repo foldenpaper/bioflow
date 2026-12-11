@@ -1,0 +1,90 @@
+id: bulk_prognostic_model
+title: Prognostic gene signature (LASSO-Cox risk score, time-dependent ROC, nomogram)
+slot: 14_survival
+modalities:
+- bulk
+status: contract
+default: false
+language: python
+implementation:
+  kind: wrapper
+  package: R glmnet cv.glmnet (family cox), survival, timeROC, rms cph / nomogram / calibrate
+origin: user decision 2026-12-11 (bulk downstream gaps, machine learning after WGCNA)
+parts:   # small cards; switch in plan.yaml with parts: {id: false}
+- id: lasso_cox
+  title: LASSO-Cox signature with cross-validated lambda (glmnet cv.glmnet, family cox), risk score, high / low groups, KM and log-rank (survival)
+- id: timeroc
+  title: time-dependent ROC and AUC with 95% CI of the risk score (timeROC, marginal weights, iid)
+  r_packages: [timeROC]
+- id: nomogram
+  title: nomogram of the risk score with clinical covariates, C-index and bootstrap calibration (rms cph, nomogram, calibrate)
+  r_packages: [rms]
+when_to_use: >
+  A cohort with follow-up time and event per patient (TCGA, GEO with survival) and candidate genes (genes=[...] or
+  the univariable Cox table of survival_cox_km), to build a few-gene risk score, split patients into high and low
+  risk, check it with time-dependent AUC and combine it with clinical variables in a nomogram.
+when_not_to_use: >
+  Fewer than 10 events; samples that are not one per patient; as a validated model without an independent cohort
+  (signature, cut-off, AUC and calibration all come from the same patients); two-group diagnostic questions (use
+  bulk_ml_biomarkers).
+requires:
+  packages:
+  - anndata
+  r_packages:
+  - survival
+  - glmnet
+  r_install: install.packages(c("glmnet", "timeROC", "rms"))
+inputs:
+- patient-level AnnData (one row per patient) with obs time_col (follow-up, >= 0) and event_col (0 censored, 1 event); expression from layers['vst'] when present, else X
+- candidate genes = genes=[...] or uns['survival_cox'] (padj < cox_padj_cut, at most max_genes); with lasso_cox off, score_col = an obs risk score
+outputs:
+- uns['pm_lasso'], uns['pm_lasso_cv'], uns['pm_lasso_path'], uns['pm_risk'] (risk score and group), uns['pm_km'], uns['pm_timeroc'] (time, auc, ci_low, ci_high), uns['pm_timeroc_curves'], uns['pm_nomogram_points'], uns['pm_nomogram_total'], uns['pm_cph'], uns['pm_calibration'], uns['prognostic_model'] (signature, log-rank P, HR, C-index)
+- tables and plot data of the same names, and pm_summary
+pitfalls:
+- "Signature, risk cut-off, log-rank P, time-dependent AUC, C-index and calibration all come from the same patients, so they are optimistic; a prognostic claim needs an independent validation cohort (apply the coefficients in pm_lasso to it)."
+- "The risk score is glmnet's linear predictor at lambda.min (predict type link); patients split at its median (cutoff= to fix one). Never search for the cut-off that minimises the log-rank P."
+- "Benchmark observation (pm_planted_hazard, 2026-12-11): at lambda.min the signature held all 4 planted genes and 16 noise genes (20 of 40); lambda.1se kept 6. A long signature is not evidence that each gene matters."
+- "Folds are random (seed 123); another seed can change the genes kept. lambda.1se gives a sparser signature."
+- "Evaluation times default to the quartiles of the event times (as in timeROC's help example); give times= in the cohort's unit (e.g. 365, 1095, 1825 days) to report 1-, 3- and 5-year AUC."
+- "timeROC uses Kaplan-Meier (marginal) censoring weights and iid = TRUE for the CI; with heavy censoring late AUCs are unstable."
+- "Calibration is rms calibrate with cmethod KM and 200 bootstrap resamples (cal_b), m patients per group (cal_m, default a quarter of the cohort); the nomogram has the risk score and the covariates given, nothing chosen automatically."
+source:
+  citation: >
+    Simon, Friedman, Hastie & Tibshirani, J Stat Softw 39(5), 2011 (glmnet Cox); Tibshirani, Stat Med 16:385-395,
+    1997 (lasso in the Cox model); Blanche, Dartigues & Jacqmin-Gadda, Stat Med 32:5381-5397, 2013 (timeROC);
+    Harrell, Regression Modeling Strategies (rms)
+  doi: 10.18637/jss.v039.i05
+  pmid: '27065756'
+  repo: https://cran.r-project.org/package=glmnet
+receipts:
+  test: tests/test_prognostic_model.py; methods/bulk_prognostic_model/verify.yaml (glmnet CoxExample, timeROC pbc, rms on survival lung)
+  verified_on: '2026-12-11: R 4.3.3, glmnet 4.1.8, timeROC 0.4.1, rms 6.7.1 (cloud sandbox)'
+  versions: {}
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: genes
+  why: "candidate genes; default the univariable Cox genes (cox_padj_cut, max_genes)"
+- param: lambda
+  why: "lambda.min (more genes) or lambda.1se (sparser)"
+- param: seed
+  why: "cross-validation fold seed (results depend on it)"
+- param: times
+  why: "evaluation times for AUC, nomogram and calibration, in the cohort's time unit"
+- param: covariates
+  why: "clinical variables in the nomogram"
+- param: cutoff
+  why: "risk-score cut-off (default the median)"
+- param: cal_b
+  why: "bootstrap resamples for calibration"
+benchmark:   # cases in bioflow/bench_cases_bulk.py; run: python -m bioflow dev bench bulk_prognostic_model
+- case: pm_planted_hazard
+  tier: toy
+  why: 200 patients, 40 genes, 4 planted prognostic genes (2 hazardous, 2 protective); LASSO-Cox must keep at least 3, high-risk patients must do worse (HR > 1, log-rank P < 0.05) and the median-time AUC must be at least 0.65
+  pass:
+    lasso_recall: ">= 0.75"
+    high_risk_worse: "== 1"
+    auc_median_time: ">= 0.65"
+- case: pm_refuses_few_events
+  tier: trap
+  why: a cohort with 6 events, below min_events 10, must be refused
+  pass:
+    refused: "== 1"

@@ -305,3 +305,33 @@ def ml_refuses_few_samples(params, workdir, cache):
     except ValueError as err:
         return {"refused": float("samples per group" in str(err))}
     return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- bulk_prognostic_model (2026-12-11)
+@case("pm_planted_hazard", packages=("anndata",))
+def pm_planted_hazard(params, workdir, cache):
+    """200 patients, 40 genes, G01 / G02 hazardous and G03 / G04 protective (log HR 0.7 per SD): LASSO-Cox must keep
+    most planted genes, the high-risk group must do worse, and the risk score's AUC at the median event time must be
+    useful."""
+    from . import refdata
+    a = refdata.pm_toy()
+    a = _run("bulk_prognostic_model", a, workdir,
+             **{"genes": a.uns["_ref_genes"], "parts": {"nomogram": False}, **params})
+    truth = set(a.var_names[a.var["truth"].to_numpy()])
+    pm = a.uns["prognostic_model"]
+    roc = a.uns["pm_timeroc"]
+    return {"lasso_recall": len(set(pm["signature"]) & truth) / len(truth),
+            "high_risk_worse": float(pm["hr_high"] > 1 and pm["logrank_pvalue"] < 0.05),
+            "auc_median_time": float(roc["auc"].iloc[len(roc) // 2])}
+
+
+@case("pm_refuses_few_events", packages=("anndata",))
+def pm_refuses_few_events(params, workdir, cache):
+    """Six events cannot carry a cross-validated Cox model: the card must refuse."""
+    from . import refdata
+    a = refdata.pm_toy(events=6)
+    try:
+        _run("bulk_prognostic_model", a, workdir, **{"genes": a.uns["_ref_genes"], **params})
+    except ValueError as err:
+        return {"refused": float("events" in str(err))}
+    return {"refused": 0.0}
