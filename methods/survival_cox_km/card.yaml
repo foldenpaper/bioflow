@@ -40,7 +40,7 @@ outputs:
 pitfalls:
 - Continuous predictors are modelled on a standardized 1-SD continuous scale with BH correction; never scan cutpoints to minimize P values (Altman et al., JNCI 1994).
 - Check proportional-hazards assumption: ph_pvalue is the cox.zph (Grambsch-Therneau, KM time transform) test for the predictor; < 0.05 indicates time-varying hazard or crossing curves.
-- All statistics come from R survival via official.R (coxph Efron ties, Wald CI; survfit with log-log CI; survdiff log-rank). Needs Rscript; survival ships with R.
+- All statistics come from R survival via official.R (coxph Efron ties, Wald CI; survfit with log-log CI; survdiff log-rank; BH with stats::p.adjust). Needs Rscript; survival ships with R. Reference: survival's lung data, every Cox column and the KM table equal to survival's own calls (verify.yaml).
 - Ensure time origin matches sample collection to avoid immortal-time bias.
 source:
   citation: Cox, Journal of the Royal Statistical Society Series B, 1972
@@ -48,7 +48,7 @@ source:
   pmid: ''
   repo: https://cran.r-project.org/package=survival
 receipts:
-  test: tests/test_optimizations_v048.py::test_survival_cox_km_planted_and_traps
+  test: tests/test_optimizations_v048.py::test_survival_cox_km_planted_and_traps; methods/survival_cox_km/verify.yaml (survival lung)
   verified_on: '2026-12-05'
   versions:
     statsmodels: 0.15.0

@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 from scipy import sparse
 
-from bioflow import enrich, genes as G, methods, rcall
+from bioflow import genes as G, methods, rcall
 from bioflow.figures import save_plot_data
 from bioflow.project import table_path
 
@@ -124,7 +124,7 @@ def run(adata, project=None, **params):
 
     tests: list[tuple[np.ndarray, dict]] = []
     km_df = pd.DataFrame()
-    logrank_p = np.nan
+    logrank_p = km_p = np.nan
 
     if p["group_col"] is not None:
         gcol = p["group_col"]
@@ -138,6 +138,7 @@ def run(adata, project=None, **params):
         if ref not in set(levels):
             raise ValueError(f"reference {ref!r} not found in obs['{gcol}'] (levels: {levels})")
         km_df, logrank_p = _km_curves(time, event, gvals, str(p["ties"]))
+        km_p = logrank_p
         for lv in [x for x in sorted(levels) if x != ref]:
             keep = np.isin(gvals, [ref, lv])
             if int(event[keep].sum()) < int(p["min_events"]):
@@ -203,14 +204,13 @@ def run(adata, project=None, **params):
             ph = float(r["ph_pvalue"]) if pd.notna(r["ph_pvalue"]) else np.nan
             cox_rows.append({**meta, "log_hr": float(r["log_hr"]), "hr": float(r["hr"]), "se": float(r["se"]),
                              "ci_low": float(r["ci_low"]), "ci_high": float(r["ci_high"]), "z": float(r["z"]),
-                             "pvalue": float(r["pvalue"]), "ph_pvalue": ph,
+                             "pvalue": float(r["pvalue"]), "padj": float(r["padj"]), "ph_pvalue": ph,
                              "ph_violated": bool(np.isfinite(ph) and ph < 0.05)})
 
     if not cox_rows:
         raise ValueError("no estimable survival contrasts or continuous features")
 
     cox_df = pd.DataFrame(cox_rows)
-    cox_df["padj"] = enrich.bh(cox_df["pvalue"].to_numpy(dtype=float))
     cox_df["covariates"] = "+".join(cov_names) if cov_names else "unadjusted"
     cox_df = cox_df.sort_values(["padj", "pvalue"]).reset_index(drop=True)
 
@@ -225,7 +225,7 @@ def run(adata, project=None, **params):
             v_top = np.asarray(X_mat[:, list(sub.var_names).index(resolved)], dtype=float).ravel()
         med = float(np.nanmedian(v_top))
         strata = np.where(v_top >= med, f"{top_feat} >= median", f"{top_feat} < median")
-        km_df, _ = _km_curves(time, event, strata, str(p["ties"]))
+        km_df, km_p = _km_curves(time, event, strata, str(p["ties"]))
 
     adata.uns["survival_cox"] = cox_df
     adata.uns["survival_km"] = km_df
@@ -234,6 +234,7 @@ def run(adata, project=None, **params):
         if not km_df.empty:
             km_df.to_csv(table_path(project, "survival_km"), index=False)
             save_plot_data(km_df, project, "survival_km")
+            save_plot_data(pd.DataFrame([{"logrank_pvalue": km_p}]), project, "survival_km_logrank")
         hr_plot = cox_df.head(int(p["top_features"]))[["feature", "hr", "ci_low", "ci_high", "pvalue", "padj", "ph_violated"]]
         save_plot_data(hr_plot, project, "survival_hr")
     return adata

@@ -635,3 +635,29 @@ def bulk_batch_figure(project, ds: str, name: str | None = None) -> Path:
     out = Path(project) / "results" / "figures" / (name or f"Figure_batch_{ds}")
     save_figure(fig, out)
     return out
+
+
+def bulk_survival_figure(project, ds: str, name: str | None = None) -> Path:
+    """Survival figure from plot_data only: Kaplan-Meier curves (survfit, log-rank P from survdiff) and the forest
+    plot of the Cox hazard ratios (per 1 SD, 95% CI)."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("survival_hr"):
+        raise FileNotFoundError(f"no survival_hr plot data under {pd_dir}")
+    n_hr = len(pd.read_csv(pd_dir / "survival_hr.csv"))
+    mosaic = ("A" if has("survival_km") else "") + "B"
+    aspects = {"A": 1.2, "B": max(0.9, 6.0 / max(n_hr, 1))}
+    extra = {"A": (20, 16), "B": (40, 16)}
+    fig, ax = layout(mosaic, width="double", aspects=aspects, extra_mm=extra, max_row_mm=70)
+    if "A" in ax:
+        pv = float(pd.read_csv(pd_dir / "survival_km_logrank.csv")["logrank_pvalue"].iloc[0]) \
+            if has("survival_km_logrank") else None
+        plots.km_curves(project, P + "survival_km", pvalue=pv, ax=ax["A"], title="Kaplan-Meier")
+    plots.forest(project, P + "survival_hr", effect="hr", label="feature", null=1, log=True,
+                 xlabel="Hazard ratio (log scale)", ax=ax["B"])
+    ax["B"].set_title("Cox hazard ratios (continuous: per 1 SD)")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_survival_{ds}")
+    save_figure(fig, out)
+    return out

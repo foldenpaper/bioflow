@@ -16,6 +16,12 @@ main <- function(inp, params) {
     d <- survival::pbc; d <- d[!is.na(d$trt), ]
     d$status <- as.numeric(d$status == 2)
     obs <- data.frame(time = d$time, event = d$status, bili = d$bili, row.names = paste0("P", d$id))
+  } else if (params$which == "lungx") {   # lung with its numeric clinical variables as features (NA kept)
+    d <- survival::lung
+    obs <- data.frame(time = d$time, event = as.numeric(d$status == 2), sex = d$sex,
+                      row.names = paste0("L", seq_len(nrow(d))))
+    x <- d[, c("age", "ph.karno", "wt.loss", "meal.cal")]; rownames(x) <- rownames(obs)
+    return(list(tables = list(x = x, obs = obs), packages = "survival"))
   } else {
     d <- survival::lung; d <- d[!is.na(d$age) & !is.na(d$sex), ]
     obs <- data.frame(time = d$time, event = as.numeric(d$status == 2), age = d$age, sex = d$sex,

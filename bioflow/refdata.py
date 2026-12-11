@@ -314,6 +314,14 @@ DATASETS["survival_pbc"] = survival_pbc
 DATASETS["survival_lung"] = survival_lung
 
 
+def survival_lung_features():
+    """survival's lung, all 228 patients: X = age, ph.karno, wt.loss, meal.cal (NA kept), obs time / event / sex."""
+    return _pm_example("lungx")
+
+
+DATASETS["survival_lung_features"] = survival_lung_features
+
+
 def _batch_example(which: str):
     import anndata as ad
     res = _rscript("ref_data_batch.R", {"which": which}, ("sva",) if which == "combatseq" else ("variancePartition",))
@@ -484,6 +492,9 @@ def toy(name: str):
         return pm_toy()
     if name == "batch_toy":
         return batch_toy()
+    if name == "survival_toy":
+        from .bench_cases import _survival_toy
+        return _survival_toy()
     if name == "immune_tpm":
         from .bench_cases_bulk import _immune_toy
         return _immune_toy(n=8)[0]
@@ -720,6 +731,12 @@ def ours_table(kind: str, out) -> pd.DataFrame:
                             index=(v["gene"].astype(str) + "|" + v["variable"].astype(str)).to_numpy())
     if kind == "pm_lasso":
         return out.uns[kind].set_index("gene")
+    if kind == "survival_cox":
+        return out.uns[kind].set_index("feature")
+    if kind == "survival_km":
+        k = out.uns[kind].reset_index(drop=True)
+        k.index = [f"r{i + 1}" for i in range(len(k))]
+        return k
     if kind in ("pm_cph", "pm_timeroc", "pm_nomogram_points", "pm_calibration"):
         t = out.uns[kind].reset_index(drop=True)
         t.index = [f"r{i + 1}" for i in range(len(t))]
