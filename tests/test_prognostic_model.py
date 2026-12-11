@@ -52,3 +52,14 @@ def test_prognostic_figure(tmp_path):
                 cal_b=20)
     out = recipes_bulk.bulk_prognostic_figure(proj, "toy")
     assert out.with_suffix(".png").exists()
+
+
+def test_survival_figure(tmp_path):
+    _need(("survival",))
+    from bioflow import recipes_bulk, refdata
+    from bioflow.project import init_project
+    proj = init_project("sv", tmp_path)
+    a = refdata.survival_lung_features()
+    methods.run("survival_cox_km", a, proj, dataset="lung", time_col="time", event_col="event", group_col="sex",
+                features=["age", "ph.karno"])
+    assert recipes_bulk.bulk_survival_figure(proj, "lung").with_suffix(".png").exists()

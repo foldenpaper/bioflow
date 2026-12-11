@@ -1,5 +1,6 @@
 # Kaplan-Meier (survfit), log-rank (survdiff), Cox PH (coxph) and the Grambsch-Therneau PH test (cox.zph)
-# with Therneau's R package survival. Python builds the predictors; every statistic is computed here.
+# with Therneau's R package survival, BH with stats::p.adjust. Python builds the predictors (continuous ones
+# scaled to 1 SD); every statistic is computed here.
 main <- function(inp, params) {
   suppressPackageStartupMessages(library(survival))
   s <- inp$surv
@@ -23,11 +24,12 @@ main <- function(inp, params) {
                               ph_pvalue = ph, row.names = j)
     }
     out$cox <- if (length(rows)) do.call(rbind, rows) else data.frame()
+    if (nrow(out$cox)) out$cox$padj <- stats::p.adjust(out$cox$pvalue, method = "BH")
   }
   if (!is.null(s$group)) {
     g <- factor(as.character(s$group))
     sd <- survdiff(Surv(tt, ee) ~ g)
-    vals$logrank_pvalue <- pchisq(sd$chisq, df = length(sd$n) - 1, lower.tail = FALSE)
+    vals$logrank_pvalue <- sd$pvalue
     km <- survfit(Surv(tt, ee) ~ g, conf.type = "log-log")
     grp <- rep(sub("^g=", "", names(km$strata)), km$strata)
     first <- data.frame(group = levels(g), time = 0, survival = 1, ci_low = 1, ci_high = 1,
