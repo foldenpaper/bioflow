@@ -19,7 +19,7 @@ parts:   # small cards of this big card; switch in plan.yaml with parts: {id: tr
   required: true
 - id: limma
   title: Differential pathway activity between conditions with limma on the scores (lmFit, eBayes, topTable; GSVA vignette)
-  default: false
+  default: true
   r_packages: [limma]
 origin: WeChat 医学僧的科研日记 screening, batch 1 (PR #43, 2026-12-06)
 when_to_use: >
@@ -50,7 +50,7 @@ outputs:
 pitfalls:
 - GSVA estimates a gene-wise Gaussian kernel ECDF across samples, so scores depend on cohort composition and require >= 3 samples; single-sample scoring without a reference cohort should use ssGSEA or NTP.
 - Do not run GSVA directly on raw sparse single-cell UMI matrices (zero inflation distorts kernel ECDF and is slow).
-- "Condition comparison of the scores: with the limma part (off by default) limma lmFit / eBayes / topTable on the scores, as the GSVA vignette; without it the card reports a Welch t test with BH from scipy / statsmodels (not a package's own test), uns['sample_gsva_ssgsea']['test'] says which."
+- "Condition comparison of the scores (treated / reference given): limma lmFit / eBayes / topTable as the GSVA vignette (part limma, on by default since v0.65.0; covariates and limma_trend tunable). Before v0.65.0 it was a Welch t test with BH written in BioFlow (scipy / statsmodels); a table from an older run says test welch_t or has no test field."
 source:
   citation: Hanzelmann et al., BMC Bioinformatics, 2013; Barbie et al., Nature, 2009
   doi: 10.1186/1471-2105-14-7

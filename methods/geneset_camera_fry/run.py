@@ -22,7 +22,8 @@ DEFAULTS = dict(
     reference=None,
     covariates=None,
     allow_neg_cor=False,
-    inter_gene_cor=None,     # None = estimate from residual matrix (recommended)
+    inter_gene_cor=None,     # None = estimate per set (inter.gene.cor = NA); 0.01 = limma's preset, which fails the
+                             # correlated-null trap (bench geneset_camera_correlated_null_trap: 50% false positives)
     min_genes=3,
     layer=None,
     seed=0,

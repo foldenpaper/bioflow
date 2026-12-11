@@ -9,11 +9,6 @@ calls:
     - {call: limma::lmFit, when: sample_gsva_ssgsea.parts~limma}
     - {call: limma::eBayes, when: sample_gsva_ssgsea.parts~limma}
     - {call: limma::topTable, when: sample_gsva_ssgsea.parts~limma}
-allow:
-  - match: 'ttest_ind'
-    reason: default condition comparison without the limma part (the user kept the limma part off by default, 2026-12-11); a Welch t on the scores, reported as such (uns test = welch_t)
-  - match: 'multipletests'
-    reason: BH of those Welch p values; the limma part takes adj.P.Val from topTable
 paradigm: [log_scale_values]
 toy:
   data: bulk_logcpm

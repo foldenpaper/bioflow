@@ -41,6 +41,7 @@ outputs:
 pitfalls:
 - Standard ORA and gene-permutation GSEA assume gene independence and severely inflate false positives when genes in a pathway are co-expressed; CAMERA estimates the variance inflation factor (VIF = 1 + (m - 1) * rho) from residual correlations.
 - Always run at the biological-replicate (sample/donor) level, never on individual single cells as replicates.
+- "inter_gene_cor defaults to None (a correlation estimated for each set, inter.gene.cor = NA), not limma's preset 0.01: on the correlated-null trap (bench geneset_camera_correlated_null_trap, null sets of co-expressed genes) the preset calls 50% of the null sets at FDR 0.05, the estimate none (2026-12-11, limma 3.58.1). Use 0.01 only when sets are known not to be co-regulated."
 source:
   citation: Wu & Smyth, Nucleic Acids Res, 2012; Wu et al., Bioinformatics, 2010
   doi: 10.1093/nar/gks461
@@ -90,3 +91,10 @@ benchmark:
   pass:
     t_set_up_fdr_ok: '== 1'
     b_set_down_fdr_ok: '== 1'
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: method
+  why: "camera (competitive), fry (self-contained, rotation-free) or both"
+- param: inter_gene_cor
+  why: "camera's inter-gene correlation: null (estimate per set, default) or limma's preset 0.01 (fails the correlated-null trap)"
+- param: covariates
+  why: "extra design terms (batch, sex) next to condition"

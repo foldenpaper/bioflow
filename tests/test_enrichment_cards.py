@@ -33,12 +33,15 @@ def test_gsva_limma_part_finds_planted_and_stays_calibrated():
     assert (de.drop(["UP_SET", "DOWN_SET"])["padj"] < 0.05).sum() <= 1   # 20 null sets
 
 
-def test_gsva_without_limma_part_keeps_welch_default():
-    _need("GSVA")
+def test_gsva_limma_is_the_default_comparison_and_can_be_switched_off():
+    _need("GSVA", "limma")
     a = _logcpm(toydata.make_bulk(n_per_group=4, n_background=300, seed=32))
-    out = methods.run("sample_gsva_ssgsea", a, None, gene_sets=toydata.BULK_SETS, treated="IR", reference="Sham")
-    assert out.uns["sample_gsva_ssgsea"]["test"] == "welch_t"
-    assert out.uns["sample_gsva_ssgsea"]["parts"] == ["scores"]
+    out = methods.run("sample_gsva_ssgsea", a.copy(), None, gene_sets=toydata.BULK_SETS, treated="IR", reference="Sham")
+    assert out.uns["sample_gsva_ssgsea"]["test"] == "limma" and not out.uns["sample_gsva_ssgsea"]["de"].empty
+    off = methods.run("sample_gsva_ssgsea", a.copy(), None, gene_sets=toydata.BULK_SETS, treated="IR",
+                      reference="Sham", parts={"limma": False})
+    assert off.uns["sample_gsva_ssgsea"]["test"] is None and off.uns["sample_gsva_ssgsea"]["de"].empty
+    assert off.uns["sample_gsva_ssgsea"]["parts"] == ["scores"]
 
 
 def test_ora_go_and_reactome_parts_on_the_clusterprofiler_example():
