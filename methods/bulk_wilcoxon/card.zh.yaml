@@ -1,10 +1,13 @@
-source_hash: 6d53233e7e62
+source_hash: a877f2bc8936
 title: 大样本量批量队列的 Wilcoxon 秩和差异检验
 when_to_use: 每组至少 8 例样本的人群规模人类队列；此时样本异质性远高于实验动物，参数计数模型（DESeq2、edgeR）会膨胀假阳性。
 when_not_to_use: 每组少于 8 个样本（该检验缺乏统计功效且最小 P 值受样本数下限限制）；含协变量的设计（秩和检验无法校正批次）；每组 3-6 个重复的动物实验（应使用 `bulk_deseq2`）。
 pitfalls:
-- 排序前数值先转为 CPM（文库大小标准化）；`log2FoldChange` 为两组平均 CPM 的对数比值。
-- 对全部已检验基因做 Benjamini-Hochberg 多重检验校正。
+- 通过 official.R 在 R 里运行，完全按 Li 等 2022 公开的流程（rpubs.com/LiYumei/806213）：edgeR `filterByExpr`（按条件分组）、TMM、CPM，逐基因 `wilcox.test`，`p.adjust(fdr)`；需要
+  Rscript 和 edgeR。
+- 被 `filterByExpr` 去掉的基因仍留在表里，统计量为 NA；`padj` 是对已检验基因做的 BH 校正。
+- '`log2FoldChange` 是两组平均 TMM-CPM 的对数比值（不做收缩）；`stat` 是把双侧 P 值换成带符号的正态分数，只用于排序（GSEA）。'
+- 对数尺度的数据（蛋白组、代谢组）直接检验；此时 `log2FoldChange` 是两组均值之差。
 benchmark:
   bulk_wilcoxon_large_cohort: 10 对 10 样本队列，含 60 个预埋差异基因
   bulk_wilcoxon_null: 10 对 10 零假设对照，无任何预埋变化且细胞比例一致；任何显著检出均为假阳性

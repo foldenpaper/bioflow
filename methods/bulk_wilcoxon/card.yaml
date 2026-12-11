@@ -9,7 +9,8 @@ status: verified
 default: false
 language: python
 implementation:
-  kind: generic
+  kind: wrapper
+  package: R stats wilcox.test + p.adjust, edgeR filterByExpr/calcNormFactors/cpm (Li et al. 2022 procedure)
 when_to_use: Population-scale human cohorts with at least 8 samples per group, where parametric count models
   (DESeq2, edgeR) inflate false positives because samples are far more heterogeneous than lab animals.
 when_not_to_use: 'Fewer than 8 samples per group (the test has no power and its smallest P value is bounded);
@@ -22,19 +23,26 @@ requires:
   min_reps_per_group: 8
   packages:
   - scipy>=1.10
+  r_packages:
+  - edgeR
+  r_install: BiocManager::install("edgeR")
 inputs:
 - AnnData from bulk_qc_filter (counts layer), or log2 abundances in .X (proteomics, metabolomics)
 outputs:
 - uns['bulk_de'], results/tables/de.csv with the same columns as bulk_deseq2 (stat = signed z)
 - plot data volcano, top_genes
 pitfalls:
-- Values are CPM (library-size normalized) before ranking; log2FoldChange is the log ratio of mean CPM.
-- Benjamini-Hochberg over all tested genes.
+- Runs in R through official.R the way Li et al. 2022 published it (rpubs.com/LiYumei/806213); edgeR
+  filterByExpr with the condition groups, TMM, CPM, wilcox.test per gene, p.adjust(fdr); needs Rscript and edgeR.
+- Genes removed by filterByExpr stay in the table with NA statistics; padj is BH over the tested genes.
+- log2FoldChange is the log ratio of mean TMM-CPM (no shrinkage); stat is the two-sided P value as a signed
+  normal score, for ranking (GSEA) only.
+- Log-scale values (proteomics, metabolomics) are tested as they are; log2FoldChange is then the mean difference.
 source:
   citation: Li, Ge, Peng, Li & Li, Genome Biol, 2022
   doi: 10.1186/s13059-022-02648-4
-  pmid: ''
-  repo: ''
+  pmid: '35292087'
+  repo: https://rpubs.com/LiYumei/806213
 receipts:
   test: tests/test_bulk.py::test_bulk_wilcoxon_large_n
   verified_on: '2026-11-29: Python 3.13 (scipy), toy bulk data with 10 samples per group'

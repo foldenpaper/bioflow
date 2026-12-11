@@ -634,7 +634,7 @@ def _pc_shrunk_lfc(card, out, p, key):
 def _pc_filter_by_expr(card, out, p, key):
     if p.get("filter") is False:
         return [("warn", "filterByExpr switched off (edgeR guide: filter before estimateDisp)")]
-    info = out.uns.get("edger") or out.uns.get("limma_voom") or {}
+    info = out.uns.get("edger") or out.uns.get("limma_voom") or out.uns.get("wilcoxon") or {}
     if info.get("n_filtered") is None:
         return [("error", "edgeR did not report how many genes filterByExpr removed")]
     return []

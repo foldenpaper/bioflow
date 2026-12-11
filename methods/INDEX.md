@@ -46,7 +46,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | `bulk_de_consensus` | verified | wrapper (R DESeq2, edgeR, limma through bulk_deseq2 / bulk_edger_qlf / bulk_limma_voom; the overlap is set logic) | bulk | Three-method DE consensus (DESeq2, edgeR, limma-voom) (parts: deseq2, edger, limma_voom) |
 | `bulk_edger_qlf` | contract | wrapper (R edgeR (Bioconductor) glmQLFit/glmQLFTest) | bulk, bulk RNA-seq | edgeR quasi-likelihood F-test differential expression |
 | `bulk_limma_voom` | verified | wrapper (R limma (Bioconductor) voom/lmFit/eBayes/topTable + edgeR filterByExpr/normLibSizes) | bulk | Bulk RNA-seq differential expression with limma-voom |
-| `bulk_wilcoxon` | verified | generic | bulk, proteomics, metabolomics | Wilcoxon rank-sum test for large bulk cohorts |
+| `bulk_wilcoxon` | verified | wrapper (R stats wilcox.test + p.adjust, edgeR filterByExpr/calcNormFactors/cpm (Li et al. 2022 procedure)) | bulk, proteomics, metabolomics | Wilcoxon rank-sum test for large bulk cohorts |
 
 ## 05_cell_communication: Ligand-receptor and cell-cell communication
 
