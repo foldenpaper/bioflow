@@ -8,10 +8,10 @@ default: true
 language: python
 implementation:
   kind: wrapper
-  package: R edgeR filterByExpr + DESeq2 vst/plotPCA + rrcov PcaGrid + scuttle perCellQCMetrics
+  package: R edgeR filterByExpr + DESeq2 vst/plotPCA/rlog + rrcov PcaGrid/PcaHubert + scuttle perCellQCMetrics
 parts:   # small cards of this big QC card; switch in plan.yaml with parts: {id: false}
 - id: depth
-  title: Library size and detected genes (low-depth flag)
+  title: Library size and detected genes (reported, not flagged)
   required: true
 - id: filter
   title: Expression filter (edgeR filterByExpr)
@@ -19,15 +19,19 @@ parts:   # small cards of this big QC card; switch in plan.yaml with parts: {id:
 - id: pca
   title: PCA on the DESeq2 VST (plotPCA)
 - id: correlation
-  title: Sample correlation, clustered heatmap and low-correlation flag
+  title: Sample tree and sample-to-sample heatmap (DESeq2 vignette, dist on the blind VST) and median correlation (reported)
+- id: embedding
+  title: UMAP and t-SNE of the samples (uwot, Rtsne; 6 or more samples)
+  r_packages: [Rtsne, uwot]
 - id: rpca_outlier
-  title: Robust PCA outlier samples within each condition (rrcov PcaGrid; groups of 4 or more)
+  title: Robust PCA outlier samples (rrcov PcaGrid, protocol of Chen et al. 2020; 6 or more samples)
   default: false
   r_packages: [rrcov]
 - id: mito
   title: Percent of counts on mitochondrial genes and biotypes (scuttle; reported, not flagged)
 when_to_use: Every bulk RNA-seq count matrix (samples x genes, raw integer counts) before differential
-  expression. Flags samples with low depth or poor correlation to the rest and drops genes too low to test.
+  expression. Reports depth, detected genes and correlation, flags robust PCA outlier samples and drops genes
+  too low to test.
 when_not_to_use: 'Normalized values only (FPKM, TPM, log values): DESeq2 needs raw counts; find the raw
   table (GEO NCBI-generated counts) or realign with nf-core/rnaseq. Microarray intensities: use a limma
   card instead.'
@@ -47,21 +51,35 @@ inputs:
 - AnnData, one row per biological sample, .X raw counts, obs['sample'], obs['condition']
 outputs:
 - layers['counts'] (filtered raw counts), layers['log_cpm'], layers['vst'], obsm['X_pca'], obs flags
-- results/tables/qc_summary.csv (one row per sample, with a flag column; mito / biotype fractions and sex check
-  when that part runs, robust PCA flag)
-- plot data pca, sample_correlation (stats::hclust order)
+- results/tables/qc_summary.csv (one row per sample with depth, detected genes, median r, PCs, mito / biotype
+  percentages when that part runs, and the robust PCA flag)
+- plot data pca, sample_correlation and sample_distance (both in the DESeq2 vignette heatmap order)
 pitfalls:
 - Flagged samples are kept; the recipe raises a notify decision so the user can drop them. Never drop a
   sample silently because it does not fit the hypothesis.
-- PCA is DESeq2 plotPCA (blind VST, 500 most variable genes, prcomp) computed in R; sample correlations use
-  the same VST. A strong PC1 split by batch means the batch must enter the DE design.
+- PCA is DESeq2 plotPCA (blind VST, 500 most variable genes, prcomp) computed in R; the heatmap is the DESeq2
+  vignette's (Euclidean distance on the same VST, complete linkage as pheatmap). A strong PC1 split by batch
+  means the batch must enter the DE design.
+- Depth, detected genes and the median correlation to the other samples are numbers for the user to read; no
+  cut-off turns them into a flag (BioFlow's old median - MAD low-correlation rule was removed in v0.60).
 - The expression filter is edgeR::filterByExpr itself (group = condition).
-- rpca_outlier runs rrcov::PcaGrid on the VST of each condition separately (Chen et al. 2020 found PcaGrid
-  100 % sensitive and specific on spiked outliers), so a strong treatment effect is not an outlier; conditions
-  under rpca_min_group samples are not judged. Off by default. On BioFlow's toy bulk data (make_bulk, seeds
-  0-9, 4 and 6 per group) it found 20/20 planted outliers but also flagged 26 of 380 clean samples (6.8 %) at
-  the rrcov default crit.pca.distances = 0.975 (3.4 % at 0.999). Turn it on per project and treat its flags
-  as prompts to look, not as grounds to drop.
+- rpca_outlier follows Chen et al. 2020 - genes with at least rpca_min_reads reads in total, DESeq2 blind
+  rlog, all samples together, rrcov::PcaGrid with k = 2. On their data (GSE120279) PcaGrid and PcaHubert then
+  flag the same two samples, as the paper reports; with PcaGrid choosing k itself (k = 12) they do not, so k
+  stays fixed. On BioFlow's toy bulk data (make_bulk, seeds 0-9, 4 and 6 per group) it finds 20/20 planted
+  outliers and flags 1 of 180 clean samples. The old per-condition VST top-500 variant flagged 6.8 %.
+  Under rpca_min_samples samples nothing is judged. rlog is slow past about 50 samples; use
+  rpca_transform vst there. Flags are prompts to look, not grounds to drop. Off by default; on airway (a
+  clean data set, 4 donors x Dex/control) it flagged 2 of 8 samples (SRR1039509 by both methods, SRR1039517
+  by PcaGrid only), likely because donor and treatment need more than two components.
+- UMAP (uwot::umap) and t-SNE (Rtsne::Rtsne) use the same genes as the PCA. With few samples they add
+  little to the PCA - t-SNE perplexity is capped at (n - 1) / 3 and UMAP n_neighbors at n - 1, so with
+  8 samples the layout rests on 2 or 7 neighbours and moves with the seed; read distances between groups
+  from the PCA. They become informative from a few dozen samples. Under 6 samples they are skipped.
+- PcaHubert (ROBPCA) runs beside PcaGrid as a second opinion and the flag says whether both agree. PcaGrid alone
+  decides the flag; on the toy data PcaHubert found only 10/20 planted outliers (6/180 false), so requiring both
+  would halve sensitivity (10/20, 0/180), and flagging either would add false flags (20/20, 7/180). A flag
+  from PcaGrid only deserves a closer look before anyone drops the sample.
 - Before v0.56 the PCA and correlations used log2(CPM+1); on weak, small cohorts (an 11-sample real cohort)
   PC1 correlated only 0.66 with plotPCA and one sample was flagged that the VST does not flag. Re-check
   any sample dropped on an old flag.
@@ -77,10 +95,10 @@ receipts:
   verified_on: '2026-11-29: Python 3.13 (anndata 0.12, decoupler 2.3, pydeseq2 0.7), toy data with a planted
     outlier'
   versions: {}
-benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow bench bulk_qc_filter
+benchmark:   # cases in bioflow/bench_cases.py; run: python -m bioflow dev bench bulk_qc_filter
   - case: bulk_outlier_sample
     tier: trap
-    why: one Sham sample has a scrambled profile; QC must flag it and no other sample
+    why: one Sham sample has a scrambled profile; robust PCA must flag it and no other sample
     pass:
       outlier_flagged: "== 1"
       false_flags: "== 0"
@@ -92,14 +110,18 @@ preview:
   - fn: heatmap
     data: sample_correlation
     args: {center: null, label: Pearson r}
-tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
 - param: min_count
   why: "filterByExpr minimum count in the smallest group's worth of samples; lower keeps more low-expressed genes (shallow libraries), higher for deep ones"
 - param: n_top
-  why: "genes by variance behind the PCA and robust PCA (plotPCA default 500); more for subtle designs"
+  why: "genes by variance behind the PCA (plotPCA default 500); more for subtle designs"
+- param: tsne_perplexity
+  why: "t-SNE neighbourhood (Rtsne default 30, capped at (n - 1) / 3 samples)"
+- param: umap_neighbors
+  why: "UMAP neighbourhood (uwot default 15, capped at n - 1 samples)"
 - param: rpca_k
   why: "robust PCA components (PcaGrid k); 2 in Chen et al. 2020"
 - param: rpca_crit
   why: "rrcov crit.pca.distances (default 0.975); higher flags fewer samples"
-- param: nmads
-  why: "how far below the median correlation a sample is flagged"
+- param: rpca_transform
+  why: "rlog as in Chen et al. 2020; vst for large cohorts, where rlog is slow"

@@ -364,6 +364,8 @@ def main(argv=None):
     b.add_argument("text"); b.add_argument("--status", choices=["open", "done", "wontfix"])
     b = fsub.add_parser("history", help="archived versions of a figure")
     b.add_argument("project"); b.add_argument("figure")
+    b = fsub.add_parser("style", help="list colour presets, or pick one for a project (redraw to apply)")
+    b.add_argument("project", nargs="?"); b.add_argument("name", nargs="?")
     b = fsub.add_parser("redraw", help="redraw project figures from plot_data using style.json")
     b.add_argument("project"); b.add_argument("--dataset", default=None); b.add_argument("--style", default=None)
     a = fsub.add_parser("archive", help="move superseded figures/tables out of the main view and back (list, put, restore)")
@@ -1216,10 +1218,21 @@ def _fig_cmd(args) -> None:
     from . import figure_review as fr, figures
     from .project import default_base, resolve_topic
 
+    if args.fcmd == "style" and not args.project:
+        for name, path in figures.available_styles().items():
+            print(f"{name:16s} {figures._read_style(path, path.stat().st_mtime_ns).get('note', '')}")
+        return
     proj = Path(args.project)
     proj = proj if proj.exists() else resolve_topic(default_base(), args.project)
     ids = lambda s: [x.strip() for x in s.split(",") if x.strip()]  # noqa: E731
 
+    if args.fcmd == "style":
+        if args.name:
+            print(f"{proj.name}: colour preset -> {figures.set_project_style(proj, args.name)}; "
+                  "run `bioflow report fig redraw` to redraw existing figures")
+        else:
+            print(figures.project_style(proj) or "default")
+        return
     if args.fcmd == "list":
         rows = fr.list_figures(proj)
         if args.json:

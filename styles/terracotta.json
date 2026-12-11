@@ -1,0 +1,178 @@
+{
+  "version": "1.0",
+  "name": "terracotta",
+  "note": "Warm earthy colour preset (terracotta, sage, slate); same typography as style.json.",
+  "changelog": [
+    "1.0 (2026-12-10): colour preset; fonts, lines, markers and layout identical to style.json, only palettes differ."
+  ],
+  "fonts": {
+    "family": [
+      "Arial",
+      "Liberation Sans",
+      "Helvetica"
+    ],
+    "forbidden": [
+      "DejaVu Sans"
+    ],
+    "size_pt": {
+      "base": 8,
+      "title": 8,
+      "label": 8,
+      "tick": 8,
+      "legend": 8,
+      "annotation": 8,
+      "panel_letter": 8
+    },
+    "min_pt": 8,
+    "title_weight": "normal",
+    "italic_genes": false,
+    "forbid_bold": true
+  },
+  "lines": {
+    "axis_width_pt": 0.6,
+    "tick_length_pt": 2.5,
+    "tick_width_pt": 0.6,
+    "data_line_pt": 0.9,
+    "reference_line_pt": 0.5,
+    "reference_line_color": "#9E9E9E",
+    "min_width_pt": 0.25
+  },
+  "markers": {
+    "scatter_size_by_n": [
+      [
+        1000,
+        5
+      ],
+      [
+        5000,
+        2
+      ],
+      [
+        20000,
+        0.6
+      ],
+      [
+        100000,
+        0.25
+      ],
+      [
+        1000000000000.0,
+        0.1
+      ]
+    ],
+    "strip_size": 9,
+    "edge": false,
+    "scatter_alpha_by_n": [
+      [
+        5000,
+        1.0
+      ],
+      [
+        20000,
+        0.85
+      ],
+      [
+        100000,
+        0.7
+      ],
+      [
+        1000000000000.0,
+        0.5
+      ]
+    ],
+    "reference_panel_mm": [
+      60,
+      60
+    ]
+  },
+  "layout": {
+    "panel_letters": "lower",
+    "panel_letter_weight": "normal",
+    "panel_letter_offset_mm": [
+      -4,
+      2
+    ],
+    "wspace_mm": 9,
+    "hspace_mm": 10,
+    "margin_mm": 2
+  },
+  "export": {
+    "formats": [
+      "pdf",
+      "png"
+    ],
+    "dpi": 300,
+    "rasterize_points_over": 15000,
+    "transparent": false
+  },
+  "figure_width_mm": {
+    "single": 89,
+    "one_and_half": 120,
+    "double": 183
+  },
+  "max_height_mm": 247,
+  "palettes": {
+    "categorical": [
+      "#A0522D",
+      "#3F5E5A",
+      "#D4A15A",
+      "#7D8F69",
+      "#6B4E71",
+      "#C9826B",
+      "#4A6C8C",
+      "#B9A27F",
+      "#8C2F39",
+      "#5F7A5E",
+      "#E0B9A0",
+      "#2F4858",
+      "#9E7B5B",
+      "#A4B494",
+      "#7E6B8F",
+      "#CDA34F"
+    ],
+    "condition": {
+      "Sham": "#9A9590",
+      "Control": "#9A9590",
+      "WT": "#9A9590",
+      "IR": "#8C2F39",
+      "Treatment": "#A0522D",
+      "KO": "#3F5E5A"
+    },
+    "regulation": {
+      "Up": "#A0522D",
+      "Down": "#3F5E5A",
+      "NS": "#D6D2CC"
+    },
+    "diverging": [
+      "#2F4858",
+      "#86A1A6",
+      "#F5F1EA",
+      "#D9A07E",
+      "#8C2F39"
+    ],
+    "sequential": [
+      "#F5F1EA",
+      "#E8D5C0",
+      "#D2A47F",
+      "#A9643E",
+      "#5E2C1E"
+    ],
+    "dotplot_sequential": [
+      "#FFFFFF",
+      "#F6E2D3",
+      "#E3A57E",
+      "#BC5F3A",
+      "#7E2B1A"
+    ],
+    "sequential_warm": [
+      "#F5F1EA",
+      "#EAD7AE",
+      "#D6AF66",
+      "#A97C32",
+      "#5E4420"
+    ],
+    "na": "#DAD6D0",
+    "grid_border": "#FFFFFF",
+    "empty_group": "#EFEFEF"
+  }
+}
