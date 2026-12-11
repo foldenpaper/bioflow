@@ -18,13 +18,21 @@
     }
    },
    "ok": true,
-   "seconds": 3.1,
+   "seconds": 37.7,
    "error": "",
    "skipped": "",
-   "date": "2026-12-07T10:53:08+08:00"
+   "date": "2026-12-11T11:39:51+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-11T11:39:51+00:00",
+   "bioflow": "0.65.0",
+   "commit": "f1a0bb221c31a0bf915ff7d6cdf152bcdff442bc",
+   "cases": {
+    "tf_activity_planted_regulator": "pass"
+   }
+  },
   {
    "date": "2026-12-07T10:53:08+08:00",
    "bioflow": "0.54.1",

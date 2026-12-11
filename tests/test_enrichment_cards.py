@@ -111,6 +111,11 @@ def test_bulk_enrichment_figure_from_plot_data(tmp_path):
     pd.DataFrame(ticks, columns=["comparison", "pathway", "rank"]).to_csv(d / "gsea_ticks.csv", index=False)
     pd.DataFrame(stats, columns=["comparison", "pathway", "nes", "es", "pvalue", "padj", "n_genes",
                                  "n_leading_edge"]).to_csv(d / "gsea_stats.csv", index=False)
+    for f in ("tf_activity", "pathway_activity"):   # per-sample activity part: panels b, c become heatmaps
+        t = pd.DataFrame(rng.normal(size=(4 if f == "pathway_activity" else 10, 6)), columns=samples)
+        t.insert(0, "term", pd.read_csv(d / f"{f}.csv")["term"])
+        t.to_csv(d / f"{f}_samples_heatmap.csv", index=False)
+    pd.read_csv(d / "sample_pathway_samples.csv").to_csv(d / "activity_samples.csv", index=False)
     out = recipes_bulk.bulk_enrichment_figure(proj, "toy")
     from PIL import Image
     w, h = Image.open(out.with_suffix(".png")).size

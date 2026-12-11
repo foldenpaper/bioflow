@@ -253,9 +253,11 @@ def bulk_enrichment_figure(project, ds: str, name: str | None = None) -> Path:
     P = f"{ds}/"
     pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
     has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    hm_e = "tf_activity_samples_heatmap" if has("tf_activity_samples_heatmap") else None
+    hm_f = "pathway_activity_samples_heatmap" if has("pathway_activity_samples_heatmap") else None
     rows = ["".join(k for k, n in (("A", "gsea"), ("E", "tf_activity"), ("F", "pathway_activity")) if has(n)),
-            "D" if has("sample_pathway_heatmap") else "", "B" if has("ora_go") else "",
-            "C" if has("ora_reactome") else ""]
+            "D" if has("sample_pathway_heatmap") else "",
+            "B" if has("ora_go") else "", "C" if has("ora_reactome") else ""]
     rows = [r for r in rows if r]
     if not rows:
         raise FileNotFoundError(f"no enrichment plot data under {pd_dir}")
@@ -268,16 +270,25 @@ def bulk_enrichment_figure(project, ds: str, name: str | None = None) -> Path:
     def _n_terms(f):
         d = pd.read_csv(pd_dir / f"{f}.csv")
         return int(d.groupby("direction").size().clip(upper=top_ora).sum()) if "direction" in d else min(len(d), top_ora)
+
+    def _shape(f):  # (terms, samples) of a terms x samples heatmap table
+        d = pd.read_csv(pd_dir / f"{f}.csv")
+        return len(d), d.shape[1] - 1
     n_go = _n_terms("ora_go") if has("ora_go") else 12
     n_rc = _n_terms("ora_reactome") if has("ora_reactome") else 12
-    # row 1 mixes three chart types: GSEA running-score curves (bars if the curves were not saved),
-    # TF lollipops, PROGENy bubbles; the heatmap is drawn samples x pathways (wide);
-    # dot plots get ~3.4 mm per term
+    # row 1: GSEA running-score curves, then TF and PROGENy activity per sample as heatmaps (lollipops /
+    # bubbles of the contrast when the per-sample part did not run); row 2 the GSVA heatmap (samples x
+    # pathways); rows 3-4 the GO and Reactome dot plots, each with a narrow data area
     curves = has("gsea_curves") and has("gsea_stats") and has("gsea_ticks")
-    aspects = {"A": 1.25 if curves else 0.75, "E": 0.7, "F": 0.7, "D": n_p / max(n_s, 1),
-               "B": 1.4 * 14 / max(n_go, 4), "C": 1.4 * 14 / max(n_rc, 4)}
-    extra = {"A": (16, 12) if curves else (44, 12), "E": (36, 12), "F": (40, 12),
-             "D": (46, 34), "B": (105, 12), "C": (105, 12)}
+    aspects = {"A": 1.25 if curves else 0.75, "D": n_p / max(n_s, 1),
+               "B": 0.7 * 14 / max(n_go, 4), "C": 0.7 * 14 / max(n_rc, 4)}
+    extra = {"A": (16, 12) if curves else (44, 12), "D": (46, 34), "B": (105, 12), "C": (105, 12)}
+    for k, f in (("E", hm_e), ("F", hm_f)):
+        if f:
+            nt, ns = _shape(f)
+            aspects[k], extra[k] = ns / max(nt, 1), (34, 18)
+        else:
+            aspects[k], extra[k] = 0.7, (36 if k == "E" else 40, 12)
     fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=36)
     if "A" in ax:
         if curves:
@@ -285,11 +296,18 @@ def bulk_enrichment_figure(project, ds: str, name: str | None = None) -> Path:
         else:
             plots.enrichment(project, P + "gsea", ax=ax["A"], title="GSEA hallmark (NES)", xlabel="NES",
                              pretty=True, legend=False)
-    if "E" in ax:
-        plots.lollipop(project, P + "tf_activity", ax=ax["E"], title="TF activity (CollecTRI)", xlabel="ULM t")
-    if "F" in ax:
-        plots.activity_bubbles(project, P + "pathway_activity", ax=ax["F"], title="Pathways (PROGENy)",
-                               xlabel="ULM t")
+    samples_tab = P + "activity_samples" if has("activity_samples") else None
+    for k, f, contrast, title in (("E", hm_e, "tf_activity", "TF activity (CollecTRI)"),
+                                  ("F", hm_f, "pathway_activity", "Pathways (PROGENy)")):
+        if k not in ax:
+            continue
+        if f:
+            plots.heatmap(project, P + f, ax=ax[k], center=0.0, label="ULM z-score", annot="condition",
+                          annot_data=samples_tab, show_cols=False, title=title)
+        elif k == "E":
+            plots.lollipop(project, P + contrast, ax=ax[k], title=title, xlabel="ULM t")
+        else:
+            plots.activity_bubbles(project, P + contrast, ax=ax[k], title=title, xlabel="ULM t")
     if "D" in ax:
         plots.heatmap(project, P + "sample_pathway_heatmap", ax=ax["D"], center=0.0, label="GSVA z-score",
                       transpose=True, pretty_names=True, annot="condition",
