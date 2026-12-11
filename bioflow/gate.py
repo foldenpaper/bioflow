@@ -67,7 +67,8 @@ def enrichment_tables(project, ds) -> dict[str, pd.DataFrame]:
         *t.glob("pathway_activity*.csv"),
         *t.glob("phospho_ksea*.csv"),
     })
-    return {f.stem: pd.read_csv(f) for f in files}
+    # per-sample activity scores (tf_pathway_activity part samples) are display-only, not a test
+    return {f.stem: pd.read_csv(f) for f in files if not f.stem.endswith("_per_sample")}
 
 
 def _contrast_samples(d: dict) -> list[dict]:
