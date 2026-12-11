@@ -402,7 +402,7 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
 
 def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", annotate=False,
             annot=None, annot_data=None, annot_key="sample", kind=None, transpose=False, italic_cols=False,
-            pretty_names=False, show_cols=True, title=None):
+            pretty_names=False, show_cols=True, title=None, show_rows=True):
     """Matrix heatmap (rows x columns from the CSV). Strict 1:1 square cells and style.json diverging palette.
     annot="condition" (with annot_data, a plot-data table that has annot_key and that column) draws a
     colour strip above the columns, coloured from the project's palette lock. show_cols=False hides the
@@ -437,12 +437,16 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
     ax.set_aspect("equal")
     ax.invert_yaxis()
     if show_cols:
-        ax.set_xticks(np.arange(df.shape[1]) + 0.5,
-                      [gene_label(c) for c in df.columns.astype(str)] if italic_cols else df.columns.astype(str),
-                      rotation=90)
+        import textwrap
+        cols = [gene_label(c) for c in df.columns.astype(str)] if italic_cols else \
+            ["\n".join(textwrap.wrap(c, 22)) if len(c) > 26 else c for c in df.columns.astype(str)]
+        ax.set_xticks(np.arange(df.shape[1]) + 0.5, cols, rotation=90)
     else:
         ax.set_xticks([])
-    ax.set_yticks(np.arange(df.shape[0]) + 0.5, df.index.astype(str))
+    if show_rows:
+        ax.set_yticks(np.arange(df.shape[0]) + 0.5, df.index.astype(str))
+    else:
+        ax.set_yticks([])
     ax.tick_params(length=0)
     for sp in ax.spines.values():
         sp.set_visible(False)
@@ -465,7 +469,7 @@ def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", anno
             ax.set_ylim(df.shape[0], -0.7)
         for c in cats:
             ax.scatter([], [], marker="s", s=25, color=pal[c], label=c)
-        below = bool(title) and not show_cols
+        below = bool(title) and not show_cols and not transpose
         ax.legend(loc="upper left" if below else "lower left", bbox_to_anchor=(0, -0.02) if below else (0, 1.0),
                   ncol=len(cats), frameon=False, handletextpad=0.2, columnspacing=0.8, borderaxespad=0.1)
     if title:

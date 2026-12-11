@@ -453,3 +453,21 @@ def rank_profile(stats: pd.Series, n_bins: int = 200) -> pd.DataFrame:
     vals = s.to_numpy(dtype=float)
     rows = [(float(idx.mean() + 1.0), float(vals[idx].mean()), int(n)) for idx in np.array_split(np.arange(n), k)]
     return pd.DataFrame(rows, columns=["rank", "stat", "n_genes"])
+
+
+# Charoentong et al. 2017 Cell Rep 18:248, Table S6 "List of Pancancer immune metagenes" (28 cell types, 782 genes),
+# the journal's own supplementary file, pinned by SHA-256 and cached (never stored in this repository)
+CHAROENTONG_URL = "https://ars.els-cdn.com/content/image/1-s2.0-S2211124716317090-mmc3.xlsx"
+CHAROENTONG_SHA = "c4668ba0eafdbc88853e2f486a5278330cb3175ce4d44753f331a01b744db0c7"
+
+
+def charoentong_immune_sets():
+    """The 28 immune cell metagene sets of Charoentong et al. 2017 as published (columns set, gene, immunity);
+    only runs of blank space in the cell-type names are collapsed."""
+    import pandas as pd
+
+    from .bench_cases import _fetch_public_bench
+    f = _fetch_public_bench("charoentong2017_tableS6.xlsx", CHAROENTONG_URL, CHAROENTONG_SHA)
+    t = pd.read_excel(f, sheet_name=0, header=2).dropna(subset=["Metagene", "Cell type"])
+    return pd.DataFrame({"set": t["Cell type"].astype(str).str.split().str.join(" "),
+                         "gene": t["Metagene"].astype(str).str.strip(), "immunity": t["Immunity"].astype(str)})

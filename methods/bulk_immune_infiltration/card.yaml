@@ -1,5 +1,5 @@
 id: bulk_immune_infiltration
-title: Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, ESTIMATE, quanTIseq, EPIC, CIBERSORT)
+title: Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, ESTIMATE, quanTIseq, EPIC, xCell, ssGSEA-28, CIBERSORT)
 slot: 12_composition
 modalities:
 - bulk
@@ -28,6 +28,14 @@ parts:   # small cards of this big composition card; switch in plan.yaml with pa
   title: EPIC absolute fractions incl. other (cancer) cells (EPIC::EPIC, human; academic licence, user-installed)
   default: false
   r_packages: [EPIC]   # the user installs it after reading its licence; BioFlow and CI never install it
+- id: xcell
+  title: xCell enrichment scores of 64 immune and stromal cell types (xCell::xCellAnalysis, human)
+  default: false
+  r_packages: [xCell]
+- id: ssgsea28
+  title: ssGSEA scores of 28 immune cell types (Charoentong 2017 metagenes; GSVA ssgseaParam + gsva, human)
+  default: false
+  r_packages: [GSVA]
 when_to_use: >
   Bulk RNA-seq (or array) of tissue where immune or stromal infiltration differs between groups, e.g. model vs
   drug vs control. MCP-counter scores compare one cell type across samples (human and mouse); CIBERSORT gives
@@ -61,16 +69,24 @@ pitfalls:
   unprofiled cells); both use human signatures, so the card refuses them on mouse data."
 - "EPIC is free for academic non-commercial use only (Ludwig Institute licence agreement); BioFlow and its CI never
   install it. The user installs it after reading the licence; the part stays off otherwise."
+- "xCell and ssGSEA-28 scores are enrichment scores (rank based within a sample): compare one cell type across
+  samples, not cell types with each other. xCell's spillover compensation works best on many heterogeneous samples
+  (the authors advise against small, homogeneous sets). On the vignette's SDY420 (104 PBMC arrays, all 64 types)
+  Pearson r with CyTOF was B cells 0.67, CD4 T 0.54, monocytes 0.50, NK 0.41, CD8 T 0.23, Tregs -0.11 (2026-12-11);
+  the vignette restricts spillover to the measured types for closer agreement. The heatmap shows the 25 most
+  variable types."
+- "ssGSEA-28 uses the 28 metagene sets of Charoentong et al. 2017 (Table S6) exactly as published, cell-type names
+  included (e.g. 'Effector memeory CD8 T cell'); they are downloaded from the journal and pinned by SHA-256."
 - TPM is preferred (immunedeconv examples). CPM from counts ignores gene length, which shifts every sample
   alike and so leaves MCP-counter comparisons across samples intact but changes CIBERSORT fractions.
 source:
-  citation: Becht et al., Genome Biol 2016 (MCP-counter); Petitprez et al., Genome Med 2020 (mMCP-counter); Newman et al., Nat Methods 2015 (CIBERSORT); Yoshihara et al., Nat Commun 2013 (ESTIMATE); Finotello et al., Genome Med 2019 (quanTIseq); Racle et al., eLife 2017 (EPIC); Sturm et al., Bioinformatics 2019 (immunedeconv)
+  citation: Becht et al., Genome Biol 2016 (MCP-counter); Petitprez et al., Genome Med 2020 (mMCP-counter); Newman et al., Nat Methods 2015 (CIBERSORT); Yoshihara et al., Nat Commun 2013 (ESTIMATE); Finotello et al., Genome Med 2019 (quanTIseq); Racle et al., eLife 2017 (EPIC); Aran et al., Genome Biol 2017 (xCell); Charoentong et al., Cell Rep 2017 (28 immune metagenes); Sturm et al., Bioinformatics 2019 (immunedeconv)
   doi: 10.1186/s13059-016-1070-5
   pmid: '27765066'
   repo: https://github.com/ebecht/MCPcounter
 receipts:
   test: methods/bulk_immune_infiltration/verify.yaml (Racle 2017 PBMC, Petitprez 2020 mouse, estimate example); tests/test_immune_parts.py; bench immune_mcp_planted
-  verified_on: '2026-12-10: R 4.3.3, MCPcounter 1.2.0, mMCPcounter 1.1.0; 2026-12-11: estimate 1.0.13, quantiseqr 1.10.0 (cloud sandbox)'
+  verified_on: '2026-12-10: R 4.3.3, MCPcounter 1.2.0, mMCPcounter 1.1.0; 2026-12-11: estimate 1.0.13, quantiseqr 1.10.0, xCell 1.1.0, GSVA 1.50.0 (cloud sandbox)'
   versions: {}
 benchmark:
 - case: immune_mcp_planted
@@ -90,6 +106,8 @@ tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning
   why: "ESTIMATE platform (illumina for RNA-seq; affymetrix also gives tumour purity)"
 - param: is_tumor
   why: "quanTIseq is_tumordata: true for tumour samples (drops genes aberrant in tumours)"
+- param: xcell_rnaseq
+  why: "xCell rnaseq: true for RNA-seq, false for microarrays (different spillover parameters)"
 - param: epic_reference
   why: "EPIC reference: TRef for tissue / tumour infiltrates, BRef for blood"
 - param: species

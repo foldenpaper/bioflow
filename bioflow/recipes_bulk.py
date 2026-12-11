@@ -394,8 +394,9 @@ def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Pat
 
 def bulk_immune_figure(project, ds: str, name: str | None = None) -> Path:
     """Immune infiltration big-card figure from plot_data only: MCP-counter heatmap (cell types x samples, row
-    z-score) and ESTIMATE heatmap, MCP-counter scores by condition with the Wilcoxon BH padj, and the absolute
-    fractions per sample of the parts that give them (quanTIseq, EPIC, CIBERSORT). Missing parts are left out."""
+    z-score), ESTIMATE scores by condition, ssGSEA-28 and xCell heatmaps, MCP-counter scores by condition with the Wilcoxon BH padj, and the absolute
+    fractions per sample of the parts that give them (quanTIseq, EPIC, CIBERSORT). The ssGSEA-28 and xCell heatmaps
+    (samples x cell types) go to a second figure, <name>_celltypes. Missing parts are left out."""
     from . import plots
     P = f"{ds}/"
     pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
@@ -409,16 +410,28 @@ def bulk_immune_figure(project, ds: str, name: str | None = None) -> Path:
 
     def _rows(f):
         return len(pd.read_csv(pd_dir / f"{f}.csv")) if has(f) else 0
-    keys = {"A": "immune_mcpcounter_heatmap"}
+    keys = {"A": "immune_mcpcounter_heatmap", "G": "immune_ssgsea28_heatmap", "H": "immune_xcell_heatmap"}
     est = "estimate" in meths and sc["condition"].notna().any()
     row1 = ("A" if has(keys["A"]) else "") + ("B" if est else "")
     row2 = "C" if "mcpcounter" in meths and sc["condition"].notna().any() else ""
     row3 = "".join("DEF"[i] for i in range(len(frac)))
     rows = [r for r in (row1, row2, row3) if r]
-    aspects = {"A": n_samp / max(_rows(keys["A"]), 1), "B": 0.9, "C": 5.0, "D": 0.9, "E": 0.9, "F": 0.9}
-    extra = {"A": (44, 16), "B": (40, 26), "C": (30, 28), "D": (40, 12), "E": (40, 12), "F": (40, 12)}
-    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=44)
+    # ssGSEA-28 and xCell (many cell types) go to a second figure, drawn samples x cell types
+    rows_b = [k for k in "GH" if has(keys[k])]
+    aspects = {"A": n_samp / max(_rows(keys["A"]), 1), "B": 0.9, "C": 5.0, "D": 0.9, "E": 0.9, "F": 0.9,
+               "G": _rows(keys["G"]) / n_samp, "H": _rows(keys["H"]) / n_samp}   # G, H: samples x cell types
+    extra = {"A": (44, 16), "B": (40, 26), "C": (30, 28), "D": (40, 12), "E": (40, 12), "F": (40, 12),
+             "G": (30, 50), "H": (30, 54)}
     samples_tab = P + "immune_samples" if has("immune_samples") else None
+    if rows_b:
+        fig_b, ax_b = layout(";".join(rows_b), width="double", aspects=aspects, extra_mm=extra, max_row_mm=34)
+        for k, title in (("G", "ssGSEA, 28 immune cell types (Charoentong 2017)"),
+                         ("H", "xCell (25 most variable cell types)")):
+            if k in ax_b:
+                plots.heatmap(project, P + keys[k], ax=ax_b[k], center=0.0, label="z-score", annot="condition",
+                              annot_data=samples_tab, transpose=True, show_rows=False, title=title)
+        save_figure(fig_b, Path(project) / "results" / "figures" / f"{name or f'Figure_immune_{ds}'}_celltypes")
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=44)
     if "A" in ax:
         plots.heatmap(project, P + keys["A"], ax=ax["A"], center=0.0, label="z-score", annot="condition",
                       annot_data=samples_tab, show_cols=False, title="MCP-counter")

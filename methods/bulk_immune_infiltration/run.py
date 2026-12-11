@@ -35,11 +35,10 @@ DEFAULTS = dict(
     estimate_platform="illumina",  # ESTIMATE platform: illumina for RNA-seq; purity is only given for affymetrix
     is_tumor=False,           # quanTIseq is_tumordata (drops genes aberrantly expressed in tumours)
     epic_reference="TRef",    # EPIC reference profiles: TRef (tumour-infiltrating) or BRef (blood)
+    xcell_rnaseq=True,        # xCell: RNA-seq spillover / transformation parameters (False for arrays)
 )
 
-HUMAN_ONLY = ("quantiseq", "epic")
-
-
+HUMAN_ONLY = ("quantiseq", "epic", "xcell", "ssgsea28")
 def expression(adata, p) -> tuple[np.ndarray, str]:
     """Linear-scale expression (samples x genes) and its description."""
     if p["layer"]:
@@ -86,6 +85,9 @@ def run(adata, project=None, **params):
                          "non-commercial use only; BioFlow does not install it. Install it yourself after reading "
                          "its licence, or switch the part off")
     inp = {"expr": ex}
+    if "ssgsea28" in on:
+        from bioflow.enrich import charoentong_immune_sets
+        inp["sets"] = charoentong_immune_sets()[["set", "gene"]]
     test = bool(p["treated"] and p["reference"])
     if test:
         methods.require_contrast(adata, p["condition_key"], p["treated"], p["reference"])
@@ -97,9 +99,10 @@ def run(adata, project=None, **params):
         "estimate": "estimate" in on, "quantiseq": "quantiseq" in on, "epic": "epic" in on,
         "estimate_platform": p["estimate_platform"], "is_tumor": bool(p["is_tumor"]),
         "epic_reference": p["epic_reference"],
+        "xcell": "xcell" in on, "ssgsea28": "ssgsea28" in on, "xcell_rnaseq": bool(p["xcell_rnaseq"]),
         "treated": str(p["treated"]) if test else None, "reference": str(p["reference"]) if test else None})
     long = []
-    for m in ("mcpcounter", "cibersort", "estimate", "quantiseq", "epic"):
+    for m in ("mcpcounter", "cibersort", "estimate", "quantiseq", "epic", "xcell", "ssgsea28"):
         t = res["tables"].get(m)
         if t is None:
             continue
@@ -129,13 +132,16 @@ def run(adata, project=None, **params):
             save_plot_data(adata.uns["immune_test"], project, "immune_test")
         # heatmap of the score methods (cell types x samples, row z-score for display, samples by condition)
         order = sorted(samples, key=lambda x: (cond.get(x, ""), list(samples).index(x)))
-        for m in ("mcpcounter", "estimate"):
+        for m in ("mcpcounter", "estimate", "xcell", "ssgsea28"):
             sub = scores[scores["method"] == m]
             if sub.empty:
                 continue
             M = sub.pivot(index="cell_type", columns="sample", values="score")[order]
-            if m == "estimate":
-                M = M.drop(index=[r for r in M.index if r == "TumorPurity"])
+            summary = {"estimate": {"TumorPurity"},   # summary rows stay out of the cell-type heatmaps
+                       "xcell": {"ImmuneScore", "StromaScore", "MicroenvironmentScore"}}.get(m, set())
+            M = M.drop(index=[r for r in M.index if r in summary])
+            if m == "xcell":   # 64 types: the heatmap shows the 25 that vary most across samples (display only)
+                M = M.loc[M.var(axis=1).sort_values(ascending=False).index[:25]]
             z = M.sub(M.mean(axis=1), axis=0).div(M.std(axis=1, ddof=1).replace(0, np.nan), axis=0)
             save_plot_data(z.rename_axis("cell_type").reset_index(), project, f"immune_{m}_heatmap")
         if cond:

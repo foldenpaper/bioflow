@@ -1,5 +1,5 @@
 # bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
-package: MCPcounter / mMCPcounter (CIT, GitHub); estimate (R-Forge); quantiseqr (Bioconductor); EPIC (GitHub, academic licence, user-installed, not in CI); CIBERSORT.R through immunedeconv (licensed, not in CI)
+package: MCPcounter / mMCPcounter (CIT, GitHub); estimate (R-Forge); quantiseqr (Bioconductor); EPIC (GitHub, academic licence, user-installed, not in CI); xCell (GitHub, GPL-3); GSVA (ssGSEA, Charoentong 2017 sets); CIBERSORT.R through immunedeconv (licensed, not in CI)
 table: immune_scores
 calls:
   r:
@@ -9,6 +9,9 @@ calls:
     - {call: estimate::estimateScore, when: immune_infiltration.parts~estimate}
     - {call: quantiseqr::run_quantiseq, when: immune_infiltration.parts~quantiseq}
     - {call: EPIC::EPIC, when: immune_infiltration.parts~epic}
+    - {call: xCell::xCellAnalysis, when: immune_infiltration.parts~xcell}
+    - {call: GSVA::ssgseaParam, when: immune_infiltration.parts~ssgsea28}
+    - {call: GSVA::gsva, when: immune_infiltration.parts~ssgsea28}
     - {call: stats::wilcox.test, when: treated}
     - {call: stats::p.adjust, when: treated}
 allow:
@@ -71,6 +74,33 @@ reference:
     params: {species: human, parts: {mcpcounter: false, quantiseq: true}, is_tumor: true}
     script: ref_quantiseq.R
     r_packages: [quantiseqr]
+    checks:
+      - {ours: score, ref: score, metric: max_abs_diff, tol: 0.000001}
+      - {ours: score, ref: score, metric: same_rows, tol: 1}
+  - id: xcell_vignette_sdy420
+    why: >
+      xCell repository vignette data (ImmPort SDY420, 104 PBMC Illumina arrays, log2), xCellAnalysis(expr,
+      rnaseq = FALSE) as the README calls it; the card gets 2^log2 (linear) values, which leaves xCell's within-sample
+      ranks unchanged
+    dataset: xcell_sdy420
+    input: values
+    key: id
+    params: {species: human, parts: {mcpcounter: false, xcell: true}, xcell_rnaseq: false}
+    script: ref_xcell.R
+    r_packages: [xCell]
+    checks:
+      - {ours: score, ref: score, metric: max_abs_diff, tol: 0.000001}
+      - {ours: score, ref: score, metric: same_rows, tol: 1}
+  - id: racle_ssgsea28
+    why: >
+      GSVA vignette ssGSEA call (ssgseaParam + gsva) on log2(TPM + 1) of the Racle et al. 2017 data with the
+      Charoentong et al. 2017 Table S6 metagenes, the 28 immune cell types as published
+    dataset: racle
+    input: values_charoentong
+    key: id
+    params: {species: human, parts: {mcpcounter: false, ssgsea28: true}}
+    script: ref_ssgsea28.R
+    r_packages: [GSVA]
     checks:
       - {ours: score, ref: score, metric: max_abs_diff, tol: 0.000001}
       - {ours: score, ref: score, metric: same_rows, tol: 1}

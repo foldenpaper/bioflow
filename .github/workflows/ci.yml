@@ -47,6 +47,10 @@ jobs:
           git clone -q https://github.com/cit-bioinfo/mMCP-counter && git -C mMCP-counter checkout -q cec69714e0028a0b46f19b3192c48d26f8eaa177
           git clone -q https://github.com/RRHO2/RRHO2 && git -C RRHO2 checkout -q 9d8de398c01a9ae965c53c92c3f416360c6193ef
           sudo R CMD INSTALL MCPcounter/Source && sudo R CMD INSTALL mMCP-counter && sudo R CMD INSTALL --no-build-vignettes RRHO2
+          # xCell (GPL-3, GitHub only): needs pracma, quadprog and GSEABase
+          sudo Rscript -e 'install.packages(c("pracma", "quadprog", "GSEABase"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org"))'
+          git clone -q https://github.com/dviraran/xCell && git -C xCell checkout -q 20e2919eefd37e15af35f29f4944e30697098a28
+          sudo R CMD INSTALL --no-build-vignettes xCell
       # STRING v12 network files (~100 MB per species) and pinned public fixtures, reused between runs
       - uses: actions/cache@v4
         with:

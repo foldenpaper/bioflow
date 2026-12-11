@@ -13,10 +13,10 @@
     }
    },
    "ok": true,
-   "seconds": 9.2,
+   "seconds": 16.6,
    "error": "",
    "skipped": "",
-   "date": "2026-12-11T11:52:29+00:00"
+   "date": "2026-12-11T12:06:05+00:00"
   },
   "immune_refuses_log_values": {
    "case": "immune_refuses_log_values",
@@ -30,13 +30,22 @@
     }
    },
    "ok": true,
-   "seconds": 0.4,
+   "seconds": 0.6,
    "error": "",
    "skipped": "",
-   "date": "2026-12-11T11:52:29+00:00"
+   "date": "2026-12-11T12:06:05+00:00"
   }
  },
  "history": [
+  {
+   "date": "2026-12-11T12:06:05+00:00",
+   "bioflow": "0.66.0",
+   "commit": "e243bd40b09232e82058b455b036b707526e7a87",
+   "cases": {
+    "immune_mcp_planted": "pass",
+    "immune_refuses_log_values": "pass"
+   }
+  },
   {
    "date": "2026-12-11T11:52:29+00:00",
    "bioflow": "0.65.0",

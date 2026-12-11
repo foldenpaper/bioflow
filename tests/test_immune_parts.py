@@ -83,3 +83,39 @@ def test_bulk_immune_figure_from_plot_data(tmp_path):
                                                                                      index=False)
     out = recipes_bulk.bulk_immune_figure(proj, "toy")
     assert out.with_suffix(".png").exists()
+
+
+def test_ssgsea28_uses_the_28_published_sets():
+    _need("GSVA")
+    from bioflow.bench_cases_bulk import _immune_toy
+    from bioflow.enrich import charoentong_immune_sets
+    sets = charoentong_immune_sets()
+    assert sets["set"].nunique() == 28 and len(sets) == 782
+    a, _ = _immune_toy(n=6)
+    a = a[:, :]   # toy genes: add the metagenes so every set has members
+    import anndata as ad
+    genes = sorted(set(sets["gene"]))
+    rng = np.random.default_rng(1)
+    extra = ad.AnnData(rng.lognormal(2, 1, (a.n_obs, len(genes))), obs=a.obs)
+    extra.var_names = genes
+    b = ad.concat([a, extra], axis=1, merge="same")
+    b.layers["tpm"] = np.asarray(b.X, dtype=float)
+    out = methods.run("bulk_immune_infiltration", b, None, species="human",
+                      parts={"mcpcounter": False, "ssgsea28": True})
+    s = out.uns["immune_scores"]
+    assert set(s["method"]) == {"ssgsea28"} and s["cell_type"].nunique() == 28
+
+
+def test_xcell_part_on_the_vignette_data():
+    """xCell on the vignette's SDY420 arrays: 64 cell types plus the three summary scores; B cells follow CyTOF."""
+    _need("xCell")
+    from bioflow import refdata
+    a = refdata.xcell_sdy420()
+    out = methods.run("bulk_immune_infiltration", a, None, species="human", xcell_rnaseq=False,
+                      parts={"mcpcounter": False, "xcell": True})
+    s = out.uns["immune_scores"].pivot(index="cell_type", columns="sample", values="score")
+    assert s.shape[0] == 67 and {"ImmuneScore", "StromaScore", "MicroenvironmentScore"} <= set(s.index)
+    fcs = a.uns["truth"]
+    cols = [c for c in s.columns if c in fcs.columns]
+    r = np.corrcoef(s.loc["B-cells", cols].astype(float), pd.to_numeric(fcs.loc["B-cells", cols]))[0, 1]
+    assert r > 0   # direction only; the measured r (0.67) is in the card's pitfalls

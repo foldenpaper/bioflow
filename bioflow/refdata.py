@@ -112,6 +112,31 @@ DATASETS["estimate_example"] = estimate_example
 DATASET_R["estimate_example"] = ("estimate",)
 
 
+XCELL = "https://raw.githubusercontent.com/dviraran/xCell/20e2919eefd37e15af35f29f4944e30697098a28/vignettes/"
+XCELL_SHA = {"sdy420.rds": "f44f8014713e4cf4bcaf2c74f4d05deecfa70669042339560954ad1a61e7a6a0"}
+
+
+def xcell_sdy420():
+    """xCell vignette 'Validating xCell with CyTOF immunoprofilings': ImmPort SDY420, 104 PBMC Illumina arrays
+    (log2 expression) with CyTOF cell fractions in uns['truth']. Layer 'tpm' holds 2**log2 for the card (xCell's
+    ssGSEA ranks genes within each sample, so the back-transform leaves its scores unchanged)."""
+    import anndata as ad
+    f = _fetch("xcell_sdy420.rds", XCELL + "sdy420.rds", XCELL_SHA["sdy420.rds"])
+    res = _rscript("ref_data_xcell.R", {"rds": str(f)})
+    expr = res["tables"]["expr"]
+    samples = [str(c) for c in expr.columns]
+    obs = pd.DataFrame({"sample": samples, "condition": "all"}, index=samples)
+    a = ad.AnnData(np.power(2.0, expr.T.to_numpy(dtype=float)), obs=obs)
+    a.var_names = expr.index.astype(str)
+    a.layers["tpm"] = a.X.copy()
+    a.uns["truth"] = res["tables"]["fcs"]
+    a.uns["xcell_rds"] = str(f)
+    return a
+
+
+DATASETS["xcell_sdy420"] = xcell_sdy420
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 
@@ -206,6 +231,12 @@ def ref_inputs(kind: str, ref: dict, a_in, out) -> dict:
         if "weight" not in net:
             net["weight"] = 1.0
         return {"de": de[["gene", "stat"]], "net": net[["source", "target", "weight"]]}
+    if kind == "values_charoentong":  # samples x genes TPM the card got and the 28 published immune metagene sets
+        from .enrich import charoentong_immune_sets
+        X = a_in.layers["tpm"] if "tpm" in a_in.layers else a_in.X
+        return {"values": pd.DataFrame(np.asarray(X, dtype=float), index=a_in.obs_names.astype(str),
+                                       columns=a_in.var_names.astype(str)),
+                "sets": charoentong_immune_sets()[["set", "gene"]]}
     raise KeyError(f"unknown reference input {kind}")
 
 

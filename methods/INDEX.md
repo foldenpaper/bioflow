@@ -100,7 +100,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | *`bulk_deconvolution_music` | verified | wrapper (R MuSiC (github xuranw/MuSiC) music_prop) | bulk | Bulk cell-type composition with MuSiC (multi-subject single-cell reference) |
 | `bayesprism_deconv` | contract | wrapper (R BayesPrism (Danko-Lab/BayesPrism)) | bulk, bulk RNA-seq, scRNA-seq | Bayesian cell-type fraction and expression deconvolution (BayesPrism) |
 | `bulk_deconvolution_nnls` | verified | generic | bulk | Bulk cell-type composition by NNLS on a single-cell signature |
-| `bulk_immune_infiltration` | verified | wrapper (R MCPcounter / mMCPcounter (GitHub, CIT); CIBERSORT.R (licensed, user-supplied) via immunedeconv) | bulk | Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, ESTIMATE, quanTIseq, EPIC, CIBERSORT) (parts: mcpcounter, cibersort, estimate, quantiseq, epic) |
+| `bulk_immune_infiltration` | verified | wrapper (R MCPcounter / mMCPcounter (GitHub, CIT); CIBERSORT.R (licensed, user-supplied) via immunedeconv) | bulk | Immune and stromal infiltration of bulk samples (MCP-counter / mMCP-counter, ESTIMATE, quanTIseq, EPIC, xCell, ssGSEA-28, CIBERSORT) (parts: mcpcounter, cibersort, estimate, quantiseq, epic, xcell, ssgsea28) |
 
 ## 13_targets: Candidate target ranking from combined evidence (hypotheses, not validation)
 

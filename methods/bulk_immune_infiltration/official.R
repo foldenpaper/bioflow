@@ -11,6 +11,10 @@
 #    fractions of 10 immune types plus "Other" (human);
 #  - epic: EPIC::EPIC (Racle et al. 2017), TRef / BRef reference, absolute fractions incl. "otherCells" (human;
 #    academic non-commercial licence, installed by the user, never by BioFlow).
+#  - xcell: xCell::xCellAnalysis (Aran et al. 2017), 64 immune and stromal cell types plus ImmuneScore,
+#    StromaScore and MicroenvironmentScore (human), rnaseq = TRUE for RNA-seq;
+#  - ssgsea28: GSVA::ssgseaParam + GSVA::gsva (GSVA vignette) with the 28 immune cell metagenes of Charoentong
+#    et al. 2017 (Table S6) on log2(x + 1).
 # Then, when two groups are given, stats::wilcox.test per cell type and stats::p.adjust (BH).
 main <- function(inp, params) {
   X <- as.matrix(inp$expr)                                    # genes x samples, linear scale (TPM or CPM)
@@ -75,6 +79,18 @@ main <- function(inp, params) {
     r <- EPIC::EPIC(bulk = X, reference = params$epic_reference)
     tabs$epic <- as.data.frame(t(r$cellFractions))
     pk <- c(pk, "EPIC")
+  }
+  if (isTRUE(params$xcell)) {
+    suppressPackageStartupMessages(library(xCell))
+    r <- xCell::xCellAnalysis(X, rnaseq = isTRUE(params$xcell_rnaseq), parallel.sz = as.integer(params$n_cpus))
+    tabs$xcell <- as.data.frame(as.matrix(r))
+    pk <- c(pk, "xCell")
+  }
+  if (isTRUE(params$ssgsea28)) {
+    sets <- split(as.character(inp$sets$gene), as.character(inp$sets$set))
+    sp <- GSVA::ssgseaParam(log2(X + 1), sets)
+    tabs$ssgsea28 <- as.data.frame(as.matrix(GSVA::gsva(sp, verbose = FALSE, BPPARAM = bioflow_bpparam())))
+    pk <- c(pk, "GSVA")
   }
   g <- inp$groups
   if (!is.null(g) && length(params$treated) == 1) {
