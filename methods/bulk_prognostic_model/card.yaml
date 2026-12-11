@@ -63,8 +63,8 @@ receipts:
 tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
 - param: genes
   why: "candidate genes; default the univariable Cox genes (cox_padj_cut, max_genes)"
-- param: lambda
-  why: "lambda.min (more genes) or lambda.1se (sparser)"
+- param: lambda_
+  why: "lambda.min (more genes) or lambda.1se (sparser); also accepted as lambda="
 - param: seed
   why: "cross-validation fold seed (results depend on it)"
 - param: times
