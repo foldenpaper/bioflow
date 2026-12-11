@@ -279,6 +279,41 @@ DATASETS["glmnet_binomial"] = glmnet_binomial
 DATASETS["proc_asah"] = proc_asah
 
 
+def _pm_example(which: str):
+    import anndata as ad
+    res = _rscript("ref_data_pm.R", {"which": which}, ("glmnet",) if which == "cox" else ("survival",))
+    x, obs = res["tables"]["x"], res["tables"]["obs"]
+    obs.index = [str(i) for i in obs.index]
+    x.index = [str(i) for i in x.index]
+    a = ad.AnnData(x.reindex(obs.index).to_numpy(dtype=float), obs=obs)
+    a.var_names = [str(c) for c in x.columns]
+    if which == "cox":
+        a.layers["vst"] = a.X.copy()
+    if which == "pbc":
+        a.uns["_ref_times"] = [float(t) for t in np.quantile(obs["time"], np.arange(0.2, 0.81, 0.1))]
+    return a
+
+
+def glmnet_cox():
+    """glmnet's CoxExample: 1000 patients x 30 predictors (V1..V30), obs time / event."""
+    return _pm_example("cox")
+
+
+def survival_pbc():
+    """survival's pbc, randomised patients, event = death; obs time / event / bili (timeROC help example)."""
+    return _pm_example("pbc")
+
+
+def survival_lung():
+    """survival's lung with age and sex, event = death; obs time / event / age / sex."""
+    return _pm_example("lung")
+
+
+DATASETS["glmnet_cox"] = glmnet_cox
+DATASETS["survival_pbc"] = survival_pbc
+DATASETS["survival_lung"] = survival_lung
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 
@@ -354,6 +389,31 @@ def ml_toy(n_per_group: int = 20, n_genes: int = 40, n_markers: int = 4, shift: 
     return a
 
 
+def pm_toy(n: int = 200, n_genes: int = 40, seed: int = 11, events: int | None = None):
+    """Survival cohort on a log scale: G01, G02 raise the hazard, G03, G04 lower it (log HR +-0.7 per SD; var
+    truth), the rest are noise; exponential event and censoring times. events=k keeps only the first k events
+    (the rest censored), for the too-few-events trap."""
+    import anndata as ad
+    rng = np.random.default_rng(seed)
+    Z = rng.normal(0.0, 1.0, (n, n_genes))
+    lp = 0.7 * (Z[:, 0] + Z[:, 1] - Z[:, 2] - Z[:, 3])
+    t_event = rng.exponential(1.0 / (0.1 * np.exp(lp)))
+    t_cens = rng.exponential(1.0 / 0.05, n)
+    time = np.minimum(t_event, t_cens)
+    event = (t_event <= t_cens).astype(int)
+    if events is not None:
+        idx = np.flatnonzero(event)[events:]
+        event[idx] = 0
+    genes = [f"G{i + 1:02d}" for i in range(n_genes)]
+    samples = [f"P{i + 1:03d}" for i in range(n)]
+    obs = pd.DataFrame({"time": np.round(time, 4), "event": event,
+                        "age": np.round(rng.normal(60, 10, n), 1)}, index=samples)
+    a = ad.AnnData(8.0 + Z, obs=obs, var=pd.DataFrame({"truth": [i < 4 for i in range(n_genes)]}, index=genes))
+    a.layers["vst"] = a.X.copy()
+    a.uns["_ref_genes"] = genes
+    return a
+
+
 def toy(name: str):
     """Toy fixtures named in verify.yaml that bioflow.verify_official._toy does not know."""
     from . import methods
@@ -366,6 +426,8 @@ def toy(name: str):
         return wgcna_simulated()
     if name == "ml_toy":
         return ml_toy()
+    if name == "pm_toy":
+        return pm_toy()
     if name == "immune_tpm":
         from .bench_cases_bulk import _immune_toy
         return _immune_toy(n=8)[0]
@@ -590,6 +652,12 @@ def ours_table(kind: str, out) -> pd.DataFrame:
                                                           value_name="fraction")
         long.index = long["sample"].astype(str) + "|" + long["cell_type"].astype(str)
         return long
+    if kind == "pm_lasso":
+        return out.uns[kind].set_index("gene")
+    if kind in ("pm_cph", "pm_timeroc", "pm_nomogram_points", "pm_calibration"):
+        t = out.uns[kind].reset_index(drop=True)
+        t.index = [f"r{i + 1}" for i in range(len(t))]
+        return t
     if kind in ("ml_lasso", "ml_rf", "ml_roc"):
         return out.uns[kind].set_index("gene")
     if kind == "wgcna_genes":

@@ -1,0 +1,84 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+package: glmnet (CRAN), survival (CRAN), timeROC (CRAN), rms (CRAN)
+table: pm_risk
+calls:
+  r:
+    - {call: glmnet::cv.glmnet, when: prognostic_model.parts~lasso_cox}
+    - {call: survival::survdiff}
+    - {call: survival::survfit}
+    - {call: survival::coxph}
+    - {call: timeROC::timeROC, when: prognostic_model.parts~timeroc}
+    - {call: rms::cph, when: prognostic_model.parts~nomogram}
+    - {call: rms::nomogram, when: prognostic_model.parts~nomogram}
+    - {call: rms::calibrate, when: prognostic_model.parts~nomogram}
+    - {call: stats::median}
+allow:
+  - match: 'median'
+    reason: median split of the risk score (the usual high / low risk rule; cutoff= overrides it)
+paradigm: []
+toy:
+  data: pm_toy
+  params: {genes: _ref_genes, covariates: [age], cal_b: 40}
+reference:
+  - id: glmnet_vignette_cox_lasso
+    why: >
+      glmnet vignette "Cox models", cv.glmnet(x, y, family = "cox", type.measure = "C") on CoxExample (seed 123
+      added): the card's LASSO-Cox coefficients at lambda.min
+    dataset: glmnet_cox
+    input: none
+    ours: pm_lasso
+    params: {genes: [V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30], type_measure: C, parts: {lasso_cox: true, timeroc: false, nomogram: false}}
+    script: ref_pm.R
+    r_packages: [glmnet]
+    r_params: {which: lasso, seed: 123}
+    checks:
+      - {ours: coef, ref: coef, metric: max_abs_diff, tol: 0.000001}
+      - {ours: coef, ref: coef, metric: same_rows, tol: 1}
+  - id: timeroc_help_pbc
+    why: "timeROC help example: bilirubin on pbc, marginal weights, times = quantiles 0.2-0.8, iid = TRUE, confint"
+    dataset: survival_pbc
+    input: none
+    ours: pm_timeroc
+    params: {score_col: bili, times: _ref_times, parts: {lasso_cox: false, timeroc: true, nomogram: false}}
+    script: ref_pm.R
+    r_packages: [timeROC]
+    r_params: {which: timeroc}
+    checks:
+      - {ours: auc, ref: auc, metric: max_abs_diff, tol: 0.000001}
+      - {ours: ci_low, ref: ci_low, metric: max_abs_diff, tol: 0.000001}
+      - {ours: ci_high, ref: ci_high, metric: max_abs_diff, tol: 0.000001}
+  - id: rms_lung_cph
+    why: "rms cph(Surv(time, event) ~ age + sex) on survival's lung: the card's nomogram model coefficients"
+    dataset: survival_lung
+    input: none
+    ours: pm_cph
+    params: &lung {score_col: age, covariates: [sex], times: [180, 365], cal_m: 50, cal_b: 40,
+                   parts: {lasso_cox: false, timeroc: false, nomogram: true}}
+    script: ref_pm.R
+    r_packages: [rms]
+    r_params: {which: rms, what: coef, times: [180, 365], seed: 123, cal_m: 50, cal_b: 40}
+    checks:
+      - {ours: coef, ref: coef, metric: max_abs_diff, tol: 0.000001}
+  - id: rms_lung_nomogram_points
+    why: "rms nomogram of the same model (survival at 180 and 365 days): points of every axis tick"
+    dataset: survival_lung
+    input: none
+    ours: pm_nomogram_points
+    params: *lung
+    script: ref_pm.R
+    r_packages: [rms]
+    r_params: {which: rms, what: points, times: [180, 365], seed: 123, cal_m: 50, cal_b: 40}
+    checks:
+      - {ours: points, ref: points, metric: max_abs_diff, tol: 0.000001}
+  - id: rms_lung_calibration
+    why: "rms calibrate(cmethod = KM, method = boot, m = 50, B = 40, seed 123) at 180 and 365 days"
+    dataset: survival_lung
+    input: none
+    ours: pm_calibration
+    params: *lung
+    script: ref_pm.R
+    r_packages: [rms]
+    r_params: {which: rms, what: cal, times: [180, 365], seed: 123, cal_m: 50, cal_b: 40}
+    checks:
+      - {ours: predicted, ref: predicted, metric: max_abs_diff, tol: 0.000001}
+      - {ours: observed_corrected, ref: observed_corrected, metric: max_abs_diff, tol: 0.000001}

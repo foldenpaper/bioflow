@@ -60,11 +60,11 @@ jobs:
       # enrichment cards (v0.65.0): GSVA (+ limma part), clusterProfiler ORA with the GO / Reactome parts, decoupleR for
       # the decoupler reference; DOSE holds the clusterProfiler book example data
       - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("GSVA", "clusterProfiler", "ReactomePA", "DOSE", "decoupleR", "org.Hs.eg.db", "org.Mm.eg.db"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://bioconductor.org/packages/3.22/data/annotation", "https://cloud.r-project.org")); for (p in c("GSVA", "clusterProfiler", "ReactomePA", "DOSE", "decoupleR", "org.Hs.eg.db", "org.Mm.eg.db")) stopifnot(requireNamespace(p))'
+      # EPIC is licensed for academic use only and is never installed here.
       # WGCNA (CRAN) and its Bioconductor dependencies
       - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("WGCNA", "GO.db", "impute", "preprocessCore"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://bioconductor.org/packages/3.22/data/annotation", "https://cloud.r-project.org")); stopifnot(requireNamespace("WGCNA"))'
-      # machine-learning biomarker card (v0.69.0): glmnet, randomForest, pROC, caret + kernlab (SVM-RFE part)
-      - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("glmnet", "randomForest", "pROC", "caret", "kernlab"), repos = "https://cloud.r-project.org"); for (p in c("glmnet", "randomForest", "pROC", "caret", "kernlab")) stopifnot(requireNamespace(p))'
-      # EPIC is licensed for academic use only and is never installed here.
+      # machine-learning biomarker and prognostic cards (v0.69.0): glmnet, randomForest, pROC, caret + kernlab (SVM-RFE), timeROC, rms
+      - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("glmnet", "randomForest", "pROC", "caret", "kernlab", "timeROC", "rms"), repos = "https://cloud.r-project.org"); for (p in c("glmnet", "randomForest", "pROC", "caret", "kernlab", "timeROC", "rms")) stopifnot(requireNamespace(p))'
       - run: sudo Rscript -e 'install.packages("quantiseqr", repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org")); stopifnot(requireNamespace("quantiseqr"))'
       - run: |
           set -e

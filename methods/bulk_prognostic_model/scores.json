@@ -1,0 +1,60 @@
+{
+ "card": "bulk_prognostic_model",
+ "latest": {
+  "pm_planted_hazard": {
+   "case": "pm_planted_hazard",
+   "tier": "toy",
+   "why": "200 patients, 40 genes, 4 planted prognostic genes (2 hazardous, 2 protective); LASSO-Cox must keep at least 3, high-risk patients must do worse (HR > 1, log-rank P < 0.05) and the median-time AUC must be at least 0.65",
+   "metrics": {
+    "lasso_recall": {
+     "value": 1.0,
+     "rule": ">= 0.75",
+     "ok": true
+    },
+    "high_risk_worse": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "auc_median_time": {
+     "value": 0.8588,
+     "rule": ">= 0.65",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 4.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-11T15:25:41+00:00"
+  },
+  "pm_refuses_few_events": {
+   "case": "pm_refuses_few_events",
+   "tier": "trap",
+   "why": "a cohort with 6 events, below min_events 10, must be refused",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 0.5,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-11T15:25:41+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-11T15:25:41+00:00",
+   "bioflow": "0.69.0",
+   "commit": "0ee57836327c84d635d37bde2b00547086529b4f",
+   "cases": {
+    "pm_planted_hazard": "pass",
+    "pm_refuses_few_events": "pass"
+   }
+  }
+ ]
+}

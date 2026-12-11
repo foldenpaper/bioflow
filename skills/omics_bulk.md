@@ -82,6 +82,7 @@ shows what earlier projects used. Every small part calls its official package (`
 **14_survival**: Clinical survival, time-to-event, and prognostic modeling
 
 - *`survival_cox_km` (verified, wrapper): Kaplan-Meier, log-rank and multivariable Cox proportional-hazards survival analysis. Use when: Clinical cohorts (e.g., TCGA, immunotherapy trials, longitudinal follow-up) with right-censored time-to-event outcomes (overall survival, progression-free surv…
+- `bulk_prognostic_model` (contract, wrapper): Prognostic gene signature (LASSO-Cox risk score, time-dependent ROC, nomogram). Use when: A cohort with follow-up time and event per patient (TCGA, GEO with survival) and candidate genes (genes=[...] or the univariable Cox table of survival_cox_km),… Parts: lasso_cox, timeroc, nomogram.
 
 **16_subtyping**: Molecular subtypes: consensus clustering and template prediction
 

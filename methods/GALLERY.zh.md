@@ -255,6 +255,10 @@ bulk RNA-seq 原始计数，需要在 DESeq2、edgeR 之外再做一个线性模
 
 森林图：HR > 1（红）= 风险基因，HR < 1（蓝）= 保护基因，灰色不显著；横轴是对数刻度。
 
+### [预后基因签名（LASSO-Cox 风险评分、时间依赖 ROC、列线图）](bulk_prognostic_model/card.zh.yaml) · `bulk_prognostic_model` · contract
+
+有每个病人随访时间和结局事件的队列（TCGA、带生存信息的 GEO），以及候选基因（genes=[...] 或 survival_cox_km 的单因素 Cox 表），想得到少数基因的风险评分，把病人分成高低风险，用时间依赖 AUC 检验，再与临床变量合成列线图。
+
 ## 15_spatial_genes · 空间可变基因检测
 
 ### [非参数空间可变基因检测（SPARK-X）](spatial_svg_sparkx/card.zh.yaml) · `spatial_svg_sparkx` · verified

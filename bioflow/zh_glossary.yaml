@@ -185,6 +185,8 @@ metrics:
   lasso_recall: LASSO 找回的预埋标志基因比例
   consensus_precision: 共识基因中预埋标志基因的比例
   min_consensus_auc: 共识基因的最低 AUC
+  high_risk_worse: 高风险组预后更差（HR > 1 且 log-rank P < 0.05）
+  auc_median_time: 中位事件时间的时间依赖 AUC
   brown_most_negative: brown 模块与性状负相关最强
   no_missing_left: 无残留缺失值
   non_expressing_fp_reduction: 非表达基因假阳性降幅
