@@ -9,6 +9,10 @@ calls:
     - {call: DESeq2::DESeq, when: deseq2_backend=r}
     - {call: DESeq2::results, when: deseq2_backend=r}
     - {call: DESeq2::lfcShrink, when: deseq2_backend=r shrink_lfc}
+    - {call: sva::svaseq, when: deseq2.methods~svaseq}
+    - {call: RUVSeq::RUVg, when: deseq2.methods~ruvg}
+    - {call: EDASeq::betweenLaneNormalization, when: deseq2.methods~ruvg}
+    - {call: IHW::ihw, when: deseq2.parts~ihw}
   python:
     - {call: pydeseq2.dds.DeseqDataSet, when: deseq2_backend=python}
     - {call: pydeseq2.dds.DeseqDataSet.deseq2, when: deseq2_backend=python}
@@ -20,6 +24,12 @@ toy:
   - data: bulk_filtered
     params: {treated: IR, reference: Sham}
   - data: bulk_filtered
+    params: {treated: IR, reference: Sham, parts: {hidden_batch: true, ihw: true}}
+  - data: bulk_filtered
+    params: {treated: IR, reference: Sham, parts: {hidden_batch: true}, hidden_batch_method: ruvg}
+  - data: three_group
+    params: {treated: Drug, reference: Control, parts: {lrt: true}}
+  - data: bulk_filtered
     params: {treated: IR, reference: Sham, backend: python}
 reference:
   - id: pasilla_deseq2_vignette
@@ -28,12 +38,13 @@ reference:
     before: [bulk_qc_filter]
     params: {treated: treated, reference: untreated, covariates: [type]}
     script: ref_deseq2_vignette.R
-    r_packages: [DESeq2]
-    r_params: {condition: condition, treated: treated, reference: untreated, covariates: [type], alpha: 0.05}
+    r_packages: [DESeq2, apeglm]
+    r_params: {condition: condition, treated: treated, reference: untreated, covariates: [type], alpha: 0.05, apeglm: true}
     checks:
       - {ours: log2FoldChange, ref: log2FoldChange, metric: max_abs_diff, tol: 0.000001}
       - {ours: pvalue, ref: pvalue, metric: log10_r, tol: 0.999999}
       - {ours: padj, ref: padj, metric: max_abs_diff, tol: 0.000001}
+      - {ours: log2FC_shrunk, ref: log2FC_shrunk, metric: max_abs_diff, tol: 0.000001}
   - id: airway_deseq2_vignette
     why: airway (Himes et al. 2014), dexamethasone vs untreated, paired by donor (~ cell + dex)
     dataset: airway
@@ -64,3 +75,51 @@ reference:
       - {ours: log2FoldChange, ref: log2FoldChange, metric: r, tol: 0.999}
       - {ours: pvalue, ref: pvalue, metric: log10_r, tol: 0.99}
       - {ours: padj, ref: padj, metric: call_agreement, alpha: 0.05, tol: 0.95}
+  - id: airway_ihw_vignette
+    why: DESeq2 vignette "Independent hypothesis weighting" (results(dds, filterFun = ihw)) on airway ~ cell + dex
+    dataset: airway
+    before: [bulk_qc_filter]
+    params: {treated: trt, reference: untrt, covariates: [cell], parts: {ihw: true}, seed: 0}
+    script: ref_deseq2_vignette.R
+    r_packages: [DESeq2, IHW]
+    r_params: {condition: condition, treated: trt, reference: untrt, covariates: [cell], alpha: 0.05, ihw: true, seed: 0}
+    checks:
+      - {ours: padj, ref: padj, metric: max_abs_diff, tol: 0.000001}
+      - {ours: pvalue, ref: pvalue, metric: log10_r, tol: 0.999999}
+  - id: airway_svaseq_workflow
+    why: rnaseqGene workflow "Removing hidden batch effects" with svaseq (cell line treated as unknown), ~ SV1 + SV2 + dex
+    dataset: airway
+    before: [bulk_qc_filter]
+    params: {treated: trt, reference: untrt, parts: {hidden_batch: true}, hidden_batch_method: svaseq, n_factors: 2}
+    script: ref_deseq2_hidden_batch.R
+    r_packages: [DESeq2, sva]
+    r_params: {condition: condition, treated: trt, reference: untrt, method: svaseq}
+    checks:
+      - {ours: log2FoldChange, ref: log2FoldChange, metric: max_abs_diff, tol: 0.000001}
+      - {ours: pvalue, ref: pvalue, metric: log10_r, tol: 0.999999}
+      - {ours: padj, ref: padj, metric: max_abs_diff, tol: 0.000001}
+  - id: airway_ruvg_workflow
+    why: rnaseqGene workflow "Removing hidden batch effects" with RUVg (k = 2, empirical controls p > 0.1), ~ W_1 + W_2 + dex
+    dataset: airway
+    before: [bulk_qc_filter]
+    params: {treated: trt, reference: untrt, parts: {hidden_batch: true}, hidden_batch_method: ruvg, n_factors: 2}
+    script: ref_deseq2_hidden_batch.R
+    r_packages: [DESeq2, RUVSeq]
+    r_params: {condition: condition, treated: trt, reference: untrt, method: ruvg}
+    checks:
+      - {ours: log2FoldChange, ref: log2FoldChange, metric: max_abs_diff, tol: 0.000001}
+      - {ours: pvalue, ref: pvalue, metric: log10_r, tol: 0.999999}
+      - {ours: padj, ref: padj, metric: max_abs_diff, tol: 0.000001}
+  - id: parathyroid_lrt_vignette
+    why: DESeq2 vignette "Likelihood ratio test" on parathyroidSE 48 h (Control / DPN / OHT, paired by patient), full ~ patient + treatment vs reduced ~ patient
+    dataset: parathyroid
+    before: [bulk_qc_filter]
+    table: bulk_de_lrt
+    params: {treated: OHT, reference: Control, covariates: [patient], parts: {lrt: true}}
+    script: ref_deseq2_lrt.R
+    r_packages: [DESeq2]
+    r_params: {condition: condition, covariates: [patient], alpha: 0.05}
+    checks:
+      - {ours: stat, ref: stat, metric: max_abs_diff, tol: 0.00001}
+      - {ours: pvalue, ref: pvalue, metric: log10_r, tol: 0.999999}
+      - {ours: padj, ref: padj, metric: max_abs_diff, tol: 0.000001}

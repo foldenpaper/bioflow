@@ -9,6 +9,21 @@ language: python
 implementation:
   kind: wrapper
   package: R DESeq2 (Bioconductor) DESeq/results/lfcShrink; PyDESeq2 fallback without R
+parts:   # small cards of this big DE card; switch in plan.yaml with parts: {id: true}
+- id: wald
+  title: Wald test treated vs reference with lfcShrink (DESeq2 vignette)
+  required: true
+- id: lrt
+  title: Likelihood ratio test across all condition levels (3 or more groups, time points; DESeq2 vignette)
+  default: false
+- id: hidden_batch
+  title: Hidden batch factors in the design (sva::svaseq or RUVSeq::RUVg; rnaseqGene workflow)
+  default: false
+  r_packages: [sva, RUVSeq, EDASeq]
+- id: ihw
+  title: Independent hypothesis weighting of the P values (IHW, filterFun = ihw; DESeq2 vignette)
+  default: false
+  r_packages: [IHW]
 when_to_use: Condition comparison of bulk RNA-seq raw counts with at least 3 biological replicates per
   group (2 is exploratory). Batches that hold both conditions enter the design as a covariate (~ batch + condition).
 when_not_to_use: 'Normalized values (FPKM/TPM/log); one sample per group; batch fully confounded with
@@ -37,6 +52,13 @@ pitfalls:
   simulation in R, trigamma formula in PyDESeq2; airway ~ cell + dex, 4 % of calls), so report the backend."
 - "lfcShrink uses apeglm when installed, else type normal; the column is log2FC_shrunk."
 - Older PyDESeq2 (< 0.5) uses design_factors instead of design.
+- Parts lrt, hidden_batch and ihw run only in R DESeq2 and are off by default (user decision 2026-12-11).
+- lrt writes a separate table de_lrt.csv (uns['bulk_de_lrt']) over all samples and condition levels; its padj
+  answers "changes in any group", not which pair; the Wald table stays the treated vs reference contrast.
+- hidden_batch adds n_factors surrogate variables (svaseq) or RUV factors (RUVg) to the design; they can absorb
+  real biology when condition is unbalanced, and each costs a residual df. Report them (de_hidden_factors.csv).
+- ihw replaces padj with IHW's weighted BH using baseMean as the covariate (plain BH kept as padj_bh); IHW draws
+  folds at random, so the seed parameter fixes the result.
 - The contrast is treated vs reference; log2FoldChange > 0 means higher in treated.
 - Covariates must vary inside each condition, otherwise the design is not full rank.
 source:
@@ -80,7 +102,7 @@ preview:
     data: volcano
   - fn: sample_expression
     data: top_genes
-tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+tunable:   # key parameters to adjust per project; `bioflow dev methods --tuning <card>` shows what each project used
 - param: alpha
   why: "FDR cut-off for calling genes (also DESeq2 independent filtering target)"
 - param: covariates
@@ -89,3 +111,9 @@ tunable:   # key parameters to adjust per project; `bioflow methods --tuning <ca
   why: "apeglm-style LFC shrinkage for ranking and plots; the Wald statistic is unchanged"
 - param: backend
   why: "auto runs R DESeq2 (the official package) and falls back to PyDESeq2 without R; r or python forces one"
+- param: hidden_batch_method
+  why: "part hidden_batch: svaseq (sva surrogate variables) or ruvg (RUVSeq, empirical control genes with first-pass p > 0.1)"
+- param: n_factors
+  why: "part hidden_batch: surrogate variables / RUV factors in the design (2 in the rnaseqGene workflow); each costs one residual df"
+- param: lrt_reduced
+  why: "part lrt: reduced design (default the covariates alone, i.e. test any change across condition levels); for time course ~ strain + time vs ~ strain + time + strain:time use a project script"

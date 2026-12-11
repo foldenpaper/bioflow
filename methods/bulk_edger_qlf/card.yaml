@@ -46,7 +46,7 @@ source:
   pmid: '27508061'
   repo: https://bioconductor.org/packages/edgeR
 receipts:
-  test: tests/test_bulk_edger.py (planted DE, null, contrast refusal); methods/bulk_edger_qlf/verify.yaml (pasilla, edgeR User's Guide)
+  test: tests/test_bulk_de_cards.py (planted DE, null, contrast refusal); methods/bulk_edger_qlf/verify.yaml (pasilla, edgeR User's Guide)
   verified_on: '2026-12-11: R 4.3.3, edgeR 4.0 (cloud sandbox)'
   versions: {}
 benchmark:

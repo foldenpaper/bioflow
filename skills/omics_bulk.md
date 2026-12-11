@@ -51,7 +51,7 @@ shows what earlier projects used. Every small part calls its official package (`
 
 **04_differential**: Condition-level differential expression and composition
 
-- *`bulk_deseq2` (verified, wrapper): Bulk RNA-seq differential expression with DESeq2. Use when: Condition comparison of bulk RNA-seq raw counts with at least 3 biological replicates per group (2 is exploratory).
+- *`bulk_deseq2` (verified, wrapper): Bulk RNA-seq differential expression with DESeq2. Use when: Condition comparison of bulk RNA-seq raw counts with at least 3 biological replicates per group (2 is exploratory). Parts: wald, lrt (off), hidden_batch (off), ihw (off).
 - `bulk_de_consensus` (verified, wrapper): Three-method DE consensus (DESeq2, edgeR, limma-voom). Use when: Bulk RNA-seq raw counts when the DEG list should not hang on one model's assumptions: a gene counts as a consensus DEG only when DESeq2, edgeR and limma-voom (… Parts: deseq2, edger, limma_voom.
 - `bulk_edger_qlf` (verified, wrapper): edgeR quasi-likelihood F-test differential expression. Use when: Bulk RNA-seq raw count cohorts (>= 3 biological replicates per group) when cross-checking PyDESeq2 against edgeR quasi-likelihood F-tests (the authors' R packa…
 - `bulk_limma_voom` (verified, wrapper): Bulk RNA-seq differential expression with limma-voom. Use when: Bulk RNA-seq raw counts when a linear-model DE is wanted next to DESeq2 and edgeR (the three-method consensus), with designs that need limma's flexibility (pai…

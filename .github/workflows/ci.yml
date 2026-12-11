@@ -33,7 +33,7 @@ jobs:
       # cards added after the bulk PPT review (v0.61.0): limma-voom / consensus, MCP-counter, RRHO2, Mfuzz, STRINGdb + igraph.
       # MCPcounter, mMCPcounter and RRHO2 exist only on GitHub: cloned at pinned commits and installed with R CMD INSTALL.
       - run: sudo apt-get install -y r-cran-igraph r-cran-venndiagram r-cran-curl
-      - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("Mfuzz", "STRINGdb"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org")); stopifnot(requireNamespace("Mfuzz"), requireNamespace("STRINGdb"))'
+      - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("Mfuzz", "STRINGdb", "apeglm", "sva", "RUVSeq", "IHW"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org")); stopifnot(requireNamespace("Mfuzz"), requireNamespace("STRINGdb"), requireNamespace("apeglm"), requireNamespace("sva"), requireNamespace("RUVSeq"), requireNamespace("IHW"))'
       - run: |
           set -e
           mkdir -p /tmp/ghpkg && cd /tmp/ghpkg
