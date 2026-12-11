@@ -39,6 +39,8 @@ jobs:
       - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("GSVA", "clusterProfiler", "ReactomePA", "DOSE", "decoupleR", "org.Hs.eg.db", "org.Mm.eg.db"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://bioconductor.org/packages/3.22/data/annotation", "https://cloud.r-project.org")); for (p in c("GSVA", "clusterProfiler", "ReactomePA", "DOSE", "decoupleR", "org.Hs.eg.db", "org.Mm.eg.db")) stopifnot(requireNamespace(p))'
       # immune infiltration parts (v0.66.0): quanTIseq (quantiseqr, Bioconductor) and ESTIMATE (estimate, R-Forge).
       # EPIC is licensed for academic use only and is never installed here.
+      # WGCNA (CRAN) and its Bioconductor dependencies
+      - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("WGCNA", "GO.db", "impute", "preprocessCore"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://bioconductor.org/packages/3.22/data/annotation", "https://cloud.r-project.org")); stopifnot(requireNamespace("WGCNA"))'
       - run: sudo Rscript -e 'install.packages("quantiseqr", repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org")); install.packages("estimate", repos = c("https://R-Forge.R-project.org", "https://cloud.r-project.org")); for (p in c("quantiseqr", "estimate")) stopifnot(requireNamespace(p))'
       - run: |
           set -e

@@ -2158,3 +2158,156 @@ def dispersion(project, data, ax=None, name=None):
     ax.set(xscale="log", yscale="log", xlabel="Mean of normalized counts", ylabel="Dispersion")
     ax.legend(loc="lower right", bbox_to_anchor=(1.0, 0.1), markerscale=max(1.5, (9 / s) ** 0.5), handletextpad=0.1, frameon=False)
     return _finish(fig, ax, own, project, name or data)
+
+
+# ---------------------------------------------------------------- WGCNA (bulk_wgcna)
+def _module_colors(project, labels) -> dict:
+    """Module colours from the palette lock (key 'wgcna_module'); M0 (grey, no module) in the style's na colour."""
+    mods = [m for m in dict.fromkeys(str(x) for x in labels) if not m.startswith("M0")]
+    mods.sort(key=lambda m: int(m[1:]) if m[1:].isdigit() else 999)
+    cat = lock()["palettes"]["categorical"]
+    pal = palette_lock(project, "wgcna_module", mods[:len(cat)])
+    for i, m in enumerate(mods[len(cat):]):   # more modules than palette colours: reuse them in order
+        pal[m] = cat[i % len(cat)]
+    for m in dict.fromkeys(str(x) for x in labels):
+        if m.startswith("M0"):
+            pal[m] = lock()["palettes"].get("na", "#BDBDBD")
+    return pal
+
+
+def soft_threshold(project, data, power=None, r2_cut=0.85, ax=None, name=None):
+    """pickSoftThreshold fit: signed scale-free R^2 and mean connectivity against the power, chosen power marked."""
+    df = load_plot_data(project, data)
+    fig, axes, own = _split_panel(ax, 1, 2, height_mm=45)
+    ln = lock()["lines"]
+    col = palette()[0]
+    x = df["Power"].to_numpy(dtype=float)
+    r2 = (-np.sign(df["slope"]) * df["SFT.R.sq"]).to_numpy(dtype=float)
+    k = df["mean.k."].to_numpy(dtype=float)
+    for a, y, lab in ((axes[0], r2, "Scale-free fit (signed R²)"), (axes[1], k, "Mean connectivity")):
+        a.plot(x, y, color=col, lw=ln["data_line_pt"], marker="o", ms=2.5)
+        if power is not None:
+            a.axvline(power, lw=ln["reference_line_pt"], ls=(0, (3, 2)), color=ln["reference_line_color"])
+        a.set_xlabel("Soft-threshold power")
+        a.set_ylabel(lab)
+    _ref_line(axes[0], "h", r2_cut)
+    if own:
+        return _finish(fig, axes[0], own, project, name or data)
+    return axes[0]
+
+
+def gene_dendrogram(project, tree, modules, ax=None, name=None, title=None):
+    """Gene clustering tree (WGCNA's TOM dendrogram, R hclust merge/height) with the module colour bar below."""
+    from scipy.cluster.hierarchy import dendrogram as _dend
+    t = load_plot_data(project, tree)
+    g = load_plot_data(project, modules)
+    n = len(t) + 1
+    a_, b_ = t["a"].to_numpy(dtype=int), t["b"].to_numpy(dtype=int)
+    idx = lambda v: (-v - 1) if v < 0 else (n + v - 1)  # noqa: E731  R merge -> scipy linkage ids
+    size = np.ones(2 * n - 1)
+    Z = np.zeros((n - 1, 4))
+    for i in range(n - 1):
+        p, q = idx(a_[i]), idx(b_[i])
+        size[n + i] = size[p] + size[q]
+        Z[i] = (p, q, t["height"].iloc[i], size[n + i])
+    fig, axes, own = _split_panel(ax, 2, 1, height_mm=50, height_ratios=[5, 1])
+    ln = lock()["lines"]
+    import sys
+    if sys.getrecursionlimit() < 4 * n + 1000:   # scipy walks the tree recursively; gene trees are deep
+        sys.setrecursionlimit(4 * n + 1000)
+    with plt.rc_context({"lines.linewidth": ln["min_width_pt"]}):
+        d = _dend(Z, ax=axes[0], no_labels=True, color_threshold=0, above_threshold_color="#5A5A5A")
+    axes[0].set_ylabel("Height (1 - TOM)")
+    axes[0].set_xticks([])
+    for sp in ("top", "right", "bottom"):
+        axes[0].spines[sp].set_visible(False)
+    pal = _module_colors(project, g["label"])
+    labs = g["label"].astype(str).to_numpy()[d["leaves"]]
+    axes[1].imshow(np.array([[mpl_colors_to_rgba(pal[x]) for x in labs]]), aspect="auto", interpolation="nearest")
+    axes[1].set_yticks([0], ["Module"])
+    axes[1].set_xticks([])
+    for sp in axes[1].spines.values():
+        sp.set_visible(False)
+    if title:
+        axes[0].set_title(title)
+    if own:
+        return _finish(fig, axes[0], own, project, name or tree)
+    return axes[0]
+
+
+def module_trait(project, data, traits=None, ax=None, name=None, title=None, max_traits=12):
+    """Module-trait heatmap as in the WGCNA tutorial: eigengene-trait correlation coloured on the diverging palette,
+    each cell written 'r (BH padj)'; module colours on the left."""
+    df = load_plot_data(project, data)
+    if traits is not None:
+        df = df[df["trait"].isin(traits)]
+    trs = list(dict.fromkeys(df["trait"].astype(str)))[:max_traits]
+    df = df[df["trait"].astype(str).isin(trs)]
+    mods = [m for m in dict.fromkeys(df["label"].astype(str))]
+    mods.sort(key=lambda m: (m.startswith("M0"), int(m[1:].split()[0]) if m[1:].split()[0].isdigit() else 999))
+    M = df.pivot_table(index="label", columns="trait", values="cor").reindex(index=mods, columns=trs)
+    Q = df.pivot_table(index="label", columns="trait", values="padj").reindex(index=mods, columns=trs)
+    fig, ax, own = _start(ax, "single", 60)
+    cm = plt.get_cmap(cmap("diverging"))
+    mesh = ax.pcolormesh(M.to_numpy(dtype=float), cmap=cm, vmin=-1, vmax=1,
+                         edgecolors=lock()["palettes"].get("grid_border", "#FFFFFF"), linewidth=0.5)
+    ax.invert_yaxis()
+    fs = lock()["fonts"]["size_pt"]["annotation"]   # one line per cell
+    for i in range(M.shape[0]):
+        for j in range(M.shape[1]):
+            r, q = M.iat[i, j], Q.iat[i, j]
+            if np.isfinite(r):
+                ax.text(j + 0.5, i + 0.5, f"{r:.2f} ({_fmt_q(q)})", ha="center",
+                        va="center", fontsize=fs, color="white" if abs(r) > 0.6 else "black")
+    pal = _module_colors(project, mods)
+    for i, m in enumerate(mods):
+        ax.add_patch(plt.Rectangle((-0.45, i + 0.08), 0.35, 0.84, color=pal[m], clip_on=False, linewidth=0))
+    ax.set_xlim(-0.5, len(trs))
+    ax.set_yticks(np.arange(len(mods)) + 0.5, mods)
+    ax.tick_params(axis="y", pad=12, length=0)
+    ax.set_xticks(np.arange(len(trs)) + 0.5, trs, rotation=45 if len(trs) > 2 else 0,
+                  ha="right" if len(trs) > 2 else "center", rotation_mode="anchor")
+    ax.tick_params(axis="x", length=0)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    cb = ax.figure.colorbar(mesh, ax=ax, shrink=0.6, aspect=10, pad=0.03)
+    cb.set_label("Correlation (r)", labelpad=2)
+    cb.outline.set_linewidth(0.4)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data)
+
+
+def _fmt_q(q: float) -> str:
+    if not np.isfinite(q):
+        return "NA"
+    return f"{q:.0e}".replace("e-0", "e-") if q < 0.001 else f"{q:.3f}" if q < 0.01 else f"{q:.2f}"
+
+
+def mm_gs(project, data, module, ax=None, name=None, title=None, mm_cut=0.8, gs_cut=0.2, label_top=5):
+    """Module membership against gene significance for one module (WGCNA tutorial 03), hub area dashed, top hubs
+    named."""
+    df = load_plot_data(project, data)
+    df = df[df["label"].astype(str) == str(module)]
+    fig, ax, own = _start(ax, "single", 55)
+    pal = _module_colors(project, [module])
+    x, y = df["MM"].abs().to_numpy(dtype=float), df["GS"].abs().to_numpy(dtype=float)
+    ax.scatter(x, y, s=point_size(len(df), ax), color=pal[module], alpha=point_alpha(len(df)), edgecolors="none")
+    _ref_line(ax, "v", mm_cut)
+    _ref_line(ax, "h", gs_cut)
+    hub = df[(df["MM"].abs() >= mm_cut) & (df["GS"].abs() >= gs_cut)]
+    top = hub.assign(s=hub["MM"].abs() * hub["GS"].abs()).nlargest(label_top, "s")
+    _place_labels(ax, [(a, b, gene_label(g)) for a, b, g in
+                       zip(top["MM"].abs(), top["GS"].abs(), top["gene"].astype(str))],
+                  lock()["fonts"]["size_pt"]["annotation"])
+    r = np.corrcoef(x, y)[0, 1] if len(df) > 2 else np.nan
+    ax.text(0.02, 0.98, f"r = {r:.2f}, {len(hub)} hubs", transform=ax.transAxes, ha="left", va="top",
+            fontsize=lock()["fonts"]["size_pt"]["annotation"])
+    tr = str(df["trait"].iloc[0]) if "trait" in df and len(df) else "trait"
+    ax.set_xlabel(f"Module membership |MM| ({module})")
+    ax.set_ylabel(f"Gene significance |GS| ({tr})")
+    ax.set_xlim(0, 1.02)
+    ax.set_ylim(0, max(1e-3, float(np.nanmax(y)) if len(y) else 1) * 1.15)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or f"{data}_{module}".replace("/", "_"))

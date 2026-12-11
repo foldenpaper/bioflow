@@ -1,0 +1,69 @@
+{
+ "card": "bulk_wgcna",
+ "latest": {
+  "wgcna_simulated_modules": {
+   "case": "wgcna_simulated_modules",
+   "tier": "toy",
+   "why": "WGCNA's own simulation tutorial (simulateDatExpr5Modules, five planted modules, trait y followed by green and opposed by brown)",
+   "metrics": {
+    "distinct_modules": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "green_most_positive": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    },
+    "brown_most_negative": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 16.0,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-11T14:04:19+00:00"
+  },
+  "wgcna_refuses_few_samples": {
+   "case": "wgcna_refuses_few_samples",
+   "tier": "trap",
+   "why": "ten samples, below the FAQ's minimum of 15, must be refused",
+   "metrics": {
+    "refused": {
+     "value": 1.0,
+     "rule": "== 1",
+     "ok": true
+    }
+   },
+   "ok": true,
+   "seconds": 3.3,
+   "error": "",
+   "skipped": "",
+   "date": "2026-12-11T14:04:19+00:00"
+  }
+ },
+ "history": [
+  {
+   "date": "2026-12-11T14:04:19+00:00",
+   "bioflow": "0.67.0",
+   "commit": "bdb3d90205a5cb3db83c000c0902729ff7aa0432",
+   "cases": {
+    "wgcna_simulated_modules": "pass",
+    "wgcna_refuses_few_samples": "pass"
+   }
+  },
+  {
+   "date": "2026-12-11T13:55:09+00:00",
+   "bioflow": "0.67.0",
+   "commit": "bdb3d90205a5cb3db83c000c0902729ff7aa0432",
+   "cases": {
+    "wgcna_simulated_modules": "pass",
+    "wgcna_refuses_few_samples": "pass"
+   }
+  }
+ ]
+}

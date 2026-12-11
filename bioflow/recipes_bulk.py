@@ -449,3 +449,63 @@ def bulk_immune_figure(project, ds: str, name: str | None = None) -> Path:
     out = Path(project) / "results" / "figures" / (name or f"Figure_immune_{ds}")
     save_figure(fig, out)
     return out
+
+
+def bulk_wgcna_figure(project, ds: str, name: str | None = None, traits=None) -> Path:
+    """WGCNA big-card figure from plot_data only: soft-threshold fit, gene tree with module colours, module-trait
+    heatmap (r and BH padj), membership against significance for the module most linked to the gene-significance
+    trait, and module eigengenes by condition (when there are conditions). Missing parts are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    if not has("wgcna_modules"):
+        raise FileNotFoundError(f"no wgcna_modules plot data under {pd_dir}")
+    mods = pd.read_csv(pd_dir / "wgcna_modules.csv")
+    n_mod = mods["label"].nunique()
+    mt = pd.read_csv(pd_dir / "wgcna_module_trait.csv") if has("wgcna_module_trait") else None
+    mm = pd.read_csv(pd_dir / "wgcna_membership.csv") if has("wgcna_membership") else None
+    focus = None
+    if mm is not None and mt is not None and len(mm):
+        gs = str(mm["trait"].iloc[0])
+        t = mt[(mt["trait"] == gs) & ~mt["label"].astype(str).str.startswith("M0")]
+        focus = str(t.loc[t["pvalue"].idxmin(), "label"]) if len(t) else None
+    eig = pd.read_csv(pd_dir / "wgcna_eigengenes_long.csv") if has("wgcna_eigengenes_long") else None
+    by_cond = eig is not None and eig["condition"].notna().any() and eig["condition"].nunique() > 1
+    if traits:
+        trs = list(traits)
+    elif mt is not None:   # at most 8 traits: those with the strongest module link (smallest padj), in table order
+        best = mt.groupby("trait")["padj"].min()
+        keep = set(best.nsmallest(8).index)
+        trs = [t for t in dict.fromkeys(mt["trait"]) if t in keep]
+    else:
+        trs = []
+    row1 = "A" + ("B" if has("wgcna_gene_tree") else "")
+    few = len(trs) <= 3   # a narrow heatmap shares its row with the membership panel
+    row2 = ("C" if mt is not None else "") + ("D" if focus and few else "")
+    row3 = ("D" if focus and not few else "") + ("E" if by_cond else "")
+    rows = [r for r in (row1, row2, row3) if r]
+    aspects = {"A": 2.6, "B": 2.4, "C": 5.5 * len(trs) / max(n_mod, 1), "D": 1.0, "E": max(n_mod, 2) * 0.5}
+    extra = {"A": (24, 16), "B": (14, 10), "C": (40, 26), "D": (26, 18), "E": (30, 24)}
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=60)
+    sft = pd.read_csv(pd_dir / "wgcna_soft_threshold.csv")
+    power = None
+    if has("wgcna_power"):
+        power = float(pd.read_csv(pd_dir / "wgcna_power.csv")["power"].iloc[0])
+    plots.soft_threshold(project, P + "wgcna_soft_threshold", power=power, ax=ax["A"])
+    del sft
+    if "B" in ax:
+        plots.gene_dendrogram(project, P + "wgcna_gene_tree", P + "wgcna_modules", ax=ax["B"],
+                              title=f"{len(mods)} genes, {n_mod - int(mods['label'].astype(str).str.startswith('M0').any())} modules")
+    if "C" in ax:
+        plots.module_trait(project, P + "wgcna_module_trait", traits=trs, ax=ax["C"], title="Module-trait (r, BH padj)")
+    if "D" in ax:
+        plots.mm_gs(project, P + "wgcna_membership", focus, ax=ax["D"], title=f"{focus}: hub genes")
+    if "E" in ax:
+        plots.group_boxes(project, P + "wgcna_eigengenes_long", feature="label", value="score", zscore=False,
+                          ax=ax["E"], ylabel="Module eigengene", order=sorted(
+                              set(eig["label"].astype(str)), key=lambda m: (m.startswith("M0"), len(m), m)),
+                          title="Module eigengenes by condition")
+    out = Path(project) / "results" / "figures" / (name or f"Figure_wgcna_{ds}")
+    save_figure(fig, out)
+    return out

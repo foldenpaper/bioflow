@@ -97,5 +97,6 @@ shows what earlier projects used. Every small part calls its official package (`
 **19_network**: Protein-protein interaction networks and hub genes
 
 - *`ppi_stringdb_hubs` (verified, wrapper): STRING protein-protein interaction network and hub genes (STRINGdb + igraph). Use when: A DE gene list (bulk, pseudobulk or proteomics;
+- `bulk_wgcna` (verified, wrapper): Weighted gene co-expression network modules and module-trait links (WGCNA). Use when: At least 15 bulk samples (better 20+) with a phenotype or several conditions, to group thousands of genes into co-expressed modules, relate each module's eigen… Parts: modules, traits, membership.
 
 <!-- /cards -->

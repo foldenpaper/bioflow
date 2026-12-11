@@ -281,6 +281,10 @@ bulk RNA-seq 有正常对照、未处理的疾病模型和给药模型（如 NC 
 
 一份差异基因列表（bulk、伪 bulk 或蛋白组；人、小鼠或大鼠），其产物可能协同作用时：画出它们之间的 STRING 网络，并把连接最多的基因（hub）作为后续验证候选，即常见的“PPI + hub 基因”图。
 
+### [加权基因共表达网络模块与模块-性状关联（WGCNA）](bulk_wgcna/card.zh.yaml) · `bulk_wgcna` · verified
+
+至少 15 个 bulk 样本（最好 20 个以上），带表型或多个处理组时，用它把几千个基因分成共表达模块，把每个模块的特征基因（eigengene）和性状做相关，并挑出与性状相关模块里的 hub 基因。
+
 ## 23_multiomics · 多组学与多模态整合
 
 ### [跨组学差异方向一致性与相关性分析](multiomics_concordance/card.zh.yaml) · `multiomics_concordance` · verified

@@ -180,6 +180,9 @@ metrics:
   neg_myeloid_purity: 负向关联髓系纯度
   negative_matrix_refused: 含负值矩阵拒绝执行
   neutrophil_shift_found: 中性粒细胞比例变化检出
+  distinct_modules: 预埋模块各自落入不同模块
+  green_most_positive: green 模块与性状正相关最强
+  brown_most_negative: brown 模块与性状负相关最强
   no_missing_left: 无残留缺失值
   non_expressing_fp_reduction: 非表达基因假阳性降幅
   non_integer_refused: 非整数矩阵拒绝执行

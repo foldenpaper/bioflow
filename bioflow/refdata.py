@@ -217,10 +217,62 @@ def bayesprism_gbm():
 DATASETS["bayesprism_gbm"] = bayesprism_gbm
 
 
+WGCNA_TUTORIAL = ("https://raw.githubusercontent.com/edo98811/WGCNA_official_documentation/"
+                  "3869709d4b412cd927ffcbb4f5b62b8f7c33ba50/FemaleLiver-Data.zip")
+WGCNA_TUTORIAL_SHA = "bd4c9d182e7a47bba1bf2a6eb94f4c47c30eab64e3f002520b3a8aaf5cf57d17"
+
+
+def wgcna_female_liver():
+    """WGCNA tutorial 'Network analysis of liver expression data in female mice' (Horvath lab; the lab's site is
+    mirrored unchanged in github edo98811/WGCNA_official_documentation): step 01 as written, 134 samples x 3600
+    probes in layer 'vst' and the 26 clinical traits in obs."""
+    import zipfile
+
+    import anndata as ad
+    z = _fetch("wgcna_FemaleLiver-Data.zip", WGCNA_TUTORIAL, WGCNA_TUTORIAL_SHA)
+    d = z.parent / "wgcna_FemaleLiver-Data"
+    if not (d / "LiverFemale3600.csv").exists():
+        with zipfile.ZipFile(z) as zf:
+            zf.extractall(d)
+    res = _rscript("ref_data_wgcna.R", {"dir": str(d)}, ("WGCNA",))
+    expr, traits = res["tables"]["expr"], res["tables"]["traits"]
+    samples = [str(s) for s in expr.index]
+    obs = traits.reindex(expr.index).copy()
+    obs.index = samples
+    obs["sample"] = samples
+    obs["condition"] = "all"
+    a = ad.AnnData(expr.to_numpy(dtype=float), obs=obs)
+    a.var_names = [str(c) for c in expr.columns]
+    a.layers["vst"] = a.X.copy()   # the tutorial's log-scale array expression, in the layer the card reads
+    a.uns["wgcna_files"] = {"dir": str(d)}
+    a.uns["_ref_traits"] = [str(c) for c in traits.columns]
+    return a
+
+
+DATASETS["wgcna_female_liver"] = wgcna_female_liver
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 
 # ---------------------------------------------------------------- toy fixtures (verify-official paradigm gate, bench)
+def wgcna_simulated():
+    """WGCNA's own simulation tutorial (Simulated-01, simulateDatExpr5Modules, seed 1): 50 samples x 3000 genes in
+    layer 'vst', var['truth'] = planted module colour ('grey' = background), obs condition = the binary trait y
+    ('low' / 'high'), which the green module follows and the brown module opposes."""
+    import anndata as ad
+    res = _rscript("ref_data_wgcna_sim.R", {}, ("WGCNA",))
+    expr = res["tables"]["expr"]
+    y = res["tables"]["y"].reindex(expr.index)["y"].to_numpy()
+    samples = [str(s) for s in expr.index]
+    obs = pd.DataFrame({"sample": samples, "condition": np.where(y == 2, "high", "low")}, index=samples)
+    a = ad.AnnData(expr.to_numpy(dtype=float), obs=obs)
+    a.var_names = [str(c) for c in expr.columns]
+    a.var["truth"] = res["tables"]["truth"].reindex(a.var_names)["module"].astype(str).to_numpy()
+    a.layers["vst"] = a.X.copy()
+    return a
+
+
 def make_three_group(n_per_group: int = 4, n_background: int = 400, seed: int = 3, rescue: bool = True):
     """Control / Model / Drug raw counts. 20 genes up and 20 down by log2 2 in Model; in Drug the first 10 of each
     return to the control level (planted rescue, var['truth'] = rescued), the rest stay changed (not_rescued);
@@ -265,6 +317,8 @@ def toy(name: str):
     if name == "empty":   # for cards that take an explicit gene list
         import anndata as ad
         return ad.AnnData(np.zeros((1, 1)))
+    if name == "wgcna_toy":
+        return wgcna_simulated()
     if name == "immune_tpm":
         from .bench_cases_bulk import _immune_toy
         return _immune_toy(n=8)[0]
@@ -321,6 +375,8 @@ def ref_inputs(kind: str, ref: dict, a_in, out) -> dict:
         return {"files": a_in.uns["music_files"]}
     if kind == "bayesprism_files":
         return {"files": a_in.uns["bayesprism_files"]}
+    if kind == "wgcna_files":
+        return {"files": a_in.uns["wgcna_files"]}
     raise KeyError(f"unknown reference input {kind}")
 
 
@@ -485,4 +541,11 @@ def ours_table(kind: str, out) -> pd.DataFrame:
                                                           value_name="fraction")
         long.index = long["sample"].astype(str) + "|" + long["cell_type"].astype(str)
         return long
+    if kind == "wgcna_genes":
+        return out.uns["wgcna_genes"].set_index("gene")
+    if kind == "wgcna_module_trait":
+        t = out.uns["wgcna_module_trait"]
+        return t.set_index(t["module"].astype(str) + "|" + t["trait"].astype(str))
+    if kind == "wgcna_membership":
+        return out.uns["wgcna_membership"].set_index("gene")
     raise KeyError(f"unknown ours table {kind}")

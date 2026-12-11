@@ -1,0 +1,20 @@
+source_hash: 33c85e08747e
+title: 加权基因共表达网络模块与模块-性状关联（WGCNA）
+when_to_use: 至少 15 个 bulk 样本（最好 20 个以上），带表型或多个处理组时，用它把几千个基因分成共表达模块，把每个模块的特征基因（eigengene）和性状做相关，并挑出与性状相关模块里的 hub 基因。
+when_not_to_use: 样本少于 15 个；每组只有几个重复的两组设计（用差异分析和基因集检验）；把 hub 基因当成驱动性状的证据（这里只有模块归属度和相关）。
+pitfalls:
+- 输入是 vst 层（WGCNA FAQ：用方差稳定化或 log 后的数据，不用原始计数）；取方差最大的 n_top_genes 个基因（默认 5000），这是 FAQ 允许的做法；不要先按差异基因筛选。
+- 默认参数照 FemaleLiver 教程（unsigned 网络、minModuleSize 30、mergeCutHeight 0.25）。WGCNA FAQ 对多数数据更推荐 signed 或 signed hybrid 网络；按课题改
+  network_type 和 tom_type 并记录。
+- power：取 pickSoftThreshold 的 powerEstimate（第一个使无标度拟合 R^2 >= rsquared_cut 0.85 的幂）；没有幂达到时按 FAQ 的样本量表取值（unsigned 9/8/7/6、signed
+  18/16/14/12，对应 <20/20-30/30-40/40+ 个样本），uns['wgcna'].power_source 会写明。强批次或处理效应也会让无标度拟合达不到。
+- 模块-性状 P 值是教程用的 corPvalueStudent，padj 是对整张模块 x 性状表做的 BH；单位是样本，所以 3 对 3 的处理组性状检验力很低。
+- hub 基因是规则，不是 WGCNA 的输出：|MM| >= mm_cut（0.8）且对 gs_trait 的 |GS| >= gs_cut（0.2），grey 模块不算。
+- 这里不剔除离群样本（教程是肉眼在高度 15 处剪树）；先看质控卡的 PCA 和聚类。
+benchmark:
+  wgcna_simulated_modules: WGCNA 自带的模拟教程（simulateDatExpr5Modules，预埋 5 个模块，性状 y 与 green 模块正相关、与 brown 模块负相关）
+  wgcna_refuses_few_samples: 10 个样本，低于 FAQ 要求的 15 个，必须拒绝
+parts:
+  modules: 软阈值（pickSoftThreshold）和模块划分（blockwiseModules）、模块特征基因（moduleEigengenes、orderMEs）
+  traits: 模块-性状相关（cor、corPvalueStudent；整张表 BH），处理组编成 0/1 性状（两组时一个），另加指定的 obs 数值列
+  membership: 对一个性状算模块归属度（kME）和基因显著性；按 |MM| 和 |GS| 阈值挑 hub 基因

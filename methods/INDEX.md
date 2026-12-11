@@ -143,6 +143,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
 | *`ppi_stringdb_hubs` | verified | wrapper (R STRINGdb (Bioconductor) map/get_interactions + igraph degree/betweenness/closeness/eigen_centrality) | bulk, proteomics, scRNA-seq | STRING protein-protein interaction network and hub genes (STRINGdb + igraph) |
+| `bulk_wgcna` | verified | wrapper (R WGCNA (CRAN) pickSoftThreshold / blockwiseModules / moduleEigengenes / corPvalueStudent) | bulk | Weighted gene co-expression network modules and module-trait links (WGCNA) (parts: modules, traits, membership) |
 
 ## 23_multiomics: Multi-omics and multimodal integration
 
