@@ -4,7 +4,7 @@ slot: 04_differential
 modalities:
 - bulk
 - bulk RNA-seq
-status: contract
+status: verified
 default: false
 language: python
 implementation:
@@ -46,8 +46,8 @@ source:
   pmid: '27508061'
   repo: https://bioconductor.org/packages/edgeR
 receipts:
-  test: ''
-  verified_on: ''
+  test: tests/test_bulk_edger.py (planted DE, null, contrast refusal); methods/bulk_edger_qlf/verify.yaml (pasilla, edgeR User's Guide)
+  verified_on: '2026-12-11: R 4.3.3, edgeR 4.0 (cloud sandbox)'
   versions: {}
 benchmark:
 - case: edger_qlf_planted_de
