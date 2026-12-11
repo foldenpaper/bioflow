@@ -400,13 +400,17 @@ def spatial(project, data="spatial_clusters", color="leiden", ax=None, name=None
 
 
 def heatmap(project, data, ax=None, name=None, center=0.0, label="z-score", annotate=False,
-            annot=None, annot_data=None, annot_key="sample", kind=None, transpose=False, italic_cols=False):
+            annot=None, annot_data=None, annot_key="sample", kind=None, transpose=False, italic_cols=False,
+            pretty_names=False):
     """Matrix heatmap (rows x columns from the CSV). Strict 1:1 square cells and style.json diverging palette.
     annot="condition" (with annot_data, a plot-data table that has annot_key and that column) draws a
     colour strip above the columns, coloured from the project's palette lock."""
     df = _matrix_df(load_plot_data(project, data))
     if transpose:  # e.g. genes x samples stored, drawn samples x genes (a wide panel; strip on the rows)
         df = df.T
+    if pretty_names:  # MSigDB-style names (HALLMARK_TNFA_SIGNALING_VIA_NFKB) -> "TNFA signaling via NFKB"
+        nice = lambda t: _pretty_term(t) if str(t).isupper() and len(str(t)) > 3 else str(t)  # noqa: E731
+        df = df.rename(index=nice, columns=nice)
     fig, ax, own = _start(ax, "single", 55)
     vals = df.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
     kind = kind or "diverging"
@@ -511,7 +515,7 @@ def pca(project, data="pca", color="condition", label="sample", ax=None, name=No
 
 
 def enrichment(project, data, ax=None, name=None, title=None, term="term", score="score", padj="padj",
-               top=10, alpha=0.05, xlabel="Score", pretty=False):
+               top=10, alpha=0.05, xlabel="Score", pretty=False, legend=True):
     """Horizontal bars of signed enrichment / activity scores, top terms by padj.
 
     Bars use the 'regulation' palette (Up / Down; non-significant terms in NS grey);
@@ -531,9 +535,73 @@ def enrichment(project, data, ax=None, name=None, title=None, term="term", score
     ax.tick_params(axis="y", length=0)
     ax.spines["left"].set_visible(False)
     handles = [plt.Rectangle((0, 0), 1, 1, color=pal[k]) for k in ("Up", "Down", "NS")]
-    # outside the bars, so long bars never run under the legend
-    ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="center left", bbox_to_anchor=(1.02, 0.5),
-              handlelength=0.8, frameon=False)
+    if legend:  # outside the bars, so long bars never run under the legend
+        ax.legend(handles, ["Up", "Down", f"padj ≥ {alpha}"], loc="center left", bbox_to_anchor=(1.02, 0.5),
+                  handlelength=0.8, frameon=False)
+    if title:
+        ax.set_title(title)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+def ora_dotplot(project, data, ax=None, name=None, title=None, x="gene_ratio", size="overlap", padj="padj",
+                top=8, wrap=34, max_size=60):
+    """Over-representation dot plot (clusterProfiler/enrichplot style): one row per term, x = gene ratio
+    (hits in the term / hits tested), dot size = overlapping genes, colour = -log10 padj. With up and down
+    hits tested apart (direction column) the up terms sit above the down terms, split by a dashed line and
+    labelled in the regulation colours."""
+    import textwrap
+    df = load_plot_data(project, data)
+    fig, ax, own = _start(ax, "single", 60)
+    pal = palette_lock(project, "regulation", ["Up", "Down", "NS"])
+    dirs = [d for d in ("up", "down", "all") if "direction" in df and (df["direction"] == d).any()] or ["all"]
+    blocks = []
+    for d in dirs:
+        sub = df[df["direction"] == d] if "direction" in df else df
+        blocks.append((d, sub.sort_values(padj, kind="stable").head(top)))
+    rows, labels, starts = [], [], []   # display order, top to bottom: each block by padj
+    for d, sub in blocks:
+        starts.append((d, len(rows), len(sub)))
+        for _, r in sub.iterrows():
+            t = str(r.get("description", r.get("term", "")))
+            t = _pretty_term(t) if t.isupper() and "_" in t else t[:1].upper() + t[1:]
+            rows.append(r)
+            labels.append(textwrap.shorten(t, width=wrap, placeholder="…"))
+    n = len(rows)
+    ys = np.arange(n)[::-1].astype(float)   # row i is drawn at y = n - 1 - i
+    d_all = pd.DataFrame(rows).reset_index(drop=True)
+    yv = ys
+    nl = -np.log10(np.clip(d_all[padj].to_numpy(dtype=float), 1e-300, 1))
+    sz = d_all[size].to_numpy(dtype=float)
+    smax = max(sz.max(), 1.0)
+    ax._bioflow_continuous = True
+    sc = ax.scatter(d_all[x].to_numpy(dtype=float), yv, s=sz / smax * max_size + 4, c=nl, cmap=cmap("sequential"),
+                    vmin=0, edgecolors="none", zorder=3)
+    ax.set_yticks(yv, labels)
+    ax.tick_params(axis="y", length=0)
+    ax.set_ylim(-0.7, n - 0.3)
+    lo, hi = float(d_all[x].min()), float(d_all[x].max())
+    pad = (hi - lo) * 0.15 or hi * 0.15 or 0.05
+    ax.set_xlim(max(0.0, lo - pad), hi + pad)
+    ax.set_xlabel("Gene ratio" if x == "gene_ratio" else x)
+    ln = lock()["lines"]
+    fs = lock()["fonts"]["size_pt"]["annotation"]
+    if len(blocks) > 1:
+        for d, s0, k in starts[1:]:
+            ax.axhline(ys[s0] + 0.5, color=ln["reference_line_color"], lw=ln["reference_line_pt"], ls="--")
+        for d, s0, k in starts:
+            if k:
+                ax.text(1.015, (ys[s0] - (k - 1) / 2 + 0.7) / n, d.capitalize(), transform=ax.transAxes,
+                        ha="left", va="center", color=pal["Up" if d == "up" else "Down"], fontsize=fs,
+                        rotation=-90)
+    cb = root_figure(ax).colorbar(sc, ax=ax, shrink=0.45, aspect=12, pad=0.12 if len(blocks) > 1 else 0.04,
+                                  anchor=(0.0, 0.0))
+    cb.set_label(r"$-$log$_{10}$ padj")
+    vals = sorted({int(round(v)) for v in np.quantile(sz, [0.0, 0.5, 1.0])})
+    handles = [ax.scatter([], [], s=v / smax * max_size + 4, color=ln.get("reference_line_color", "grey"))
+               for v in vals]
+    ax.legend(handles, [str(v) for v in vals], title="Genes", loc="upper left",
+              bbox_to_anchor=(1.16 if len(blocks) > 1 else 1.04, 1.0),
+              frameon=False, handletextpad=0.2, labelspacing=0.6, borderaxespad=0)
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or data.replace("/", "_"))

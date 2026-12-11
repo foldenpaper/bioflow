@@ -174,8 +174,14 @@ def run(adata, project=None, **params):
                 stem = "ora" if part == "sets" else f"ora_{part}"
                 suffix = f"_{group}" if group else ""
                 t.to_csv(table_path(project, f"{stem}{suffix}"), index=False)
-                top = t.head(p["top"]).assign(term=lambda x: x["set"] + " (" + x["direction"] + ")")
-                save_plot_data(top[["term", "score", "padj"]], project, f"{stem}{suffix}")
+                top = (t.groupby("direction", sort=False).head(p["top"])
+                       if part != "sets" and p["directions"] == "split" else t.head(p["top"]))
+                lab = top["set"] if part == "sets" else top["description"]
+                top = top.assign(term=lab + (" (" + top["direction"] + ")" if p["directions"] == "split" else ""),
+                                 gene_ratio=top["overlap"] / top["n_hits"])
+                save_plot_data(top[["term", "score", "padj", "set", "description", "direction", "overlap",
+                                    "n_hits", "gene_ratio", "fold_enrichment"]].reset_index(drop=True), project,
+                               f"{stem}{suffix}")
     for part, out in outs.items():
         adata.uns["ora" if part == "sets" else f"ora_{part}"] = out.get("", out)
     adata.uns["ora_parts"] = {"parts": parts, "directions": p["directions"],

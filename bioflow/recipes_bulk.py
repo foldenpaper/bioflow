@@ -245,6 +245,57 @@ def bulk_de_figure(project, ds: str, title: str | None = None, name: str | None 
     return out
 
 
+def bulk_enrichment_figure(project, ds: str, name: str | None = None) -> Path:
+    """The enrichment big card on one page, from whatever ran: GSEA (hallmark NES), GSVA scores of the most
+    changed pathways (limma), GO and Reactome over-representation dot plots, TF (CollecTRI) and pathway
+    (PROGENy) activity. Panels keep their own proportions; missing analyses are left out."""
+    from . import plots
+    P = f"{ds}/"
+    pd_dir = Path(project) / "results" / "figures" / "plot_data" / ds
+    has = lambda n: (pd_dir / f"{n}.csv").exists()  # noqa: E731
+    rows = ["".join(k for k, n in (("A", "gsea"), ("E", "tf_activity"), ("F", "pathway_activity")) if has(n)),
+            "D" if has("sample_pathway_heatmap") else "", "B" if has("ora_go") else "",
+            "C" if has("ora_reactome") else ""]
+    rows = [r for r in rows if r]
+    if not rows:
+        raise FileNotFoundError(f"no enrichment plot data under {pd_dir}")
+    n_p, n_s = 20, 8
+    if has("sample_pathway_heatmap"):
+        hm = pd.read_csv(pd_dir / "sample_pathway_heatmap.csv")
+        n_p, n_s = len(hm), hm.shape[1] - 1
+    top_ora = 6  # terms per direction in the dot plots
+
+    def _n_terms(f):
+        d = pd.read_csv(pd_dir / f"{f}.csv")
+        return int(d.groupby("direction").size().clip(upper=top_ora).sum()) if "direction" in d else min(len(d), top_ora)
+    n_go = _n_terms("ora_go") if has("ora_go") else 12
+    n_rc = _n_terms("ora_reactome") if has("ora_reactome") else 12
+    # bars: one shared Up / Down legend on the GSEA panel; the heatmap is drawn samples x pathways (wide);
+    # dot plots get ~3.4 mm per term
+    first = rows[0][0]
+    aspects = {"A": 0.75, "E": 0.75, "F": 0.75, "D": n_p / max(n_s, 1),
+               "B": 1.4 * 14 / max(n_go, 4), "C": 1.4 * 14 / max(n_rc, 4)}
+    extra = {"A": (62 if first == "A" else 44, 12), "E": (22 if first != "E" else 40, 12), "F": (22, 12),
+             "D": (46, 34), "B": (105, 12), "C": (105, 12)}
+    fig, ax = layout(";".join(rows), width="double", aspects=aspects, extra_mm=extra, max_row_mm=38)
+    for k, data, title, xl in (("A", "gsea", "GSEA hallmark (NES)", "NES"),
+                               ("E", "tf_activity", "TF activity (CollecTRI)", "ULM t"),
+                               ("F", "pathway_activity", "Pathways (PROGENy)", "ULM t")):
+        if k in ax:
+            plots.enrichment(project, P + data, ax=ax[k], title=title, xlabel=xl, pretty=k == "A", legend=k == first)
+    if "D" in ax:
+        plots.heatmap(project, P + "sample_pathway_heatmap", ax=ax["D"], center=0.0, label="GSVA z-score",
+                      transpose=True, pretty_names=True, annot="condition",
+                      annot_data=P + "sample_pathway_samples" if has("sample_pathway_samples") else None)
+    if "B" in ax:
+        plots.ora_dotplot(project, P + "ora_go", ax=ax["B"], title="GO biological process (ORA)", top=top_ora)
+    if "C" in ax:
+        plots.ora_dotplot(project, P + "ora_reactome", ax=ax["C"], title="Reactome (ORA)", top=top_ora)
+    out = Path(project) / "results" / "figures" / (name or f"Figure_enrichment_{ds}")
+    save_figure(fig, out)
+    return out
+
+
 def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Path:
     from . import plots
 

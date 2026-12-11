@@ -63,3 +63,42 @@ def test_ora_go_and_reactome_parts_on_the_clusterprofiler_example():
     assert "chromosome segregation" in top_go and (go["padj"] < 0.05).all()
     assert "cell cycle" in rc.iloc[0]["description"].lower() and rc.iloc[0]["padj"] < 1e-6
     assert pd.api.types.is_numeric_dtype(go["fold_enrichment"]) and (go["fold_enrichment"] > 1).all()
+
+
+def test_bulk_enrichment_figure_from_plot_data(tmp_path):
+    """The enrichment big-card figure draws from plot_data alone (GSEA / TF / PROGENy bars, GSVA heatmap,
+    GO and Reactome dot plots), keeps pretty pathway names and stays within the page height."""
+    import pandas as pd
+
+    from bioflow import recipes_bulk
+    from bioflow.project import init_project
+    proj = init_project("enr_fig", tmp_path)
+    d = proj / "results" / "figures" / "plot_data" / "toy"
+    d.mkdir(parents=True, exist_ok=True)
+    rng = np.random.default_rng(3)
+    hall = [f"HALLMARK_SET_{i}" for i in range(12)]
+    bars = lambda names: pd.DataFrame({"term": names, "score": rng.normal(0, 2, len(names)),  # noqa: E731
+                                       "padj": rng.uniform(0, 0.2, len(names))})
+    bars([h.removeprefix("HALLMARK_") for h in hall]).to_csv(d / "gsea.csv", index=False)
+    bars([f"TF{i}" for i in range(10)]).to_csv(d / "tf_activity.csv", index=False)
+    bars(["MAPK", "PI3K", "EGFR", "TNFa"]).to_csv(d / "pathway_activity.csv", index=False)
+    samples = [f"S{i}" for i in range(6)]
+    hm = pd.DataFrame(rng.normal(size=(12, 6)), columns=samples)
+    hm.insert(0, "pathway", [h.removeprefix("HALLMARK_") for h in hall])
+    hm.to_csv(d / "sample_pathway_heatmap.csv", index=False)
+    pd.DataFrame({"sample": samples, "condition": ["Sham"] * 3 + ["IR"] * 3}).to_csv(
+        d / "sample_pathway_samples.csv", index=False)
+    for stem in ("ora_go", "ora_reactome"):
+        n = 12
+        desc = [f"term number {i} with a fairly long description" for i in range(n)]
+        dirn = ["up"] * 6 + ["down"] * 6
+        ov = rng.integers(3, 30, n)
+        pd.DataFrame({"term": [f"{t} ({x})" for t, x in zip(desc, dirn)], "score": rng.normal(size=n),
+                      "padj": rng.uniform(1e-5, 0.05, n), "set": [f"ID:{i}" for i in range(n)], "description": desc,
+                      "direction": dirn, "overlap": ov, "n_hits": 300, "gene_ratio": ov / 300,
+                      "fold_enrichment": rng.uniform(1, 4, n)}).to_csv(d / f"{stem}.csv", index=False)
+    out = recipes_bulk.bulk_enrichment_figure(proj, "toy")
+    assert out.with_suffix(".png").exists()
+    from PIL import Image
+    w, h = Image.open(out.with_suffix(".png")).size
+    assert h / w < 247 / 183 + 0.01

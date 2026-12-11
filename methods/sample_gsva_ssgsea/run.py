@@ -18,7 +18,8 @@ from bioflow.project import table_path
 
 DEFAULTS = dict(
     method="gsva",           # "gsva" | "ssgsea"
-    gene_sets=None,
+    gene_sets=None,          # {name: genes} or a resource name (hallmark, go_bp, reactome, library:<id>, .gmt)
+    organism="human",
     kcdf="Gaussian",         # GSVA kernel: "Gaussian" for log-scale values, "Poisson" for counts
     tau=1.0,                 # GSVA random walk exponent (ssGSEA uses alpha=0.25)
     alpha=0.25,              # ssGSEA rank exponent
@@ -36,6 +37,7 @@ DEFAULTS = dict(
     parts=None,              # {"limma": false} switches off the limma lmFit / eBayes / topTable comparison
     covariates=None,         # limma part: extra design terms (batch, sex ...)
     limma_trend=False,       # limma part: eBayes(trend = TRUE)
+    heatmap_sets=20,         # pathways in the heatmap plot data (most significant by limma)
 )
 
 
@@ -48,7 +50,11 @@ def _dense_matrix(adata, layer: str | None) -> np.ndarray:
     return arr
 
 
-def _resolve_sets(gene_sets, var_names, min_genes: int, max_genes: int) -> list[tuple[str, np.ndarray]]:
+def _resolve_sets(gene_sets, var_names, min_genes: int, max_genes: int, organism="human") -> list[tuple[str, np.ndarray]]:
+    if isinstance(gene_sets, str):  # a resource name ("hallmark", "go_bp", "library:<id>", a .gmt path) as gsea_prerank
+        from bioflow import enrich
+        net = enrich.to_net(gene_sets, organism)
+        gene_sets = {str(k): [str(x) for x in v] for k, v in net.groupby("source")["target"]}
     if not isinstance(gene_sets, dict) or not gene_sets:
         raise ValueError("gene_sets must be a non-empty dict mapping set name -> gene list")
     lookup = G.build_data_lookup(var_names)
@@ -92,7 +98,7 @@ def run(adata, project=None, **params):
             "use sc_geneset_scoring (UCell/AUCell) or aggregate to pseudobulk first"
         )
 
-    sets = _resolve_sets(p["gene_sets"], adata.var_names, p["min_genes"], p["max_genes"])
+    sets = _resolve_sets(p["gene_sets"], adata.var_names, p["min_genes"], p["max_genes"], p["organism"])
     set_names = [s[0] for s in sets]
     genes = [str(g) for g in adata.var_names]
     parts = methods.parts_enabled(methods.get("sample_gsva_ssgsea"), p.get("parts"))
@@ -152,5 +158,17 @@ def run(adata, project=None, **params):
         if not de_df.empty:
             de_df.to_csv(table_path(project, "sample_pathway_de"), index=False)
         save_plot_data(scores_out.reset_index(), project, "sample_pathway_scores")
+        if not de_df.empty:  # heatmap of the most changed pathways: row z-score, samples ordered by condition
+            save_plot_data(de_df, project, "sample_pathway_de")
+            top = de_df.head(int(p["heatmap_sets"]))["pathway"].tolist()
+            sc = scores_df[top]
+            order = (adata.obs.assign(_s=[str(o) for o in adata.obs_names]).sort_values(ckey, kind="stable")["_s"]
+                     if ckey in adata.obs.columns else pd.Series([str(o) for o in adata.obs_names]))
+            sc.index = [str(o) for o in adata.obs_names]
+            z = ((sc - sc.mean()) / sc.std(ddof=1).replace(0, np.nan)).T[order.tolist()]
+            save_plot_data(z.rename_axis("pathway").reset_index(), project, "sample_pathway_heatmap")
+            save_plot_data(pd.DataFrame({"sample": [str(o) for o in adata.obs_names],
+                                         "condition": adata.obs[ckey].astype(str).values}),
+                           project, "sample_pathway_samples")
 
     return adata
