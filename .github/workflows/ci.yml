@@ -26,7 +26,10 @@ jobs:
           python-version: '3.12'
           cache: pip
       - run: python -m pip install -e ".[dev]" anndata
-      - run: python -m pytest -q tests/test_runtime_integrity.py tests/test_execution.py tests/test_review.py tests/test_checkpoints.py
+      - run: >-
+          python -m pytest -q tests/test_runtime_integrity.py tests/test_execution.py
+          tests/test_review.py tests/test_checkpoints.py tests/test_doctor.py
+          tests/test_bench.py::test_public_cache_integrity
       - run: python -m bioflow verify-official --coverage
   test:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
@@ -84,7 +87,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.cache/bioflow
-          key: bioflow-refdata-string12-v1
+          key: bioflow-refdata-string12-v2
+          restore-keys: bioflow-refdata-string12-v1
       - run: python -m pip install -e ".[dev,sc,paper,multiomics]" ruff pybanksy infercnvpy
       - run: ruff check bioflow tests methods
       - run: python -m pytest -q

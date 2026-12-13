@@ -138,12 +138,15 @@ def test_public_cache_integrity(tmp_path, monkeypatch):
     monkeypatch.setattr(requests, "get", get)
     checksum = hashlib.sha256(b"public-table").hexdigest()
     path = _fetch_public_bench("table", "https://example.invalid/table", checksum)
+    assert get.call_args.kwargs["headers"]["User-Agent"].startswith("BioFlow/")
     assert _fetch_public_bench("table", "https://example.invalid/table", checksum) == path
     assert get.call_count == 1
     path.write_bytes(b"corrupt")
     response.iter_content.return_value = [b"bad"]
     with pytest.raises(ValueError, match="SHA-256"):
         _fetch_public_bench("table", "https://example.invalid/table", checksum)
+    assert path.read_bytes() == b"corrupt"  # rejected downloads never replace an existing file
+    assert not [p for p in path.parent.iterdir() if p != path and p.suffix != ".lock"]
 
 
 def test_only_explicit_public_tier_runs_public_fixture(fake_card, monkeypatch):
