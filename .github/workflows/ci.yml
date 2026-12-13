@@ -40,6 +40,14 @@ jobs:
       # R + limma: omics.moderated_t (the default DE card) calls the official limma since v0.53.0;
       # cards whose other R packages are missing skip their benchmark tests
       - run: sudo apt-get update && sudo apt-get install -y fonts-liberation libcurl4-openssl-dev libbz2-dev liblzma-dev zlib1g-dev libdeflate-dev libssl-dev libxml2-dev r-base-core r-cran-matrix r-cran-jsonlite r-bioc-limma r-bioc-edger r-bioc-deseq2 r-cran-survival r-cran-factominer r-cran-matrixstats r-bioc-pcamethods r-bioc-impute r-cran-tmvtnorm r-bioc-scuttle r-cran-rrcov r-cran-rtsne r-cran-uwot r-bioc-biocparallel
+      # R-Forge's package index is intermittently unreachable. Pin the published source
+      # revision (SVN r21) and check the package fixture before the long Bioc installs.
+      - name: Install estimate 1.0.13 from the R-Forge SVN mirror
+        run: |
+          git clone -q --no-checkout https://github.com/r-forge/estimate.git "$RUNNER_TEMP/estimate"
+          git -C "$RUNNER_TEMP/estimate" checkout -q --detach 3a1ebad0fdf9980d0f29589100d55450af96f67d
+          sudo R CMD INSTALL "$RUNNER_TEMP/estimate/pkg/estimate"
+          Rscript --vanilla -e 'stopifnot(requireNamespace("estimate"), packageVersion("estimate") == "1.0.13", nzchar(system.file("extdata", "sample_estimate.gct", package = "estimate")))'
       # Bioconductor packages without an apt build come straight from the Bioc repo matching R 4.5 (BiocManager's pinned 3.20 refuses R 4.5)
       - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("fgsea", "imputeLCMD"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org")); stopifnot(requireNamespace("imputeLCMD"), requireNamespace("fgsea"))'
       # cards added after the bulk PPT review (v0.61.0): limma-voom / consensus, MCP-counter, RRHO2, Mfuzz, STRINGdb + igraph.
@@ -49,11 +57,10 @@ jobs:
       # enrichment cards (v0.65.0): GSVA (+ limma part), clusterProfiler ORA with the GO / Reactome parts, decoupleR for
       # the decoupler reference; DOSE holds the clusterProfiler book example data
       - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("GSVA", "clusterProfiler", "ReactomePA", "DOSE", "decoupleR", "org.Hs.eg.db", "org.Mm.eg.db"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://bioconductor.org/packages/3.22/data/annotation", "https://cloud.r-project.org")); for (p in c("GSVA", "clusterProfiler", "ReactomePA", "DOSE", "decoupleR", "org.Hs.eg.db", "org.Mm.eg.db")) stopifnot(requireNamespace(p))'
-      # immune infiltration parts (v0.66.0): quanTIseq (quantiseqr, Bioconductor) and ESTIMATE (estimate, R-Forge).
-      # EPIC is licensed for academic use only and is never installed here.
       # WGCNA (CRAN) and its Bioconductor dependencies
       - run: sudo Rscript -e 'options(Ncpus = 4); install.packages(c("WGCNA", "GO.db", "impute", "preprocessCore"), repos = c("https://bioconductor.org/packages/3.22/bioc", "https://bioconductor.org/packages/3.22/data/annotation", "https://cloud.r-project.org")); stopifnot(requireNamespace("WGCNA"))'
-      - run: sudo Rscript -e 'install.packages("quantiseqr", repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org")); install.packages("estimate", repos = c("https://R-Forge.R-project.org", "https://cloud.r-project.org")); for (p in c("quantiseqr", "estimate")) stopifnot(requireNamespace(p))'
+      # EPIC is licensed for academic use only and is never installed here.
+      - run: sudo Rscript -e 'install.packages("quantiseqr", repos = c("https://bioconductor.org/packages/3.22/bioc", "https://cloud.r-project.org")); stopifnot(requireNamespace("quantiseqr"))'
       - run: |
           set -e
           mkdir -p /tmp/ghpkg && cd /tmp/ghpkg
