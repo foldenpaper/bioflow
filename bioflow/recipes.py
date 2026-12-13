@@ -331,10 +331,11 @@ def contrast_prefix(project, d: dict, ctx: dict, prepare):
             for p in (root / d["id"]).glob("*.csv")
             if before.get(p) != p.stat().st_mtime_ns
         ]
-        cache[key] = (a, files)
+        cache[key] = (a, files, d["id"])
         ctx.setdefault("adata", {}).setdefault(parent, a)
     else:
-        a, files = cache[key]
+        a, files, producer = cache[key]
+        ctx.setdefault("prefix_sources", {})[d["id"]] = producer
         for root, source in files:
             target = root / d["id"] / source.name
             if target != source:
@@ -351,6 +352,7 @@ def contrast_prefix(project, d: dict, ctx: dict, prepare):
 
 
 def _population_results(project, d: dict, a, group: str) -> dict:
+    from .provenance import note_skip
     ds, params, c = d["id"], d.get("params") or {}, d["contrast"]
     summary = {"design": a.uns.get("de_design")}
     composition = _card(d, "composition")
@@ -384,6 +386,10 @@ def _population_results(project, d: dict, a, group: str) -> dict:
         for kind in ("gsea", "tf_activity", "pathway_activity"):
             if isinstance(a.uns.get(kind), dict):
                 summary[kind] = {str(grp): int(tbl.padj.lt(0.05).sum()) for grp, tbl in a.uns[kind].items()}
+    else:
+        for name in ("enrichment", "activity"):
+            if _card(d, name):
+                note_skip(project, ds, name, "no DE statistic")
     return summary
 
 
@@ -784,6 +790,9 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     blocks = prepared.blocks
     for warning in prepared.warnings:
         print(f"[plan] {warning}")
+    outcomes = {b["dataset"]: "not_started" for b in prepared.execution}
+    ctx.update(dataset_outcomes=outcomes, prefix_sources={})
+    audit = {"dataset_outcomes": outcomes, "prefix_sources": ctx["prefix_sources"]}
     rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,
                                extra={"execution": prepared.execution, "execution_warnings": prepared.warnings,
                                       "quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
@@ -793,6 +802,7 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
             out = _run_blocks(project, plan, blocks, ctx, only, run_id=rid)
         if plan.get("joint") and not only:
             from .recipes_joint import run_joint
+            outcomes["joint"] = "failed"
             joint = run_joint(project, plan, ctx)
             if joint:
                 sdir = project / "results" / "summary"
@@ -800,10 +810,11 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
                 (sdir / "joint.json").write_text(json.dumps(joint, indent=2, default=str, ensure_ascii=False),
                                                  encoding="utf-8")
                 out["joint"] = joint
+            outcomes["joint"] = "done"
     except BaseException:
-        provenance.finish_run(project, "failed")
+        provenance.finish_run(project, "failed", audit)
         raise
-    provenance.finish_run(project, "done", {"datasets": list(out)})
+    provenance.finish_run(project, "done", {**audit, "datasets": list(out)})
     write_manifest(project, seed=ctx["seed"], extra={"datasets": list(out), "quick": quick, "run_id": rid,
                                                      "runtime_min": round((time.time() - t0) / 60, 1)})
     nb.log(project, f"bioflow run {rid}: {', '.join(out)} in {(time.time() - t0) / 60:.1f} min")
@@ -818,6 +829,8 @@ def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only, run_id
     from .execution import release_completed
     out = {}
     for index, d in enumerate(blocks):
+        outcomes = ctx.setdefault("dataset_outcomes", {})
+        outcomes[d["id"]] = "failed"
         with provenance.dataset(d["id"]):
             try:
                 res = _run_block(project, plan, d, ctx)
@@ -828,6 +841,7 @@ def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only, run_id
         quality.record_attempt(project, run_id, d["id"], quality.contrast_label(d),
                                "ok" if res is not None else "paused or dropped", summary=res)
         if res is not None:
+            outcomes[d["id"]] = "done"
             out[d["id"]] = res
         release_completed(ctx, blocks[index + 1:], joint=bool(plan.get("joint") and not only))
     return out
@@ -845,6 +859,7 @@ def _run_block_inner(project: Path, plan: dict, d: dict, ctx: dict):
         provenance.set_seeds(ctx["seed"])  # per dataset, so --only gives the same numbers as a full run
         res = RECIPES[d["recipe"]](project, d, ctx)
         if res.get("dropped"):
+            ctx.setdefault("dataset_outcomes", {})[d["id"]] = "dropped"
             return None
         nb.upsert_dataset(project, d["id"], status="analyzing")
         sdir = project / "results" / "summary"
@@ -865,6 +880,7 @@ def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
     try:
         return _run_block_inner(project, plan, d, ctx)
     except DecisionPending as e:
+        ctx.setdefault("dataset_outcomes", {})[d["id"]] = "paused"
         _paused(project, d["id"], e.decision)
         return None
 

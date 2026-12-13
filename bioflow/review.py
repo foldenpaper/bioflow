@@ -215,8 +215,37 @@ def check_paper(project) -> list[dict]:
 def check_quality(project) -> list[dict]:
     """Result quality checks on each finished dataset (bioflow.quality): suggested fixes, never applied."""
     from . import quality
-    return [_item("quality", i["level"], f"{i['dataset']}: {i['msg']}", i["fix"],
-                  f"results/summary/{i['dataset']}.json", "quality") for i in quality.check_project(project)]
+    out = [_item("quality", i["level"], f"{i['dataset']}: {i['msg']}", i["fix"],
+                 f"results/summary/{i['dataset']}.json", "quality") for i in quality.check_project(project)]
+    return out + check_execution(project)
+
+
+def check_execution(project) -> list[dict]:
+    """Keep failed or missing calls visible even when the recipe wrote a summary."""
+    from .execution_audit import latest_audits
+
+    labels = {"failed": "调用失败", "missing": "没有执行记录", "changed": "方法代码与预览不一致",
+              "extra": "出现方案之外的调用", "not_run": "运行中断，未执行", "skipped": "已跳过"}
+    items = []
+    for path, audit, selected in latest_audits(project):
+        where = path.relative_to(project).as_posix()
+        if "error" in audit:
+            items.append(_item("quality", "block", f"无法核对执行记录 {audit['error']}",
+                               "请检查运行状态和步骤日志", where, "execution"))
+            continue
+        for ds in audit.get("failed_datasets", []):
+            if ds in selected:
+                items.append(_item("quality", "block", f"{ds} 运行中断", "请检查运行日志", where, "execution"))
+        for row in audit["steps"]:
+            status, ds = row["status"], row["dataset"]
+            if status not in labels or (ds not in selected and status != "extra"):
+                continue
+            label = f"{ds} / {row['step'] or row['card']} {labels[status]}"
+            if row.get("reason"):
+                label += f" ({row['reason']})"
+            level = "warn" if status == "skipped" else "block"
+            items.append(_item("quality", level, label, "请对照方案、决策和步骤日志核查", where, "execution"))
+    return items
 
 
 def check_conclusions(project) -> list[dict]:

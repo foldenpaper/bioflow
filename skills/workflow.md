@@ -111,6 +111,18 @@ and figure (checksum, the step that wrote it, the plot data a figure read). `bio
 script calls `provenance.start_run(project, seed=…)` first so its run has a seed. One folder per run, so
 Colab and local runs never overwrite each other on `note sync`.
 
+Before starting compute, use `python -m bioflow run <project> --dry-run` to inspect the selected
+datasets, dependencies, default cards and decisions. Add `--json` for card versions, declared defaults
+and plan parameters. A draft still shows the preview but exits nonzero. With `--only`, a parent ID
+selects all its named contrasts, a contrast ID selects just that block, and joint analysis is omitted.
+An unknown ID stops the entire request before the notebook or run directory is created.
+
+For plan runs, `run.json` stores the requested steps in `execution` and links them to actual call IDs
+in `execution_audit`. Read `steps.jsonl` for effective parameters. A reused prefix points to the calls
+that produced it. A deliberate skip includes its reason. Run `review <project> --step run` to check
+for missing, extra, failed or changed calls. A partial rerun replaces only the selected blocks in
+the review of the same plan snapshot. Older runs without an audit keep the existing checks.
+
 - `python -m bioflow origin runs|show|env|compare|rerun <project> …`: list runs, compare the environment
   now with a run's, check that two runs gave the same results (checksums, then numbers; figures by their
   plot data), or rerun a recorded plan with its seed and settings and compare.

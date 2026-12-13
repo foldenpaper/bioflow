@@ -12,6 +12,7 @@ import pandas as pd
 
 from . import methods, notebook as nb, rules
 from .execution import JOINT_CARDS
+from .provenance import note_skip
 
 JOINT = "joint"
 
@@ -73,6 +74,10 @@ def run_joint(project, plan: dict, ctx: dict) -> dict:
         return {}
     summary: dict = {}
     pairs = [(a, b) for a, b in _pairs(plan, ctx) if _same_contrast(ctx, a, b)]
+    if not pairs:
+        for name in ("concordance", "joint_pca", "targets"):
+            if rules.card_for(steps, name):
+                note_skip(project, JOINT, name, "no eligible dataset pairs")
     skipped = [(a, b) for a, b in _pairs(plan, ctx) if (a, b) not in pairs]
     for a, b in skipped:
         nb.log(project, f"joint: {a} vs {b} skipped, contrast levels differ "
@@ -94,6 +99,7 @@ def run_joint(project, plan: dict, ctx: dict) -> dict:
             summary["joint_pca"] = {"samples": int(out.uns["joint_pca"].shape[0]),
                                     "rv": out.uns["joint_rv"].to_dict("records")}
         else:
+            note_skip(project, JOINT, "joint_pca", "fewer than 3 shared samples")
             nb.log(project, "joint: joint PCA skipped, fewer than 3 shared samples (add joint.params.joint_pca.sample_map)")
     if rules.card_for(steps, "targets") and pairs:
         modality = {d["id"]: str(d.get("modality", "")) for d in plan.get("datasets") or []}
@@ -114,5 +120,6 @@ def run_joint(project, plan: dict, ctx: dict) -> dict:
             out = methods.run(JOINT_CARDS["docking"], ctx["adata"][first], project, dataset=JOINT, **dock)
             summary["docking"] = out.uns["docking_poses"].head(3).to_dict("records")
         else:
+            note_skip(project, JOINT, "docking", "incomplete parameters")
             nb.log(project, "joint: docking chosen but joint.params.docking lacks receptor, ligand, center or box")
     return summary

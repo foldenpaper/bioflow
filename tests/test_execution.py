@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from bioflow import cli, execution, methods, plan, project, provenance, recipes, review
+from bioflow.execution_audit import reconcile
 
 
 @pytest.fixture
@@ -52,6 +53,8 @@ def test_preview_is_read_only_and_matches_actual_run(tmp_path, doc, monkeypatch,
     recipes.run_plan(root, doc)
     run = provenance.load_run(root, provenance.list_runs(root)[0]["id"])
     assert run["execution"] == preview["execution"]
+    assert run["execution_audit"]["counts"] == {"done": 1, "disabled": 3}
+    assert run["execution_audit"]["steps"][0]["call_ids"] == [run["steps"][0]["id"]]
 
 
 def test_force_only_bypasses_approval(doc):
@@ -97,6 +100,83 @@ def test_integration_decision_and_legacy_domain_alias():
 def test_preview_cannot_support_a_claim_of_execution(tmp_path, flag):
     items = review.check_claims(tmp_path, "已运行", since=0, commands=[f"python -m bioflow run P {flag}"])
     assert any(i["level"] == "block" for i in items)
+
+
+def test_sibling_reuse_never_supplies_a_contrast_specific_step():
+    steps = [{"step": "qc", "card": "q"}, {"step": "de", "card": "d"}]
+    blocks = [{"dataset": ds, "recipe": "bulk_condition", "steps": steps} for ds in ("one", "two")]
+    calls = [{"id": "s1", "dataset": "one", "card": "q", "status": "done", "reused_from": {"run": "old"}},
+             {"id": "s2", "dataset": "one", "card": "d", "status": "done"}]
+    rows = reconcile(blocks, calls, prefix_sources={"two": "one"})["steps"]
+    assert [r["status"] for r in rows] == ["reused", "done", "reused", "missing"]
+    assert rows[2]["call_ids"] == ["s1"] and rows[2]["reused_from"] == "one"
+    assert not rows[3]["call_ids"]
+
+
+def test_audit_requires_distinct_calls_and_reports_drift():
+    steps = [{"step": "first", "card": "a", "card_version": {"code": "abc"}},
+             {"step": "second", "card": "a"}, {"step": "custom", "card": "adhoc"}]
+    calls = [{"id": "s1", "dataset": "D", "card": "a", "status": "done", "card_version": {"code": "xyz"}},
+             {"id": "s2", "dataset": "D", "card": "adhoc:custom", "status": "failed"},
+             {"id": "s3", "dataset": "E", "card": "a", "status": "done"}]
+    result = reconcile([{"dataset": "D", "recipe": "bulk_condition", "steps": steps}], calls)
+    assert result["counts"] == {"changed": 1, "missing": 1, "failed": 1, "extra": 1}
+
+
+def test_joint_calls_and_nonexecution_are_distinct():
+    blocks = [{"dataset": ds, "recipe": "bulk_condition", "steps": [{"step": "qc", "card": "q"}]}
+              for ds in ("a", "b", "c", "d")]
+    blocks.append({"dataset": "joint", "recipe": "joint",
+                   "steps": [{"step": "concordance", "card": "multiomics_concordance"}]})
+    calls = [{"id": pair, "dataset": "joint__" + pair, "card": "multiomics_concordance", "status": "done"}
+             for pair in ("A__B", "B__C")]
+    result = reconcile(blocks, calls, outcomes={"a": "paused", "b": "dropped", "c": "failed"},
+                       skips={"d": {"qc": "no input"}})
+    assert result["counts"] == {"done": 1, "paused": 1, "dropped": 1, "skipped": 1, "not_run": 1}
+    assert result["steps"][-1]["call_ids"] == ["A__B", "B__C"]
+
+
+def test_review_keeps_other_datasets_after_partial_rerun(tmp_path):
+    def save_run(rid, selection, rows):
+        directory = tmp_path / provenance.RUNS / rid
+        directory.mkdir(parents=True)
+        record = {"kind": "plan", "status": "done", "plan_sha256": "current", "only": selection,
+                  "execution": [{"dataset": ds} for ds in rows],
+                  "execution_audit": {"steps": [{"dataset": ds, "step": "qc", "status": status}
+                                                for ds, status in rows.items()]}}
+        (directory / "run.json").write_text(json.dumps(record), encoding="utf-8")
+
+    save_run("01", None, {"D": "failed", "E": "missing"})
+    save_run("02", ["D"], {"D": "done"})
+    issues = review.check_execution(tmp_path)
+    assert len(issues) == 1 and issues[0]["level"] == "block" and "E / qc" in issues[0]["msg"]
+    save_run("03", ["E"], {"E": "skipped"})
+    assert [i["level"] for i in review.check_execution(tmp_path)] == ["warn"]
+    save_run("04", None, {"D": "done", "E": "done"})
+    assert not review.check_execution(tmp_path)
+
+
+def test_missing_call_blocks_review_even_with_summary(tmp_path, doc, monkeypatch):
+    root = project.init_project("missing", tmp_path)
+    monkeypatch.setitem(recipes.RECIPES, "bulk_condition", lambda project, d, ctx: {"id": d["id"]})
+    recipes.run_plan(root, doc)
+    result = review.review(root, only=["quality"], save=False)
+    assert any(i["level"] == "block" and "D / qc" in i["msg"] for i in result["items"])
+
+
+def test_failure_after_last_call_remains_visible(tmp_path, doc, monkeypatch):
+    root = project.init_project("interrupted", tmp_path)
+
+    def interrupt_after_call(project, block, ctx):
+        sid = provenance.begin_step(project, methods.get("bulk_qc_filter"), block["id"], {})
+        provenance.end_step(project, sid, "done")
+        raise ValueError("cannot write summary")
+
+    monkeypatch.setitem(recipes.RECIPES, "bulk_condition", interrupt_after_call)
+    with pytest.raises(ValueError, match="cannot write summary"):
+        recipes.run_plan(root, doc)
+    assert provenance.list_runs(root)[0]["status"] == "failed"
+    assert any(i["level"] == "block" for i in review.check_execution(root))
 
 
 def test_joint_rejects_method_substitution(doc):

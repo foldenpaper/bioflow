@@ -13,6 +13,7 @@ import pandas as pd
 from . import decisions, gate, io, methods, notebook as nb
 from .decisions import DecisionPending
 from .execution import card_for
+from .provenance import note_skip
 from .figures import layout, save_figure
 from .recipes import contrast_prefix, _de_counts, _design_choice, _step, run_adhoc_steps, run_step_card, user_excluded
 
@@ -124,7 +125,9 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
                 summary[key] = {"n_significant": int(len(sig)), "tested": int(len(t)),
                                 "up": list(label[sig.score > 0].head(5)), "down": list(label[sig.score < 0].head(5))}
     else:
-        _step(project, ds, "11", "skip", "", "no enrichment step in the plan")
+        if enr:
+            note_skip(project, ds, "enrichment", "no DE statistic")
+        _step(project, ds, "11", "skip", "", "no DE statistic" if enr else "no enrichment step in the plan")
     a, adhoc_ran = run_adhoc_steps(project, d, a, skip_steps=("qc", "impute", "de", "enrichment"),
                                    executed_steps=ran_built)
     if adhoc_ran:

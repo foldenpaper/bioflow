@@ -16,6 +16,7 @@ import pandas as pd
 from . import decisions, gate, io, methods, notebook as nb
 from .decisions import DecisionPending
 from .execution import card_for
+from .provenance import note_skip
 from .figures import layout, save_figure
 from .recipes import contrast_prefix, _de_counts, _design_choice, _step, _tables, run_adhoc_steps, run_step_card, user_excluded
 
@@ -103,6 +104,8 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
     for step in ("enrichment", "activity"):
         card = card_for(d, step)
         if de is None or not card:
+            if card:
+                note_skip(project, ds, step, "no DE statistic")
             _step(project, ds, "11", "skip", "", "no DE statistic" if de is None else "not in the plan")
             continue
         try:
@@ -135,6 +138,7 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
     if deconv_card:
         ref = ctx.get("adata", {}).get(ref_id)
         if ref is None and deconv_card != "adhoc":
+            note_skip(project, ds, "deconvolution", f"reference {ref_id} unavailable")
             _step(project, ds, "12", "skip", deconv_card, f"reference {ref_id} not run in this session")
         else:
             dkw = dict(p.get("deconvolution") or {})

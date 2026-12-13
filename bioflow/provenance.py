@@ -6,7 +6,8 @@ other when results are synced back:
 
     <topic>/results/runs/<run_id>/
         run.json          when, seed, code version (bioflow + git commit), Python, OS, GPU/TPU,
-                          thread settings, command, plan checksum, status, runtime
+                          thread settings, command, plan checksum, status, runtime,
+                          resolved plan steps and their actual call IDs for plan runs
         requirements.txt  pinned analysis packages (pip install -r ... to rebuild the environment)
         freeze.txt        every installed package (pip freeze format)
         plan.yaml         the plan exactly as it ran (+ decisions.yaml when there is one)
@@ -308,7 +309,8 @@ def start_run(project, seed=None, kind: str = "script", plan: dict | None = None
            "cwd": os.getcwd(), "plan_sha256": plan_sha,
            "bioflow_env": {k: v for k, v in os.environ.items() if k.startswith("BIOFLOW_") and "TOKEN" not in k},
            "env": env, **({"script": script} if script else {}), **(extra or {})}
-    (d / "run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    from .state_files import write_text
+    write_text(d / "run.json", json.dumps(rec, indent=2, ensure_ascii=False, default=str))
     _ACTIVE[_key(project)] = {"id": rid, "dir": d, "project": project, "t0": time.time(),
                               "recorded": set(), "last_step": {}, "n": 0,
                               "managed_outputs": kind == "plan" and "execution" in rec}
@@ -334,7 +336,15 @@ def _snapshot_script(d: Path, argv) -> dict | None:
         return None
 
 
+def note_skip(project, ds: str, step: str, reason: str) -> None:
+    """Record a deliberate recipe skip, without creating a script run."""
+    run = active(project, start=False)
+    if run is not None:
+        run.setdefault("skips", {}).setdefault(ds, {})[step] = reason
+
+
 def finish_run(project, status: str = "done", extra: dict | None = None) -> str | None:
+    from .state_files import write_text
     run = _ACTIVE.pop(_key(project), None)
     if run is None:
         return None
@@ -344,7 +354,18 @@ def finish_run(project, status: str = "done", extra: dict | None = None) -> str 
         rec.update(status=status, ended=now(), runtime_min=round((time.time() - run["t0"]) / 60, 2),
                    step_metrics=run.get("step_metrics", []),
                    n_outputs=len(_jsonl(run["dir"] / "outputs.jsonl")), **(extra or {}))
-        f.write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+        if rec.get("kind") == "plan" and rec.get("execution"):
+            from .execution_audit import reconcile
+            try:
+                rec["execution_audit"] = reconcile(
+                    rec["execution"], _jsonl(run["dir"] / "steps.jsonl"),
+                    outcomes=rec.get("dataset_outcomes"), prefix_sources=rec.get("prefix_sources"),
+                    skips=run.get("skips"),
+                )
+            except (KeyError, TypeError, ValueError, AttributeError, OSError) as exc:
+                rec["execution_audit"] = {"error": str(exc)}
+                _warn(exc)
+        write_text(f, json.dumps(rec, indent=2, ensure_ascii=False, default=str))
     except Exception as e:  # noqa: BLE001
         _warn(e)
     return run["id"]
