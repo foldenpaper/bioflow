@@ -58,6 +58,24 @@ def test_output_group(tmp_path):
     assert table_path(tmp_path, "x").parent.name == "tables"
 
 
+def test_staging_without_symlink_rights_across_drives(tmp_path, monkeypatch):
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    denied = OSError("no symlink privilege")
+    denied.winerror = 1314
+    monkeypatch.setattr(Path, "symlink_to", Mock(side_effect=denied))
+    monkeypatch.setattr(Path, "hardlink_to", Mock(side_effect=OSError("different drive")))
+    source = tmp_path / "input"
+    source.write_bytes(b"original")
+    staged = tmp_path / "staged"
+    bio._stage_input(source, staged)
+    assert staged.read_bytes() == b"original"
+    with pytest.raises(FileExistsError):
+        bio._stage_input(source, staged)
+    assert source.read_bytes() == b"original"
+
+
 def test_loose_triplet_and_truncated_file(tmp_path):
     _write_10x(tmp_path / "matrix")
     files = [p.rename(tmp_path / ("GSM001_" + p.name)) for p in (tmp_path / "matrix").iterdir()]
