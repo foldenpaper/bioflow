@@ -53,7 +53,7 @@ def test_trace_panel_source_reviewer_reply_and_both_pdf_png(tmp_path, monkeypatc
     assert "figures/Fig1a.pdf" in (out / "manuscript.tex").read_text(encoding="utf-8")
 
 
-def test_bundle_rejects_symlinks_outside_project(tmp_path):
+def test_bundle_rejects_symlinks_outside_project(tmp_path, make_symlink):
     pytest.importorskip("docx")
     excel = pytest.importorskip("openpyxl")
     outside = tmp_path / "outside_secret.csv"
@@ -65,7 +65,7 @@ def test_bundle_rejects_symlinks_outside_project(tmp_path):
     tdir = proj / "results" / "tables"
     tdir.mkdir(parents=True)
     (tdir / "legit.csv").write_text("gene,val\nA,1\n", encoding="utf-8")
-    (tdir / "leak.csv").symlink_to(outside)
+    make_symlink(tdir / "leak.csv", outside)
 
     out = bundle.build(proj)
     wb = excel.load_workbook(out / "Supplementary_Tables.xlsx")

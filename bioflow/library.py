@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from . import state_files
 from .project import default_base, slugify
 
 LIB_DIR = "_library"
@@ -1055,15 +1056,15 @@ def add_resource(
             backup: Path | None = None
             if rdir.exists():
                 backup = root / f".backup-{res_id}-{uuid.uuid4().hex[:8]}"
-                os.replace(rdir, backup)
+                state_files.replace(rdir, backup)
             try:
-                os.replace(staging, rdir)
+                state_files.replace(staging, rdir)
             except Exception:
                 if backup is not None and backup.exists() and not rdir.exists():
                     try:
-                        os.replace(backup, rdir)
-                    except OSError:
-                        pass
+                        state_files.replace(backup, rdir)
+                    except OSError as exc:
+                        raise OSError(f"could not restore {rdir}; original resource remains at {backup}") from exc
                 raise
             if backup is not None and backup.exists():
                 shutil.rmtree(backup, ignore_errors=True)

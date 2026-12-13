@@ -114,7 +114,7 @@ def test_archive_figure_and_table_hides_from_main_and_restores(tmp_path):
     assert (proj / "results" / "figures" / "plot_data" / "DS1" / "old_curve.csv").is_file()
 
 
-def test_archive_security_rejects_traversal_outside_results_and_symlinks(tmp_path):
+def test_archive_security_rejects_traversal_outside_results(tmp_path):
     proj = _make_project(tmp_path)
     with pytest.raises(ValueError):
         ar.validate_bundle_id("../escape")
@@ -122,11 +122,14 @@ def test_archive_security_rejects_traversal_outside_results_and_symlinks(tmp_pat
         ar.archive_table(proj, "../../project.json")
     with pytest.raises(ValueError):
         ar.archive_table(proj, "results/runs/r001/run.json")
-    # Symlink refusal
+
+
+def test_archive_rejects_symlinks(tmp_path, make_symlink):
+    proj = _make_project(tmp_path)
     outside = tmp_path / "secret.csv"
     outside.write_text("a,b\n1,2\n", encoding="utf-8")
     link = proj / "results" / "tables" / "DS1" / "link.csv"
-    link.symlink_to(outside)
+    make_symlink(link, outside)
     with pytest.raises(ValueError):
         ar.archive_table(proj, "DS1/link.csv")
 

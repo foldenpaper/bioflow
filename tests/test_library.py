@@ -554,6 +554,19 @@ def _http_req(
         return err.code, {k.lower(): v for k, v in err.headers.items()}, err.read()
 
 
+def test_notebook_server_rejects_symlinked_library_file(tmp_path, make_symlink):
+    base = tmp_path / "projects"
+    source = tmp_path / "notes.txt"
+    source.write_text("note", encoding="utf-8")
+    library.add_resource(source, base=base, rid="http_mech")
+    outside = tmp_path / "secret.txt"
+    outside.write_text("secret", encoding="utf-8")
+    make_symlink(base / "_library" / "http_mech" / "files" / "leak.txt", outside)
+    with _running_server(base) as (url, _):
+        code, _, _ = _http_req(f"{url}/api/library/file?id=http_mech&path=leak.txt")
+        assert code == 404
+
+
 def test_notebook_server_library_http_api(tmp_path):
     base = tmp_path / "projects"
     base.mkdir()
@@ -660,18 +673,11 @@ def test_notebook_server_library_http_api(tmp_path):
         assert hdrs.get("x-content-type-options") == "nosniff"
         assert hdrs.get("content-disposition", "").startswith("attachment;")
 
-        # GET /api/library/file: traversal & symlink 404
+        # GET /api/library/file: traversal 404
         for bad in ("../meta.yaml", "suppl/../../meta.yaml"):
             bad_q = urllib.parse.urlencode({"id": "http_mech", "path": bad})
             code, _, _ = _http_req(f"{url}/api/library/file?{bad_q}")
             assert code == 404
-
-        sym_target = tmp_path / "secret.txt"
-        sym_target.write_text("secret", encoding="utf-8")
-        sym_path = base / "_library" / "http_mech" / "files" / "leak.txt"
-        sym_path.symlink_to(sym_target)
-        code, _, _ = _http_req(f"{url}/api/library/file?id=http_mech&path=leak.txt")
-        assert code == 404
 
         # Upload validation errors: bad Origin 403, wrong Content-Type 415, missing/zero Content-Length 400, oversized 413
         code, _, _ = _http_req(
@@ -981,7 +987,7 @@ def test_de_stat_table_numeric_filtering_and_single_col_header(tmp_path):
     assert library.parse_geneset_file(one_col) == {"single": ["YAP1", "WWTR1"]}
 
 
-def test_zip_caps_and_symlinked_library_paths(tmp_path, monkeypatch):
+def test_zip_caps(tmp_path, monkeypatch):
     base = tmp_path / "projects"
     zpath = tmp_path / "three.zip"
     with zipfile.ZipFile(zpath, "w") as zf:
@@ -996,9 +1002,10 @@ def test_zip_caps_and_symlinked_library_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(library, "MAX_ZIP_BYTES", 30)
     with pytest.raises(ValueError, match="exceeds"):
         library.add_resource(zpath, base=base, rid="too_big")
-    monkeypatch.setattr(library, "MAX_ZIP_BYTES", 2 * 1024 * 1024 * 1024)
 
-    # Symlinked resource dir, files/, and genesets.gmt
+
+def test_symlinked_library_paths(tmp_path, make_symlink):
+    base = tmp_path / "projects"
     gmt = tmp_path / "ok.gmt"
     gmt.write_text("S1\td\tYAP1\n", encoding="utf-8")
     library.add_resource(gmt, base=base, rid="real_res")
@@ -1008,15 +1015,15 @@ def test_zip_caps_and_symlinked_library_paths(tmp_path, monkeypatch):
     (outside / "secret.txt").write_text("secret", encoding="utf-8")
 
     (rdir / "genesets.gmt").unlink()
-    (rdir / "genesets.gmt").symlink_to(outside / "secret.txt")
+    make_symlink(rdir / "genesets.gmt", outside / "secret.txt")
     assert library.safe_gmt_file("real_res", base=base) is None
 
     shutil.rmtree(rdir / "files")
-    (rdir / "files").symlink_to(outside)
+    make_symlink(rdir / "files", outside)
     assert library.safe_resource_file("real_res", "secret.txt", base=base) is None
 
     sym_res = base / "_library" / "sym_res"
-    sym_res.symlink_to(outside)
+    make_symlink(sym_res, outside)
     assert all(r["id"] != "sym_res" for r in library.list_resources(base=base))
     with pytest.raises(FileNotFoundError):
         library.get_resource("sym_res", base=base)
@@ -1024,10 +1031,62 @@ def test_zip_caps_and_symlinked_library_paths(tmp_path, monkeypatch):
     # Symlinked _library root
     sym_base = tmp_path / "sym_projects"
     sym_base.mkdir()
-    (sym_base / "_library").symlink_to(outside)
+    make_symlink(sym_base / "_library", outside)
     assert library.list_resources(base=sym_base) == []
     with pytest.raises(ValueError, match="symlink forbidden"):
         library.add_resource(gmt, base=sym_base, rid="blocked")
+
+
+@pytest.mark.parametrize("winerror", [5, 32, 1314, None])
+def test_resource_publication_only_retries_windows_locks(tmp_path, monkeypatch, winerror):
+    source = tmp_path / "item.txt"
+    source.write_text("original", encoding="utf-8")
+    real_replace = os.replace
+    attempts = []
+
+    def locked_once(src, dst):
+        attempts.append((src, dst))
+        if len(attempts) == 1:
+            error = PermissionError("denied")
+            error.winerror = winerror
+            raise error
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", locked_once)
+    if winerror in (5, 32):
+        library.add_resource(source, base=tmp_path, rid="locked")
+        assert (tmp_path / "_library/locked/files/item.txt").read_text(encoding="utf-8") == "original"
+        assert len(attempts) == 2 and attempts[0] == attempts[1]
+    else:
+        with pytest.raises(PermissionError):
+            library.add_resource(source, base=tmp_path, rid="locked")
+        assert len(attempts) == 1
+        assert not (tmp_path / "_library/locked").exists()
+
+
+def test_persistent_lock_restores_original_resource(tmp_path, monkeypatch):
+    original = tmp_path / "original.txt"
+    original.write_text("keep", encoding="utf-8")
+    library.add_resource(original, base=tmp_path, rid="locked")
+    replacement = tmp_path / "replacement.txt"
+    replacement.write_text("new", encoding="utf-8")
+    real_replace = os.replace
+    attempts = []
+
+    def locked_staging(src, dst):
+        if Path(src).name.startswith(".staging-"):
+            attempts.append(src)
+            error = PermissionError("busy")
+            error.winerror = 32
+            raise error
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", locked_staging)
+    with pytest.raises(PermissionError, match="busy"):
+        library.add_resource(replacement, base=tmp_path, rid="locked", overwrite=True)
+    assert len(attempts) == 5
+    assert (tmp_path / "_library/locked/files/original.txt").read_text(encoding="utf-8") == "keep"
+    assert [p.name for p in (tmp_path / "_library").iterdir()] == ["locked"]
 
 
 def test_atomic_overwrite_and_add_files_rollback(tmp_path):
@@ -1051,14 +1110,21 @@ def test_atomic_overwrite_and_add_files_rollback(tmp_path):
     assert (rdir / "files" / "orig.gmt").is_file()
     assert not any(p.name.startswith((".staging-", ".backup-")) for p in (base / "_library").iterdir())
 
-    # add_files fails atomically on corrupt zip or target symlink
+    # add_files fails atomically on a corrupt zip
     with pytest.raises(zipfile.BadZipFile):
         library.add_files("keep_res", corrupt, base=base)
     assert [f["path"] for f in library.get_resource("keep_res", base=base)["files"]] == ["orig.gmt"]
 
+
+def test_add_files_preserves_symlink_target(tmp_path, make_symlink):
+    base = tmp_path / "projects"
+    source = tmp_path / "keep.txt"
+    source.write_text("keep", encoding="utf-8")
+    library.add_resource(source, base=base, rid="keep_res")
+    rdir = base / "_library" / "keep_res"
     outside_file = tmp_path / "outside.txt"
     outside_file.write_text("do-not-overwrite", encoding="utf-8")
-    (rdir / "files" / "trap.txt").symlink_to(outside_file)
+    make_symlink(rdir / "files" / "trap.txt", outside_file)
     inc = tmp_path / "trap.txt"
     inc.write_text("new-data", encoding="utf-8")
     with pytest.raises(ValueError, match="symlink forbidden"):
