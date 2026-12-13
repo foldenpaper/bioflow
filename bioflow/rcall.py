@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 DRIVER = r"""
@@ -32,7 +33,10 @@ for (nm in names(man)) {
     if (isTRUE(m$dense)) X <- as.matrix(X)
     inp[[nm]] <- X
   } else if (m$type == "frame") {
-    inp[[nm]] <- read.csv(file.path(work, m$file), row.names = 1, check.names = FALSE, stringsAsFactors = FALSE)
+    classes <- rep(NA_character_, m$width)
+    classes[unlist(m$text)] <- "character"
+    inp[[nm]] <- read.csv(file.path(work, m$file), row.names = 1, check.names = FALSE,
+                          colClasses = classes, na.strings = m$missing, stringsAsFactors = FALSE)
   } else {
     inp[[nm]] <- fromJSON(file.path(work, m$file), simplifyVector = TRUE)
   }
@@ -59,7 +63,15 @@ env <- new.env()
 sys.source(card_r, envir = env)
 res <- env$main(inp, params)
 dir.create(file.path(work, "out"), showWarnings = FALSE)
-for (nm in names(res$tables)) write.csv(res$tables[[nm]], file.path(work, "out", paste0(nm, ".csv")))
+missing <- readLines(file.path(work, "missing.txt"), warn = FALSE)
+schema <- list()
+for (nm in names(res$tables)) {
+  tab <- as.data.frame(res$tables[[nm]], optional = TRUE)
+  text <- vapply(tab, function(x) is.character(x) || is.factor(x), logical(1))
+  schema[[nm]] <- as.list(unname(c(0L, which(text))))
+  write.csv(tab, file.path(work, "out", paste0(nm, ".csv")), na = missing)
+}
+write_json(schema, file.path(work, "out", "schema.json"), auto_unbox = TRUE)
 pk <- if (is.null(res$packages)) character(0) else res$packages
 vers <- sapply(pk, function(p) as.character(packageVersion(p)))
 tp <- unique(sub("::.*", "", unique(.bioflow_called)))
@@ -134,6 +146,8 @@ def run_script(r_path, inputs: dict, params: dict | None = None, *, packages=(),
     with tempfile.TemporaryDirectory(prefix=f"bioflow_rcall_{tag}_") as tmp:
         w = Path(tmp)
         man = {}
+        missing_value = uuid.uuid4().hex
+        (w / "missing.txt").write_text(missing_value, encoding="ascii")
         for i, (name, val) in enumerate(inputs.items()):
             if isinstance(val, dict) and "_matrix" in val:
                 X = val["_matrix"]
@@ -144,8 +158,13 @@ def run_script(r_path, inputs: dict, params: dict | None = None, *, packages=(),
                 man[name] = {"type": "matrix", "file": f"in{i}.mtx", "rows": f"in{i}_rows.txt",
                              "cols": f"in{i}_cols.txt", "dense": bool(val["dense"])}
             elif isinstance(val, pd.DataFrame):
-                val.to_csv(w / f"in{i}.csv")
-                man[name] = {"type": "frame", "file": f"in{i}.csv"}
+                if val.index.nlevels != 1 or not val.index.is_unique or val.index.hasnans:
+                    raise ValueError(f"{name}: R data.frame needs unique, non-missing row names")
+                text = [1] + [j for j, dtype in enumerate(val.dtypes, 2)
+                              if not pd.api.types.is_numeric_dtype(dtype)]
+                val.to_csv(w / f"in{i}.csv", na_rep=missing_value)
+                man[name] = {"type": "frame", "file": f"in{i}.csv", "width": len(val.columns) + 1,
+                             "text": text, "missing": missing_value}
             else:
                 (w / f"in{i}.json").write_text(json.dumps(val), encoding="utf-8")
                 man[name] = {"type": "json", "file": f"in{i}.json"}
@@ -162,7 +181,14 @@ def run_script(r_path, inputs: dict, params: dict | None = None, *, packages=(),
         if r.returncode != 0:
             raise RuntimeError(f"{tag} R failed:\n{(r.stderr or r.stdout)[-3000:]}")
         out = w / "out"
-        tables = {f.stem: pd.read_csv(f, index_col=0) for f in sorted(out.glob("*.csv"))}
+        schema = json.loads((out / "schema.json").read_text(encoding="utf-8"))
+        tables = {}
+        for f in sorted(out.glob("*.csv")):
+            types = {index: str for index in schema[f.stem]}
+            table = pd.read_csv(f, dtype=types, keep_default_na=False, na_values=[missing_value])
+            index = table.pop(table.columns[0])
+            table.index = pd.Index(index.to_numpy(), name=None)
+            tables[f.stem] = table
         meta = json.loads((out / "values.json").read_text(encoding="utf-8"))
         if isinstance(meta.get("called"), str):  # toJSON(auto_unbox) turns a single traced call into a string
             meta["called"] = [meta["called"]]
