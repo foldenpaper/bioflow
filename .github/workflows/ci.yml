@@ -31,15 +31,40 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
-      - run: python -m pip install -c environments/runtime-py312.txt -e ".[dev]" anndata
-      - run: python -m pip check
+      - name: Install lightweight runtime Python environment
+        id: py_inst
+        run: |
+          t0=$(date +%s)
+          python -m pip install -c environments/runtime-py312.txt -e ".[dev]" anndata
+          python -m pip check
+          echo "seconds=$(( $(date +%s) - t0 ))" >> "$GITHUB_OUTPUT"
+      - run: python -m bioflow.ci_audit preflight --profile runtime
       - run: python -m ruff check bioflow tests methods scripts
-      - run: >-
-          python -m pytest -q tests/test_runtime_integrity.py tests/test_execution.py
-          tests/test_review.py tests/test_checkpoints.py tests/test_doctor.py
-          tests/test_dependency_isolation.py tests/test_ci_r_env.py
-          tests/test_bench.py::test_public_cache_integrity
+      - name: Run fast runtime integrity suite
+        id: py_test
+        run: |
+          t0=$(date +%s)
+          python -m pytest -q --junitxml="$RUNNER_TEMP/runtime-junit.xml" \
+            tests/test_runtime_integrity.py tests/test_execution.py \
+            tests/test_review.py tests/test_checkpoints.py tests/test_doctor.py \
+            tests/test_dependency_isolation.py tests/test_ci_r_env.py tests/test_ci_audit.py \
+            tests/test_bench.py::test_public_cache_integrity
+          echo "seconds=$(( $(date +%s) - t0 ))" >> "$GITHUB_OUTPUT"
       - run: python -m bioflow verify-official --coverage
+      - name: Audit runtime node coverage and save environment summary
+        run: >-
+          python -m bioflow.ci_audit audit --profile runtime
+          --junit "$RUNNER_TEMP/runtime-junit.xml"
+          --timing "python_install=${{ steps.py_inst.outputs.seconds }}"
+          --timing "pytest=${{ steps.py_test.outputs.seconds }}"
+          --out "$RUNNER_TEMP/runtime-audit.json"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-audit-runtime
+          path: |
+            ${{ runner.temp }}/runtime-junit.xml
+            ${{ runner.temp }}/runtime-audit.json
   test:
     if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -50,22 +75,30 @@ jobs:
           python-version: '3.12'
           cache: pip
       - name: Install Ubuntu system and prebuilt R packages
-        run: python scripts/ci_r_env.py install-apt --profile full
+        id: r_apt
+        run: |
+          t0=$(date +%s)
+          python scripts/ci_r_env.py install-apt --profile full
+          echo "seconds=$(( $(date +%s) - t0 ))" >> "$GITHUB_OUTPUT"
       - name: Compute isolated R cache key
         id: r_key
         run: |
           echo "R_LIBS_USER=$HOME/.local/share/bioflow-r-libs" >> "$GITHUB_ENV"
           python scripts/ci_r_env.py cache-key --profile full --github-output "$GITHUB_OUTPUT"
       - name: Cache compiled Bioconductor, CRAN, and pinned GitHub R packages
+        id: r_cache
         uses: actions/cache@v4
         with:
           path: ~/.local/share/bioflow-r-libs
           key: ${{ steps.r_key.outputs.key }}
       - name: Install or verify full R package stack
-        run: >-
-          python scripts/ci_r_env.py install --profile full
-          --r-libs "$HOME/.local/share/bioflow-r-libs"
-          --json "$RUNNER_TEMP/r-full-env.json"
+        id: r_inst
+        run: |
+          t0=$(date +%s)
+          python scripts/ci_r_env.py install --profile full \
+            --r-libs "$HOME/.local/share/bioflow-r-libs" \
+            --json "$RUNNER_TEMP/r-full-env.json"
+          echo "seconds=$(( $(date +%s) - t0 ))" >> "$GITHUB_OUTPUT"
       # STRING v12 network files (~100 MB per species) and pinned public fixtures, reused between runs
       - uses: actions/cache@v4
         with:
@@ -73,15 +106,31 @@ jobs:
           key: bioflow-refdata-string12-v2
           restore-keys: bioflow-refdata-string12-v1
       - name: Install Python full check stack
+        id: py_inst
         run: |
+          t0=$(date +%s)
           python -m pip install -c environments/full-py312.txt -e ".[dev,sc,paper,multiomics]" pybanksy infercnvpy rdkit
           python -m pip check
+          echo "seconds=$(( $(date +%s) - t0 ))" >> "$GITHUB_OUTPUT"
+      - run: python -m bioflow.ci_audit preflight --profile full
       - run: python -m ruff check bioflow tests methods scripts
-      - run: python -m pytest -q
+      - name: Run full pytest suite
+        id: py_test
+        run: |
+          t0=$(date +%s)
+          python -m pytest -q --junitxml="$RUNNER_TEMP/full-junit.xml"
+          echo "seconds=$(( $(date +%s) - t0 ))" >> "$GITHUB_OUTPUT"
       - run: python -m bioflow methods --check
       # official package, official way (methods/<id>/verify.yaml): declared calls, no hand-rolled statistics,
       # usage paradigm on toy data with the official calls traced
-      - run: python -m bioflow verify-official --strict
+      - name: Run strict official package static and paradigm verification
+        id: vo_strict
+        env:
+          BIOFLOW_VERIFY_JSON_OUT: ${{ runner.temp }}/verify-strict.json
+        run: |
+          t0=$(date +%s)
+          python -m bioflow verify-official --strict
+          echo "seconds=$(( $(date +%s) - t0 ))" >> "$GITHUB_OUTPUT"
       # the same cards against their package vignettes (pasilla, airway, fgsea example data): pull requests only
       - if: github.event_name == 'pull_request'
         name: Compute reference R cache key
@@ -101,7 +150,40 @@ jobs:
           --r-libs "$HOME/.local/share/bioflow-r-ref-libs"
           --json "$RUNNER_TEMP/r-reference-env.json"
       - if: github.event_name == 'pull_request'
-        run: python -m bioflow verify-official --gate reference --strict
+        name: Run strict official package vignette reference verification
+        id: vo_ref
+        env:
+          BIOFLOW_VERIFY_JSON_OUT: ${{ runner.temp }}/verify-reference.json
+        run: |
+          t0=$(date +%s)
+          python -m bioflow verify-official --gate reference --strict
+          echo "seconds=$(( $(date +%s) - t0 ))" >> "$GITHUB_OUTPUT"
+      - name: Audit full node coverage, baseline diff, and method-card summary
+        run: >-
+          python -m bioflow.ci_audit audit --profile full
+          --junit "$RUNNER_TEMP/full-junit.xml"
+          --r-env-json "$RUNNER_TEMP/r-full-env.json"
+          --r-env-json "$RUNNER_TEMP/r-reference-env.json"
+          --verify-json "$RUNNER_TEMP/verify-strict.json"
+          --verify-json "$RUNNER_TEMP/verify-reference.json"
+          --timing "r_apt_install=${{ steps.r_apt.outputs.seconds || 0 }}"
+          --timing "r_pkg_install=${{ steps.r_inst.outputs.seconds || 0 }}"
+          --timing "python_install=${{ steps.py_inst.outputs.seconds || 0 }}"
+          --timing "pytest=${{ steps.py_test.outputs.seconds || 0 }}"
+          --timing "verify_official_strict=${{ steps.vo_strict.outputs.seconds || 0 }}"
+          --timing "verify_official_reference=${{ steps.vo_ref.outputs.seconds || 0 }}"
+          --out "$RUNNER_TEMP/full-audit.json"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-audit-full
+          path: |
+            ${{ runner.temp }}/full-junit.xml
+            ${{ runner.temp }}/full-audit.json
+            ${{ runner.temp }}/r-full-env.json
+            ${{ runner.temp }}/r-reference-env.json
+            ${{ runner.temp }}/verify-strict.json
+            ${{ runner.temp }}/verify-reference.json
   compat:
     if: github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -112,15 +194,33 @@ jobs:
           python-version: '3.12'
           cache: pip
       - name: Install isolated legacy NumPy 1.x compatibility stack (commot + rdkit)
+        id: py_inst
         run: |
+          t0=$(date +%s)
           python -m pip install -c environments/compat-py312.txt -e ".[dev,compat]" rdkit
           python -m pip check
-      - run: >-
-          python -m pytest -q -rsfE
-          tests/test_wechat_batch2.py::test_spatial_ccc_commot
-          tests/test_wechat_batch2.py::test_batch2_commot_project_outputs_written
-          tests/test_wechat_batch2.py::test_admet_pains_filter
-          tests/test_wechat_batch2.py::test_batch2_admet_project_outputs_written
+          echo "seconds=$(( $(date +%s) - t0 ))" >> "$GITHUB_OUTPUT"
+      - run: python -m bioflow.ci_audit preflight --profile compat
+      - name: Run batch2 compatibility test suite
+        id: py_test
+        run: |
+          t0=$(date +%s)
+          python -m pytest -q -rsfE --junitxml="$RUNNER_TEMP/compat-junit.xml" tests/test_wechat_batch2.py
+          echo "seconds=$(( $(date +%s) - t0 ))" >> "$GITHUB_OUTPUT"
+      - name: Audit compat node coverage and save environment summary
+        run: >-
+          python -m bioflow.ci_audit audit --profile compat
+          --junit "$RUNNER_TEMP/compat-junit.xml"
+          --timing "python_install=${{ steps.py_inst.outputs.seconds }}"
+          --timing "pytest=${{ steps.py_test.outputs.seconds }}"
+          --out "$RUNNER_TEMP/compat-audit.json"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-audit-compat
+          path: |
+            ${{ runner.temp }}/compat-junit.xml
+            ${{ runner.temp }}/compat-audit.json
   cross-os:
     if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.full_matrix == 'true')
     strategy:
