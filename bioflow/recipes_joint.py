@@ -11,6 +11,8 @@ import numpy as np
 import pandas as pd
 
 from . import methods, notebook as nb, rules
+from .execution import JOINT_CARDS
+from .provenance import note_skip
 
 JOINT = "joint"
 
@@ -72,6 +74,10 @@ def run_joint(project, plan: dict, ctx: dict) -> dict:
         return {}
     summary: dict = {}
     pairs = [(a, b) for a, b in _pairs(plan, ctx) if _same_contrast(ctx, a, b)]
+    if not pairs:
+        for name in ("concordance", "joint_pca", "targets"):
+            if rules.card_for(steps, name):
+                note_skip(project, JOINT, name, "no eligible dataset pairs")
     skipped = [(a, b) for a, b in _pairs(plan, ctx) if (a, b) not in pairs]
     for a, b in skipped:
         nb.log(project, f"joint: {a} vs {b} skipped, contrast levels differ "
@@ -80,7 +86,7 @@ def run_joint(project, plan: dict, ctx: dict) -> dict:
         summary["concordance"] = {}
         for a, b in pairs:
             ds = JOINT if len(pairs) == 1 else f"{JOINT}__{a}__{b}"
-            out = methods.run("multiomics_concordance", _with_de(ctx, a), project, dataset=ds,
+            out = methods.run(JOINT_CARDS["concordance"], _with_de(ctx, a), project, dataset=ds,
                               other=_with_de(ctx, b))
             summary["concordance"][f"{a} vs {b}"] = out.uns["multiomics_statistics"]
     if rules.card_for(steps, "joint_pca") and pairs:
@@ -88,11 +94,12 @@ def run_joint(project, plan: dict, ctx: dict) -> dict:
         layers = {ds: _by_sample(ctx["adata"][ds], smap.get(ds)) for ds in dict.fromkeys(x for p in pairs for x in p)}
         first, *rest = layers
         if len(set(layers[first].obs_names).intersection(*[set(layers[r].obs_names) for r in rest])) >= 3:
-            out = methods.run("multiomics_joint_pca", layers[first], project, dataset=JOINT,
+            out = methods.run(JOINT_CARDS["joint_pca"], layers[first], project, dataset=JOINT,
                               blocks={r: layers[r] for r in rest}, seed=plan.get("seed", 0))
             summary["joint_pca"] = {"samples": int(out.uns["joint_pca"].shape[0]),
                                     "rv": out.uns["joint_rv"].to_dict("records")}
         else:
+            note_skip(project, JOINT, "joint_pca", "fewer than 3 shared samples")
             nb.log(project, "joint: joint PCA skipped, fewer than 3 shared samples (add joint.params.joint_pca.sample_map)")
     if rules.card_for(steps, "targets") and pairs:
         modality = {d["id"]: str(d.get("modality", "")) for d in plan.get("datasets") or []}
@@ -102,16 +109,17 @@ def run_joint(project, plan: dict, ctx: dict) -> dict:
         kw = dict(params.get("targets") or {})
         ev = {**evidence_from_layers(_de_of(ctx, primary), {o: _de_of(ctx, o) for o in others}),
               **(kw.pop("evidence", None) or {})}
-        out = methods.run("target_prioritization", _with_de(ctx, primary), project, dataset=JOINT,
+        out = methods.run(JOINT_CARDS["targets"], _with_de(ctx, primary), project, dataset=JOINT,
                           evidence=ev, **kw)
         summary["targets"] = {"primary": primary, "evidence": list(ev),
                               "top": out.uns["target_scores"]["gene"].head(10).tolist()}
     dock = params.get("docking") or {}
-    if rules.card_for(steps, "docking") == "vina_structure_docking":
+    if rules.card_for(steps, "docking") == JOINT_CARDS["docking"]:
         if all(dock.get(k) for k in ("receptor", "ligand", "center", "box")):
             first = next(iter(ctx.get("adata") or {}), None)
-            out = methods.run("vina_structure_docking", ctx["adata"][first], project, dataset=JOINT, **dock)
+            out = methods.run(JOINT_CARDS["docking"], ctx["adata"][first], project, dataset=JOINT, **dock)
             summary["docking"] = out.uns["docking_poses"].head(3).to_dict("records")
         else:
+            note_skip(project, JOINT, "docking", "incomplete parameters")
             nb.log(project, "joint: docking chosen but joint.params.docking lacks receptor, ligand, center or box")
     return summary

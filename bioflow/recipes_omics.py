@@ -10,8 +10,10 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import decisions, gate, io, methods, notebook as nb, rules
+from . import decisions, gate, io, methods, notebook as nb
 from .decisions import DecisionPending
+from .execution import card_for
+from .provenance import note_skip
 from .figures import layout, save_figure
 from .recipes import contrast_prefix, _de_counts, _design_choice, _step, run_adhoc_steps, run_step_card, user_excluded
 
@@ -57,16 +59,15 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
     if _design_choice(project, ds, d.get("source_dataset")) == "drop" or (decisions.find(project, f"{ds}:table") or {}).get("chosen") == "drop":
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
         return {"id": ds, "dropped": True}
-    prot = d["modality"] == "proteomics"
     ran_built = [st["step"] for st in d.get("steps") or [] if st.get("card") == "adhoc" and st["step"] in ("qc", "impute")]
 
     def prepare():
         a = load_omics(project, d, ctx["data_dir"])
-        qc_card = rules.card_for(d.get("steps"), "qc", "prot_qc_normalize" if prot else "metab_qc_normalize")
+        qc_card = card_for(d, "qc")
         if qc_card:
             a = run_step_card(project, d, "qc", qc_card, a, ds, **(p.get("qc") or {}))
         _flags(project, ds, a)
-        imp_card = rules.card_for(d.get("steps"), "impute", "impute_left_censored")
+        imp_card = card_for(d, "impute")
         if imp_card:
             ikw = dict(p.get("impute") or {})
             if imp_card != "adhoc":
@@ -75,7 +76,7 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
         return a
 
     a = contrast_prefix(project, d, ctx, prepare)
-    de_card = rules.card_for(d.get("steps"), "de", "limma_moderated_t")
+    de_card = card_for(d, "de")
     if de_card == "adhoc":
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
@@ -102,7 +103,7 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
             sig = de[(de.padj < 0.05) & (de.log2FoldChange.abs() > 1)]
             summary["de"]["mostly_imputed"] = int(((sig.pct_imputed_treated >= 50) |
                                                    (sig.pct_imputed_reference >= 50)).sum())
-    enr = rules.card_for(d.get("steps"), "enrichment", None)
+    enr = card_for(d, "enrichment")
     if de is not None and enr:
         kw = dict(p.get("enrichment") or {})
         try:
@@ -124,7 +125,9 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
                 summary[key] = {"n_significant": int(len(sig)), "tested": int(len(t)),
                                 "up": list(label[sig.score > 0].head(5)), "down": list(label[sig.score < 0].head(5))}
     else:
-        _step(project, ds, "11", "skip", "", "no enrichment step in the plan")
+        if enr:
+            note_skip(project, ds, "enrichment", "no DE statistic")
+        _step(project, ds, "11", "skip", "", "no DE statistic" if enr else "no enrichment step in the plan")
     a, adhoc_ran = run_adhoc_steps(project, d, a, skip_steps=("qc", "impute", "de", "enrichment"),
                                    executed_steps=ran_built)
     if adhoc_ran:

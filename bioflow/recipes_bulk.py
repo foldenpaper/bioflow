@@ -13,8 +13,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import decisions, gate, io, methods, notebook as nb, rules
+from . import decisions, gate, io, methods, notebook as nb
 from .decisions import DecisionPending
+from .execution import card_for
+from .provenance import note_skip
 from .figures import layout, save_figure
 from .recipes import contrast_prefix, _de_counts, _design_choice, _step, _tables, run_adhoc_steps, run_step_card, user_excluded
 
@@ -65,7 +67,7 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
     if _design_choice(project, ds, d.get("source_dataset")) == "drop" or (decisions.find(project, f"{ds}:counts") or {}).get("chosen") == "drop":
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
         return {"id": ds, "dropped": True}
-    qc_card = rules.card_for(d.get("steps"), "qc", "bulk_qc_filter")
+    qc_card = card_for(d, "qc")
 
     def prepare():
         a = load_bulk(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
@@ -76,7 +78,7 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
 
     a = contrast_prefix(project, d, ctx, prepare)
     org = d.get("organism")
-    de_card = rules.card_for(d.get("steps"), "de", "bulk_deseq2")
+    de_card = card_for(d, "de")
     if de_card == "adhoc":
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
@@ -99,9 +101,11 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
     if de is not None:
         summary["de"] = _de_counts({"all": de})["all"]
     ran_built = [s["step"] for s in d.get("steps") or [] if s.get("card") == "adhoc" and s.get("step") == "qc" and qc_card]
-    for step, default_card, key in (("enrichment", "gsea_prerank", "gsea"), ("activity", "tf_pathway_activity", None)):
-        card = rules.card_for(d.get("steps"), step, default_card)
+    for step in ("enrichment", "activity"):
+        card = card_for(d, step)
         if de is None or not card:
+            if card:
+                note_skip(project, ds, step, "no DE statistic")
             _step(project, ds, "11", "skip", "", "no DE statistic" if de is None else "not in the plan")
             continue
         try:
@@ -130,10 +134,11 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
                 entry["n_hidden"] = int((t["driver_class"] == "hidden_driver").sum())
             summary[name] = entry
     ref_id = (p.get("deconvolution") or {}).get("reference")
-    deconv_card = rules.card_for(d.get("steps"), "deconvolution", None)
+    deconv_card = card_for(d, "deconvolution")
     if deconv_card:
         ref = ctx.get("adata", {}).get(ref_id)
         if ref is None and deconv_card != "adhoc":
+            note_skip(project, ds, "deconvolution", f"reference {ref_id} unavailable")
             _step(project, ds, "12", "skip", deconv_card, f"reference {ref_id} not run in this session")
         else:
             dkw = dict(p.get("deconvolution") or {})

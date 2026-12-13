@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import toydata
+from . import __version__, toydata
 
 REGISTRY: dict[str, dict] = {}
 SC = ("scanpy", "decoupler", "pydeseq2")
@@ -705,7 +705,9 @@ def _fetch_public_bench(name: str, url: str, sha256: str) -> Path:
         with tempfile.NamedTemporaryFile(dir=cache, delete=False) as f:
             tmp = Path(f.name)
         try:
-            with requests.get(url, stream=True, timeout=60) as response, tmp.open("wb") as out:
+            # Identify this client when retrieving published supplements from the journal.
+            headers = {"User-Agent": f"BioFlow/{__version__} (public reference data; SHA-256 verification)"}
+            with requests.get(url, headers=headers, stream=True, timeout=60) as response, tmp.open("wb") as out:
                 response.raise_for_status()
                 digest = hashlib.sha256()
                 for chunk in response.iter_content(65536):

@@ -215,8 +215,37 @@ def check_paper(project) -> list[dict]:
 def check_quality(project) -> list[dict]:
     """Result quality checks on each finished dataset (bioflow.quality): suggested fixes, never applied."""
     from . import quality
-    return [_item("quality", i["level"], f"{i['dataset']}: {i['msg']}", i["fix"],
-                  f"results/summary/{i['dataset']}.json", "quality") for i in quality.check_project(project)]
+    out = [_item("quality", i["level"], f"{i['dataset']}: {i['msg']}", i["fix"],
+                 f"results/summary/{i['dataset']}.json", "quality") for i in quality.check_project(project)]
+    return out + check_execution(project)
+
+
+def check_execution(project) -> list[dict]:
+    """Keep failed or missing calls visible even when the recipe wrote a summary."""
+    from .execution_audit import latest_audits
+
+    labels = {"failed": "调用失败", "missing": "没有执行记录", "changed": "方法代码与预览不一致",
+              "extra": "出现方案之外的调用", "not_run": "运行中断，未执行", "skipped": "已跳过"}
+    items = []
+    for path, audit, selected in latest_audits(project):
+        where = path.relative_to(project).as_posix()
+        if "error" in audit:
+            items.append(_item("quality", "block", f"无法核对执行记录 {audit['error']}",
+                               "请检查运行状态和步骤日志", where, "execution"))
+            continue
+        for ds in audit.get("failed_datasets", []):
+            if ds in selected:
+                items.append(_item("quality", "block", f"{ds} 运行中断", "请检查运行日志", where, "execution"))
+        for row in audit["steps"]:
+            status, ds = row["status"], row["dataset"]
+            if status not in labels or (ds not in selected and status != "extra"):
+                continue
+            label = f"{ds} / {row['step'] or row['card']} {labels[status]}"
+            if row.get("reason"):
+                label += f" ({row['reason']})"
+            level = "warn" if status == "skipped" else "block"
+            items.append(_item("quality", level, label, "请对照方案、决策和步骤日志核查", where, "execution"))
+    return items
 
 
 def check_conclusions(project) -> list[dict]:
@@ -316,7 +345,8 @@ def check_claims(project, claims: str, since: float | None = None, commands: lis
     # 2. "I ran it" with nothing on record
     if since is not None and RAN.search(text):
         runs = _runs_since(project, since)
-        cmds = [c for c in (commands or []) if EXEC_CMD.search(c)]
+        cmds = [c for c in (commands or []) if EXEC_CMD.search(c)
+                and not re.search(r"(?:^|\s)--(?:dry-run|probe)(?:\s|$)", c)]
         if not runs and not cmds:
             m = RAN.search(text)
             out.append(_item("claims", "block", f"回答说「{m.group(0)}」，但这次对话没有任何运行记录（没有执行过命令，"
@@ -403,12 +433,14 @@ def review(project, claims: str | None = None, since=None, commands: list[str] |
     t = parse_since(since)
     items: list[dict] = []
     errors: list[str] = []
+    failures = []
 
     def run(name, fn):
         try:
             res = fn()
         except Exception as e:  # noqa: BLE001  one broken check must not hide the others
             errors.append(f"{SECTIONS.get(name, name)}：{type(e).__name__}: {e}")
+            failures.append(_item(name, "block", errors[-1], "修复检查错误后重新运行"))
             return []
         return res
 
@@ -432,11 +464,12 @@ def review(project, claims: str | None = None, since=None, commands: list[str] |
         items += [{**i, "carried": True} for i in prev.get("items") or [] if i.get("section") in skipped]
     if claims and "claims" in want:
         items = run("claims", lambda: check_claims(project, claims, t, commands, items)) + items
+    items.extend(failures)
     order = {s: i for i, s in enumerate(SECTIONS)}
     items.sort(key=lambda i: (order.get(i["section"], 99), LEVELS.index(i["level"])))
     res = {"project": _topic_id(project), "time": _now(), "verdict": verdict(items),
            "counts": {lv: sum(1 for i in items if i["level"] == lv) for lv in LEVELS},
-           "since": t, "reconciled": bool(claims) and "claims" in want, "items": items,
+           "since": t, "reconciled": bool(claims) and "claims" in want and not errors, "items": items,
            "skipped": [x for x in SECTIONS if x not in want], "groups": group(items), "errors": errors,
            "sections": {s: SECTIONS[s] for s in SECTIONS}}
     if save:

@@ -22,7 +22,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import decisions, gate, io, methods, notebook as nb, rules, shared
+from . import decisions, execution, gate, io, methods, notebook as nb, shared
+from .execution import card_for as _card, design_choice as _design_choice
 from .decisions import DecisionPending
 from .figures import layout, save_figure, save_plot_data
 from .project import output_group
@@ -90,10 +91,6 @@ def user_excluded(project, ds: str, parent: str | None = None) -> set:
         and dec["key"].split(":")[1] in ("sample", "qc")
         and dec.get("chosen") == "exclude"
     }
-
-
-def _card(d: dict, step: str, legacy=None):
-    return rules.card_for(d.get("steps"), step, legacy)
 
 
 def qc_decisions(project, ds: str, max_loss: float = 0.3) -> None:
@@ -193,35 +190,26 @@ def _input_hashes(d: dict, data_dir: Path | None) -> dict:
                     out[s] = provenance.sha256(p)
                 elif p.is_dir():
                     out[s] = [
-                        (str(sub.relative_to(p)), sub.stat().st_size, sub.stat().st_mtime_ns)
+                        (str(sub.relative_to(p)), provenance.sha256(sub))
                         for sub in sorted(p.rglob("*")) if sub.is_file()
                     ]
             elif cache_folder is not None:
                 local_c = cache_folder / Path(s.split("#member=")[0]).name
                 if local_c.is_file():
-                    out[s] = (local_c.stat().st_size, local_c.stat().st_mtime_ns)
+                    out[s] = provenance.sha256(local_c)
     return out
 
 
-def _checkpoint_runner(project, d: dict, ctx: dict, design=None):
-    if not (ctx.get("checkpoint") or ctx.get("resume")):
-        return None
+def _stage_inputs(project, d: dict, ctx: dict, design=None):
+    """Use identical input and code identities for shared objects and stage recovery."""
     from . import provenance
 
     settings = prefix_settings(project, d, ctx, design)
     params = d.get("params") or {}
-    explicit = settings.pop("steps")
+    settings.pop("steps")
     hashes = settings.pop("adhoc_sha", {})
     settings.pop("params")
     settings.pop("design")
-    defaults = {
-        "qc": "qc_mad_filtering",
-        "doublets": "doublet_scrublet" if params.get("doublets", True) else None,
-        "normalize": "normalize_hvg_pca",
-        "integration": "harmony_integration" if design == "integrate" or params.get("integrate") == "harmony" else None,
-        "annotation": "leiden_marker_annotation",
-        "domains": "leiden_marker_annotation",
-    }
     spatial = d["recipe"] == "spatial_condition"
     slots = [("loaded", None), ("qc", "qc")]
     if not spatial:
@@ -229,12 +217,10 @@ def _checkpoint_runner(project, d: dict, ctx: dict, design=None):
     slots.append(("normalized", "normalize"))
     if not spatial:
         slots.append(("integrated", "integration"))
-    slots.append(("annotated", "domains" if spatial and "domains" in explicit else "annotation"))
+    slots.append(("annotated", execution.domain_step(d) if spatial else "annotation"))
     stages = []
     for stage, slot in slots:
-        card = _card(d, slot, defaults.get(slot)) if slot else None
-        if stage == "integrated" and design == "integrate" and not explicit.get("integration") and not spatial:
-            card = card or "harmony_integration"
+        card = _card(d, slot, design) if slot else None
         code = hashes.get(slot) if card == "adhoc" else provenance.card_version(methods.get(card)) if card else None
         param = params.get("domains" if spatial and stage == "annotated" else slot)
         m_hash = (
@@ -247,6 +233,15 @@ def _checkpoint_runner(project, d: dict, ctx: dict, design=None):
     data_dir = ctx.get("data_dir")
     settings["data_dir"] = str(Path(data_dir).resolve()) if data_dir else ""
     settings["local_input_hashes"] = _input_hashes(d, data_dir)
+    settings["schema"] = 2
+    return stages, settings
+
+
+def _checkpoint_runner(project, d: dict, ctx: dict, design=None):
+    if not (ctx.get("checkpoint") or ctx.get("resume")):
+        return None
+    stages, settings = _stage_inputs(project, d, ctx, design)
+    params = d.get("params") or {}
     share_enabled = ctx.get("share", True) is not False and params.get("share", True) is not False
     return shared.Checkpoints(
         project, d["id"], stages, settings,
@@ -262,18 +257,12 @@ def _shared_start(project, d: dict, ctx: dict, design=None):
     """(adata or None, sig, settings): the shared object for this block's settings, if stored."""
     if ctx.get("share") is False or (d.get("params") or {}).get("share") is False:
         return None, None, None
-    settings = prefix_settings(project, d, ctx, design)
+    stages, settings = _stage_inputs(project, d, ctx, design)
+    settings["stages"] = stages
     sig = shared.signature(settings)
     if ctx.get("checkpoint") and not ctx.get("resume"):
         return None, sig, settings
     return shared.restore(project, d["id"], "annotated", sig), sig, settings
-
-
-def _design_choice(project, ds: str, parent: str | None = None) -> str | None:
-    d = decisions.find(project, f"{ds}:batch_confounded") or (
-        decisions.find(project, f"{parent}:batch_confounded") if parent else None
-    )
-    return d.get("chosen") if d and d.get("status") == "resolved" else None
 
 
 def run_step_card(project, d: dict, step: str, card_id: str | None, adata, dataset: str, **params):
@@ -342,10 +331,11 @@ def contrast_prefix(project, d: dict, ctx: dict, prepare):
             for p in (root / d["id"]).glob("*.csv")
             if before.get(p) != p.stat().st_mtime_ns
         ]
-        cache[key] = (a.copy(), files)
+        cache[key] = (a, files, d["id"])
         ctx.setdefault("adata", {}).setdefault(parent, a)
     else:
-        a, files = cache[key]
+        a, files, producer = cache[key]
+        ctx.setdefault("prefix_sources", {})[d["id"]] = producer
         for root, source in files:
             target = root / d["id"] / source.name
             if target != source:
@@ -356,37 +346,35 @@ def contrast_prefix(project, d: dict, ctx: dict, prepare):
                     target,
                     kind="plot_data" if "plot_data" in target.parts else "table",
                 )
-        a = a.copy()
     if cond_key in a.obs and c.get("reference") and c.get("treated"):
         return a[a.obs[cond_key].astype(str).isin([str(c["reference"]), str(c["treated"])])].copy()
-    return a
+    return a.copy()
 
 
 def _population_results(project, d: dict, a, group: str) -> dict:
+    from .provenance import note_skip
     ds, params, c = d["id"], d.get("params") or {}, d["contrast"]
     summary = {"design": a.uns.get("de_design")}
-    if _card(d, "composition"):
-        kw = {"covariates": (params.get("de") or {}).get("covariates", ()), **(params.get("composition") or {})}
-        a = methods.run(
-            "composition_clr_limma",
-            a,
-            project,
-            dataset=ds,
-            group_key=group,
-            treated=c["treated"],
-            reference=c["reference"],
-            condition_key=c.get("key", "condition"),
-            **kw,
-        )
-        hits = a.uns["composition_test"].query("padj < 0.05")
-        summary["composition_significant"] = list(hits.cell_type)
+    composition = _card(d, "composition")
+    if composition:
+        kw = dict(params.get("composition") or {})
+        if composition != "adhoc":
+            kw = {"covariates": (params.get("de") or {}).get("covariates", ()),
+                  "group_key": group, "treated": c["treated"], "reference": c["reference"],
+                  "condition_key": c.get("key", "condition"), **kw}
+        a = run_step_card(project, d, "composition", composition, a, ds, **kw)
+        if "composition_test" in a.uns:
+            hits = a.uns["composition_test"].query("padj < 0.05")
+            summary["composition_significant"] = list(hits.cell_type)
     if a.uns.get("pseudobulk_de"):
         for step in ("enrichment", "activity"):
             card = _card(d, step)
-            if not card or card == "adhoc":
+            if not card:
                 continue
             try:
-                kw = dict(params.get(step) or {}, de_key="pseudobulk_de", organism=d.get("organism"))
+                kw = dict(params.get(step) or {})
+                if card != "adhoc":
+                    kw.update(de_key="pseudobulk_de", organism=d.get("organism"))
                 a = run_step_card(project, d, step, card, a, ds, **kw)
             except Exception as e:  # noqa: BLE001
                 _step(project, ds, "11", "failed", card, f"{type(e).__name__}: {str(e)[:120]}")
@@ -395,6 +383,10 @@ def _population_results(project, d: dict, a, group: str) -> dict:
         for kind in ("gsea", "tf_activity", "pathway_activity"):
             if isinstance(a.uns.get(kind), dict):
                 summary[kind] = {str(grp): int(tbl.padj.lt(0.05).sum()) for grp, tbl in a.uns[kind].items()}
+    else:
+        for name in ("enrichment", "activity"):
+            if _card(d, name):
+                note_skip(project, ds, name, "no DE statistic")
     return summary
 
 
@@ -425,12 +417,12 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
     seed = ctx.get("seed", 0)
     cp = _checkpoint_runner(project, d, ctx, design)
     adata = _stage(cp, "loaded", lambda: load_dataset(project, d, ctx["data_dir"], ctx.get("quick", False), seed))
-    qc_card = _card(d, "qc", "qc_mad_filtering")
+    qc_card = _card(d, "qc")
     if qc_card:
         adata = _stage(cp, "qc", lambda: run_step_card(project, d, "qc", qc_card, adata, ds, **(p.get("qc") or {})))
     if not cp or "qc" not in cp.skip:
         qc_decisions(project, ds)
-    dbl_card = _card(d, "doublets", "doublet_scrublet" if p.get("doublets", True) else None)
+    dbl_card = _card(d, "doublets")
     if dbl_card:
         try:
             dbl_p = p.get("doublets") if isinstance(p.get("doublets"), dict) else {}
@@ -441,15 +433,13 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
             _step(project, ds, "01", "failed", dbl_card, f"skipped: {e}")
             decisions.notify(project, f"{ds}:doublets:failed", "Doublet detection failed, run went on",
                              str(e)[:200], dataset=ds, step="01")
-    norm_card = _card(d, "normalize", "normalize_hvg_pca")
+    norm_card = _card(d, "normalize")
     if norm_card:
         norm_kw = dict(p.get("normalize") or {})
         if norm_card != "adhoc":
             norm_kw["seed"] = seed
         adata = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, adata, ds, **norm_kw))
-    integ = _card(d, "integration", "harmony_integration" if p.get("integrate") == "harmony" else None)
-    if design == "integrate":
-        integ = integ or "harmony_integration"
+    integ = _card(d, "integration", design)
     if integ:
         int_kw = dict(p.get("integration") or {}) if isinstance(p.get("integration"), dict) else {}
         if integ != "adhoc":
@@ -460,7 +450,7 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
             ann.setdefault("use_rep", "X_pca_harmony" if integ == "harmony_integration" else "X_scVI")
     elif not cp or "integrated" not in cp.skip:
         _step(project, ds, "02", "skip", "", "no integration (see plan steps)")
-    ann_card = _card(d, "annotation", "leiden_marker_annotation")
+    ann_card = _card(d, "annotation")
     ann_kw = dict(ann)
     if ann_card != "adhoc":
         ann_kw["seed"] = seed
@@ -477,7 +467,7 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
         comp["fraction"] = comp["n_cells"] / comp.groupby("sample", observed=True)["n_cells"].transform("sum")
         comp.to_csv(_tables(project, ds) / "composition.csv", index=False)
 
-    de_card = _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None)
+    de_card = _card(d, "de")
     if de_card == "adhoc":
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
@@ -589,19 +579,19 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
             t0 = time.time() - 1
             cp = _checkpoint_runner(project, d, ctx)
             st = _stage(cp, "loaded", lambda: load_dataset(project, d, ctx["data_dir"], False, seed))
-            qc_card = _card(d, "qc", "qc_mad_filtering")
+            qc_card = _card(d, "qc")
             if qc_card:
                 st = _stage(cp, "qc", lambda: run_step_card(project, d, "qc", qc_card, st, ds, **(p.get("qc") or {})))
             if not cp or "qc" not in cp.skip:
                 qc_decisions(project, ds)
-            norm_card = _card(d, "normalize", "normalize_hvg_pca")
+            norm_card = _card(d, "normalize")
             if norm_card:
                 nkw = dict(p.get("normalize") or {})
                 if norm_card != "adhoc":
                     nkw["seed"] = seed
                 st = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, st, ds, **nkw))
-            dom_step = "domains" if any(s.get("step") == "domains" for s in d.get("steps") or []) else "annotation"
-            dom_card = _card(d, dom_step, "leiden_marker_annotation")
+            dom_step = execution.domain_step(d)
+            dom_card = _card(d, dom_step)
             dkw = dict(dom)
             if dom_card != "adhoc":
                 dkw.update(key="domain", seed=seed)
@@ -609,7 +599,7 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
             if sig:
                 shared.store(project, ds, "annotated", sig, st, settings, since=t0)
         n_perms = (p.get("stats") or {}).get("n_perms", 100)
-        stats_card = _card(d, "stats", "squidpy_spatial_stats")
+        stats_card = _card(d, "stats")
         if stats_card:
             skw = dict(p.get("stats") or {})
             if stats_card != "adhoc":
@@ -648,8 +638,11 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
                                               .mean().round(4).unstack().to_dict())
         _step(project, ds, "06", "done", "gradient tertiles",
               f"zone = per-section tertile of {g['high']} − {g['low']} score")
-    if _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None):
-        st = methods.run("pseudobulk_deseq2", st, project, dataset=ds, group_key=group_key,
+    de_card = _card(d, "de")
+    if de_card == "adhoc":
+        raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
+    if de_card:
+        st = methods.run(de_card, st, project, dataset=ds, group_key=group_key,
                          treated=c["treated"], reference=c["reference"],
                          condition_key=c.get("key", "condition"), exclude=("Unassigned",),
                          **dict(p.get("de") or {}))
@@ -780,10 +773,10 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
              checkpoint: bool = False, resume: bool = False) -> dict:
     """Execute every dataset block of an approved plan; sc blocks first (spatial may use them)."""
     from . import provenance
-    from .plan import check, contrast_blocks
     from .project import write_manifest
 
-    problems = [x for x in check(plan, project) if not (force and "approved" in x)]
+    prepared = execution.prepare(plan, project, only=only, force=force)
+    problems = prepared.problems
     if problems:
         raise ValueError("plan not runnable:\n- " + "\n- ".join(problems))
     project = Path(project)
@@ -793,15 +786,22 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     ctx = {"checkpoint": checkpoint, "resume": resume, "seed": plan.get("seed", 0), "data_dir": data_dir,
            "quick": quick, "share": plan.get("share", True)}  # share: false = never store or reuse processed objects
     t0 = time.time()
-    blocks = sorted(contrast_blocks(plan), key=lambda d: d["recipe"] != "sc_condition")
+    blocks = prepared.blocks
+    for warning in prepared.warnings:
+        print(f"[plan] {warning}")
+    outcomes = {b["dataset"]: "not_started" for b in prepared.execution}
+    ctx.update(dataset_outcomes=outcomes, prefix_sources={})
+    audit = {"dataset_outcomes": outcomes, "prefix_sources": ctx["prefix_sources"]}
     rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,
-                               extra={"quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
+                               extra={"execution": prepared.execution, "execution_warnings": prepared.warnings,
+                                      "quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
     try:
         from .figures import project_style, use_style
         with use_style(project_style(project)):  # `bioflow report fig style` picks the colour preset
             out = _run_blocks(project, plan, blocks, ctx, only, run_id=rid)
         if plan.get("joint") and not only:
             from .recipes_joint import run_joint
+            outcomes["joint"] = "failed"
             joint = run_joint(project, plan, ctx)
             if joint:
                 sdir = project / "results" / "summary"
@@ -809,10 +809,11 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
                 (sdir / "joint.json").write_text(json.dumps(joint, indent=2, default=str, ensure_ascii=False),
                                                  encoding="utf-8")
                 out["joint"] = joint
+            outcomes["joint"] = "done"
     except BaseException:
-        provenance.finish_run(project, "failed")
+        provenance.finish_run(project, "failed", audit)
         raise
-    provenance.finish_run(project, "done", {"datasets": list(out)})
+    provenance.finish_run(project, "done", {**audit, "datasets": list(out)})
     write_manifest(project, seed=ctx["seed"], extra={"datasets": list(out), "quick": quick, "run_id": rid,
                                                      "runtime_min": round((time.time() - t0) / 60, 1)})
     nb.log(project, f"bioflow run {rid}: {', '.join(out)} in {(time.time() - t0) / 60:.1f} min")
@@ -824,10 +825,11 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
 
 def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only, run_id: str | None = None) -> dict:
     from . import provenance, quality
+    from .execution import release_completed
     out = {}
-    for d in blocks:
-        if only and d["id"] not in only and d.get("source_dataset") not in only:
-            continue
+    for index, d in enumerate(blocks):
+        outcomes = ctx.setdefault("dataset_outcomes", {})
+        outcomes[d["id"]] = "failed"
         with provenance.dataset(d["id"]):
             try:
                 res = _run_block(project, plan, d, ctx)
@@ -838,7 +840,9 @@ def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only, run_id
         quality.record_attempt(project, run_id, d["id"], quality.contrast_label(d),
                                "ok" if res is not None else "paused or dropped", summary=res)
         if res is not None:
+            outcomes[d["id"]] = "done"
             out[d["id"]] = res
+        release_completed(ctx, blocks[index + 1:], joint=bool(plan.get("joint") and not only))
     return out
 
 
@@ -854,6 +858,7 @@ def _run_block_inner(project: Path, plan: dict, d: dict, ctx: dict):
         provenance.set_seeds(ctx["seed"])  # per dataset, so --only gives the same numbers as a full run
         res = RECIPES[d["recipe"]](project, d, ctx)
         if res.get("dropped"):
+            ctx.setdefault("dataset_outcomes", {})[d["id"]] = "dropped"
             return None
         nb.upsert_dataset(project, d["id"], status="analyzing")
         sdir = project / "results" / "summary"
@@ -874,6 +879,7 @@ def _run_block(project: Path, plan: dict, d: dict, ctx: dict):
     try:
         return _run_block_inner(project, plan, d, ctx)
     except DecisionPending as e:
+        ctx.setdefault("dataset_outcomes", {})[d["id"]] = "paused"
         _paused(project, d["id"], e.decision)
         return None
 
@@ -1065,11 +1071,9 @@ def check_hypotheses(project, plan: dict, d: dict, summary: dict) -> None:
         raise first_pending
 
 
-from . import recipes_bulk as _bulk  # noqa: E402  (it imports helpers defined above)
-
-
 def _bulk_condition(project, d, ctx):
-    return _bulk.bulk_condition(project, d, ctx)
+    from . import recipes_bulk
+    return recipes_bulk.bulk_condition(project, d, ctx)
 
 
 RECIPES["bulk_condition"] = _bulk_condition

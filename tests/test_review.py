@@ -105,6 +105,7 @@ def test_one_broken_check_does_not_hide_others(tmp_path, monkeypatch):
     monkeypatch.setattr(rv, "check_quality", lambda project: 1 / 0)
     dc.record(p, "D:x", "ask", "要你选", options=[{"id": "a", "label": "A"}], recommended="a")
     res = rv.review(p, save=False)
+    assert res["verdict"] == "block"
     assert res["errors"] and levels(res, "decisions") == ["warn"]
     assert not (p / "results" / "review").exists()
 

@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
+from . import state_files
 from .project import default_base, slugify
 
 LIB_DIR = "_library"
@@ -1052,21 +1053,7 @@ def add_resource(
                 geneset_file=geneset_file,
             )
 
-            backup: Path | None = None
-            if rdir.exists():
-                backup = root / f".backup-{res_id}-{uuid.uuid4().hex[:8]}"
-                os.replace(rdir, backup)
-            try:
-                os.replace(staging, rdir)
-            except Exception:
-                if backup is not None and backup.exists() and not rdir.exists():
-                    try:
-                        os.replace(backup, rdir)
-                    except OSError:
-                        pass
-                raise
-            if backup is not None and backup.exists():
-                shutil.rmtree(backup, ignore_errors=True)
+            state_files.publish_directory(staging, rdir)
         finally:
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)

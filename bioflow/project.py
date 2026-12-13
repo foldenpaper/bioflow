@@ -118,6 +118,8 @@ def table_path(project: str | Path, name: str) -> Path:
     """results/tables/[<dataset>/]<name>.csv inside a project (created if needed)."""
     p = Path(project) / "results" / "tables" / f"{grouped(name)}.csv"
     p.parent.mkdir(parents=True, exist_ok=True)
+    from . import provenance
+    provenance.expect_table(project, p)
     return p
 
 

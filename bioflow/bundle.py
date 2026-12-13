@@ -10,7 +10,7 @@ import shutil
 import tempfile
 from pathlib import Path
 
-from . import gate, paper, provenance, refs, report
+from . import gate, paper, provenance, refs, report, state_files
 
 
 def _safe_walk_files(folder: Path, root: Path, *, skip_parts: set[str] | None = None) -> tuple[list[Path], list[str]]:
@@ -292,16 +292,8 @@ def build(project, style: str = "vancouver", zip_output: bool = False) -> Path:
             encoding="utf-8",
         )
 
-        previous = Path(temp) / "previous"
-        if target.exists():
-            target.rename(previous)
-        try:
-            base.rename(target)
-        except OSError:
-            if previous.exists():
-                previous.rename(target)
-            raise
+        archive = None
         if zip_output:
-            archive = shutil.make_archive(str(Path(temp) / "archive"), "zip", target)
-            Path(archive).replace(target.with_suffix(".zip"))
+            archive = Path(shutil.make_archive(str(Path(temp) / "archive"), "zip", base))
+        state_files.publish_directory(base, target, archive=archive)
     return target

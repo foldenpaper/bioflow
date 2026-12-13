@@ -6,7 +6,8 @@ other when results are synced back:
 
     <topic>/results/runs/<run_id>/
         run.json          when, seed, code version (bioflow + git commit), Python, OS, GPU/TPU,
-                          thread settings, command, plan checksum, status, runtime
+                          thread settings, command, plan checksum, status, runtime,
+                          resolved plan steps and their actual call IDs for plan runs
         requirements.txt  pinned analysis packages (pip install -r ... to rebuild the environment)
         freeze.txt        every installed package (pip freeze format)
         plan.yaml         the plan exactly as it ran (+ decisions.yaml when there is one)
@@ -132,39 +133,58 @@ def sha256(path) -> str:
     return _DIGESTS[k]
 
 
+def _canonical_cell(cell: str, float_like) -> str:
+    from decimal import Decimal
+
+    if not float_like.fullmatch(cell):
+        return cell
+    try:
+        d = Decimal(cell)
+    except ArithmeticError:
+        return cell
+    if not d.is_finite() or d.adjusted() < -325 or d.adjusted() > 308:
+        return cell
+    if d == 0:
+        return "0"
+    d = Decimal(format(d, ".9g")).normalize()
+    return format(d, "f") if -6 <= d.adjusted() <= 15 else str(d)
+
+
 def fingerprint(path) -> dict | None:
-    """Shape, columns and rounded column sums of a CSV table: two files with the same fingerprint
-    hold the same numbers even if their bytes differ (float formatting, row order)."""
+    """Hash complete rows, including duplicates. Never infer types of textual IDs."""
+    import csv
+    import re
+
     p = Path(path)
     if p.suffix.lower() not in (".csv", ".tsv") or p.stat().st_size > 200_000_000:
         return None
+    # Match decimal floats or normalized scientific notation (single leading digit before unsigned e/E,
+    # or explicit +/- exponent sign) so hex tokens such as '4829e104' remain untouched text.
+    float_like = re.compile(
+        r"-?(?:(?:0|[1-9]\d*)\.\d+(?:[Ee][+-]?\d+)?|(?:0|[1-9])[Ee][+-]?\d+|(?:0|[1-9]\d*)[Ee][+-]\d+)"
+    )
     try:
-        import pandas as pd
-        df = pd.read_csv(p, sep="\t" if p.suffix.lower() == ".tsv" else ",")
-    except Exception:  # noqa: BLE001
+        with p.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, delimiter="\t" if p.suffix.lower() == ".tsv" else ",", strict=True)
+            cols = next(reader)
+            hashes = []
+            for row in reader:
+                if len(row) != len(cols):
+                    return None
+                # Retain integers and textual IDs exactly; canonicalize floats to nine significant digits.
+                values = [_canonical_cell(x, float_like) for x in row]
+                hashes.append(hashlib.sha256(json.dumps(values).encode()).digest())
+    except (OSError, ValueError, ArithmeticError, csv.Error, StopIteration):
         return None
-    sums = {}
-    for c in df.columns:
-        s = df[c]
-        if s.dtype.kind in "biuf":
-            v = float(s.astype(float).sum(skipna=True))
-            sums[str(c)] = float(f"{v:.6g}")
-        else:
-            sums[str(c)] = hashlib.sha1("\n".join(sorted(map(str, s.tolist()))).encode()).hexdigest()[:12]
-    return {"rows": int(df.shape[0]), "cols": [str(c) for c in df.columns], "sums": sums}
+    digest = hashlib.sha256()
+    for row_hash in sorted(hashes):
+        digest.update(row_hash)
+    return {"rows": len(hashes), "cols": cols, "row_digest_v2": digest.hexdigest()}
 
 
-def same_numbers(a: dict | None, b: dict | None, rtol: float = 1e-6) -> bool:
-    if not a or not b or a["rows"] != b["rows"] or a["cols"] != b["cols"]:
-        return False
-    for c, x in a["sums"].items():
-        y = b["sums"].get(c)
-        if isinstance(x, float) and isinstance(y, float):
-            if abs(x - y) > rtol * max(abs(x), abs(y), 1e-12):
-                return False
-        elif x != y:
-            return False
-    return True
+def same_numbers(a: dict | None, b: dict | None) -> bool:
+    """Legacy column sums cannot prove that values belong to the same IDs."""
+    return bool(a and b and a.get("row_digest_v2") and a == b)
 
 
 # ---------------------------------------------------------------- environment
@@ -272,7 +292,8 @@ def set_seeds(seed) -> list[str]:
 
 # ---------------------------------------------------------------- runs
 def _new_id() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(2)
+    # Directories are sorted by name for partial reruns. Order within a second must precede randomness.
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-%f") + secrets.token_hex(2)
 
 
 def start_run(project, seed=None, kind: str = "script", plan: dict | None = None, extra: dict | None = None,
@@ -283,7 +304,7 @@ def start_run(project, seed=None, kind: str = "script", plan: dict | None = None
     project = Path(project)
     rid = _new_id()
     d = project / RUNS / rid
-    d.mkdir(parents=True, exist_ok=True)
+    d.mkdir(parents=True, exist_ok=False)
     seeded = set_seeds(seed)
     env = environment()
     allp = packages()
@@ -307,9 +328,11 @@ def start_run(project, seed=None, kind: str = "script", plan: dict | None = None
            "cwd": os.getcwd(), "plan_sha256": plan_sha,
            "bioflow_env": {k: v for k, v in os.environ.items() if k.startswith("BIOFLOW_") and "TOKEN" not in k},
            "env": env, **({"script": script} if script else {}), **(extra or {})}
-    (d / "run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    from .state_files import write_text
+    write_text(d / "run.json", json.dumps(rec, indent=2, ensure_ascii=False, default=str))
     _ACTIVE[_key(project)] = {"id": rid, "dir": d, "project": project, "t0": time.time(),
-                              "recorded": set(), "last_step": {}, "n": 0}
+                              "recorded": set(), "last_step": {}, "n": 0,
+                              "managed_outputs": kind == "plan" and "execution" in rec}
     return rid
 
 
@@ -332,7 +355,15 @@ def _snapshot_script(d: Path, argv) -> dict | None:
         return None
 
 
+def note_skip(project, ds: str, step: str, reason: str) -> None:
+    """Record a deliberate recipe skip, without creating a script run."""
+    run = active(project, start=False)
+    if run is not None:
+        run.setdefault("skips", {}).setdefault(ds, {})[step] = reason
+
+
 def finish_run(project, status: str = "done", extra: dict | None = None) -> str | None:
+    from .state_files import write_text
     run = _ACTIVE.pop(_key(project), None)
     if run is None:
         return None
@@ -342,15 +373,22 @@ def finish_run(project, status: str = "done", extra: dict | None = None) -> str 
         rec.update(status=status, ended=now(), runtime_min=round((time.time() - run["t0"]) / 60, 2),
                    step_metrics=run.get("step_metrics", []),
                    n_outputs=len(_jsonl(run["dir"] / "outputs.jsonl")), **(extra or {}))
-        f.write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+        if rec.get("kind") == "plan" and rec.get("execution"):
+            from .execution_audit import read_step_log, reconcile
+            try:
+                calls, checksum = read_step_log(run["dir"] / "steps.jsonl", parse=True)
+                rec["execution_audit"] = reconcile(
+                    rec["execution"], calls,
+                    outcomes=rec.get("dataset_outcomes"), prefix_sources=rec.get("prefix_sources"),
+                    skips=run.get("skips"),
+                )
+                rec["execution_audit"]["steps_sha256"] = checksum
+            except (KeyError, TypeError, ValueError, AttributeError, OSError) as exc:
+                rec["execution_audit"] = {"error": str(exc)}
+                _warn(exc)
+        write_text(f, json.dumps(rec, indent=2, ensure_ascii=False, default=str))
     except Exception as e:  # noqa: BLE001
         _warn(e)
-    finally:
-        if not _ACTIVE and globals().get("_OWN_TRACEMALLOC"):
-            import tracemalloc
-            if tracemalloc.is_tracing():
-                tracemalloc.stop()
-            globals()["_OWN_TRACEMALLOC"] = False
     return run["id"]
 
 
@@ -413,11 +451,14 @@ def card_version(card: dict) -> dict:
     """Status, optional version field and a checksum of card.yaml + its code."""
     h = hashlib.sha256()
     d = card.get("_dir")
-    for name in ("card.yaml", "run.py", "run.R"):
+    from .methods import CARD_CODE
+    for name in ("card.yaml", *CARD_CODE):
         f = Path(d) / name if d else None
         if f is not None and f.exists():
-            h.update(f.read_bytes())
-    return {"status": card.get("status"), "version": card.get("version"), "code": h.hexdigest()[:12]}
+            h.update(name.encode() + hashlib.sha256(f.read_bytes()).digest())
+    spec = Path(d) / "verify.yaml" if d else None
+    return {"status": card.get("status"), "version": card.get("version"), "code": h.hexdigest()[:12],
+            "verification": sha256(spec) if spec and spec.is_file() else None}
 
 
 def _peak_rss_mb() -> float:
@@ -426,11 +467,11 @@ def _peak_rss_mb() -> float:
         value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         return value / (1024**2 if sys.platform == "darwin" else 1024)
     except ImportError:
-        import tracemalloc
-        if not tracemalloc.is_tracing():
-            tracemalloc.start()
-            globals()["_OWN_TRACEMALLOC"] = True
-        return tracemalloc.get_traced_memory()[1] / 1024**2
+        try:
+            import psutil
+            return psutil.Process().memory_info().peak_wset / 1024**2
+        except (ImportError, OSError, AttributeError):
+            return 0.0
 
 
 def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str | None:
@@ -440,7 +481,6 @@ def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str
         run["n"] += 1
         ds = dataset_id or _DATASET.get()
         sid = f"s{run['n']:03d}"
-        _peak_rss_mb()
         run.setdefault("pending", {})[sid] = {
             "id": sid, "dataset": ds, "card": card["id"], "slot": card.get("slot"),
             "card_version": card_version(card), "params": params, "after": run["last_step"].get(ds),
@@ -452,6 +492,17 @@ def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str
         return None
 
 
+def expect_table(project, path: Path) -> None:
+    """A card requested a table path. Only register the file after its writer closes."""
+    sid = _STEP.get()
+    if not sid:
+        return
+    run = active(project, start=False)
+    step = (run or {}).get("pending", {}).get(sid)
+    if step is not None:
+        step.setdefault("tables", set()).add(path)
+
+
 def end_step(project, sid: str | None, status: str, note: str = "", shape=None, obj: dict | None = None,
              official: dict | None = None) -> None:
     """Close a step: sweep the files it wrote, write it to steps.jsonl. `official`: the official functions
@@ -461,6 +512,7 @@ def end_step(project, sid: str | None, status: str, note: str = "", shape=None, 
     try:
         run = active(project, start=False)
         st = run["pending"].pop(sid)
+        tables = st.pop("tables", set())
         t0 = st.pop("t0")
         _STEP.set("")
         duration = round(time.perf_counter() - st.pop("tick"), 4)
@@ -481,7 +533,12 @@ def end_step(project, sid: str | None, status: str, note: str = "", shape=None, 
         _append(run["dir"] / "steps.jsonl", st)
         if status == "done":
             run["last_step"][st["dataset"]] = sid
-            sweep(project, since=t0, dataset_id=st["dataset"], step=sid)
+            for path in sorted(tables):
+                if path.is_file() and path.stat().st_mtime >= t0 - 0.05:
+                    record_output(project, path, dataset_id=st["dataset"], step=sid)
+            # Plan runs reconcile all other files once at the dataset boundary.
+            if not tables or not run.get("managed_outputs"):
+                sweep(project, since=t0, dataset_id=st["dataset"], step=sid)
     except Exception as e:  # noqa: BLE001
         _warn(e)
 
@@ -785,6 +842,8 @@ def compare(project, a: str, b: str) -> dict:
             res = "same_data" if fx and fx == fy else "differs"
         elif same_numbers(x.get("fingerprint"), y.get("fingerprint")):
             res = "same_numbers"
+        elif any(o.get("fingerprint") and "row_digest_v2" not in o["fingerprint"] for o in (x, y)):
+            res = "unverified"
         else:
             res = "differs"
         rows.append({"path": path, "kind": x.get("kind"), "result": res})

@@ -15,6 +15,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 CARDS = ROOT / "methods"
+CARD_CODE = ("run.py", "run.R", "official.R")
+CARD_FILES = (*CARD_CODE, "verify.yaml")
 
 SLOTS = {
     "01_qc_preprocessing": "QC, ambient RNA, doublets, normalization",
@@ -325,10 +327,15 @@ def parts_enabled(card: dict, chosen=None) -> list[str]:
 
 
 def get(card_id: str) -> dict:
-    for c in load_cards():
-        if c["id"] == card_id:
-            return c
-    raise KeyError(f"no method card {card_id!r}")
+    if not isinstance(card_id, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", card_id):
+        raise KeyError(f"invalid method card {card_id!r}")
+    folder = _OVERRIDES.get(card_id, CARDS / card_id)
+    if not (folder / "card.yaml").is_file():
+        raise KeyError(f"no method card {card_id!r}")
+    card = _read_card(folder)
+    if card.get("id") != card_id:
+        raise ValueError(f"{folder}: expected method card {card_id!r}")
+    return card
 
 
 def validate(card: dict) -> list[str]:
@@ -481,7 +488,7 @@ def plan_install_spec(plan_doc: dict | None, *, accel: str | None = None) -> dic
         return {"extras": ["sc", "spatial", "multiomics", "paper"], "packages": []}
     extras = {"sc", "paper"}
     packages: list[str] = []
-    cards_by_id = {c["id"]: c for c in load_cards()}
+    from .execution import resolved_steps
     used_cards: set[str] = set()
     for ds in plan_doc.get("datasets") or []:
         rec = ds.get("recipe") or ""
@@ -489,9 +496,7 @@ def plan_install_spec(plan_doc: dict | None, *, accel: str | None = None) -> dic
             extras.add("spatial")
         if rec == "omics_condition" or ds.get("modality") in ("proteomics", "metabolomics"):
             extras.add("multiomics")
-        for st in ds.get("steps") or []:
-            if st.get("card"):
-                used_cards.add(str(st["card"]))
+        used_cards.update(card for _, card, _ in resolved_steps(ds) if card and card != "adhoc")
     for st in ((plan_doc.get("joint") or {}).get("steps") or []):
         if st.get("card"):
             used_cards.add(str(st["card"]))
@@ -503,8 +508,11 @@ def plan_install_spec(plan_doc: dict | None, *, accel: str | None = None) -> dic
         "scipy", "pandas", "numpy", "matplotlib", "pyyaml", "requests", "filelock",
     }
     for cid in sorted(used_cards):
-        card = cards_by_id.get(cid)
-        if not card or card.get("language") == "r":
+        try:
+            card = get(cid)
+        except KeyError:
+            continue
+        if card.get("language") == "r":
             continue
         for raw_pkg in ((card.get("requires") or {}).get("packages") or []):
             pkg = str(raw_pkg).strip()

@@ -27,6 +27,18 @@ python -m bioflow dev doctor      # 工具和环境有没有问题：依赖、�
 
 「做完」只认 `review`：把关、结果质量、图、报告、引用都是它的检查项。agent 只用九个动词（`python -m bioflow` 列出：status、plan、run、decide、review、report、origin、learn、colab）；维护命令在 `python -m bioflow dev`。
 
+## 在计算前查看执行清单
+
+```bash
+python -m bioflow run <课题> --dry-run
+python -m bioflow run <课题> --only <数据集或对比ID> --dry-run --json
+```
+
+预览只读取方案、已有决策和方法卡，不加载分析数据，也不写入运行记录。清单会标明方法来自方案、默认值还是已确认的决策。草稿可以预览，未通过运行检查时命令返回非零状态。指定父数据集会选中它的所有对比，拼错任何一个 ID 都会中止。
+
+运行后可用 `python -m bioflow origin show <课题>` 查看 `execution_audit`。用 `python -m bioflow review <课题> --step run` 检查实际调用，缺失、失败、计划外调用和方法代码不一致都会阻止通过，有明确原因的跳过会给出提示。
+新版运行记录还保存步骤日志的 SHA-256。审查时如果发现日志缺失或内容改变，请从同一次运行恢复原始 `steps.jsonl`，或重新运行受影响的数据集。
+
 ## 东西放在哪
 
 | 位置 | 是什么 |

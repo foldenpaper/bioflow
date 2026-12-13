@@ -22,6 +22,9 @@ from datetime import datetime
 from pathlib import Path
 
 import yaml
+from filelock import FileLock
+
+from .state_files import write_text
 
 LEVELS = ("auto", "notify", "ask")
 FILE = "decisions.yaml"
@@ -61,7 +64,7 @@ def _read(f: Path) -> list[dict]:
 
 
 def _write(f: Path, items: list[dict]) -> None:
-    f.write_text(yaml.safe_dump(items, sort_keys=False, allow_unicode=True, width=100), encoding="utf-8")
+    write_text(f, yaml.safe_dump(items, sort_keys=False, allow_unicode=True, width=100))
 
 
 def load(project) -> list[dict]:
@@ -95,23 +98,24 @@ def record(project, key: str, level: str, title: str, detail: str = "", dataset:
     if level not in LEVELS:
         raise ValueError(f"level must be one of {LEVELS}")
     f = _file_for(project, key)
-    items = _read(f)
-    old = next((d for d in reversed(items) if d.get("key") == key), None)
-    if old is not None and old.get("status") == "resolved":
-        return old  # the user already answered; their answer stands
-    d = {"key": key, "time": _now(), "level": level, "dataset": dataset, "step": step,
-         "title": title, "detail": detail, "options": options or [], "recommended": recommended}
-    if level == "ask":
-        d.update(status="pending", chosen=None, by=None)
-    else:
-        d.update(status="done", chosen=chosen or recommended, by="agent")
-    if old is not None:
-        i = items.index(old)
-        items[i] = d = {**old, **d}
-    else:
-        items.append(d)
-    _write(f, items)
-    return d
+    with FileLock(str(f) + ".lock", timeout=30):
+        items = _read(f)
+        old = next((d for d in reversed(items) if d.get("key") == key), None)
+        if old is not None and old.get("status") == "resolved":
+            return old  # the user already answered; their answer stands
+        d = {"key": key, "time": _now(), "level": level, "dataset": dataset, "step": step,
+             "title": title, "detail": detail, "options": options or [], "recommended": recommended}
+        if level == "ask":
+            d.update(status="pending", chosen=None, by=None)
+        else:
+            d.update(status="done", chosen=chosen or recommended, by="agent")
+        if old is not None:
+            i = items.index(old)
+            items[i] = d = {**old, **d}
+        else:
+            items.append(d)
+        _write(f, items)
+        return d
 
 
 def ask(project, key: str, title: str, options: list[dict], recommended: str, detail: str = "",
@@ -135,30 +139,32 @@ def auto(project, key: str, title: str, detail: str = "", dataset=None, step=Non
 def resolve(project, key: str, chosen: str, by: str = "user", note: str = "") -> dict:
     """The user's answer (notebook click or relayed reply). Also re-decides a notify item."""
     f = _file_for(project, key)
-    items = _read(f)
-    d = next((x for x in reversed(items) if x.get("key") == key), None)
-    if d is None:
-        raise KeyError(key)
-    ids = [o["id"] for o in d.get("options", [])]
-    if ids and chosen not in ids:
-        raise ValueError(f"{chosen!r} is not one of {ids}")
-    d.update(status="resolved", chosen=chosen, by=by, resolved_at=_now())
-    if note:
-        d["note"] = note
-    _write(f, items)
-    return d
+    with FileLock(str(f) + ".lock", timeout=30):
+        items = _read(f)
+        d = next((x for x in reversed(items) if x.get("key") == key), None)
+        if d is None:
+            raise KeyError(key)
+        ids = [o["id"] for o in d.get("options", [])]
+        if ids and chosen not in ids:
+            raise ValueError(f"{chosen!r} is not one of {ids}")
+        d.update(status="resolved", chosen=chosen, by=by, resolved_at=_now())
+        if note:
+            d["note"] = note
+        _write(f, items)
+        return d
 
 
 def reopen(project, key: str) -> dict:
     """Ask again: the user said they fixed it, but the check still finds the problem."""
     f = _file_for(project, key)
-    items = _read(f)
-    d = next((x for x in reversed(items) if x.get("key") == key), None)
-    if d is None:
-        raise KeyError(key)
-    d.update(status="pending", chosen=None, by=None, reopened=_now())
-    _write(f, items)
-    return d
+    with FileLock(str(f) + ".lock", timeout=30):
+        items = _read(f)
+        d = next((x for x in reversed(items) if x.get("key") == key), None)
+        if d is None:
+            raise KeyError(key)
+        d.update(status="pending", chosen=None, by=None, reopened=_now())
+        _write(f, items)
+        return d
 
 
 def pending(project) -> list[dict]:
@@ -174,14 +180,15 @@ def mark_seen(project, keys=None) -> None:
     from .project import program_of
     files = {_path(project)} | ({_path(program_of(project))} if program_of(project) != Path(project) else set())
     for f in files:
-        items = _read(f)
-        if not items:
-            continue
-        own = f == _path(project)
-        for d in items:
-            if d.get("level") == "notify" and (keys is None or d["key"] in keys) and (own or is_shared(d["key"])):
-                d["seen"] = True
-        _write(f, items)
+        with FileLock(str(f) + ".lock", timeout=30):
+            items = _read(f)
+            if not items:
+                continue
+            own = f == _path(project)
+            for d in items:
+                if d.get("level") == "notify" and (keys is None or d["key"] in keys) and (own or is_shared(d["key"])):
+                    d["seen"] = True
+            _write(f, items)
 
 
 def summary_text(project) -> str:

@@ -500,6 +500,25 @@ def fragpipe_columns(columns: list[str]) -> tuple[str, list[str]]:
     ]
 
 
+def _stage_input(source: Path, destination: Path) -> None:
+    """Expose a read-only input under its expected name, even on Windows without symlink rights."""
+    try:
+        destination.symlink_to(source.resolve())
+        return
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+    try:
+        destination.hardlink_to(source)
+    except FileExistsError:
+        raise
+    except OSError:
+        # A temporary directory on a different drive cannot share a hard link.
+        import shutil
+        with source.open("rb") as src, destination.open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+
+
 def read_sample(reader: str, files: list[Path], sample: str, condition: str, obs: dict | None = None):
     """Dispatch on the reader name bioflow.geo assigns; files are local paths."""
     by = {Path(f).name.lower(): Path(f) for f in files}
@@ -572,7 +591,7 @@ def read_sample(reader: str, files: list[Path], sample: str, condition: str, obs
                 for stem in ("barcodes.tsv", "features.tsv", "genes.tsv", "matrix.mtx"):
                     if stem in n:
                         dst = stem.replace("genes", "features") + (".gz" if n.endswith(".gz") else "")
-                        (Path(tmp) / dst).symlink_to(p.resolve())
+                        _stage_input(p, Path(tmp) / dst)
             return read_10x_mtx(Path(tmp), sample, condition, obs)
     if reader == "read_10x_h5":
         return read_10x_h5(next(p for n, p in by.items() if n.endswith(".h5")), sample, condition, obs)
