@@ -1,0 +1,53 @@
+# Resolved constraints for runtime-py312.txt (target: CPython 3.12, universal platform markers).
+# Direct dependencies remain in pyproject.toml; generated from environments/runtime.in via:
+#   uv pip compile --universal --no-annotate --no-header --python-version 3.12 environments/runtime.in
+# Standard installation entrypoint:
+#   python -m pip install -c environments/runtime-py312.txt -e ".[dev]" anndata
+anndata==0.13.5 ; python_full_version < '3.13'
+anndata==0.14.0 ; python_full_version >= '3.13'
+annotated-types==0.8.0
+array-api-compat==1.16.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+colorama==0.4.6 ; sys_platform == 'win32'
+contourpy==1.4.0
+cycler==0.12.1
+donfig==0.8.1.post1
+filelock==4.5.3
+fonttools==4.69.1
+google-crc32c==1.9.1
+h5py==3.16.0
+idna==3.22
+iniconfig==2.3.1
+kiwisolver==1.5.1
+legacy-api-wrap==1.5
+matplotlib==3.11.2
+msgspec==0.23.0
+natsort==8.4.0
+numcodecs==0.17.1
+numpy==2.5.5
+packaging==26.4
+pandas==2.3.3
+pillow==13.0.0
+pluggy==1.7.0
+psutil==7.2.2 ; sys_platform == 'win32'
+pydantic==2.14.4
+pydantic-core==2.50.5
+pydantic-settings==2.16.4
+pygments==2.21.0
+pyparsing==3.3.3
+pytest==9.2.0
+python-dateutil==4.0.0
+python-dotenv==1.2.4
+pytz==2026.6
+pyyaml==6.0.4
+requests==2.34.2
+ruff==0.17.7
+scipy==1.18.1
+scverse-misc==0.1.10
+session-info2==0.4.2
+typing-extensions==4.16.0
+typing-inspection==0.4.5
+tzdata==2026.6
+urllib3==2.8.0
+zarr==3.4.2
