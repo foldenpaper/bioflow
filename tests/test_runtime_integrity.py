@@ -176,10 +176,27 @@ def test_managed_table_records_step_without_global_scan(tmp_path, monkeypatch):
     try:
         sid = provenance.begin_step(root, {"id": "example"}, "D", {})
         with project.output_group("D"):
-            project.table_path(root, "scores").write_text("score\\n2\\n", encoding="utf-8")
+            project.table_path(root, "scores").write_text("score\n2\n", encoding="utf-8")
         provenance.end_step(root, sid, "done")
     finally:
         provenance.finish_run(root)
     assert not scans
     output, = provenance.load_run(root, run)["outputs"]
     assert output["step"] == sid and output["path"] == "results/tables/D/scores.csv"
+
+
+def test_corrupt_snapshot_is_a_cache_miss(tmp_path):
+    ad = pytest.importorskip("anndata")
+    root = project.init_project("corrupt", tmp_path)
+    data = ad.AnnData(np.ones((1, 1), dtype=np.float32))
+    saved = shared.store(root, "D", "annotated", "test", data, {})
+    saved.write_bytes(b"incomplete")
+    assert shared.restore(root, "D", "annotated", "test") is None
+
+
+def test_concurrent_decisions_keep_all_updates(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from bioflow import decisions
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(lambda i: decisions.auto(tmp_path, str(i), "example"), range(8)))
+    assert {item["key"] for item in decisions.load(tmp_path)} == {str(i) for i in range(8)}

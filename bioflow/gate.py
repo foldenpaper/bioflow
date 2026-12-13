@@ -21,7 +21,6 @@ open. `python -m bioflow gate <project>` re-checks from the files without re-run
 from __future__ import annotations
 
 import json
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -393,13 +392,8 @@ def write(project, ds, issues, summary=None) -> Path:
     data = {"dataset": ds, "time": _now(), "status": status_of(issues), "issues": issues,
             "summary": {k: summary[k] for k in SLIM if summary and k in summary}}
     payload = json.dumps(data, indent=2, ensure_ascii=False, default=str)
-    with tempfile.NamedTemporaryFile("w", dir=f.parent, encoding="utf-8", delete=False) as stream:
-        tmp = Path(stream.name)
-        stream.write(payload)
-    try:
-        tmp.replace(f)
-    finally:
-        tmp.unlink(missing_ok=True)
+    from .state_files import write_text
+    write_text(f, payload)
     return f
 
 

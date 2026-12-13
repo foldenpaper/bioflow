@@ -26,6 +26,7 @@ from pathlib import Path
 
 from . import notebook as nb
 from .project import program_of, topic_id
+from .state_files import write_text
 
 PREFIX_STEPS = ("00", "01", "02", "03", "06")  # progress rows the shared prefix fills
 STAGE_SLOTS = {
@@ -106,14 +107,21 @@ def store(
                     continue
                 if r.get("dataset") == ds and str(r.get("slot", ""))[:2] in allowed_steps:
                     params.append(r)
-        old = json.loads(meta_f.read_text(encoding="utf-8")) if meta_f.exists() else {}
-        meta_f.write_text(json.dumps({
+        try:
+            old = json.loads(meta_f.read_text(encoding="utf-8")) if meta_f.exists() else {}
+        except ValueError:
+            old = {}
+        if not isinstance(old, dict):
+            old = {}
+        from .provenance import sha256
+        write_text(meta_f, json.dumps({
+            "sha256": sha256(h5),
             "dataset": ds, "stage": stage, "sig": sig, "producer": topic_id(project), "time": nb.now(),
             "n_obs": int(adata.n_obs), "n_vars": int(adata.n_vars), "settings": settings,
             "rows": rows, "run_params": params[-20:], "tables": tables, "plot_data": plot,
             "used_by": sorted(set(old.get("used_by", [])) | {topic_id(project)}),
             "provenance": _prov_snapshot(project, ds, tables, plot),
-        }, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+        }, ensure_ascii=False, indent=2, default=str))
         return h5
     except Exception as e:  # noqa: BLE001
         print(f"[bioflow.shared] shared copy not written for {ds}: {e}")
@@ -141,8 +149,19 @@ def restore(project, ds: str, stage: str, sig: str, *, base_dir: Path | None = N
 
     from . import decisions
 
-    meta = json.loads(meta_f.read_text(encoding="utf-8"))
-    adata = ad.read_h5ad(h5)
+    from .provenance import sha256
+    try:
+        meta = json.loads(meta_f.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict) or meta.get("sig") != sig or meta.get("dataset") != ds:
+            return None
+        if meta.get("sha256") != sha256(h5):
+            return None
+        for group in ("tables", "plot_data"):
+            if any(not (snap / group / rel).is_file() for rel in meta.get(group, [])):
+                return None
+        adata = ad.read_h5ad(h5)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
     _copy_tree(snap / "tables", project / "results" / "tables" / ds)
     _copy_tree(snap / "plot_data", project / "results" / "figures" / "plot_data" / ds)
     me = topic_id(project)
@@ -170,7 +189,7 @@ def restore(project, ds: str, stage: str, sig: str, *, base_dir: Path | None = N
     provenance.import_dataset(project, ds, meta.get("provenance") or {}, src, sig)
     meta["used_by"] = sorted(set(meta.get("used_by", [])) | {me})
     meta["last_used"] = nb.now()
-    meta_f.write_text(json.dumps(meta, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    write_text(meta_f, json.dumps(meta, ensure_ascii=False, indent=2, default=str))
     if stage.startswith("checkpoints/"):
         short_stage = stage.rsplit("/", 1)[-1]
         decisions.auto(
