@@ -316,7 +316,8 @@ def check_claims(project, claims: str, since: float | None = None, commands: lis
     # 2. "I ran it" with nothing on record
     if since is not None and RAN.search(text):
         runs = _runs_since(project, since)
-        cmds = [c for c in (commands or []) if EXEC_CMD.search(c)]
+        cmds = [c for c in (commands or []) if EXEC_CMD.search(c)
+                and not re.search(r"(?:^|\s)--(?:dry-run|probe)(?:\s|$)", c)]
         if not runs and not cmds:
             m = RAN.search(text)
             out.append(_item("claims", "block", f"回答说「{m.group(0)}」，但这次对话没有任何运行记录（没有执行过命令，"

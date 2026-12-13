@@ -589,12 +589,23 @@ def main(argv=None):
             print("to fill before approval:\n" + "\n".join("- " + b for b in bad))
         return
     if args.cmd == "run":
-        from . import plan as pl, recipes
+        from . import plan as pl
+        if args.json and not args.dry_run:
+            sys.exit("run --json requires --dry-run")
+        if args.dry_run:
+            from . import execution
+            prepared = execution.prepare(pl.load(args.project), args.project, only=args.only, force=args.force)
+            if args.json:
+                print(json.dumps(prepared.preview(), indent=2, ensure_ascii=False, default=str))
+            else:
+                print(execution.format_preview(prepared))
+            sys.exit(1 if prepared.problems else 0)
         if args.probe:
             from . import probe
             res = probe.probe_plan(pl.load(args.project), args.project)
             print(probe.format_text(res))
             sys.exit(1 if res["status"] == "block" else 0)
+        from . import recipes
         res = recipes.run_plan(args.project, pl.load(args.project), args.data, args.only,
                                args.quick, args.force,
                                checkpoint=args.checkpoint, resume=args.resume)

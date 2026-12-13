@@ -22,7 +22,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import decisions, gate, io, methods, notebook as nb, rules, shared
+from . import decisions, execution, gate, io, methods, notebook as nb, shared
+from .execution import card_for as _card, design_choice as _design_choice
 from .decisions import DecisionPending
 from .figures import layout, save_figure, save_plot_data
 from .project import output_group
@@ -90,10 +91,6 @@ def user_excluded(project, ds: str, parent: str | None = None) -> set:
         and dec["key"].split(":")[1] in ("sample", "qc")
         and dec.get("chosen") == "exclude"
     }
-
-
-def _card(d: dict, step: str, legacy=None):
-    return rules.card_for(d.get("steps"), step, legacy)
 
 
 def qc_decisions(project, ds: str, max_loss: float = 0.3) -> None:
@@ -209,18 +206,10 @@ def _stage_inputs(project, d: dict, ctx: dict, design=None):
 
     settings = prefix_settings(project, d, ctx, design)
     params = d.get("params") or {}
-    explicit = settings.pop("steps")
+    settings.pop("steps")
     hashes = settings.pop("adhoc_sha", {})
     settings.pop("params")
     settings.pop("design")
-    defaults = {
-        "qc": "qc_mad_filtering",
-        "doublets": "doublet_scrublet" if params.get("doublets", True) else None,
-        "normalize": "normalize_hvg_pca",
-        "integration": "harmony_integration" if design == "integrate" or params.get("integrate") == "harmony" else None,
-        "annotation": "leiden_marker_annotation",
-        "domains": "leiden_marker_annotation",
-    }
     spatial = d["recipe"] == "spatial_condition"
     slots = [("loaded", None), ("qc", "qc")]
     if not spatial:
@@ -228,12 +217,10 @@ def _stage_inputs(project, d: dict, ctx: dict, design=None):
     slots.append(("normalized", "normalize"))
     if not spatial:
         slots.append(("integrated", "integration"))
-    slots.append(("annotated", "domains" if spatial and "domains" in explicit else "annotation"))
+    slots.append(("annotated", execution.domain_step(d) if spatial else "annotation"))
     stages = []
     for stage, slot in slots:
-        card = _card(d, slot, defaults.get(slot)) if slot else None
-        if stage == "integrated" and design == "integrate" and not explicit.get("integration") and not spatial:
-            card = card or "harmony_integration"
+        card = _card(d, slot, design) if slot else None
         code = hashes.get(slot) if card == "adhoc" else provenance.card_version(methods.get(card)) if card else None
         param = params.get("domains" if spatial and stage == "annotated" else slot)
         m_hash = (
@@ -276,13 +263,6 @@ def _shared_start(project, d: dict, ctx: dict, design=None):
     if ctx.get("checkpoint") and not ctx.get("resume"):
         return None, sig, settings
     return shared.restore(project, d["id"], "annotated", sig), sig, settings
-
-
-def _design_choice(project, ds: str, parent: str | None = None) -> str | None:
-    d = decisions.find(project, f"{ds}:batch_confounded") or (
-        decisions.find(project, f"{parent}:batch_confounded") if parent else None
-    )
-    return d.get("chosen") if d and d.get("status") == "resolved" else None
 
 
 def run_step_card(project, d: dict, step: str, card_id: str | None, adata, dataset: str, **params):
@@ -434,12 +414,12 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
     seed = ctx.get("seed", 0)
     cp = _checkpoint_runner(project, d, ctx, design)
     adata = _stage(cp, "loaded", lambda: load_dataset(project, d, ctx["data_dir"], ctx.get("quick", False), seed))
-    qc_card = _card(d, "qc", "qc_mad_filtering")
+    qc_card = _card(d, "qc")
     if qc_card:
         adata = _stage(cp, "qc", lambda: run_step_card(project, d, "qc", qc_card, adata, ds, **(p.get("qc") or {})))
     if not cp or "qc" not in cp.skip:
         qc_decisions(project, ds)
-    dbl_card = _card(d, "doublets", "doublet_scrublet" if p.get("doublets", True) else None)
+    dbl_card = _card(d, "doublets")
     if dbl_card:
         try:
             dbl_p = p.get("doublets") if isinstance(p.get("doublets"), dict) else {}
@@ -450,15 +430,13 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
             _step(project, ds, "01", "failed", dbl_card, f"skipped: {e}")
             decisions.notify(project, f"{ds}:doublets:failed", "Doublet detection failed, run went on",
                              str(e)[:200], dataset=ds, step="01")
-    norm_card = _card(d, "normalize", "normalize_hvg_pca")
+    norm_card = _card(d, "normalize")
     if norm_card:
         norm_kw = dict(p.get("normalize") or {})
         if norm_card != "adhoc":
             norm_kw["seed"] = seed
         adata = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, adata, ds, **norm_kw))
-    integ = _card(d, "integration", "harmony_integration" if p.get("integrate") == "harmony" else None)
-    if design == "integrate":
-        integ = integ or "harmony_integration"
+    integ = _card(d, "integration", design)
     if integ:
         int_kw = dict(p.get("integration") or {}) if isinstance(p.get("integration"), dict) else {}
         if integ != "adhoc":
@@ -469,7 +447,7 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
             ann.setdefault("use_rep", "X_pca_harmony" if integ == "harmony_integration" else "X_scVI")
     elif not cp or "integrated" not in cp.skip:
         _step(project, ds, "02", "skip", "", "no integration (see plan steps)")
-    ann_card = _card(d, "annotation", "leiden_marker_annotation")
+    ann_card = _card(d, "annotation")
     ann_kw = dict(ann)
     if ann_card != "adhoc":
         ann_kw["seed"] = seed
@@ -486,7 +464,7 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
         comp["fraction"] = comp["n_cells"] / comp.groupby("sample", observed=True)["n_cells"].transform("sum")
         comp.to_csv(_tables(project, ds) / "composition.csv", index=False)
 
-    de_card = _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None)
+    de_card = _card(d, "de")
     if de_card == "adhoc":
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
@@ -598,19 +576,19 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
             t0 = time.time() - 1
             cp = _checkpoint_runner(project, d, ctx)
             st = _stage(cp, "loaded", lambda: load_dataset(project, d, ctx["data_dir"], False, seed))
-            qc_card = _card(d, "qc", "qc_mad_filtering")
+            qc_card = _card(d, "qc")
             if qc_card:
                 st = _stage(cp, "qc", lambda: run_step_card(project, d, "qc", qc_card, st, ds, **(p.get("qc") or {})))
             if not cp or "qc" not in cp.skip:
                 qc_decisions(project, ds)
-            norm_card = _card(d, "normalize", "normalize_hvg_pca")
+            norm_card = _card(d, "normalize")
             if norm_card:
                 nkw = dict(p.get("normalize") or {})
                 if norm_card != "adhoc":
                     nkw["seed"] = seed
                 st = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, st, ds, **nkw))
-            dom_step = "domains" if any(s.get("step") == "domains" for s in d.get("steps") or []) else "annotation"
-            dom_card = _card(d, dom_step, "leiden_marker_annotation")
+            dom_step = execution.domain_step(d)
+            dom_card = _card(d, dom_step)
             dkw = dict(dom)
             if dom_card != "adhoc":
                 dkw.update(key="domain", seed=seed)
@@ -618,7 +596,7 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
             if sig:
                 shared.store(project, ds, "annotated", sig, st, settings, since=t0)
         n_perms = (p.get("stats") or {}).get("n_perms", 100)
-        stats_card = _card(d, "stats", "squidpy_spatial_stats")
+        stats_card = _card(d, "stats")
         if stats_card:
             skw = dict(p.get("stats") or {})
             if stats_card != "adhoc":
@@ -657,7 +635,7 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
                                               .mean().round(4).unstack().to_dict())
         _step(project, ds, "06", "done", "gradient tertiles",
               f"zone = per-section tertile of {g['high']} − {g['low']} score")
-    de_card = _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None)
+    de_card = _card(d, "de")
     if de_card:
         st = methods.run(de_card, st, project, dataset=ds, group_key=group_key,
                          treated=c["treated"], reference=c["reference"],
@@ -790,10 +768,10 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
              checkpoint: bool = False, resume: bool = False) -> dict:
     """Execute every dataset block of an approved plan; sc blocks first (spatial may use them)."""
     from . import provenance
-    from .plan import check, contrast_blocks
     from .project import write_manifest
 
-    problems = [x for x in check(plan, project) if not (force and "approved" in x)]
+    prepared = execution.prepare(plan, project, only=only, force=force)
+    problems = prepared.problems
     if problems:
         raise ValueError("plan not runnable:\n- " + "\n- ".join(problems))
     project = Path(project)
@@ -803,12 +781,12 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     ctx = {"checkpoint": checkpoint, "resume": resume, "seed": plan.get("seed", 0), "data_dir": data_dir,
            "quick": quick, "share": plan.get("share", True)}  # share: false = never store or reuse processed objects
     t0 = time.time()
-    blocks = sorted(contrast_blocks(plan), key=lambda d: d["recipe"] != "sc_condition")
-    from .execution import execution_blocks, manifest
-    blocks = execution_blocks(blocks, only)
-    execution = manifest(blocks, plan.get("joint") if not only else None)
+    blocks = prepared.blocks
+    for warning in prepared.warnings:
+        print(f"[plan] {warning}")
     rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,
-                               extra={"execution": execution, "quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
+                               extra={"execution": prepared.execution, "execution_warnings": prepared.warnings,
+                                      "quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
     try:
         from .figures import project_style, use_style
         with use_style(project_style(project)):  # `bioflow report fig style` picks the colour preset
