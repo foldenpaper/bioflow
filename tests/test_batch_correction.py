@@ -34,6 +34,20 @@ def test_batch_correction_refuses_confounded_design():
         methods.run("bulk_batch_correction", a, None)
 
 
+def test_batch_correction_refuses_block_confounded_and_single_sample_batch():
+    from bioflow import refdata, toydata
+    a = methods.run("bulk_qc_filter", refdata.make_three_group(n_per_group=4, n_background=150), None)
+    conds = a.obs["condition"].astype(str).tolist()
+    u = list(dict.fromkeys(conds))
+    a.obs["batch"] = [("B3" if c == u[2] else f"B{1 + (i % 2)}") for i, c in enumerate(conds)]
+    with pytest.raises(ValueError, match="confounded"):
+        methods.run("bulk_batch_correction", a, None)
+    b = methods.run("bulk_qc_filter", toydata.make_bulk(n_per_group=3, n_background=150), None)
+    b.obs["batch"] = ["B1"] * (b.n_obs - 1) + ["B_single"]
+    with pytest.raises(ValueError, match="at least 2 samples per batch"):
+        methods.run("bulk_batch_correction", b, None)
+
+
 def test_batch_figure(tmp_path):
     _need()
     from bioflow import recipes_bulk, refdata

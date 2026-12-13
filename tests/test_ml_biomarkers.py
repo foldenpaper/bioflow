@@ -50,3 +50,27 @@ def test_ml_figure(tmp_path):
     methods.run("bulk_ml_biomarkers", a, proj, dataset="toy", genes=a.uns["_ref_genes"])
     out = recipes_bulk.bulk_ml_figure(proj, "toy")
     assert out.with_suffix(".png").exists()
+
+
+def test_ml_svm_rfe_and_two_gene_edge_case():
+    _need(("caret", "kernlab", "pROC"))
+    from bioflow import refdata
+    a = refdata.ml_toy()
+    out = methods.run("bulk_ml_biomarkers", a, None, genes=["G01", "G02"],
+                      parts={"lasso": False, "rf": False, "svm_rfe": True, "roc": True}, nfolds=5)
+    assert set(out.uns["ml_selected"]["method"]) == {"svm_rfe"}
+    assert len(out.uns["ml_biomarkers"]["consensus"]) >= 1
+
+
+def test_ml_candidates_from_dict_de_table():
+    _need(("glmnet",))
+    import pandas as pd
+    from bioflow import refdata
+    a = refdata.ml_toy()
+    a.uns["bulk_de"] = {
+        "B_vs_A": pd.DataFrame({"gene": ["G01", "G02", "G03"], "padj": [1e-4, 1e-3, 1e-2],
+                                "log2FoldChange": [2.0, 1.8, -1.5]})
+    }
+    out = methods.run("bulk_ml_biomarkers", a, None,
+                      parts={"lasso": True, "rf": False, "roc": False})
+    assert out.uns["ml_biomarkers"]["n_candidates"] == 3

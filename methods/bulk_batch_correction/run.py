@@ -34,10 +34,25 @@ def run(adata, project=None, **params):
     batch, cond = adata.obs[bk].astype(str), adata.obs[ck].astype(str)
     if batch.nunique() < 2:
         raise ValueError(f"obs['{bk}'] has one level: nothing to correct")
+    if "combat_seq" in on and (batch.value_counts() < 2).any():
+        single = list(batch.value_counts()[lambda s: s < 2].index)
+        raise ValueError(f"ComBat-seq requires at least 2 samples per batch; single-sample batches: {single}")
     tab = pd.crosstab(batch, cond)
-    if ((tab > 0).sum(axis=1) == 1).all() or ((tab > 0).sum(axis=0) == 1).all():
-        raise ValueError(f"batch and condition are confounded (each batch holds one condition): no method can "
-                         f"separate them\n{tab}")
+    seen_b, seen_c = {tab.index[0]}, set()
+    queue = [tab.index[0]]
+    while queue:
+        b0 = queue.pop()
+        for c0 in tab.columns[tab.loc[b0] > 0]:
+            if c0 not in seen_c:
+                seen_c.add(c0)
+                for b1 in tab.index[tab[c0] > 0]:
+                    if b1 not in seen_b:
+                        seen_b.add(b1)
+                        queue.append(b1)
+    disconnected = len(seen_b) < tab.shape[0] or (cond.nunique() > 1 and len(seen_c) < tab.shape[1])
+    if ((tab > 0).sum(axis=1) == 1).all() or ((tab > 0).sum(axis=0) == 1).all() or disconnected:
+        raise ValueError(f"batch and condition are confounded (each batch or block holds distinct conditions): "
+                         f"no method can separate them\n{tab}")
     if "vst" not in adata.layers:
         raise ValueError("layers['vst'] missing (run bulk_qc_filter first)")
     genes, samples = adata.var_names.astype(str), adata.obs_names.astype(str)
@@ -64,9 +79,10 @@ def run(adata, project=None, **params):
         if "counts" not in adata.layers:
             raise ValueError("layers['counts'] (raw counts) missing: ComBat-seq corrects counts")
         inp["counts"] = rcall.matrix(_dense(adata.layers["counts"]).T, genes, samples, dense=True)
+    max_vp = int(p["max_genes_varpart"]) if p["max_genes_varpart"] is not None else None
     res = rcall.call(card, inp, {"parts": on, "keep_condition": bool(p["keep_condition"]), "shrink": bool(p["shrink"]),
                                  "random": rand, "fixed": fixed, "levels": levels, "ntop": int(p["ntop"]),
-                                 "n_cpus": int(p["n_cpus"] or default_n_cpus())})
+                                 "max_genes_varpart": max_vp, "n_cpus": int(p["n_cpus"] or default_n_cpus())})
     tb = res["tables"]
     out = {}
     if "counts_corrected" in tb:

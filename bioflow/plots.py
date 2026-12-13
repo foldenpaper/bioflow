@@ -2354,17 +2354,20 @@ def lasso_path(project, data, selected=(), lam=None, ax=None, name=None, title=N
     ends = []
     for g, d in df.groupby("gene", sort=False):
         d = d.sort_values("lambda")
-        x = np.log(d["lambda"].to_numpy(dtype=float))
+        lams = d["lambda"].to_numpy(dtype=float)
+        x = np.log(lams)
+        coefs = d["coef"].to_numpy(dtype=float)
         on = str(g) in pal
-        ax.plot(x, d["coef"], lw=ln["data_line_pt"] if on else ln["min_width_pt"], color=pal.get(str(g), na),
+        ax.plot(x, coefs, lw=ln["data_line_pt"] if on else ln["min_width_pt"], color=pal.get(str(g), na),
                 zorder=3 if on else 1)
-        if on:
-            ends.append((x[0], float(d["coef"].iloc[0]), str(g)))
+        if on and len(x):
+            at = int(np.argmin(np.abs(lams - lam))) if lam is not None and lam > 0 else 0
+            ends.append((x[0], float(coefs[0]), str(g), abs(float(coefs[at]))))
     if lam is not None:
         ax.axvline(np.log(lam), lw=ln["reference_line_pt"], ls=(0, (3, 2)), color=ln["reference_line_color"])
     ax.axhline(0, lw=ln["min_width_pt"], color=ln["reference_line_color"])
-    ends = sorted(ends, key=lambda e: -abs(e[1]))[:label_top]
-    _place_labels(ax, [(a, b, gene_label(g)) for a, b, g in ends], lock()["fonts"]["size_pt"]["annotation"])
+    ends = sorted(ends, key=lambda e: -e[3])[:label_top]
+    _place_labels(ax, [(a, b, gene_label(g)) for a, b, g, _ in ends], lock()["fonts"]["size_pt"]["annotation"])
     ax.set_xlabel("log(λ)")
     ax.set_ylabel("Coefficient")
     if title:
@@ -2481,7 +2484,7 @@ def risk_plot(project, data, cutoff=None, ax=None, name=None, title=None):
 def timeroc_curves(project, curves, aucs, ax=None, name=None, title=None, unit=""):
     """timeROC curves, one per evaluation time, legend 'time: AUC (95% CI)'."""
     c = load_plot_data(project, curves)
-    t = load_plot_data(project, aucs)
+    t = load_plot_data(project, aucs).dropna(subset=["auc"])
     labels = [f"t = {v:g}{unit}" for v in t["time"]]
     pal = palette_lock(project, "eval_time", labels)
     fig, ax, own = _start(ax, "single", 55)
@@ -2509,6 +2512,7 @@ def nomogram(project, points, total, ax=None, name=None, title=None):
     fs = lock()["fonts"]["size_pt"]["annotation"]
     lw = lock()["lines"]["min_width_pt"]
     col = lock()["lines"]["reference_line_color"]
+    edge = plt.rcParams["axes.edgecolor"]
     rows = [("Points", np.linspace(0, 100, 11), [f"{v:g}" for v in np.linspace(0, 100, 11)], 100.0)]
     for v, d in P.groupby("variable", sort=False):
         rows.append((str(v), d["points"].to_numpy(dtype=float), [str(x) for x in d["value"]], 100.0))
@@ -2521,8 +2525,8 @@ def nomogram(project, points, total, ax=None, name=None, title=None):
         y = -i
         xs = pos / scale * 100.0
         if len(xs):
-            ax.hlines(y, xs.min(), xs.max(), color="black", lw=lw)
-            ax.vlines(xs, y, y + 0.15, color="black", lw=lw)
+            ax.hlines(y, xs.min(), xs.max(), color=edge, lw=lw)
+            ax.vlines(xs, y, y + 0.15, color=edge, lw=lw)
             last = None
             for x_, t_ in sorted(zip(xs, ticks)):   # skip a label that would touch the previous one
                 if last is None or x_ - last >= 1.2 * max(len(t_), 2):
@@ -2531,7 +2535,7 @@ def nomogram(project, points, total, ax=None, name=None, title=None):
         ax.text(-3, y, lab, ha="right", va="center")
         if lab == "Total points":
             ax.axhline(y + 0.55, color=col, lw=lw, ls=(0, (3, 2)))
-    ax.set_xlim(-2, 104)
+    ax.set_xlim(-22 if own else -2, 104)
     ax.set_ylim(-len(rows) + 0.5, 0.8)
     ax.axis("off")
     if title:

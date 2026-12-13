@@ -20,7 +20,7 @@ DEFAULTS = dict(
 SELECTORS = ("lasso", "rf", "svm_rfe")
 
 
-def _candidates(adata, p) -> list[str]:
+def _candidates(adata, p, treated: str | None = None, reference: str | None = None) -> list[str]:
     if p["genes"]:
         genes = [str(g) for g in p["genes"]]
         missing = [g for g in genes if g not in set(adata.var_names.astype(str))]
@@ -28,7 +28,10 @@ def _candidates(adata, p) -> list[str]:
             raise ValueError(f"genes not in the data: {missing[:5]}")
         return genes
     de = adata.uns.get("bulk_de")
-    if de is None:
+    if isinstance(de, dict):
+        key = f"{treated}_vs_{reference}"
+        de = de.get(key) if key in de else (next(iter(de.values())) if len(de) == 1 else None)
+    if not isinstance(de, pd.DataFrame):
         raise ValueError("give genes=[...] or run a DE card first (uns['bulk_de'])")
     de = de.dropna(subset=["padj"])
     de = de[(de["padj"] < float(p["padj_cut"])) & (de["log2FoldChange"].abs() >= float(p["lfc_cut"]))]
@@ -61,7 +64,7 @@ def run(adata, project=None, **params):
     if min(n.get(treated, 0), n.get(reference, 0)) < int(p["min_per_group"]):
         raise ValueError(f"needs at least {p['min_per_group']} samples per group for cross-validated selection; "
                          f"got {dict(n)}")
-    genes = _candidates(a, p)
+    genes = _candidates(a, p, treated=treated, reference=reference)
     if len(genes) < 2:
         raise ValueError(f"only {len(genes)} candidate genes")
     if p["layer"] in a.layers:

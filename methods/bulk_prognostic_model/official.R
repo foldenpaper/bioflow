@@ -28,6 +28,11 @@ main <- function(inp, params) {
     used <- c(used, "glmnet")
   }
   if (is.null(risk)) stop("no risk score: turn on lasso_cox or give score_col")
+  if (any(!is.finite(risk))) stop("risk score contains non-finite values")
+  if (stats::sd(risk) == 0 && any(c("timeroc", "nomogram") %in% parts)) {
+    stop("risk score is constant (LASSO-Cox selected 0 genes at ", params$lambda,
+         "); try lambda_ = 'lambda.min' or check candidate genes")
+  }
   cut <- if (is.null(params$cutoff)) stats::median(risk) else params$cutoff
   grp <- factor(ifelse(risk > cut, "High risk", "Low risk"), levels = c("Low risk", "High risk"))
   out$risk <- data.frame(sample = rownames(s), time = tt, event = ee, risk_score = risk,
@@ -51,18 +56,24 @@ main <- function(inp, params) {
     suppressPackageStartupMessages(library(timeROC))
     roc <- timeROC(T = tt, delta = ee, marker = risk, cause = 1, weighting = "marginal", times = times, iid = TRUE)
     ci <- confint(roc, level = 0.95)$CI_AUC / 100
-    out$timeroc <- data.frame(time = times, auc = unname(roc$AUC), ci_low = ci[, 1], ci_high = ci[, 2])
+    ci_low <- rep(NA_real_, length(times)); ci_high <- rep(NA_real_, length(times))
+    ok_idx <- which(!is.na(roc$AUC))
+    if (length(ok_idx) && !is.null(ci) && nrow(ci) == length(ok_idx)) {
+      ci_low[ok_idx] <- ci[, 1]; ci_high[ok_idx] <- ci[, 2]
+    }
+    out$timeroc <- data.frame(time = times, auc = unname(roc$AUC), ci_low = ci_low, ci_high = ci_high)
     out$timeroc_curves <- do.call(rbind, lapply(seq_along(times), function(i)
       data.frame(time = times[i], fpr = roc$FP[, i], tpr = roc$TP[, i])))
     used <- c(used, "timeROC")
   }
   if ("nomogram" %in% parts) {
     suppressPackageStartupMessages(library(rms))
-    d <- data.frame(time = tt, event = ee, risk_score = risk)
+    d <- data.frame(time = tt, event = ee, risk_score = risk, check.names = FALSE)
     cov <- inp$covariates
     if (!is.null(cov)) d <- cbind(d, cov)
     dd <- datadist(d); options(datadist = dd); assign("dd", dd, envir = .GlobalEnv)
-    fml <- as.formula(paste("Surv(time, event) ~", paste(setdiff(colnames(d), c("time", "event")), collapse = " + ")))
+    bt <- function(v) ifelse(make.names(v) == v, v, paste0("`", gsub("`", "", v, fixed = TRUE), "`"))
+    fml <- as.formula(paste("Surv(time, event) ~", paste(bt(setdiff(colnames(d), c("time", "event"))), collapse = " + ")))
     f <- cph(fml, data = d, x = TRUE, y = TRUE, surv = TRUE, time.inc = times[1])
     surv <- Survival(f)
     funs <- lapply(times, function(u) { force(u); function(lp) surv(u, lp) })
@@ -72,7 +83,7 @@ main <- function(inp, params) {
     vars <- vars[vapply(vars, function(v) is.list(nom[[v]]) && !is.null(nom[[v]]$points), logical(1))]
     out$nomogram_points <- do.call(rbind, lapply(vars, function(v)
       data.frame(variable = v, value = as.character(nom[[v]][[1]]), points = nom[[v]]$points)))
-    fl <- paste0("S(", times, ")")
+    fl <- Filter(function(k) !is.null(nom[[k]]) && length(nom[[k]]$x) > 0, paste0("S(", times, ")"))
     out$nomogram_total <- do.call(rbind, c(
       list(data.frame(axis = "Total points", points = nom$total.points$x, value = nom$total.points$x)),
       lapply(fl, function(k) data.frame(axis = k, points = nom[[k]]$x, value = nom[[k]]$x.real))))

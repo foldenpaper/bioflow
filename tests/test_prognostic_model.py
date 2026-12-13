@@ -63,3 +63,24 @@ def test_survival_figure(tmp_path):
     methods.run("survival_cox_km", a, proj, dataset="lung", time_col="time", event_col="event", group_col="sex",
                 features=["age", "ph.karno"])
     assert recipes_bulk.bulk_survival_figure(proj, "lung").with_suffix(".png").exists()
+
+
+def test_prognostic_constant_risk_and_out_of_range_time_and_hyphen_covariate():
+    _need(("glmnet", "survival", "timeROC", "rms"))
+    import numpy as np
+    from bioflow import refdata
+    a = refdata.pm_toy()
+    a.obs["const_score"] = 0.0
+    with pytest.raises(RuntimeError, match="constant"):
+        methods.run("bulk_prognostic_model", a, None, score_col="const_score",
+                    parts={"lasso_cox": False, "timeroc": False, "nomogram": True})
+    a.obs["PD-L1"] = a.obs["age"].to_numpy()
+    out = methods.run("bulk_prognostic_model", a, None, genes=a.uns["_ref_genes"][:6],
+                      covariates=["PD-L1"], times=[1.0, 99999.0], cal_b=10,
+                      parts={"lasso_cox": True, "timeroc": True, "nomogram": False})
+    roc = out.uns["pm_timeroc"]
+    assert len(roc) == 2 and np.isnan(roc["auc"].iloc[1])
+    out2 = methods.run("bulk_prognostic_model", a, None, genes=a.uns["_ref_genes"][:6],
+                       covariates=["PD-L1"], times=[2.0, 5.0], cal_b=10,
+                       parts={"lasso_cox": True, "timeroc": False, "nomogram": True})
+    assert "PD-L1" in set(out2.uns["pm_nomogram_points"]["variable"])

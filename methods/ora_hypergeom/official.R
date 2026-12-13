@@ -46,6 +46,12 @@ main <- function(inp, params) {
     }
     if (is.null(e)) next
     r <- as.data.frame(e)
+    # clusterProfiler >= 4.20 / DOSE >= 4.6 lists Count-0 sets at cutoff 1; drop them and redo BH over hit sets
+    # (never on part == "go", where go_cutoff < 1 and simplify() already filtered the tested terms).
+    if (part != "go" && "Count" %in% names(r) && any(r$Count == 0)) {
+      r <- r[r$Count > 0, , drop = FALSE]
+      if (nrow(r)) r$p.adjust <- stats::p.adjust(r$pvalue, method = "BH")
+    }
     if (!nrow(r)) next
     r$direction <- dir
     out[[dir]] <- r

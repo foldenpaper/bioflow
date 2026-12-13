@@ -68,12 +68,18 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
         return {"id": ds, "dropped": True}
     qc_card = card_for(d, "qc")
+    bc_card = card_for(d, "batch_correction")
 
     def prepare():
         a = load_bulk(project, d, ctx["data_dir"], ctx.get("quick", False), seed)
         if qc_card:
             a = run_step_card(project, d, "qc", qc_card, a, ds, **(p.get("qc") or {}))
         qc_flags(project, ds, a)
+        if bc_card:
+            bkw = dict(p.get("batch_correction") or {})
+            if bc_card != "adhoc":
+                bkw.setdefault("condition_key", cond_key)
+            a = run_step_card(project, d, "batch_correction", bc_card, a, ds, **bkw)
         return a
 
     a = contrast_prefix(project, d, ctx, prepare)
@@ -100,7 +106,13 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
                "contrast": c, "de_card": de_card, "design": a.uns.get("de_design")}
     if de is not None:
         summary["de"] = _de_counts({"all": de})["all"]
-    ran_built = [s["step"] for s in d.get("steps") or [] if s.get("card") == "adhoc" and s.get("step") == "qc" and qc_card]
+    if "batch_correction" in a.uns:
+        summary["batch_correction"] = a.uns["batch_correction"]
+    ran_built = [
+        s["step"] for s in d.get("steps") or []
+        if s.get("card") == "adhoc" and ((s.get("step") == "qc" and qc_card)
+                                         or (s.get("step") == "batch_correction" and bc_card))
+    ]
     for step in ("enrichment", "activity"):
         card = card_for(d, step)
         if de is None or not card:
@@ -154,8 +166,46 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
                                             "n_genes": a.uns["deconvolution"]["n_genes"]}
     else:
         _step(project, ds, "12", "skip", "", "no matched single-cell reference")
-    a, adhoc_ran = run_adhoc_steps(project, d, a, skip_steps=("qc", "de", "enrichment", "activity", "deconvolution"),
-                                   executed_steps=ran_built)
+    ml_card = card_for(d, "ml_biomarkers")
+    if ml_card:
+        mkw = dict(p.get("ml_biomarkers") or {})
+        if ml_card != "adhoc" and de is None and not mkw.get("genes"):
+            note_skip(project, ds, "ml_biomarkers", "no DE statistic or candidate genes")
+        else:
+            if ml_card != "adhoc":
+                mkw.setdefault("treated", c["treated"])
+                mkw.setdefault("reference", c["reference"])
+                mkw.setdefault("condition_key", cond_key)
+            a = run_step_card(project, d, "ml_biomarkers", ml_card, a, ds, **mkw)
+            if ml_card == "adhoc":
+                ran_built.append("ml_biomarkers")
+            elif "ml_biomarkers" in a.uns:
+                summary["ml_biomarkers"] = a.uns["ml_biomarkers"]
+    surv_card = card_for(d, "survival")
+    if surv_card:
+        a = run_step_card(project, d, "survival", surv_card, a, ds, **dict(p.get("survival") or {}))
+        if surv_card == "adhoc":
+            ran_built.append("survival")
+        elif isinstance(a.uns.get("survival_cox"), pd.DataFrame):
+            scox = a.uns["survival_cox"]
+            summary["survival"] = {"tested": int(len(scox)), "n_significant": int((scox["padj"] < 0.05).sum())}
+    pm_card = card_for(d, "prognostic_model")
+    if pm_card:
+        pkw = dict(p.get("prognostic_model") or {})
+        if pm_card != "adhoc" and not pkw.get("genes") and not pkw.get("score_col") and "survival_cox" not in a.uns:
+            note_skip(project, ds, "prognostic_model", "no candidate genes, survival_cox table or score_col")
+        else:
+            a = run_step_card(project, d, "prognostic_model", pm_card, a, ds, **pkw)
+            if pm_card == "adhoc":
+                ran_built.append("prognostic_model")
+            elif "prognostic_model" in a.uns:
+                summary["prognostic_model"] = a.uns["prognostic_model"]
+    a, adhoc_ran = run_adhoc_steps(
+        project, d, a,
+        skip_steps=("qc", "batch_correction", "de", "enrichment", "activity", "deconvolution",
+                    "ml_biomarkers", "survival", "prognostic_model"),
+        executed_steps=ran_built,
+    )
     if adhoc_ran:
         summary["adhoc_steps"] = adhoc_ran
     ctx.setdefault("adata", {})[ds] = a
@@ -393,6 +443,14 @@ def bulk_figure(project, d: dict, summary: dict, name: str | None = None) -> Pat
     if min(n.values(), default=0) < 3:
         cap += " With fewer than three replicates per group the DE results are exploratory."
     out.with_suffix(".caption.md").write_text(cap.strip() + "\n", encoding="utf-8")
+    if "batch_correction" in summary and (has("batch_varpart") or has("batch_pca_before")):
+        bulk_batch_figure(project, ds)
+    if "ml_biomarkers" in summary and (has("ml_selected") or has("ml_roc")):
+        bulk_ml_figure(project, ds)
+    if "survival" in summary and has("survival_hr"):
+        bulk_survival_figure(project, ds)
+    if "prognostic_model" in summary and has("pm_risk"):
+        bulk_prognostic_figure(project, ds)
     _step(project, ds, "09", "done", "bioflow.plots", out.name)
     return out
 
@@ -528,12 +586,14 @@ def bulk_ml_figure(project, ds: str, name: str | None = None) -> Path:
         raise FileNotFoundError(f"no ml_selected / ml_roc plot data under {pd_dir}")
     sel = pd.read_csv(pd_dir / "ml_selected.csv") if has("ml_selected") else pd.DataFrame(columns=["gene", "method"])
     expr = pd.read_csv(pd_dir / "ml_consensus_expression.csv") if has("ml_consensus_expression") else None
-    consensus = list(dict.fromkeys(expr["gene"].astype(str))) if expr is not None else []
+    consensus = list(dict.fromkeys(expr["gene"].astype(str))) if expr is not None and len(expr) else []
     n_methods = sel["method"].nunique()
     row1 = ("A" if has("ml_lasso_cv") else "") + ("B" if has("ml_lasso_path") else "")
     row2 = ("C" if has("ml_rf") else "") + ("D" if n_methods >= 2 else "")
     row3 = ("E" if has("ml_roc_curves") else "") + ("F" if consensus else "")
     rows = [r for r in (row1, row2, row3) if r]
+    if not rows:
+        raise FileNotFoundError(f"no plottable ML biomarker panels under {pd_dir}")
     nf = max(len(consensus), 1)
     aspects = {"A": 1.5, "B": 1.5, "C": 1.1, "D": 1.4, "E": 1.0, "F": max(1.2, 0.45 * nf)}
     extra = {"A": (20, 22), "B": (20, 16), "C": (24, 14), "D": (22, 10), "E": (20, 16), "F": (26, 22)}

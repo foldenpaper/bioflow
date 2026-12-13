@@ -30,11 +30,18 @@ main <- function(inp, params) {
     info <- s
     rand <- unlist(params$random); fixed <- unlist(params$fixed)
     for (r in rand) info[[r]] <- factor(as.character(info[[r]]), levels = unlist(params$levels[[r]]))
-    terms <- c(fixed, if (length(rand)) paste0("(1|", rand, ")"))
+    bt <- function(v) ifelse(make.names(v) == v, v, paste0("`", gsub("`", "", v, fixed = TRUE), "`"))
+    terms <- c(bt(fixed), if (length(rand)) paste0("(1|", bt(rand), ")"))
     form <- as.formula(paste("~", paste(terms, collapse = " + ")))
+    vp_genes <- rownames(vst_list$before)
+    if (!is.null(params$max_genes_varpart) && length(vp_genes) > params$max_genes_varpart) {
+      vars <- apply(vst_list$before, 1, stats::var)
+      vp_genes <- vp_genes[order(vars, decreasing = TRUE)[seq_len(params$max_genes_varpart)]]
+    }
     res <- list()
     for (k in names(vst_list)) {
-      vp <- fitExtractVarPartModel(vst_list[[k]], form, info, BPPARAM = bioflow_bpparam(params$n_cpus))
+      vp <- fitExtractVarPartModel(vst_list[[k]][vp_genes, , drop = FALSE], form, info,
+                                   BPPARAM = bioflow_bpparam(params$n_cpus))
       res[[k]] <- vp_long(vp, k)
     }
     out$varpart <- do.call(rbind, res)

@@ -24,8 +24,10 @@ def recipe_defaults(block: dict) -> dict:
     recipe = block.get("recipe")
     p = block.get("params") or {}
     if recipe == "bulk_condition":
-        return {"qc": "bulk_qc_filter", "de": "bulk_deseq2", "enrichment": "gsea_prerank",
-                "activity": "tf_pathway_activity", "deconvolution": None}
+        return {"qc": "bulk_qc_filter", "batch_correction": None, "de": "bulk_deseq2",
+                "enrichment": "gsea_prerank", "activity": "tf_pathway_activity",
+                "deconvolution": None, "ml_biomarkers": None, "survival": None,
+                "prognostic_model": None}
     if recipe == "omics_condition":
         qc = "prot_qc_normalize" if block.get("modality") == "proteomics" else "metab_qc_normalize"
         return {"qc": qc, "impute": "impute_left_censored", "de": "limma_moderated_t",

@@ -32,7 +32,8 @@ main <- function(inp, params) {
   if ("svm_rfe" %in% parts) {
     suppressPackageStartupMessages(library(caret))
     set.seed(params$seed)
-    sizes <- unlist(params$rfe_sizes); sizes <- sizes[sizes < ncol(x)]
+    sizes <- unlist(params$rfe_sizes); sizes <- sizes[sizes > 0 & sizes < ncol(x)]
+    if (!length(sizes)) sizes <- 1L
     ctrl <- rfeControl(functions = caretFuncs, method = "cv", number = params$nfolds)
     fit <- rfe(as.data.frame(x), y, sizes = sizes, rfeControl = ctrl, method = "svmRadial")
     out$svm_rfe <- data.frame(gene = predictors(fit))

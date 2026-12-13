@@ -50,8 +50,7 @@ source:
 receipts:
   test: tests/test_optimizations_v048.py::test_survival_cox_km_planted_and_traps; methods/survival_cox_km/verify.yaml (survival lung)
   verified_on: '2026-12-05'
-  versions:
-    statsmodels: 0.15.0
+  versions: {}
 benchmark:
 - case: survival_planted_hazard
   tier: toy
