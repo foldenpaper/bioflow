@@ -357,27 +357,24 @@ def _population_results(project, d: dict, a, group: str) -> dict:
     summary = {"design": a.uns.get("de_design")}
     composition = _card(d, "composition")
     if composition:
-        kw = {"covariates": (params.get("de") or {}).get("covariates", ()), **(params.get("composition") or {})}
-        a = methods.run(
-            composition,
-            a,
-            project,
-            dataset=ds,
-            group_key=group,
-            treated=c["treated"],
-            reference=c["reference"],
-            condition_key=c.get("key", "condition"),
-            **kw,
-        )
-        hits = a.uns["composition_test"].query("padj < 0.05")
-        summary["composition_significant"] = list(hits.cell_type)
+        kw = dict(params.get("composition") or {})
+        if composition != "adhoc":
+            kw = {"covariates": (params.get("de") or {}).get("covariates", ()),
+                  "group_key": group, "treated": c["treated"], "reference": c["reference"],
+                  "condition_key": c.get("key", "condition"), **kw}
+        a = run_step_card(project, d, "composition", composition, a, ds, **kw)
+        if "composition_test" in a.uns:
+            hits = a.uns["composition_test"].query("padj < 0.05")
+            summary["composition_significant"] = list(hits.cell_type)
     if a.uns.get("pseudobulk_de"):
         for step in ("enrichment", "activity"):
             card = _card(d, step)
-            if not card or card == "adhoc":
+            if not card:
                 continue
             try:
-                kw = dict(params.get(step) or {}, de_key="pseudobulk_de", organism=d.get("organism"))
+                kw = dict(params.get(step) or {})
+                if card != "adhoc":
+                    kw.update(de_key="pseudobulk_de", organism=d.get("organism"))
                 a = run_step_card(project, d, step, card, a, ds, **kw)
             except Exception as e:  # noqa: BLE001
                 _step(project, ds, "11", "failed", card, f"{type(e).__name__}: {str(e)[:120]}")
@@ -642,6 +639,8 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
         _step(project, ds, "06", "done", "gradient tertiles",
               f"zone = per-section tertile of {g['high']} − {g['low']} score")
     de_card = _card(d, "de")
+    if de_card == "adhoc":
+        raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
         st = methods.run(de_card, st, project, dataset=ds, group_key=group_key,
                          treated=c["treated"], reference=c["reference"],

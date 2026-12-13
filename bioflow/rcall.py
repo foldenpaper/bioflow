@@ -35,6 +35,7 @@ for (nm in names(man)) {
   } else if (m$type == "frame") {
     classes <- rep(NA_character_, m$width)
     classes[unlist(m$text)] <- "character"
+    if (length(m$logical)) classes[unlist(m$logical)] <- "logical"
     inp[[nm]] <- read.csv(file.path(work, m$file), row.names = 1, check.names = FALSE,
                           colClasses = classes, na.strings = m$missing, stringsAsFactors = FALSE)
   } else {
@@ -135,8 +136,6 @@ def run_script(r_path, inputs: dict, params: dict | None = None, *, packages=(),
     """Same as call() for an R file outside a card (e.g. bioflow/r/limma_de.R)."""
     import numpy as np
     import pandas as pd
-    import scipy.io
-    import scipy.sparse as sp
 
     from .methods import rscript_bin
     if packages:
@@ -150,6 +149,8 @@ def run_script(r_path, inputs: dict, params: dict | None = None, *, packages=(),
         (w / "missing.txt").write_text(missing_value, encoding="ascii")
         for i, (name, val) in enumerate(inputs.items()):
             if isinstance(val, dict) and "_matrix" in val:
+                import scipy.io
+                import scipy.sparse as sp
                 X = val["_matrix"]
                 X = X.tocsr() if sp.issparse(X) else sp.csr_matrix(np.asarray(X, dtype=float))
                 scipy.io.mmwrite(str(w / f"in{i}.mtx"), X.astype(float))
@@ -160,11 +161,18 @@ def run_script(r_path, inputs: dict, params: dict | None = None, *, packages=(),
             elif isinstance(val, pd.DataFrame):
                 if val.index.nlevels != 1 or not val.index.is_unique or val.index.hasnans:
                     raise ValueError(f"{name}: R data.frame needs unique, non-missing row names")
+                logical = [j for j, dtype in enumerate(val.dtypes, 2)
+                           if pd.api.types.is_bool_dtype(dtype)]
                 text = [1] + [j for j, dtype in enumerate(val.dtypes, 2)
-                              if not pd.api.types.is_numeric_dtype(dtype)]
-                val.to_csv(w / f"in{i}.csv", na_rep=missing_value)
+                              if not pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_bool_dtype(dtype)]
+                out_df = val
+                if logical:
+                    out_df = val.copy()
+                    for col in [val.columns[j - 2] for j in logical]:
+                        out_df[col] = out_df[col].map({True: "TRUE", False: "FALSE"})
+                out_df.to_csv(w / f"in{i}.csv", na_rep=missing_value)
                 man[name] = {"type": "frame", "file": f"in{i}.csv", "width": len(val.columns) + 1,
-                             "text": text, "missing": missing_value}
+                             "text": text, "logical": logical, "missing": missing_value}
             else:
                 (w / f"in{i}.json").write_text(json.dumps(val), encoding="utf-8")
                 man[name] = {"type": "json", "file": f"in{i}.json"}

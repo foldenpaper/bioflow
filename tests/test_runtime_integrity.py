@@ -80,7 +80,7 @@ def test_r_dataframe_round_trip_preserves_text_ids(tmp_path):
         pytest.skip("Missing " + ", ".join(missing))
 
     frame = pd.DataFrame(
-        {"code": ["001", "002"], "label": ["NA", "text"], "value": [0.25, -2.5]},
+        {"code": ["001", "002"], "label": ["NA", "text"], "flag": [True, False], "value": [0.25, -2.5]},
         index=["001", "002"],
     )
     script = tmp_path / "echo.R"
@@ -88,9 +88,10 @@ def test_r_dataframe_round_trip_preserves_text_ids(tmp_path):
         """
 main <- function(inp, params) {
   x <- inp$frame
+  stopifnot(is.logical(x$flag))
   list(
     tables = list(echo = x),
-    values = list(ids = rownames(x), code = x$code, label = x$label)
+    values = list(ids = rownames(x), code = x$code, label = x$label, flag = x$flag)
   )
 }
 """,
@@ -101,6 +102,7 @@ main <- function(inp, params) {
         "ids": frame.index.tolist(),
         "code": frame["code"].tolist(),
         "label": frame["label"].tolist(),
+        "flag": frame["flag"].tolist(),
     }
     pd.testing.assert_frame_equal(result["tables"]["echo"], frame, check_dtype=False)
 
@@ -200,3 +202,46 @@ def test_concurrent_decisions_keep_all_updates(tmp_path):
     with ThreadPoolExecutor(max_workers=4) as pool:
         list(pool.map(lambda i: decisions.auto(tmp_path, str(i), "example"), range(8)))
     assert {item["key"] for item in decisions.load(tmp_path)} == {str(i) for i in range(8)}
+
+
+def test_fingerprint_canonicalizes_multiples_of_ten_negative_zero_and_keeps_hex_ids(tmp_path):
+    t1 = tmp_path / "a.csv"
+    t2 = tmp_path / "b.csv"
+    t3 = tmp_path / "c.csv"
+    t1.write_text("id,big_hash,val,zero,small\n4829e104,1234e9999999,10,0.0,0.0001\n", encoding="utf-8")
+    t2.write_text("id,big_hash,val,zero,small\n4829e104,1234e9999999,10.0,-0.0,1e-04\n", encoding="utf-8")
+    t3.write_text("id,big_hash,val,zero,small\n4829e105,1234e9999999,10.0,-0.0,1e-04\n", encoding="utf-8")
+    fp1, fp2, fp3 = provenance.fingerprint(t1), provenance.fingerprint(t2), provenance.fingerprint(t3)
+    assert fp1 is not None and provenance.same_numbers(fp1, fp2)
+    assert not provenance.same_numbers(fp1, fp3)
+
+
+def test_end_step_records_log_when_memory_probe_unavailable(tmp_path, monkeypatch):
+    import builtins
+    real_import = builtins.__import__
+
+    def block_mem_modules(name, *args, **kwargs):
+        if name in ("resource", "psutil"):
+            raise ImportError(name)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", block_mem_modules)
+    root = project.init_project("no_psutil", tmp_path)
+    rid = provenance.start_run(root, kind="plan", extra={"execution": [
+        {"dataset": "D", "recipe": "bulk_condition", "steps": [{"step": "qc", "card": "bulk_qc_filter"}]}
+    ]})
+    sid = provenance.begin_step(root, {"id": "bulk_qc_filter"}, "D", {})
+    provenance.end_step(root, sid, "done")
+    provenance.finish_run(root, extra={"dataset_outcomes": {"D": "done"}})
+    run = provenance.load_run(root, rid)
+    assert run["execution_audit"]["counts"] == {"done": 1}
+
+
+def test_corrupt_run_json_blocks_review_without_hiding_quality(tmp_path):
+    from bioflow import review
+    root = project.init_project("corrupt_run", tmp_path)
+    bad = root / provenance.RUNS / "20261213T000000Z-000001aaaa"
+    bad.mkdir(parents=True)
+    (bad / "run.json").write_text("{corrupt", encoding="utf-8")
+    items = review.check_execution(root)
+    assert any(i["level"] == "block" and "unreadable run.json" in i["msg"] for i in items)

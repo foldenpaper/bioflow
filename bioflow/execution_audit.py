@@ -115,7 +115,13 @@ def latest_audits(project):
     plan_hash = None
     paths = sorted((Path(project) / RUNS).glob("*/run.json"), reverse=True)
     for path in paths:
-        run = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            run = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(run, dict):
+                raise ValueError("run.json must be a JSON object")
+        except (OSError, ValueError) as exc:
+            yield path, {"error": f"unreadable run.json ({type(exc).__name__}: {exc})"}, {"*"}
+            continue
         if run.get("kind") != "plan":
             continue
         if not run.get("execution"):

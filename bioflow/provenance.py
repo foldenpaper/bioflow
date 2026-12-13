@@ -133,16 +133,36 @@ def sha256(path) -> str:
     return _DIGESTS[k]
 
 
+def _canonical_cell(cell: str, float_like) -> str:
+    from decimal import Decimal
+
+    if not float_like.fullmatch(cell):
+        return cell
+    try:
+        d = Decimal(cell)
+    except ArithmeticError:
+        return cell
+    if not d.is_finite() or d.adjusted() < -325 or d.adjusted() > 308:
+        return cell
+    if d == 0:
+        return "0"
+    d = Decimal(format(d, ".9g")).normalize()
+    return format(d, "f") if -6 <= d.adjusted() <= 15 else str(d)
+
+
 def fingerprint(path) -> dict | None:
     """Hash complete rows, including duplicates. Never infer types of textual IDs."""
     import csv
-    from decimal import Decimal
     import re
 
     p = Path(path)
     if p.suffix.lower() not in (".csv", ".tsv") or p.stat().st_size > 200_000_000:
         return None
-    number = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[Ee][+-]?\d+)?")
+    # Match decimal floats or normalized scientific notation (single leading digit before unsigned e/E,
+    # or explicit +/- exponent sign) so hex tokens such as '4829e104' remain untouched text.
+    float_like = re.compile(
+        r"-?(?:(?:0|[1-9]\d*)\.\d+(?:[Ee][+-]?\d+)?|(?:0|[1-9])[Ee][+-]?\d+|(?:0|[1-9]\d*)[Ee][+-]\d+)"
+    )
     try:
         with p.open(encoding="utf-8-sig", newline="") as stream:
             reader = csv.reader(stream, delimiter="\t" if p.suffix.lower() == ".tsv" else ",", strict=True)
@@ -151,10 +171,8 @@ def fingerprint(path) -> dict | None:
             for row in reader:
                 if len(row) != len(cols):
                     return None
-                # Retain integers exactly. Normalize decimal formatting to nine significant digits.
-                values = [str(Decimal(format(Decimal(x), ".9g")).normalize())
-                          if number.fullmatch(x) and ("." in x or "e" in x.lower()) else x
-                          for x in row]
+                # Retain integers and textual IDs exactly; canonicalize floats to nine significant digits.
+                values = [_canonical_cell(x, float_like) for x in row]
                 hashes.append(hashlib.sha256(json.dumps(values).encode()).digest())
     except (OSError, ValueError, ArithmeticError, csv.Error, StopIteration):
         return None
@@ -449,8 +467,11 @@ def _peak_rss_mb() -> float:
         value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         return value / (1024**2 if sys.platform == "darwin" else 1024)
     except ImportError:
-        import psutil
-        return psutil.Process().memory_info().peak_wset / 1024**2
+        try:
+            import psutil
+            return psutil.Process().memory_info().peak_wset / 1024**2
+        except (ImportError, OSError, AttributeError):
+            return 0.0
 
 
 def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str | None:
