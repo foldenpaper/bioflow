@@ -859,7 +859,10 @@ def _paradigm_one(card_id: str, spec: dict, toy: dict) -> tuple[list[Finding], d
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             a = _toy(toy["data"])
-            methods.run(card_id, a, None, **_toy_params(toy))
+            tp = _toy_params(toy)
+            tp = {k: (a.uns[v] if isinstance(v, str) and v.startswith("_ref_") and v in a.uns else v)
+                  for k, v in tp.items()}
+            methods.run(card_id, a, None, **tp)
     except Exception as e:  # noqa: BLE001
         return [Finding("paradigm", "error", "run", f"{type(e).__name__}: {str(e)[:300]}")], {}
     finally:

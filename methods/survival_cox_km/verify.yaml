@@ -1,0 +1,53 @@
+# bioflow dev verify-official (bioflow/verify_official.py): official calls, usage paradigm, reference data.
+package: survival (CRAN, Therneau)
+table: survival_cox
+calls:
+  r:
+    - {call: survival::coxph}
+    - {call: survival::cox.zph}
+    - {call: survival::survfit}
+    - {call: survival::survdiff}
+    - {call: stats::p.adjust}
+allow:
+  - match: 'p\.adjust'
+    reason: base R stats::p.adjust (BH) over the Cox table
+paradigm: []
+toy:
+  data: survival_toy
+  params: {time_col: time, event_col: event, covariates: [age]}
+reference:
+  - id: survival_lung_cox_per_variable
+    why: >
+      survival's lung: for age, ph.karno, wt.loss and meal.cal, coxph(Surv(time, status) ~ scale(x) + factor(sex))
+      with Efron ties, Wald CI, cox.zph(transform = "km") and BH: every column of the card's Cox table
+    dataset: survival_lung_features
+    input: none
+    ours: survival_cox
+    params: {time_col: time, event_col: event, covariates: [sex], features: [age, ph.karno, wt.loss, meal.cal]}
+    script: ref_survival.R
+    r_packages: [survival]
+    r_params: {which: cox}
+    checks:
+      - {ours: log_hr, ref: log_hr, metric: max_abs_diff, tol: 0.000001}
+      - {ours: se, ref: se, metric: max_abs_diff, tol: 0.000001}
+      - {ours: ci_low, ref: ci_low, metric: max_abs_diff, tol: 0.000001}
+      - {ours: ci_high, ref: ci_high, metric: max_abs_diff, tol: 0.000001}
+      - {ours: pvalue, ref: pvalue, metric: max_abs_diff, tol: 0.000001}
+      - {ours: ph_pvalue, ref: ph_pvalue, metric: max_abs_diff, tol: 0.000001}
+      - {ours: padj, ref: padj, metric: max_abs_diff, tol: 0.000001}
+      - {ours: hr, ref: hr, metric: same_rows, tol: 1}
+  - id: survival_lung_km_by_sex
+    why: "survival's lung, survfit(Surv(time, status) ~ sex, conf.type = 'log-log'): the card's KM table"
+    dataset: survival_lung_features
+    input: none
+    ours: survival_km
+    params: {time_col: time, event_col: event, group_col: sex, features: []}
+    script: ref_survival.R
+    r_packages: [survival]
+    r_params: {which: km}
+    checks:
+      - {ours: time, ref: time, metric: max_abs_diff, tol: 0.000001}
+      - {ours: survival, ref: survival, metric: max_abs_diff, tol: 0.000001}
+      - {ours: ci_low, ref: ci_low, metric: max_abs_diff, tol: 0.000001}
+      - {ours: ci_high, ref: ci_high, metric: max_abs_diff, tol: 0.000001}
+      - {ours: n_at_risk, ref: n_at_risk, metric: max_abs_diff, tol: 0.000001}

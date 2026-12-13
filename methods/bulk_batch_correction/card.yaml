@@ -1,0 +1,84 @@
+id: bulk_batch_correction
+title: Batch effect in bulk RNA-seq (ComBat-seq corrected counts, variance partition, PCA before and after)
+slot: 01_qc_preprocessing
+modalities:
+- bulk
+status: contract
+default: false
+language: python
+implementation:
+  kind: wrapper
+  package: R sva ComBat_seq, variancePartition fitExtractVarPartModel, DESeq2 varianceStabilizingTransformation / plotPCA
+origin: user decision 2026-12-11 (bulk downstream gaps)
+parts:   # small cards; switch in plan.yaml with parts: {id: false}
+- id: combat_seq
+  title: ComBat-seq corrected counts with the condition kept (sva ComBat_seq, group = condition), stored as extra layers counts_combatseq / vst_combatseq
+  r_packages: [sva, DESeq2]
+- id: variance_partition
+  title: share of each gene's variance explained by condition, batch and covariates, before and after correction (variancePartition fitExtractVarPartModel)
+  r_packages: [variancePartition]
+- id: pca
+  title: PCA of the VST data before and after correction (DESeq2 plotPCA, top 500 genes)
+  r_packages: [DESeq2]
+when_to_use: >
+  Samples processed in two or more batches (library prep, sequencing run, date) with conditions spread over the
+  batches: to see how much of the variation the batch explains, and to get batch-corrected counts for figures,
+  clustering, WGCNA or machine-learning steps that cannot take the batch as a covariate.
+when_not_to_use: >
+  Batch and condition confounded (each batch holds one condition: no method can separate them; the card refuses);
+  as input to DESeq2 / edgeR / limma differential expression when the batch can go into the design (keep ~ batch +
+  condition there; corrected counts understate the uncertainty); unknown batches (use the hidden_batch part of
+  bulk_deseq2, svaseq / RUVg).
+requires:
+  layers:
+  - vst
+  packages:
+  - anndata
+  r_packages:
+  - DESeq2
+  r_install: BiocManager::install(c("sva", "variancePartition", "DESeq2"))
+inputs:
+- bulk AnnData from bulk_qc_filter (layers['counts'] raw counts, layers['vst']) with obs batch_key and condition_key; optional covariates (numeric = fixed effects, categorical = random effects)
+outputs:
+- layers['counts_combatseq'], layers['vst_combatseq'] (the original layers are kept); uns['batch_varpart'] (gene, variable, fraction, data before / after), uns['batch_pca'], uns['batch_correction']
+- tables and plot data batch_varpart, batch_varpart_summary, batch_pca
+pitfalls:
+- "For differential expression put the batch in the design (DESeq2 ~ batch + condition); the corrected counts are for display, clustering and steps that cannot take covariates. The card never replaces the original layers."
+- "ComBat-seq keeps the condition (group = condition, full_mod = TRUE, as in its help page); without it (keep_condition = false) part of the condition effect is removed as batch when the design is unbalanced."
+- "Batch and condition must not be confounded: the card refuses when every batch holds one condition."
+- "variancePartition fits a linear mixed model per gene on the VST data: categorical variables (condition, batch, categorical covariates) as random effects, numeric covariates as fixed effects, as its vignette recommends; fractions are per gene and add up to 1 with the residuals."
+- "A small batch fraction after correction is expected by construction; it shows the correction ran, not that the data are free of batch effects."
+source:
+  citation: >
+    Zhang, Parmigiani & Johnson, NAR Genom Bioinform 2(3):lqaa078, 2020 (ComBat-seq); Hoffman & Schadt,
+    BMC Bioinformatics 17:483, 2016 (variancePartition); Love, Huber & Anders, Genome Biol 15:550, 2014 (DESeq2)
+  doi: 10.1093/nargab/lqaa078
+  pmid: '33015620'
+  repo: https://bioconductor.org/packages/sva
+receipts:
+  test: tests/test_batch_correction.py; methods/bulk_batch_correction/verify.yaml (ComBat_seq help example, variancePartition varPartData)
+  verified_on: '2026-12-11: R 4.3.3, sva 3.50.0, variancePartition 1.32.5, DESeq2 (cloud sandbox)'
+  versions: {}
+tunable:   # key parameters to adjust per project; `bioflow methods --tuning <card>` shows what each project used
+- param: batch_key
+  why: "obs column holding the batch"
+- param: covariates
+  why: "extra variables in the variance partition model"
+- param: keep_condition
+  why: "keep the condition in ComBat-seq (group); turn off only for a balanced design"
+- param: shrink
+  why: "ComBat-seq empirical Bayes shrinkage of the batch parameters (off by default, as in sva)"
+- param: ntop
+  why: "genes with the highest variance used for the PCA"
+benchmark:   # cases in bioflow/bench_cases_bulk.py; run: python -m bioflow dev bench bulk_batch_correction
+- case: batch_planted_shift
+  tier: toy
+  why: toy bulk counts with two balanced batches (batch 2 shifted per gene) and planted IR genes; after ComBat-seq the median batch fraction must drop by at least half, and the planted genes must keep a condition fraction of at least 0.3
+  pass:
+    batch_fraction_ratio: "<= 0.5"
+    planted_condition_fraction: ">= 0.3"
+- case: batch_refuses_confounded
+  tier: trap
+  why: each batch holds one condition (confounded design); the card must refuse
+  pass:
+    refused: "== 1"

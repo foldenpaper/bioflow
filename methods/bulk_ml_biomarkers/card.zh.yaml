@@ -1,0 +1,20 @@
+source_hash: b04ad2da2be7
+title: 机器学习筛诊断标志基因（LASSO、随机森林、SVM-RFE）与 ROC
+when_to_use: 两组、每组至少 5 个（最好 15 个以上）样本，已有差异基因列表，想把列表缩到几个能区分两组的基因（即"LASSO + 随机森林 + SVM-RFE 取交集再画 ROC"），作为到独立队列里验证的候选。
+when_not_to_use: 当成已验证的诊断模型（在同一批样本上筛基因又算 ROC，AUC 会偏高）；每组少于 5 个样本；多于两组（先选一个对比）；生存结局（用基于 Cox 的预后卡）。
+pitfalls:
+- 基因筛选和 ROC 用的是同一批样本，AUC 偏乐观（选择偏倚）；报告时写明是发现集 AUC，共识基因要到独立队列验证。
+- LASSO 保留 lambda.min 处系数非零的基因（cv.glmnet，nfolds 10，seed 123）；lambda.1se 基因更少。交叉验证分折是随机的，换 seed 基因集可能变。
+- 随机森林本身没有截断：取 MeanDecreaseGini 前 rf_top（10）个基因是 BioFlow 的规则；重要性表里有全部基因。
+- SVM-RFE（caret rfe + RBF 核 SVM，10 折 CV）基因超过几百个时很慢，默认关；常见的 msvmRFE.R 脚本不是包，这里不用。
+- 共识 = 所有运行了的筛选小项都选中的基因，可能为空。传入的差异基因本来就能分开两组，所以 AUC 高是预期的，单独不能当证据。
+- 基准发现（ml_planted_markers，2026-12-11）：默认参数（lambda.min、rf_top 10）下 4 个预埋标志基因全部保留，但 LASSO 与随机森林的共识里还混进 2 个噪声基因（AUC 0.65，DeLong 置信区间跨过 0.5）。共识基因的置信区间包含 0.5 时按噪声看。
+- pROC 按默认用中位数判断方向（在处理组高还是在对照组高）；置信区间是 DeLong 法。
+benchmark:
+  ml_planted_markers: 每组 20 个样本、40 个基因、4 个预埋标志基因（偏移 1.5 个标准差）；LASSO 至少保留 3 个，LASSO 与随机森林的共识只能含预埋基因，且每个 AUC 至少 0.75
+  ml_refuses_few_samples: 每组 4 个样本，低于 min_per_group 5，必须拒绝
+parts:
+  lasso: LASSO 逻辑回归，交叉验证选 lambda（glmnet cv.glmnet，family binomial）
+  rf: 随机森林重要性（randomForest，importance = TRUE），取前 rf_top 个基因
+  svm_rfe: SVM 递归特征消除（caret rfe，caretFuncs，method svmRadial）
+  roc: 每个共识基因的 ROC 曲线和 AUC 的 DeLong 95% 置信区间（pROC roc、ci.auc）

@@ -48,6 +48,7 @@ shows what earlier projects used. Every small part calls its official package (`
 **01_qc_preprocessing**: QC, ambient RNA, doublets, normalization
 
 - *`bulk_qc_filter` (verified, wrapper): Bulk RNA-seq sample QC, expression filter and PCA. Use when: Every bulk RNA-seq count matrix (samples x genes, raw integer counts) before differential expression. Parts: depth, filter, pca, correlation, embedding, rpca_outlier (off), mito.
+- `bulk_batch_correction` (contract, wrapper): Batch effect in bulk RNA-seq (ComBat-seq corrected counts, variance partition, PCA before and after). Use when: Samples processed in two or more batches (library prep, sequencing run, date) with conditions spread over the batches: to see how much of the variation the bat… Parts: combat_seq, variance_partition, pca.
 
 **04_differential**: Condition-level differential expression and composition
 
@@ -76,11 +77,13 @@ shows what earlier projects used. Every small part calls its official package (`
 
 **13_targets**: Candidate target ranking from combined evidence (hypotheses, not validation)
 
+- `bulk_ml_biomarkers` (contract, wrapper): Diagnostic biomarker genes by machine learning (LASSO, random forest, SVM-RFE) with ROC. Use when: Two groups with at least 5 (better 15+) samples each and a list of DE genes, to narrow the list to a few genes that separate the groups (the "LASSO + random fo… Parts: lasso, rf, svm_rfe (off), roc.
 - `target_prioritization` (verified, generic): Multi-evidence candidate target prioritization. Use when: Rank hypothesis-generating candidate targets from replicate-backed differential tables combined with declared external evidence weights.
 
 **14_survival**: Clinical survival, time-to-event, and prognostic modeling
 
 - *`survival_cox_km` (verified, wrapper): Kaplan-Meier, log-rank and multivariable Cox proportional-hazards survival analysis. Use when: Clinical cohorts (e.g., TCGA, immunotherapy trials, longitudinal follow-up) with right-censored time-to-event outcomes (overall survival, progression-free surv…
+- `bulk_prognostic_model` (contract, wrapper): Prognostic gene signature (LASSO-Cox risk score, time-dependent ROC, nomogram). Use when: A cohort with follow-up time and event per patient (TCGA, GEO with survival) and candidate genes (genes=[...] or the univariable Cox table of survival_cox_km),… Parts: lasso_cox, timeroc, nomogram.
 
 **16_subtyping**: Molecular subtypes: consensus clustering and template prediction
 

@@ -267,3 +267,18 @@ def test_malformed_inputs_block_both_preview_and_execution(tmp_path, doc, patch,
     with pytest.raises(ValueError, match=reason):
         recipes.run_plan(tmp_path, doc, force=True)
     assert not list(tmp_path.iterdir())
+
+
+def test_optional_bulk_downstream_steps_resolve_without_warnings(doc):
+    doc["datasets"][0]["steps"].extend([
+        {"step": "batch_correction", "card": "bulk_batch_correction"},
+        {"step": "ml_biomarkers", "card": "bulk_ml_biomarkers"},
+        {"step": "survival", "card": "survival_cox_km"},
+        {"step": "prognostic_model", "card": "bulk_prognostic_model"},
+    ])
+    doc["datasets"][0]["params"]["ml_biomarkers"] = {"rf_top": 8}
+    prepared = execution.prepare(doc)
+    assert not prepared.problems and not prepared.warnings
+    step_names = [s["step"] for s in prepared.execution[0]["steps"]]
+    assert step_names[:3] == ["qc", "batch_correction", "de"]
+    assert step_names[-3:] == ["ml_biomarkers", "survival", "prognostic_model"]

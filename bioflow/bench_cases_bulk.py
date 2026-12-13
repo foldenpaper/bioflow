@@ -275,3 +275,94 @@ def wgcna_refuses_few_samples(params, workdir, cache):
     except ValueError as err:
         return {"refused": float("samples" in str(err))}
     return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- bulk_ml_biomarkers (2026-12-11)
+@case("ml_planted_markers", packages=("anndata",))
+def ml_planted_markers(params, workdir, cache):
+    """20 + 20 samples, 40 genes, the first 4 shifted by 1.5 SD in group B: LASSO must keep most planted markers,
+    the consensus of LASSO and random forest must hold only planted markers, and their ROC AUCs must be high."""
+    from . import refdata
+    a = refdata.ml_toy()
+    a = _run("bulk_ml_biomarkers", a, workdir, **{"genes": a.uns["_ref_genes"], **params})
+    truth = set(a.var_names[a.var["truth"].to_numpy()])
+    sel = a.uns["ml_selected"]
+    lasso = set(sel.loc[sel["method"] == "lasso", "gene"])
+    cons = a.uns["ml_biomarkers"]["consensus"]
+    roc = a.uns["ml_roc"] if "ml_roc" in a.uns else pd.DataFrame({"auc": [0.0]})
+    return {"lasso_recall": len(lasso & truth) / len(truth),
+            "consensus_precision": (len(set(cons) & truth) / len(cons)) if cons else 0.0,
+            "min_consensus_auc": float(roc["auc"].min())}
+
+
+@case("ml_refuses_few_samples", packages=("anndata",))
+def ml_refuses_few_samples(params, workdir, cache):
+    """Four samples per group cannot carry 10-fold cross-validated selection: the card must refuse."""
+    from . import refdata
+    a = refdata.ml_toy(n_per_group=4)
+    try:
+        _run("bulk_ml_biomarkers", a, workdir, **{"genes": a.uns["_ref_genes"], **params})
+    except ValueError as err:
+        return {"refused": float("samples per group" in str(err))}
+    return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- bulk_prognostic_model (2026-12-11)
+@case("pm_planted_hazard", packages=("anndata",))
+def pm_planted_hazard(params, workdir, cache):
+    """200 patients, 40 genes, G01 / G02 hazardous and G03 / G04 protective (log HR 0.7 per SD): LASSO-Cox must keep
+    most planted genes, the high-risk group must do worse, and the risk score's AUC at the median event time must be
+    useful."""
+    from . import refdata
+    a = refdata.pm_toy()
+    a = _run("bulk_prognostic_model", a, workdir,
+             **{"genes": a.uns["_ref_genes"], "parts": {"nomogram": False}, **params})
+    truth = set(a.var_names[a.var["truth"].to_numpy()])
+    pm = a.uns["prognostic_model"]
+    roc = a.uns["pm_timeroc"]
+    return {"lasso_recall": len(set(pm["signature"]) & truth) / len(truth),
+            "high_risk_worse": float(pm["hr_high"] > 1 and pm["logrank_pvalue"] < 0.05),
+            "auc_median_time": float(roc["auc"].iloc[len(roc) // 2])}
+
+
+@case("pm_refuses_few_events", packages=("anndata",))
+def pm_refuses_few_events(params, workdir, cache):
+    """Six events cannot carry a cross-validated Cox model: the card must refuse."""
+    from . import refdata
+    a = refdata.pm_toy(events=6)
+    try:
+        _run("bulk_prognostic_model", a, workdir, **{"genes": a.uns["_ref_genes"], **params})
+    except ValueError as err:
+        return {"refused": float("events" in str(err))}
+    return {"refused": 0.0}
+
+
+# ---------------------------------------------------------------- bulk_batch_correction (2026-12-11)
+@case("batch_planted_shift", packages=("anndata",))
+def batch_planted_shift(params, workdir, cache):
+    """Toy bulk counts, 6 + 6 samples in two balanced batches (batch 2 shifted by one fixed factor per gene,
+    refdata.batch_toy) with planted IR genes: after ComBat-seq the median batch fraction must at least halve and the
+    planted genes must keep their condition fraction."""
+    from . import refdata, toydata
+    a = refdata.batch_toy()
+    a = _run("bulk_batch_correction", a, workdir, **{"n_cpus": 1, "parts": {"pca": False}, **params})
+    vp = a.uns["batch_varpart"]
+    med = vp[vp["variable"] == "batch"].groupby("data")["fraction"].median()
+    planted = set(toydata.BULK_UP + toydata.BULK_DOWN)
+    after = vp[(vp["data"] == "after") & (vp["variable"] == "condition") & vp["gene"].isin(planted)]
+    return {"batch_fraction_ratio": float(med["after"] / med["before"]) if med["before"] > 0 else 1.0,
+            "planted_condition_fraction": float(after["fraction"].median()) if len(after) else 0.0}
+
+
+@case("batch_refuses_confounded", packages=("anndata",))
+def batch_refuses_confounded(params, workdir, cache):
+    """Each batch holds one condition: batch and condition cannot be separated, the card must refuse."""
+    from . import methods as M
+    from . import toydata
+    a = M.run("bulk_qc_filter", toydata.make_bulk(n_per_group=4, n_background=300), None)
+    a.obs["batch"] = a.obs["condition"].astype(str).map({"Sham": "B1", "IR": "B2"})
+    try:
+        _run("bulk_batch_correction", a, workdir, **params)
+    except ValueError as err:
+        return {"refused": float("confounded" in str(err))}
+    return {"refused": 0.0}

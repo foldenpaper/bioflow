@@ -295,8 +295,9 @@ def contrast_blocks(plan: dict) -> list[dict]:
             if dataset.get(field) is not None and not isinstance(dataset[field], dict):
                 raise ValueError(f"{dataset['id']}: {field} must be a mapping")
         params = dataset.get("params") or {}
-        for key in ("qc", "normalize", "impute", "de", "annotation", "domains", "deconvolution",
-                    "enrichment", "composition", "activity", "gradient", "stats"):
+        for key in ("qc", "batch_correction", "normalize", "impute", "de", "annotation", "domains",
+                    "deconvolution", "enrichment", "composition", "activity", "gradient", "stats",
+                    "ml_biomarkers", "survival", "prognostic_model"):
             if params.get(key) is not None and not isinstance(params[key], dict):
                 raise ValueError(f"{dataset['id']}: params.{key} must be a mapping")
         covariates = (params.get("de") or {}).get("covariates")

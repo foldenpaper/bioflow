@@ -252,6 +252,110 @@ def wgcna_female_liver():
 DATASETS["wgcna_female_liver"] = wgcna_female_liver
 
 
+def _ml_example(which: str):
+    import anndata as ad
+    res = _rscript("ref_data_ml.R", {"which": which}, ("glmnet",) if which == "binomial" else ("pROC",))
+    x, y = res["tables"]["x"], res["tables"]["y"]
+    samples = [str(i) for i in x.index]
+    obs = pd.DataFrame({"sample": samples, "condition": y.reindex(x.index)["y"].astype(str).to_numpy()},
+                       index=samples)
+    a = ad.AnnData(x.to_numpy(dtype=float), obs=obs)
+    a.var_names = [str(c) for c in x.columns]
+    a.layers["vst"] = a.X.copy()   # already on the scale the packages use; the card reads this layer
+    return a
+
+
+def glmnet_binomial():
+    """glmnet's BinomialExample: 100 samples x 30 predictors (V1..V30), condition = y ('0' / '1')."""
+    return _ml_example("binomial")
+
+
+def proc_asah():
+    """pROC's aSAH: 113 patients, condition = outcome (Good / Poor), markers s100b and ndka."""
+    return _ml_example("asah")
+
+
+DATASETS["glmnet_binomial"] = glmnet_binomial
+DATASETS["proc_asah"] = proc_asah
+
+
+def _pm_example(which: str):
+    import anndata as ad
+    res = _rscript("ref_data_pm.R", {"which": which}, ("glmnet",) if which == "cox" else ("survival",))
+    x, obs = res["tables"]["x"], res["tables"]["obs"]
+    obs.index = [str(i) for i in obs.index]
+    x.index = [str(i) for i in x.index]
+    a = ad.AnnData(x.reindex(obs.index).to_numpy(dtype=float), obs=obs)
+    a.var_names = [str(c) for c in x.columns]
+    if which == "cox":
+        a.layers["vst"] = a.X.copy()
+    if which == "pbc":
+        a.uns["_ref_times"] = [float(t) for t in np.quantile(obs["time"], np.arange(0.2, 0.81, 0.1))]
+    return a
+
+
+def glmnet_cox():
+    """glmnet's CoxExample: 1000 patients x 30 predictors (V1..V30), obs time / event."""
+    return _pm_example("cox")
+
+
+def survival_pbc():
+    """survival's pbc, randomised patients, event = death; obs time / event / bili (timeROC help example)."""
+    return _pm_example("pbc")
+
+
+def survival_lung():
+    """survival's lung with age and sex, event = death; obs time / event / age / sex."""
+    return _pm_example("lung")
+
+
+DATASETS["glmnet_cox"] = glmnet_cox
+DATASETS["survival_pbc"] = survival_pbc
+DATASETS["survival_lung"] = survival_lung
+
+
+def survival_lung_features():
+    """survival's lung, all 228 patients: X = age, ph.karno, wt.loss, meal.cal (NA kept), obs time / event / sex."""
+    return _pm_example("lungx")
+
+
+DATASETS["survival_lung_features"] = survival_lung_features
+
+
+def _batch_example(which: str):
+    import anndata as ad
+    res = _rscript("ref_data_batch.R", {"which": which}, ("sva",) if which == "combatseq" else ("variancePartition",))
+    x, obs = res["tables"]["x"], res["tables"]["obs"]
+    x.index = [str(i) for i in x.index]
+    obs.index = [str(i) for i in obs.index]
+    lev = res["tables"].get("levels")
+    if lev is not None:
+        for v, d in lev.groupby("variable", sort=False):
+            obs[v] = pd.Categorical(obs[v].astype(str), categories=d["level"].astype(str).tolist())
+    a = ad.AnnData(x.reindex(obs.index).to_numpy(dtype=float), obs=obs)
+    a.var_names = [str(c) for c in x.columns]
+    if which == "combatseq":
+        a.layers["counts"] = a.X.copy()
+        a.layers["vst"] = np.log2(a.X + 1.0)   # only for the PCA / variance parts, not compared
+    else:
+        a.layers["vst"] = a.X.copy()
+    return a
+
+
+def combatseq_example():
+    """sva ComBat_seq help example (seeded): 8 samples x 50 genes of counts, obs batch 1 / 2, condition 0 / 1."""
+    return _batch_example("combatseq")
+
+
+def varpart_example():
+    """variancePartition varPartData: 100 samples x 200 genes (layer vst), obs Age, Individual, Tissue, Batch."""
+    return _batch_example("varpart")
+
+
+DATASETS["combatseq_example"] = combatseq_example
+DATASETS["varpart_example"] = varpart_example
+
+
 __all__ = ["DATASETS", "DATASET_R", "racle", "petitprez", "truth_long", "np"]
 
 
@@ -309,6 +413,69 @@ def make_three_group(n_per_group: int = 4, n_background: int = 400, seed: int = 
     return a
 
 
+def ml_toy(n_per_group: int = 20, n_genes: int = 40, n_markers: int = 4, shift: float = 1.5, seed: int = 7):
+    """Two groups on a log scale: the first n_markers genes (var truth) shift by `shift` SD in group B, the rest
+    are noise. The candidate list is every gene (uns ml_toy_genes), so selection runs without a DE table."""
+    import anndata as ad
+    rng = np.random.default_rng(seed)
+    n = 2 * n_per_group
+    X = rng.normal(8.0, 1.0, (n, n_genes))
+    X[n_per_group:, :n_markers] += shift
+    genes = [f"G{i + 1:02d}" for i in range(n_genes)]
+    samples = [f"S{i + 1:02d}" for i in range(n)]
+    obs = pd.DataFrame({"sample": samples, "condition": ["A"] * n_per_group + ["B"] * n_per_group}, index=samples)
+    a = ad.AnnData(X.copy(), obs=obs, var=pd.DataFrame({"truth": [i < n_markers for i in range(n_genes)]},
+                                                         index=genes))
+    a.layers["vst"] = X
+    a.uns["_ref_genes"] = genes
+    return a
+
+
+def pm_toy(n: int = 200, n_genes: int = 40, seed: int = 11, events: int | None = None):
+    """Survival cohort on a log scale: G01, G02 raise the hazard, G03, G04 lower it (log HR +-0.7 per SD; var
+    truth), the rest are noise; exponential event and censoring times. events=k keeps only the first k events
+    (the rest censored), for the too-few-events trap."""
+    import anndata as ad
+    rng = np.random.default_rng(seed)
+    Z = rng.normal(0.0, 1.0, (n, n_genes))
+    lp = 0.7 * (Z[:, 0] + Z[:, 1] - Z[:, 2] - Z[:, 3])
+    t_event = rng.exponential(1.0 / (0.1 * np.exp(lp)))
+    t_cens = rng.exponential(1.0 / 0.05, n)
+    time = np.minimum(t_event, t_cens)
+    event = (t_event <= t_cens).astype(int)
+    if events is not None:
+        idx = np.flatnonzero(event)[events:]
+        event[idx] = 0
+    genes = [f"G{i + 1:02d}" for i in range(n_genes)]
+    samples = [f"P{i + 1:03d}" for i in range(n)]
+    obs = pd.DataFrame({"time": np.round(time, 4), "event": event,
+                        "age": np.round(rng.normal(60, 10, n), 1)}, index=samples)
+    a = ad.AnnData(8.0 + Z, obs=obs, var=pd.DataFrame({"truth": [i < 4 for i in range(n_genes)]}, index=genes))
+    a.layers["vst"] = a.X.copy()
+    a.uns["_ref_genes"] = genes
+    return a
+
+
+def batch_toy(n_per_cell: int = 3, seed: int = 5, n_background: int = 300):
+    """Toy bulk counts with a real batch effect: 2 conditions x 2 batches x n_per_cell samples (balanced); batch B2
+    multiplies every gene by one fixed factor exp(N(0, 0.5)) (the same for all B2 samples), on top of the planted
+    IR genes of toydata.make_bulk. (make_bulk(batches=True) draws a new factor per sample, which is noise, not a
+    batch.) Returns the bulk_qc_filter output (layers counts, vst)."""
+    from . import methods, toydata
+    a = toydata.make_bulk(n_per_group=2 * n_per_cell, n_background=n_background, seed=seed)
+    rng = np.random.default_rng(seed + 100)
+    shift = np.exp(rng.normal(0.0, 0.5, a.n_vars))
+    batch = np.array([f"B{1 + (i % 2)}" for i in range(a.n_obs)])
+    X = np.asarray(a.X, dtype=float)
+    r = 1 / 0.04
+    for i in np.flatnonzero(batch == "B2"):   # redraw B2 counts around the shifted means
+        mu = X[i] * shift
+        X[i] = rng.negative_binomial(r, r / (r + mu))
+    a.X = X.astype(np.float32)
+    a.obs["batch"] = pd.Categorical(batch)
+    return methods.run("bulk_qc_filter", a, None)
+
+
 def toy(name: str):
     """Toy fixtures named in verify.yaml that bioflow.verify_official._toy does not know."""
     from . import methods
@@ -319,6 +486,15 @@ def toy(name: str):
         return ad.AnnData(np.zeros((1, 1)))
     if name == "wgcna_toy":
         return wgcna_simulated()
+    if name == "ml_toy":
+        return ml_toy()
+    if name == "pm_toy":
+        return pm_toy()
+    if name == "batch_toy":
+        return batch_toy()
+    if name == "survival_toy":
+        from .bench_cases import _survival_toy
+        return _survival_toy()
     if name == "immune_tpm":
         from .bench_cases_bulk import _immune_toy
         return _immune_toy(n=8)[0]
@@ -375,6 +551,8 @@ def ref_inputs(kind: str, ref: dict, a_in, out) -> dict:
         return {"files": a_in.uns["music_files"]}
     if kind == "bayesprism_files":
         return {"files": a_in.uns["bayesprism_files"]}
+    if kind == "none":   # the reference script loads the package's own example data itself
+        return {}
     if kind == "wgcna_files":
         return {"files": a_in.uns["wgcna_files"]}
     raise KeyError(f"unknown reference input {kind}")
@@ -541,6 +719,30 @@ def ours_table(kind: str, out) -> pd.DataFrame:
                                                           value_name="fraction")
         long.index = long["sample"].astype(str) + "|" + long["cell_type"].astype(str)
         return long
+    if kind == "combatseq_counts":
+        M = pd.DataFrame(out.layers["counts_combatseq"], index=out.obs_names.astype(str),
+                         columns=out.var_names.astype(str))
+        long = M.T.stack()
+        return pd.DataFrame({"count": long.to_numpy()}, index=[f"{g}|{s_}" for g, s_ in long.index])
+    if kind == "batch_varpart":
+        v = out.uns["batch_varpart"]
+        v = v[v["data"] == "before"]
+        return pd.DataFrame({"fraction": v["fraction"].to_numpy()},
+                            index=(v["gene"].astype(str) + "|" + v["variable"].astype(str)).to_numpy())
+    if kind == "pm_lasso":
+        return out.uns[kind].set_index("gene")
+    if kind == "survival_cox":
+        return out.uns[kind].set_index("feature")
+    if kind == "survival_km":
+        k = out.uns[kind].reset_index(drop=True)
+        k.index = [f"r{i + 1}" for i in range(len(k))]
+        return k
+    if kind in ("pm_cph", "pm_timeroc", "pm_nomogram_points", "pm_calibration"):
+        t = out.uns[kind].reset_index(drop=True)
+        t.index = [f"r{i + 1}" for i in range(len(t))]
+        return t
+    if kind in ("ml_lasso", "ml_rf", "ml_roc"):
+        return out.uns[kind].set_index("gene")
     if kind == "wgcna_genes":
         return out.uns["wgcna_genes"].set_index("gene")
     if kind == "wgcna_module_trait":

@@ -9,7 +9,7 @@ from pathlib import Path
 
 # Only work inside contrast_prefix() can be attributed to a sibling comparison.
 PREFIX_STEPS = {
-    "bulk_condition": {"qc"},
+    "bulk_condition": {"qc", "batch_correction"},
     "omics_condition": {"qc", "impute"},
     "sc_condition": {"qc", "doublets", "normalize", "integration", "annotation"},
     "spatial_condition": {"qc", "normalize", "domains", "annotation", "stats"},
