@@ -1053,21 +1053,7 @@ def add_resource(
                 geneset_file=geneset_file,
             )
 
-            backup: Path | None = None
-            if rdir.exists():
-                backup = root / f".backup-{res_id}-{uuid.uuid4().hex[:8]}"
-                state_files.replace(rdir, backup)
-            try:
-                state_files.replace(staging, rdir)
-            except Exception:
-                if backup is not None and backup.exists() and not rdir.exists():
-                    try:
-                        state_files.replace(backup, rdir)
-                    except OSError as exc:
-                        raise OSError(f"could not restore {rdir}; original resource remains at {backup}") from exc
-                raise
-            if backup is not None and backup.exists():
-                shutil.rmtree(backup, ignore_errors=True)
+            state_files.publish_directory(staging, rdir)
         finally:
             if staging.exists():
                 shutil.rmtree(staging, ignore_errors=True)

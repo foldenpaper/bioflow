@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import zipfile
 
 import pytest
@@ -24,6 +25,32 @@ def test_exports_readable_files(tmp_path):
     assert "README" in excel.load_workbook(out / "Source_Data.xlsx").sheetnames
     assert "manuscript.tex" in zipfile.ZipFile(out.with_suffix(".zip")).namelist()
     assert "FAIL" in (out / "submission_checklist.md").read_text(encoding="utf-8")
+
+
+def test_failed_zip_publication_restores_previous_bundle(tmp_path, monkeypatch):
+    pytest.importorskip("docx")
+    pytest.importorskip("openpyxl")
+    (tmp_path / "report").mkdir()
+    (tmp_path / "report" / "report.md").write_text("# Trial\n\n## Results\nTrial.\n", encoding="utf-8")
+    paper.draft(tmp_path)
+    target = paper.folder(tmp_path) / "submission_bundle"
+    target.mkdir()
+    (target / "old.txt").write_bytes(b"old")
+    archive = target.with_suffix(".zip")
+    archive.write_bytes(b"original archive")
+    real_replace = os.replace
+
+    def fail_archive(src, dst):
+        if dst == archive:
+            raise PermissionError("archive in use")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_archive)
+    with pytest.raises(PermissionError, match="archive in use"):
+        bundle.build(tmp_path, zip_output=True)
+    assert (target / "old.txt").read_bytes() == b"old"
+    assert archive.read_bytes() == b"original archive"
+    assert not list(target.parent.glob(".backup-*"))
 
 
 def test_trace_panel_source_reviewer_reply_and_both_pdf_png(tmp_path, monkeypatch):
