@@ -338,7 +338,10 @@ def check(plan: dict, project=None) -> list[str]:
     for d in [*blocks, *([plan["joint"]] if plan.get("joint") else [])]:
         seen_steps = set()
         for step in d.get("steps") or []:
-            name, card_id = step.get("step"), step.get("card")
+            if not isinstance(step, dict) or not isinstance(step.get("step"), str) or "card" not in step:
+                out.append(f"{d.get('id', 'joint')}: invalid step, expected step and card")
+                continue
+            name, card_id = step["step"], step["card"]
             where = f"{d.get('id', 'joint')}: {name}"
             if name in seen_steps:
                 out.append(f"{where}: duplicate step")
@@ -405,7 +408,7 @@ def check(plan: dict, project=None) -> list[str]:
         if d.get("recipe") not in RECIPE_FOR.values():
             out.append(f"{i}: unknown recipe {d.get('recipe')}")
         for st in d.get("steps", []):
-            if st.get("card") == "adhoc":
+            if isinstance(st, dict) and st.get("card") == "adhoc":
                 from . import adhoc
                 sname = st.get("step", "")
                 meta = adhoc.load_meta(project, sname) if project is not None else {}

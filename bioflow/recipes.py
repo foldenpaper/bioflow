@@ -804,8 +804,11 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
            "quick": quick, "share": plan.get("share", True)}  # share: false = never store or reuse processed objects
     t0 = time.time()
     blocks = sorted(contrast_blocks(plan), key=lambda d: d["recipe"] != "sc_condition")
+    from .execution import execution_blocks, manifest
+    blocks = execution_blocks(blocks, only)
+    execution = manifest(blocks, plan.get("joint") if not only else None)
     rid = provenance.start_run(project, seed=ctx["seed"], kind="plan", plan=plan,
-                               extra={"quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
+                               extra={"execution": execution, "quick": quick, "only": only, "force": force, "data_dir": str(data_dir)})
     try:
         from .figures import project_style, use_style
         with use_style(project_style(project)):  # `bioflow report fig style` picks the colour preset
@@ -834,10 +837,9 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
 
 def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only, run_id: str | None = None) -> dict:
     from . import provenance, quality
+    from .execution import release_completed
     out = {}
-    for d in blocks:
-        if only and d["id"] not in only and d.get("source_dataset") not in only:
-            continue
+    for index, d in enumerate(blocks):
         with provenance.dataset(d["id"]):
             try:
                 res = _run_block(project, plan, d, ctx)
@@ -849,6 +851,7 @@ def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only, run_id
                                "ok" if res is not None else "paused or dropped", summary=res)
         if res is not None:
             out[d["id"]] = res
+        release_completed(ctx, blocks[index + 1:], joint=bool(plan.get("joint") and not only))
     return out
 
 
@@ -1075,11 +1078,9 @@ def check_hypotheses(project, plan: dict, d: dict, summary: dict) -> None:
         raise first_pending
 
 
-from . import recipes_bulk as _bulk  # noqa: E402  (it imports helpers defined above)
-
-
 def _bulk_condition(project, d, ctx):
-    return _bulk.bulk_condition(project, d, ctx)
+    from . import recipes_bulk
+    return recipes_bulk.bulk_condition(project, d, ctx)
 
 
 RECIPES["bulk_condition"] = _bulk_condition

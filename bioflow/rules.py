@@ -204,8 +204,8 @@ def features(sheet_rows: list[dict], modality: str, gpu: bool = False, est_cells
 def card_for(steps: list[dict], step: str, default=None):
     """The card a plan's steps list picked for `step` (None = skipped)."""
     for s in steps or []:
-        if s["step"] == step:
-            return s["card"]
+        if isinstance(s, dict) and s.get("step") == step:
+            return s.get("card")
     return default
 
 

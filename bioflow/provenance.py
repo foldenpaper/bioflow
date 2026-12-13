@@ -310,7 +310,8 @@ def start_run(project, seed=None, kind: str = "script", plan: dict | None = None
            "env": env, **({"script": script} if script else {}), **(extra or {})}
     (d / "run.json").write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     _ACTIVE[_key(project)] = {"id": rid, "dir": d, "project": project, "t0": time.time(),
-                              "recorded": set(), "last_step": {}, "n": 0}
+                              "recorded": set(), "last_step": {}, "n": 0,
+                              "managed_outputs": kind == "plan" and "execution" in rec}
     return rid
 
 
@@ -446,6 +447,17 @@ def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str
         return None
 
 
+def expect_table(project, path: Path) -> None:
+    """A card requested a table path. Only register the file after its writer closes."""
+    sid = _STEP.get()
+    if not sid:
+        return
+    run = active(project, start=False)
+    step = (run or {}).get("pending", {}).get(sid)
+    if step is not None:
+        step.setdefault("tables", set()).add(path)
+
+
 def end_step(project, sid: str | None, status: str, note: str = "", shape=None, obj: dict | None = None,
              official: dict | None = None) -> None:
     """Close a step: sweep the files it wrote, write it to steps.jsonl. `official`: the official functions
@@ -455,6 +467,7 @@ def end_step(project, sid: str | None, status: str, note: str = "", shape=None, 
     try:
         run = active(project, start=False)
         st = run["pending"].pop(sid)
+        tables = st.pop("tables", set())
         t0 = st.pop("t0")
         _STEP.set("")
         duration = round(time.perf_counter() - st.pop("tick"), 4)
@@ -475,7 +488,12 @@ def end_step(project, sid: str | None, status: str, note: str = "", shape=None, 
         _append(run["dir"] / "steps.jsonl", st)
         if status == "done":
             run["last_step"][st["dataset"]] = sid
-            sweep(project, since=t0, dataset_id=st["dataset"], step=sid)
+            for path in sorted(tables):
+                if path.is_file() and path.stat().st_mtime >= t0 - 0.05:
+                    record_output(project, path, dataset_id=st["dataset"], step=sid)
+            # Plan runs reconcile all other files once at the dataset boundary.
+            if not tables or not run.get("managed_outputs"):
+                sweep(project, since=t0, dataset_id=st["dataset"], step=sid)
     except Exception as e:  # noqa: BLE001
         _warn(e)
 

@@ -1,5 +1,5 @@
 name: CI
-# Every push and pull request: one Linux job (cheap on the private-repo Actions minutes;
+# Every push and pull request: Linux checks (cheap on the private-repo Actions minutes;
 # macOS minutes count 10x and Windows 2x). The full macOS/Windows matrix runs weekly and on demand.
 on:
   push:
@@ -16,6 +16,18 @@ env:
   PYTHONUTF8: '1'
   NO_PROXY: '127.0.0.1,localhost'
 jobs:
+  runtime:
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -e ".[dev]" anndata
+      - run: python -m pytest -q tests/test_runtime_integrity.py tests/test_review.py tests/test_checkpoints.py
+      - run: python -m bioflow verify-official --coverage
   test:
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest

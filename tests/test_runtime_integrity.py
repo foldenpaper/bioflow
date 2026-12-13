@@ -155,3 +155,31 @@ def test_challenger_includes_the_r_source_and_spec(tmp_path, copied_card):
     required = {"run.py", "official.R", "verify.yaml"}
     missing = {name for name in required if not (Path(candidate) / name).is_file()}
     assert not missing, sorted(missing)
+
+
+def test_release_preserves_later_dependencies():
+    from bioflow.execution import release_completed
+    ctx = {"adata": {"old": 1, "ref": 2}, "contrast_prefixes": {("old", "sig"): 1}}
+    release_completed(ctx, [{"params": {"deconvolution": {"reference": "ref"}}}], joint=False)
+    assert ctx == {"adata": {"ref": 2}, "contrast_prefixes": {}}
+    release_completed(ctx, [], joint=True)
+    assert ctx["adata"]["ref"] == 2
+    release_completed(ctx, [], joint=False)
+    assert not ctx["adata"]
+
+
+def test_managed_table_records_step_without_global_scan(tmp_path, monkeypatch):
+    root = project.init_project("outputs", tmp_path)
+    scans = []
+    monkeypatch.setattr(provenance, "sweep", lambda *args, **kw: scans.append(kw))
+    run = provenance.start_run(root, kind="plan", extra={"execution": []})
+    try:
+        sid = provenance.begin_step(root, {"id": "example"}, "D", {})
+        with project.output_group("D"):
+            project.table_path(root, "scores").write_text("score\\n2\\n", encoding="utf-8")
+        provenance.end_step(root, sid, "done")
+    finally:
+        provenance.finish_run(root)
+    assert not scans
+    output, = provenance.load_run(root, run)["outputs"]
+    assert output["step"] == sid and output["path"] == "results/tables/D/scores.csv"
