@@ -403,12 +403,14 @@ def review(project, claims: str | None = None, since=None, commands: list[str] |
     t = parse_since(since)
     items: list[dict] = []
     errors: list[str] = []
+    failures = []
 
     def run(name, fn):
         try:
             res = fn()
         except Exception as e:  # noqa: BLE001  one broken check must not hide the others
             errors.append(f"{SECTIONS.get(name, name)}：{type(e).__name__}: {e}")
+            failures.append(_item(name, "block", errors[-1], "修复检查错误后重新运行"))
             return []
         return res
 
@@ -432,11 +434,12 @@ def review(project, claims: str | None = None, since=None, commands: list[str] |
         items += [{**i, "carried": True} for i in prev.get("items") or [] if i.get("section") in skipped]
     if claims and "claims" in want:
         items = run("claims", lambda: check_claims(project, claims, t, commands, items)) + items
+    items.extend(failures)
     order = {s: i for i, s in enumerate(SECTIONS)}
     items.sort(key=lambda i: (order.get(i["section"], 99), LEVELS.index(i["level"])))
     res = {"project": _topic_id(project), "time": _now(), "verdict": verdict(items),
            "counts": {lv: sum(1 for i in items if i["level"] == lv) for lv in LEVELS},
-           "since": t, "reconciled": bool(claims) and "claims" in want, "items": items,
+           "since": t, "reconciled": bool(claims) and "claims" in want and not errors, "items": items,
            "skipped": [x for x in SECTIONS if x not in want], "groups": group(items), "errors": errors,
            "sections": {s: SECTIONS[s] for s in SECTIONS}}
     if save:

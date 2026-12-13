@@ -1533,7 +1533,7 @@ def _repro(args) -> None:
 
 
 def _print_compare(c: dict) -> None:
-    zh = {"identical": "完全相同", "same_numbers": "数值相同（文件字节不同）", "same_data": "图的数据相同",
+    zh = {"unverified": "旧指纹不足以确认", "identical": "完全相同", "same_numbers": "数值相同（文件字节不同）", "same_data": "图的数据相同",
           "differs": "不同", "only_a": f"只在 {c['a']}", "only_b": f"只在 {c['b']}"}
     print(f"{c['a']} vs {c['b']}: " + ("结果可复现" if c["reproduced"] else "结果有差异")
           + " · " + ", ".join(f"{zh.get(k, k)} {v}" for k, v in c["count"].items()))

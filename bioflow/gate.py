@@ -21,6 +21,7 @@ open. `python -m bioflow gate <project>` re-checks from the files without re-run
 from __future__ import annotations
 
 import json
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -391,13 +392,34 @@ def write(project, ds, issues, summary=None) -> Path:
     from .decisions import _now
     data = {"dataset": ds, "time": _now(), "status": status_of(issues), "issues": issues,
             "summary": {k: summary[k] for k in SLIM if summary and k in summary}}
-    f.write_text(json.dumps(data, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    payload = json.dumps(data, indent=2, ensure_ascii=False, default=str)
+    with tempfile.NamedTemporaryFile("w", dir=f.parent, encoding="utf-8", delete=False) as stream:
+        tmp = Path(stream.name)
+        stream.write(payload)
+    try:
+        tmp.replace(f)
+    finally:
+        tmp.unlink(missing_ok=True)
     return f
 
 
 def load_all(project) -> list[dict]:
     d = Path(project) / "results" / DIR
-    return [json.loads(f.read_text(encoding="utf-8")) for f in sorted(d.glob("*.json"))] if d.exists() else []
+    records = []
+    for path in sorted(d.glob("*.json")):
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(record, dict) or not isinstance(record.get("issues"), list):
+                raise ValueError("missing issues list")
+            if any(not isinstance(i, dict) or i.get("level") not in ("block", "warn", "info")
+                   for i in record["issues"]):
+                raise ValueError("invalid gate issue")
+            records.append(record)
+        except (OSError, ValueError) as exc:
+            message = f"{path.name}: {type(exc).__name__}: {exc}"
+            issue = _issue("unreadable_gate", "block", message, "无法读取检查记录 " + message, hard=True)
+            records.append({"dataset": path.stem, "status": "block", "issues": [issue]})
+    return records
 
 
 def _options(i) -> list[dict]:

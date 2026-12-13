@@ -133,38 +133,39 @@ def sha256(path) -> str:
 
 
 def fingerprint(path) -> dict | None:
-    """Shape, columns and rounded column sums of a CSV table: two files with the same fingerprint
-    hold the same numbers even if their bytes differ (float formatting, row order)."""
+    """Hash complete rows, including duplicates. Never infer types of textual IDs."""
+    import csv
+    from decimal import Decimal
+    import re
+
     p = Path(path)
     if p.suffix.lower() not in (".csv", ".tsv") or p.stat().st_size > 200_000_000:
         return None
+    number = re.compile(r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[Ee][+-]?\d+)?")
     try:
-        import pandas as pd
-        df = pd.read_csv(p, sep="\t" if p.suffix.lower() == ".tsv" else ",")
-    except Exception:  # noqa: BLE001
+        with p.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, delimiter="\t" if p.suffix.lower() == ".tsv" else ",", strict=True)
+            cols = next(reader)
+            hashes = []
+            for row in reader:
+                if len(row) != len(cols):
+                    return None
+                # Retain integers exactly. Normalize decimal formatting to nine significant digits.
+                values = [str(Decimal(format(Decimal(x), ".9g")).normalize())
+                          if number.fullmatch(x) and ("." in x or "e" in x.lower()) else x
+                          for x in row]
+                hashes.append(hashlib.sha256(json.dumps(values).encode()).digest())
+    except (OSError, ValueError, ArithmeticError, csv.Error, StopIteration):
         return None
-    sums = {}
-    for c in df.columns:
-        s = df[c]
-        if s.dtype.kind in "biuf":
-            v = float(s.astype(float).sum(skipna=True))
-            sums[str(c)] = float(f"{v:.6g}")
-        else:
-            sums[str(c)] = hashlib.sha1("\n".join(sorted(map(str, s.tolist()))).encode()).hexdigest()[:12]
-    return {"rows": int(df.shape[0]), "cols": [str(c) for c in df.columns], "sums": sums}
+    digest = hashlib.sha256()
+    for row_hash in sorted(hashes):
+        digest.update(row_hash)
+    return {"rows": len(hashes), "cols": cols, "row_digest_v2": digest.hexdigest()}
 
 
-def same_numbers(a: dict | None, b: dict | None, rtol: float = 1e-6) -> bool:
-    if not a or not b or a["rows"] != b["rows"] or a["cols"] != b["cols"]:
-        return False
-    for c, x in a["sums"].items():
-        y = b["sums"].get(c)
-        if isinstance(x, float) and isinstance(y, float):
-            if abs(x - y) > rtol * max(abs(x), abs(y), 1e-12):
-                return False
-        elif x != y:
-            return False
-    return True
+def same_numbers(a: dict | None, b: dict | None) -> bool:
+    """Legacy column sums cannot prove that values belong to the same IDs."""
+    return bool(a and b and a.get("row_digest_v2") and a == b)
 
 
 # ---------------------------------------------------------------- environment
@@ -785,6 +786,8 @@ def compare(project, a: str, b: str) -> dict:
             res = "same_data" if fx and fx == fy else "differs"
         elif same_numbers(x.get("fingerprint"), y.get("fingerprint")):
             res = "same_numbers"
+        elif any(o.get("fingerprint") and "row_digest_v2" not in o["fingerprint"] for o in (x, y)):
+            res = "unverified"
         else:
             res = "differs"
         rows.append({"path": path, "kind": x.get("kind"), "result": res})
