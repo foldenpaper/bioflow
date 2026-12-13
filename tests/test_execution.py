@@ -192,3 +192,31 @@ def test_metadata_only_install_includes_legacy_defaults(monkeypatch):
     ds["steps"] = [{"step": "integration", "card": None}]
     spec = methods.plan_install_spec({"datasets": [ds]}, accel="cpu")
     assert not any(pkg.startswith("harmonypy") for pkg in spec["packages"])
+
+
+@pytest.mark.parametrize("content", [None, "datasets: [", "datasets: [{id: D, params: {deconvolution: broken}}]"])
+def test_unreadable_or_invalid_plan_yields_json_error(tmp_path, capsys, content):
+    if content is not None:
+        plan.plan_path(tmp_path).write_text(content, encoding="utf-8")
+    with pytest.raises(SystemExit) as error:
+        cli.main(["run", str(tmp_path), "--dry-run", "--json"])
+    result = json.loads(capsys.readouterr().out)
+    assert error.value.code == 1 and result["problems"]
+    assert not result["runnable"] and not result["execution"]
+    assert not (tmp_path / "results").exists()
+
+
+@pytest.mark.parametrize(("patch", "reason"), [
+    ({"counts": "local"}, "counts must be a mapping"),
+    ({"recipe": "omics_condition", "table": "local"}, "table must be a mapping"),
+    ({"params": {"qc": "broken"}}, "params.qc"),
+    ({"samples": [{"covariates": []}]}, "covariate mappings"),
+    ({"contrast": {"reference": "A", "treated": "A"}}, "must differ"),
+])
+def test_malformed_inputs_block_both_preview_and_execution(tmp_path, doc, patch, reason):
+    doc["datasets"][0].update(patch)
+    preview = execution.prepare(doc, tmp_path, force=True)
+    assert any(reason in problem for problem in preview.problems)
+    with pytest.raises(ValueError, match=reason):
+        recipes.run_plan(tmp_path, doc, force=True)
+    assert not list(tmp_path.iterdir())

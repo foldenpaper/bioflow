@@ -291,8 +291,17 @@ def contrast_blocks(plan: dict) -> list[dict]:
     for dataset in datasets:
         if not isinstance(dataset, dict) or not isinstance(dataset.get("id"), str) or not dataset["id"].strip():
             raise ValueError("each dataset needs a nonempty string id")
-        if dataset.get("params") is not None and not isinstance(dataset["params"], dict):
-            raise ValueError(f"{dataset['id']}: params must be a mapping")
+        for field in ("params", "counts", "table"):
+            if dataset.get(field) is not None and not isinstance(dataset[field], dict):
+                raise ValueError(f"{dataset['id']}: {field} must be a mapping")
+        params = dataset.get("params") or {}
+        for key in ("qc", "normalize", "impute", "de", "annotation", "domains", "deconvolution",
+                    "enrichment", "composition", "activity", "gradient", "stats"):
+            if params.get(key) is not None and not isinstance(params[key], dict):
+                raise ValueError(f"{dataset['id']}: params.{key} must be a mapping")
+        covariates = (params.get("de") or {}).get("covariates")
+        if covariates is not None and not isinstance(covariates, (list, tuple)):
+            raise ValueError(f"{dataset['id']}: params.de.covariates must be a list")
         comparisons = dataset.get("contrasts")
         if comparisons is None:
             entries = [dataset]
@@ -356,16 +365,22 @@ def checked_blocks(plan: dict, project=None, *, force=False) -> tuple[list[dict]
     from . import methods
     from .execution import JOINT_CARDS, card_for, domain_step
 
-    if plan.get("joint") and not isinstance(plan["joint"], dict):
+    if plan.get("joint") is not None and not isinstance(plan["joint"], dict):
         return [], [*out, "joint must be a mapping"]
+    checked_cards = {}
     for d in [*blocks, *([plan["joint"]] if plan.get("joint") else [])]:
         if d.get("steps") is not None and not isinstance(d["steps"], list):
             return [], [*out, f"{d.get('id', 'joint')}: steps must be a list"]
         if d.get("params") is not None and not isinstance(d["params"], dict):
             return [], [*out, f"{d.get('id', 'joint')}: params must be a mapping"]
+        if d is plan.get("joint"):
+            for key, value in (d.get("params") or {}).items():
+                if key in JOINT_CARDS and value is not None and not isinstance(value, dict):
+                    out.append(f"joint: params.{key} must be a mapping")
         seen_steps = set()
         for step in d.get("steps") or []:
-            if not isinstance(step, dict) or not isinstance(step.get("step"), str) or "card" not in step:
+            if (not isinstance(step, dict) or not isinstance(step.get("step"), str)
+                    or not step["step"].strip() or "card" not in step):
                 out.append(f"{d.get('id', 'joint')}: invalid step, expected step and card")
                 continue
             name, card_id = step["step"], step["card"]
@@ -382,7 +397,9 @@ def checked_blocks(plan: dict, project=None, *, force=False) -> tuple[list[dict]
             if card_id is None or card_id == "adhoc":
                 continue
             try:
-                card = methods.get(card_id)
+                if card_id not in checked_cards:
+                    checked_cards[card_id] = methods.get(card_id)
+                card = checked_cards[card_id]
             except (KeyError, ValueError) as exc:
                 out.append(f"{where}: {exc}")
                 continue
@@ -394,21 +411,33 @@ def checked_blocks(plan: dict, project=None, *, force=False) -> tuple[list[dict]
             required = domain_step(d) if d["recipe"] == "spatial_condition" else "annotation"
             if card_for(d, required) is None:
                 out.append(f"{i}: the recipe requires {required}")
-        c = d.get("contrast") or {}
+        c = d.get("contrast", {})
         if not isinstance(c, dict):
             out.append(f"{i}: contrast must be a mapping")
             continue
         key = c.get("key", "condition")
-        active_samples = [s for s in d.get("samples", []) if not s.get("excluded")]
+        samples = d.get("samples")
+        if not isinstance(key, str) or not key:
+            out.append(f"{i}: contrast.key must be a nonempty string")
+            continue
+        if not isinstance(samples, list) or any(
+            not isinstance(s, dict) or (s.get("covariates") is not None and not isinstance(s["covariates"], dict))
+            for s in samples
+        ):
+            out.append(f"{i}: samples must be a list of mappings with optional covariate mappings")
+            continue
+        active_samples = [s for s in samples if not s.get("excluded")]
         conds = [s.get(key, (s.get("covariates") or {}).get(key)) for s in active_samples]
         if any(x is None for x in conds):
             out.append(f"{i}: missing sample metadata for contrast key {key}")
             continue
+        if c.get("reference") not in (None, "TODO") and c["reference"] == c.get("treated"):
+            out.append(f"{i}: contrast.reference and contrast.treated must differ")
         for k in ("reference", "treated"):
             if c.get(k) in (None, "TODO"):
                 out.append(f"{i}: contrast.{k} not set")
             elif c[k] not in conds:
-                out.append(f"{i}: contrast.{k} '{c[k]}' is not a sample condition {sorted(set(conds))}")
+                out.append(f"{i}: contrast.{k} '{c[k]}' is not a sample condition {sorted(set(map(str, conds)))}")
         p = d.get("params") or {}
         de_card = card_for(d, "de")
         for k in ("reference", "treated"):
@@ -443,8 +472,10 @@ def checked_blocks(plan: dict, project=None, *, force=False) -> tuple[list[dict]
             if not (d.get("counts") or {}).get("source") and not all(x.get("files") for x in d.get("samples", [])):
                 out.append(f"{i}: no counts source (counts.url, or one counts file per sample)")
             ref = (p.get("deconvolution") or {}).get("reference")
-            if rules.card_for(d.get("steps"), "deconvolution") and ref not in sc_ref_ids:
+            if card_for(d, "deconvolution") and (not isinstance(ref, str) or ref not in sc_ref_ids):
                 out.append(f"{i}: deconvolution reference {ref!r} is not an sc dataset of this plan")
+        if p.get("signature_from") is not None and not isinstance(p["signature_from"], str):
+            out.append(f"{i}: params.signature_from must be a dataset id")
         if d.get("recipe") not in RECIPE_FOR.values():
             out.append(f"{i}: unknown recipe {d.get('recipe')}")
         for st in d.get("steps") or []:

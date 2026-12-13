@@ -25,7 +25,11 @@ def test_subtopic_and_fresh_project_pass_file_checks(tmp_path, monkeypatch):
     valid_plan = {
         "topic": "IR liver",
         "status": "approved",
-        "datasets": [],
+        "datasets": [{
+            "id": "GSE1", "modality": "scRNA-seq", "recipe": "sc_condition",
+            "samples": [{"sample": f"s{i}", "condition": group} for i, group in enumerate("AABB")],
+            "contrast": {"reference": "A", "treated": "B"},
+        }],
     }
     (prog / "plan.yaml").write_text(yaml.safe_dump(valid_plan), encoding="utf-8")
     sub = project.new_topic(prog, "Neutrophil subtopic", slug="neut")
@@ -39,6 +43,15 @@ def test_subtopic_and_fresh_project_pass_file_checks(tmp_path, monkeypatch):
     assert rows_sub["progress.md"]["status"] == "PASS", rows_sub["progress.md"]
     assert rows_sub["gate"]["status"] == "PASS", rows_sub["gate"]
     assert rows_sub["benchmarks"]["status"] == "PASS", rows_sub["benchmarks"]
+
+
+def test_doctor_flags_an_approved_plan_without_datasets(tmp_path, monkeypatch):
+    monkeypatch.setenv("BIOFLOW_PROJECTS", str(tmp_path))
+    root = project.init_project("empty", tmp_path)
+    (root / "plan.yaml").write_text("status: approved\ndatasets: []\n", encoding="utf-8")
+    check = next(row for row in doctor.inspect(root) if row["name"] == "plan.yaml")
+    assert check["status"] == "FAIL"
+    assert "no datasets selected" in check["detail"]
 
 
 def test_json_schema(tmp_path, monkeypatch, capsys):

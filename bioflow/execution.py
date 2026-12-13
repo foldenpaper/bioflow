@@ -47,7 +47,7 @@ def recipe_defaults(block: dict) -> dict:
 
 
 def domain_step(block: dict) -> str:
-    names = {s.get("step") for s in block.get("steps") or [] if isinstance(s, dict)}
+    names = [s.get("step") for s in block.get("steps") or [] if isinstance(s, dict)]
     return "annotation" if "annotation" in names and "domains" not in names else "domains"
 
 
@@ -185,8 +185,9 @@ def release_completed(ctx, remaining, *, joint):
     refs = set()
     for block in remaining:
         params = block.get("params") or {}
-        refs.add((params.get("deconvolution") or {}).get("reference"))
-        refs.add(params.get("signature_from"))
+        for ref in ((params.get("deconvolution") or {}).get("reference"), params.get("signature_from")):
+            if isinstance(ref, str):
+                refs.add(ref)
     for group in ("adata", "de", "contrast"):
         objects = ctx.get(group, {})
         for key in list(objects):

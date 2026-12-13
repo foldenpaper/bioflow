@@ -593,8 +593,14 @@ def main(argv=None):
         if args.json and not args.dry_run:
             sys.exit("run --json requires --dry-run")
         if args.dry_run:
+            import yaml
             from . import execution
-            prepared = execution.prepare(pl.load(args.project), args.project, only=args.only, force=args.force)
+            try:
+                doc = pl.load(args.project)
+            except (OSError, UnicodeError, yaml.YAMLError) as exc:
+                prepared = execution.PreparedRun([], [], [f"cannot read plan.yaml: {exc}"], [])
+            else:
+                prepared = execution.prepare(doc, args.project, only=args.only, force=args.force)
             if args.json:
                 print(json.dumps(prepared.preview(), indent=2, ensure_ascii=False, default=str))
             else:
