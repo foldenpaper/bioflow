@@ -83,17 +83,42 @@ if __name__ == "__main__":
     print("ok")
 
 
+def _fake_agentapi(tmp_path):
+    """Keep the subprocess boundary and the same invocation log on Windows and POSIX."""
+    script = tmp_path / "agentapi.py"
+    script.write_text("""#!/usr/bin/env python3
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+with Path(__file__).with_name("calls.log").open("a", encoding="utf-8") as log:
+    print(" ".join(args), file=log)
+if args[0] == "send-message" and "gone" in args:
+    sys.exit(1)
+print("ok")
+""", encoding="utf-8")
+    if os.name == "nt":
+        fake = tmp_path / "agentapi.cmd"
+        fake.write_text('@"%BIOFLOW_TEST_PYTHON%" "%~dp0agentapi.py" %*\n', encoding="ascii")
+    else:
+        fake = script
+        fake.chmod(0o755)
+    env = {**os.environ, "AGENTAPI": str(fake), "BIOFLOW_TEST_PYTHON": sys.executable,
+           "BIOFLOW_AGENT_HOME": str(tmp_path / "home"), "BIOFLOW_AGENT_STATE": str(tmp_path / "sessions"),
+           "BIOFLOW_AGENT_OUTBOX": str(tmp_path / "outbox"), "PYTHONUTF8": "1"}
+    return env, tmp_path / "calls.log"
+
+
 def test_handoff_uses_agentapi(tmp_path):
-    fake, log, sess = tmp_path / "agentapi", tmp_path / "calls.log", tmp_path / "sessions"
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\n[ "$1" = "send-message" ] && echo "$@" | grep -q gone && exit 1\necho ok\n')
-    fake.chmod(0o755)
+    env, log = _fake_agentapi(tmp_path)
+    sess = tmp_path / "sessions"
     sess.mkdir()
-    env = {**os.environ, "AGENTAPI": str(fake), "BIOFLOW_AGENT_STATE": str(sess), "ANTIGRAVITY_LS_ADDRESS": "x"}
+    env["ANTIGRAVITY_LS_ADDRESS"] = "x"
 
     def call(target):
         msg = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                           "params": {"name": "handoff", "arguments": {"text": "看状态", "target": target}}})
-        out = subprocess.run([sys.executable, SERVER], input=msg + "\n", capture_output=True, text=True, timeout=60, env=env)
+        out = subprocess.run([sys.executable, SERVER], input=msg + "\n", capture_output=True, encoding="utf-8", timeout=60, env=env)
         return json.loads(out.stdout)["result"]["structuredContent"]
 
     assert call("current")["how"] == "new"                    # 没有 BioFlow 对话：新开
@@ -102,29 +127,26 @@ def test_handoff_uses_agentapi(tmp_path):
     assert r["ok"] and r["how"] == "current" and r["conversation_id"] == "conv1"
     (sess / "conv1.json").rename(sess / "gone.json")
     assert call("current")["how"] == "new"                    # 对话不在了：退回新开
-    lines = log.read_text().splitlines()
+    lines = log.read_text(encoding="utf-8").splitlines()
     assert lines[1] == "send-message --as-user conv1 看状态" and lines[0].startswith("new-conversation")
 
 
 def test_handoff_queues_to_sidecar(tmp_path):
     """MCP 服务没有 ANTIGRAVITY_LS_ADDRESS：任务写进 outbox，由 sidecar 投递并回结果。"""
-    fake, log = tmp_path / "agentapi", tmp_path / "calls.log"
-    fake.write_text(f'#!/bin/sh\necho "$@" >> {log}\necho ok\n')
-    fake.chmod(0o755)
-    env = {k: v for k, v in os.environ.items() if k != "ANTIGRAVITY_LS_ADDRESS"}
-    env.update(AGENTAPI=str(fake), BIOFLOW_AGENT_HOME=str(tmp_path / "h"))
+    env, log = _fake_agentapi(tmp_path)
+    env.pop("ANTIGRAVITY_LS_ADDRESS", None)
     msg = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                       "params": {"name": "handoff", "arguments": {"text": "看状态", "target": "new"}}})
 
     def call():
-        out = subprocess.run([sys.executable, SERVER], input=msg + "\n", capture_output=True, text=True, timeout=60, env=env)
+        out = subprocess.run([sys.executable, SERVER], input=msg + "\n", capture_output=True, encoding="utf-8", timeout=60, env=env)
         return json.loads(out.stdout)["result"]["structuredContent"]
 
     r = call()                                           # 助手没在跑：马上说清楚
     assert not r["ok"] and "sidecar" in r["error"]
     worker = os.path.join(os.path.dirname(SERVER), "..", "sidecars", "handoff", "worker.py")
     subprocess.run([sys.executable, worker, "--once"], env=env, check=True, capture_output=True)  # 写心跳
-    p = subprocess.Popen([sys.executable, SERVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    p = subprocess.Popen([sys.executable, SERVER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8", env=env)
     p.stdin.write(msg + "\n"); p.stdin.flush()
     import time
     for _ in range(40):                                  # 模拟 sidecar 每轮处理
@@ -135,4 +157,4 @@ def test_handoff_queues_to_sidecar(tmp_path):
     r = json.loads(p.stdout.readline())["result"]["structuredContent"]
     p.stdin.close(); p.wait(timeout=10)
     assert r["ok"] and r["how"] == "new"
-    assert log.read_text().startswith("new-conversation --title=BioFlow -- 看状态")
+    assert log.read_text(encoding="utf-8").startswith("new-conversation --title=BioFlow -- 看状态")
