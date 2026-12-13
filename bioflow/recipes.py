@@ -193,19 +193,18 @@ def _input_hashes(d: dict, data_dir: Path | None) -> dict:
                     out[s] = provenance.sha256(p)
                 elif p.is_dir():
                     out[s] = [
-                        (str(sub.relative_to(p)), sub.stat().st_size, sub.stat().st_mtime_ns)
+                        (str(sub.relative_to(p)), provenance.sha256(sub))
                         for sub in sorted(p.rglob("*")) if sub.is_file()
                     ]
             elif cache_folder is not None:
                 local_c = cache_folder / Path(s.split("#member=")[0]).name
                 if local_c.is_file():
-                    out[s] = (local_c.stat().st_size, local_c.stat().st_mtime_ns)
+                    out[s] = provenance.sha256(local_c)
     return out
 
 
-def _checkpoint_runner(project, d: dict, ctx: dict, design=None):
-    if not (ctx.get("checkpoint") or ctx.get("resume")):
-        return None
+def _stage_inputs(project, d: dict, ctx: dict, design=None):
+    """Use identical input and code identities for shared objects and stage recovery."""
     from . import provenance
 
     settings = prefix_settings(project, d, ctx, design)
@@ -247,6 +246,15 @@ def _checkpoint_runner(project, d: dict, ctx: dict, design=None):
     data_dir = ctx.get("data_dir")
     settings["data_dir"] = str(Path(data_dir).resolve()) if data_dir else ""
     settings["local_input_hashes"] = _input_hashes(d, data_dir)
+    settings["schema"] = 2
+    return stages, settings
+
+
+def _checkpoint_runner(project, d: dict, ctx: dict, design=None):
+    if not (ctx.get("checkpoint") or ctx.get("resume")):
+        return None
+    stages, settings = _stage_inputs(project, d, ctx, design)
+    params = d.get("params") or {}
     share_enabled = ctx.get("share", True) is not False and params.get("share", True) is not False
     return shared.Checkpoints(
         project, d["id"], stages, settings,
@@ -262,7 +270,8 @@ def _shared_start(project, d: dict, ctx: dict, design=None):
     """(adata or None, sig, settings): the shared object for this block's settings, if stored."""
     if ctx.get("share") is False or (d.get("params") or {}).get("share") is False:
         return None, None, None
-    settings = prefix_settings(project, d, ctx, design)
+    stages, settings = _stage_inputs(project, d, ctx, design)
+    settings["stages"] = stages
     sig = shared.signature(settings)
     if ctx.get("checkpoint") and not ctx.get("resume"):
         return None, sig, settings
@@ -342,7 +351,7 @@ def contrast_prefix(project, d: dict, ctx: dict, prepare):
             for p in (root / d["id"]).glob("*.csv")
             if before.get(p) != p.stat().st_mtime_ns
         ]
-        cache[key] = (a.copy(), files)
+        cache[key] = (a, files)
         ctx.setdefault("adata", {}).setdefault(parent, a)
     else:
         a, files = cache[key]
@@ -356,19 +365,19 @@ def contrast_prefix(project, d: dict, ctx: dict, prepare):
                     target,
                     kind="plot_data" if "plot_data" in target.parts else "table",
                 )
-        a = a.copy()
     if cond_key in a.obs and c.get("reference") and c.get("treated"):
         return a[a.obs[cond_key].astype(str).isin([str(c["reference"]), str(c["treated"])])].copy()
-    return a
+    return a.copy()
 
 
 def _population_results(project, d: dict, a, group: str) -> dict:
     ds, params, c = d["id"], d.get("params") or {}, d["contrast"]
     summary = {"design": a.uns.get("de_design")}
-    if _card(d, "composition"):
+    composition = _card(d, "composition")
+    if composition:
         kw = {"covariates": (params.get("de") or {}).get("covariates", ()), **(params.get("composition") or {})}
         a = methods.run(
-            "composition_clr_limma",
+            composition,
             a,
             project,
             dataset=ds,
@@ -648,8 +657,9 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
                                               .mean().round(4).unstack().to_dict())
         _step(project, ds, "06", "done", "gradient tertiles",
               f"zone = per-section tertile of {g['high']} − {g['low']} score")
-    if _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None):
-        st = methods.run("pseudobulk_deseq2", st, project, dataset=ds, group_key=group_key,
+    de_card = _card(d, "de", "pseudobulk_deseq2" if p.get("de") is not None else None)
+    if de_card:
+        st = methods.run(de_card, st, project, dataset=ds, group_key=group_key,
                          treated=c["treated"], reference=c["reference"],
                          condition_key=c.get("key", "condition"), exclude=("Unassigned",),
                          **dict(p.get("de") or {}))

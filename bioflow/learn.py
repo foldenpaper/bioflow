@@ -689,8 +689,9 @@ def accept(kind: str, item_id: str, by: str = "user", note: str = "", root: Path
         dst.mkdir(parents=True, exist_ok=True)
         (dst / "card.yaml").write_text(yaml.safe_dump(c, sort_keys=False, allow_unicode=True, width=100),
                                        encoding="utf-8")
-        if (src / "run.py").exists():
-            shutil.copy2(src / "run.py", dst / "run.py")
+        for filename in M.CARD_FILES:
+            if (src / filename).is_file():
+                shutil.copy2(src / filename, dst / filename)
         shutil.rmtree(src)
         _log(root, action="accept", kind="card", id=item_id, by=by, note=note)
         return f"methods/{item_id}"

@@ -38,7 +38,7 @@ from . import methods as M
 
 ROOT = M.ROOT
 ARENA_FILE = "arena.json"
-CODE_FILES = ("run.py", "run.R")
+CODE_FILES = M.CARD_FILES
 TOL = 1e-6
 VERDICT_ZH = {"win": "胜出", "no_gain": "没有变好", "lose": "退步", "incomplete": "没跑全", "invalid": "改了考题"}
 

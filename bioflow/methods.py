@@ -15,6 +15,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 CARDS = ROOT / "methods"
+CARD_CODE = ("run.py", "run.R", "official.R")
+CARD_FILES = (*CARD_CODE, "verify.yaml")
 
 SLOTS = {
     "01_qc_preprocessing": "QC, ambient RNA, doublets, normalization",
@@ -325,10 +327,15 @@ def parts_enabled(card: dict, chosen=None) -> list[str]:
 
 
 def get(card_id: str) -> dict:
-    for c in load_cards():
-        if c["id"] == card_id:
-            return c
-    raise KeyError(f"no method card {card_id!r}")
+    if not isinstance(card_id, str) or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", card_id):
+        raise KeyError(f"invalid method card {card_id!r}")
+    folder = _OVERRIDES.get(card_id, CARDS / card_id)
+    if not (folder / "card.yaml").is_file():
+        raise KeyError(f"no method card {card_id!r}")
+    card = _read_card(folder)
+    if card.get("id") != card_id:
+        raise ValueError(f"{folder}: expected method card {card_id!r}")
+    return card
 
 
 def validate(card: dict) -> list[str]:

@@ -346,12 +346,6 @@ def finish_run(project, status: str = "done", extra: dict | None = None) -> str 
         f.write_text(json.dumps(rec, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     except Exception as e:  # noqa: BLE001
         _warn(e)
-    finally:
-        if not _ACTIVE and globals().get("_OWN_TRACEMALLOC"):
-            import tracemalloc
-            if tracemalloc.is_tracing():
-                tracemalloc.stop()
-            globals()["_OWN_TRACEMALLOC"] = False
     return run["id"]
 
 
@@ -414,11 +408,14 @@ def card_version(card: dict) -> dict:
     """Status, optional version field and a checksum of card.yaml + its code."""
     h = hashlib.sha256()
     d = card.get("_dir")
-    for name in ("card.yaml", "run.py", "run.R"):
+    from .methods import CARD_CODE
+    for name in ("card.yaml", *CARD_CODE):
         f = Path(d) / name if d else None
         if f is not None and f.exists():
-            h.update(f.read_bytes())
-    return {"status": card.get("status"), "version": card.get("version"), "code": h.hexdigest()[:12]}
+            h.update(name.encode() + hashlib.sha256(f.read_bytes()).digest())
+    spec = Path(d) / "verify.yaml" if d else None
+    return {"status": card.get("status"), "version": card.get("version"), "code": h.hexdigest()[:12],
+            "verification": sha256(spec) if spec and spec.is_file() else None}
 
 
 def _peak_rss_mb() -> float:
@@ -427,11 +424,8 @@ def _peak_rss_mb() -> float:
         value = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         return value / (1024**2 if sys.platform == "darwin" else 1024)
     except ImportError:
-        import tracemalloc
-        if not tracemalloc.is_tracing():
-            tracemalloc.start()
-            globals()["_OWN_TRACEMALLOC"] = True
-        return tracemalloc.get_traced_memory()[1] / 1024**2
+        import psutil
+        return psutil.Process().memory_info().peak_wset / 1024**2
 
 
 def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str | None:
@@ -441,7 +435,6 @@ def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str
         run["n"] += 1
         ds = dataset_id or _DATASET.get()
         sid = f"s{run['n']:03d}"
-        _peak_rss_mb()
         run.setdefault("pending", {})[sid] = {
             "id": sid, "dataset": ds, "card": card["id"], "slot": card.get("slot"),
             "card_version": card_version(card), "params": params, "after": run["last_step"].get(ds),

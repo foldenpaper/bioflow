@@ -1,0 +1,157 @@
+"""Regression tests for plan, review, cache, card lifecycle and R transport."""
+
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from bioflow import arena, cli, methods, plan, project, provenance, rcall, recipes, shared
+
+
+@pytest.fixture(autouse=True)
+def isolated_projects(tmp_path, monkeypatch):
+    monkeypatch.setenv("BIOFLOW_OFFLINE", "1")
+    monkeypatch.setenv("BIOFLOW_PROJECTS", str(tmp_path))
+    monkeypatch.setenv("BIOFLOW_CACHE", str(tmp_path / "cache"))
+
+
+def test_unknown_method_is_detected_before_execution():
+    """手动编辑的方案若拼错了方法卡 ID，应在方案检查时报告。"""
+    unknown_id = "missing_method_for_review"
+    block = {
+        "id": "D",
+        "recipe": "bulk_condition",
+        "modality": "bulk RNA-seq",
+        "counts": {"source": "local"},
+        "samples": [
+            {"sample": f"s{i}", "condition": group} for i, group in enumerate("AAABBB")
+        ],
+        "contrast": {"reference": "A", "treated": "B"},
+        "steps": [{"step": "de", "card": unknown_id}],
+    }
+    issues = plan.check({"status": "approved", "datasets": [block]})
+    assert any(unknown_id in issue for issue in issues), issues
+
+
+def test_unreadable_gate_prevents_success(tmp_path, capsys):
+    """即使另一个数据集的 JSON 损坏，也应保留已发现的问题并返回非零状态。"""
+    root = project.init_project("review", tmp_path)
+    folder = root / "results" / "gate"
+    folder.mkdir(parents=True, exist_ok=True)
+    blocked = {"dataset": "A", "issues": [{"level": "block", "zh": "已知阻断项"}]}
+    (folder / "A.json").write_text(json.dumps(blocked), encoding="utf-8")
+    (folder / "B.json").write_text("{", encoding="utf-8")
+
+    with pytest.raises(SystemExit) as exit_info:
+        cli.main(["review", str(root), "--step", "run", "--json", "--no-save"])
+    report = json.loads(capsys.readouterr().out)
+    assert exit_info.value.code != 0, (report["verdict"], report["errors"])
+    assert report["verdict"] != "pass"
+    assert any("已知阻断项" in item["msg"] for item in report["items"])
+
+
+def test_swapping_values_between_ids_is_not_reproducible(tmp_path):
+    """换序可接受，但 ID 对应的值改变时必须能识别。"""
+    root = project.init_project("compare", tmp_path)
+    table = root / "results" / "tables" / "scores.csv"
+
+    def record(rows):
+        run_id = provenance.start_run(root, seed=0, argv=[])
+        try:
+            table.write_text("id,score\n" + rows, encoding="utf-8")
+            assert provenance.record_output(root, table) is not None
+        finally:
+            provenance.finish_run(root)
+        return run_id
+
+    original = record("A,2\nB,-2\n")
+    swapped = record("A,-2\nB,2\n")
+    comparison = provenance.compare(root, original, swapped)
+    assert not comparison["reproduced"], comparison["files"]
+
+
+def test_r_dataframe_round_trip_preserves_text_ids(tmp_path):
+    """原样回传字符串行名、编号、文字 NA 和数值，不能让 CSV 推断改写标识。"""
+    missing = rcall.missing([])
+    if missing:
+        pytest.skip("Missing " + ", ".join(missing))
+
+    frame = pd.DataFrame(
+        {"code": ["001", "002"], "label": ["NA", "text"], "value": [0.25, -2.5]},
+        index=["001", "002"],
+    )
+    script = tmp_path / "echo.R"
+    script.write_text(
+        """
+main <- function(inp, params) {
+  x <- inp$frame
+  list(
+    tables = list(echo = x),
+    values = list(ids = rownames(x), code = x$code, label = x$label)
+  )
+}
+""",
+        encoding="utf-8",
+    )
+    result = rcall.run_script(script, {"frame": frame}, tag="echo", timeout=60)
+    assert result["values"] == {
+        "ids": frame.index.tolist(),
+        "code": frame["code"].tolist(),
+        "label": frame["label"].tolist(),
+    }
+    pd.testing.assert_frame_equal(result["tables"]["echo"], frame, check_dtype=False)
+
+
+@pytest.mark.parametrize("change", ["file_contents", "integration_parameter"])
+def test_resume_rejects_stale_shared_snapshot(tmp_path, change):
+    """检查用户实际经过的共享缓存入口，包含 --resume 的优先级。"""
+    ad = pytest.importorskip("anndata")
+    root = project.init_project("resume", tmp_path)
+    source = tmp_path / "source.txt"
+    source.write_text("first", encoding="utf-8")
+    block = {
+        "id": "D",
+        "recipe": "sc_condition",
+        "samples": [{"sample": "S", "files": [str(source)]}],
+        "steps": [{"step": "integration", "card": "harmony_integration"}],
+        "params": {"integration": {"batch_key": "batch"}},
+    }
+    context = {"seed": 0, "data_dir": tmp_path, "share": True}
+    _, signature, settings = recipes._shared_start(root, block, context)
+    placeholder = ad.AnnData(np.ones((1, 1), dtype=np.float32))
+    assert shared.store(root, "D", "annotated", signature, placeholder, settings)
+    if change == "file_contents":
+        source.write_text("second version", encoding="utf-8")
+    else:
+        block["params"]["integration"]["batch_key"] = "sample"
+
+    reused, new_signature, _ = recipes._shared_start(root, block, dict(context, resume=True))
+    assert reused is None, (change, signature, new_signature)
+
+
+@pytest.fixture
+def copied_card(tmp_path):
+    source = methods.CARDS / "bulk_deseq2"
+    destination = tmp_path / "methods" / source.name
+    shutil.copytree(source, destination)
+    return destination
+
+
+def test_r_source_is_part_of_card_version(copied_card):
+    """只改 R 文件内容时，步骤记录的代码摘要也应改变。"""
+    card = {"id": copied_card.name, "_dir": copied_card}
+    before = provenance.card_version(card)["code"]
+    with (copied_card / "official.R").open("a", encoding="utf-8") as r_file:
+        r_file.write("\nmessage('review fixture')\n")
+    assert provenance.card_version(card)["code"] != before
+
+
+def test_challenger_includes_the_r_source_and_spec(tmp_path, copied_card):
+    """候选卡必须携带完整的运行和验证文件。"""
+    candidate = arena.challenge(copied_card.name, "check file coverage", root=tmp_path)
+    required = {"run.py", "official.R", "verify.yaml"}
+    missing = {name for name in required if not (Path(candidate) / name).is_file()}
+    assert not missing, sorted(missing)

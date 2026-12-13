@@ -334,6 +334,24 @@ def check(plan: dict, project=None) -> list[str]:
     sc_ref_ids = {
         x["id"] for x in [*(plan.get("datasets") or []), *blocks] if x.get("recipe") == "sc_condition"
     }
+    from . import methods
+    for d in [*blocks, *([plan["joint"]] if plan.get("joint") else [])]:
+        seen_steps = set()
+        for step in d.get("steps") or []:
+            name, card_id = step.get("step"), step.get("card")
+            where = f"{d.get('id', 'joint')}: {name}"
+            if name in seen_steps:
+                out.append(f"{where}: duplicate step")
+            seen_steps.add(name)
+            if card_id is None or card_id == "adhoc":
+                continue
+            try:
+                card = methods.get(card_id)
+            except (KeyError, ValueError) as exc:
+                out.append(f"{where}: {exc}")
+                continue
+            if card["status"] == "draft":
+                out.append(f"{where}: {card_id} is a draft")
     for d in blocks:
         i = d.get("id", "?")
         c = d.get("contrast", {})
