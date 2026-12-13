@@ -121,7 +121,9 @@ For plan runs, `run.json` stores the requested steps in `execution` and links th
 in `execution_audit`. Read `steps.jsonl` for effective parameters. A reused prefix points to the calls
 that produced it. A deliberate skip includes its reason. Run `review <project> --step run` to check
 for missing, extra, failed or changed calls. A partial rerun replaces only the selected blocks in
-the review of the same plan snapshot. Older runs without an audit keep the existing checks.
+  the review of the same plan snapshot. New audits record the SHA-256 of the exact step log.
+  A missing or changed log blocks review. Restore the original file from that run or rerun the
+  affected datasets. Older runs without an execution manifest keep the existing checks.
 
 - `python -m bioflow origin runs|show|env|compare|rerun <project> …`: list runs, compare the environment
   now with a run's, check that two runs gave the same results (checksums, then numbers; figures by their

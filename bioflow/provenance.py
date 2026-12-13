@@ -274,7 +274,8 @@ def set_seeds(seed) -> list[str]:
 
 # ---------------------------------------------------------------- runs
 def _new_id() -> str:
-    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + secrets.token_hex(2)
+    # Directories are sorted by name for partial reruns. Order within a second must precede randomness.
+    return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-%f") + secrets.token_hex(2)
 
 
 def start_run(project, seed=None, kind: str = "script", plan: dict | None = None, extra: dict | None = None,
@@ -285,7 +286,7 @@ def start_run(project, seed=None, kind: str = "script", plan: dict | None = None
     project = Path(project)
     rid = _new_id()
     d = project / RUNS / rid
-    d.mkdir(parents=True, exist_ok=True)
+    d.mkdir(parents=True, exist_ok=False)
     seeded = set_seeds(seed)
     env = environment()
     allp = packages()
@@ -355,13 +356,15 @@ def finish_run(project, status: str = "done", extra: dict | None = None) -> str 
                    step_metrics=run.get("step_metrics", []),
                    n_outputs=len(_jsonl(run["dir"] / "outputs.jsonl")), **(extra or {}))
         if rec.get("kind") == "plan" and rec.get("execution"):
-            from .execution_audit import reconcile
+            from .execution_audit import read_step_log, reconcile
             try:
+                calls, checksum = read_step_log(run["dir"] / "steps.jsonl", parse=True)
                 rec["execution_audit"] = reconcile(
-                    rec["execution"], _jsonl(run["dir"] / "steps.jsonl"),
+                    rec["execution"], calls,
                     outcomes=rec.get("dataset_outcomes"), prefix_sources=rec.get("prefix_sources"),
                     skips=run.get("skips"),
                 )
+                rec["execution_audit"]["steps_sha256"] = checksum
             except (KeyError, TypeError, ValueError, AttributeError, OSError) as exc:
                 rec["execution_audit"] = {"error": str(exc)}
                 _warn(exc)

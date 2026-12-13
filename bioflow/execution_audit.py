@@ -1,6 +1,7 @@
 """Reconcile one resolved execution plan with the method calls recorded in steps.jsonl."""
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter, defaultdict, deque
 from pathlib import Path
@@ -24,6 +25,25 @@ def _call_status(step, calls):
     return "reused" if all(c.get("reused_from") for c in calls) else "done"
 
 
+def read_step_log(path: Path, *, parse: bool) -> tuple[list, str]:
+    """Hash the exact bytes used for reconciliation. A run with no calls has no log."""
+    digest = hashlib.sha256()
+    calls = []
+    try:
+        stream = path.open("rb")
+    except FileNotFoundError:
+        return calls, digest.hexdigest()
+    with stream:
+        for number, line in enumerate(stream, 1):
+            digest.update(line)
+            if parse and line.strip():
+                try:
+                    calls.append(json.loads(line))
+                except ValueError as exc:
+                    raise ValueError(f"{path.name} line {number}: invalid JSON") from exc
+    return calls, digest.hexdigest()
+
+
 def reconcile(execution, calls, *, outcomes=None, prefix_sources=None, skips=None):
     """One row per requested step, followed by unmatched calls. Never infer success from a summary."""
     outcomes = outcomes or {}
@@ -31,7 +51,12 @@ def reconcile(execution, calls, *, outcomes=None, prefix_sources=None, skips=Non
     skips = skips or {}
     queues = defaultdict(deque)
     datasets = {b["dataset"] for b in execution}
+    call_ids = set()
     for call in calls:
+        call_id = call.get("id")
+        if not isinstance(call_id, str) or not call_id or call_id in call_ids:
+            raise ValueError(f"missing or duplicate step ID: {call_id!r}")
+        call_ids.add(call_id)
         ds = call.get("dataset")
         # Multi-pair concordance records one call per pair, with a distinct dataset label.
         if ds not in datasets and str(ds).startswith("joint__") and call.get("card") == "multiomics_concordance":
@@ -93,10 +118,8 @@ def latest_audits(project):
         run = json.loads(path.read_text(encoding="utf-8"))
         if run.get("kind") != "plan":
             continue
-        if "execution_audit" not in run:
-            # Older runs have no per-step reconciliation. Don't judge them by newer rules.
-            if run.get("status") == "running" and run.get("execution"):
-                yield path, {"error": "run still in progress"}, set()
+        if not run.get("execution"):
+            # Legacy runs had no execution manifest to reconcile.
             break
         if plan_hash is None:
             plan_hash = run.get("plan_sha256")
@@ -104,7 +127,16 @@ def latest_audits(project):
             break
         selected = {block["dataset"] for block in run["execution"]}
         if selected - seen:
-            yield path, run["execution_audit"], selected - seen
+            audit = run.get("execution_audit")
+            if run.get("status") == "running":
+                audit = {"error": "run still in progress"}
+            elif not audit:
+                audit = {"error": "missing execution_audit"}
+            elif "steps_sha256" in audit:
+                _, actual = read_step_log(path.with_name("steps.jsonl"), parse=False)
+                if actual != audit["steps_sha256"]:
+                    audit = {"error": "steps.jsonl missing or changed after the run"}
+            yield path, audit, selected - seen
         seen.update(selected)
         if not run.get("only"):
             break

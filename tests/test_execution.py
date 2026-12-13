@@ -179,6 +179,53 @@ def test_failure_after_last_call_remains_visible(tmp_path, doc, monkeypatch):
     assert any(i["level"] == "block" for i in review.check_execution(root))
 
 
+def test_review_checks_the_step_log_after_completion(tmp_path):
+    execution = [{"dataset": "D", "recipe": "bulk_condition", "steps": [{"step": "qc", "card": "q"}]}]
+    rid = provenance.start_run(tmp_path, kind="plan", extra={"execution": execution})
+    directory = tmp_path / provenance.RUNS / rid
+    log = directory / "steps.jsonl"
+    line = json.dumps({"id": "s001", "dataset": "D", "card": "q", "status": "done"}) + "\n"
+    log.write_text(line, encoding="utf-8")
+    provenance.finish_run(tmp_path)
+    assert not review.check_execution(tmp_path)
+
+    log.write_text(line.replace("done", "failed"), encoding="utf-8")
+    assert any(i["level"] == "block" and "steps.jsonl" in i["msg"] for i in review.check_execution(tmp_path))
+    log.unlink()
+    assert any(i["level"] == "block" and "steps.jsonl" in i["msg"] for i in review.check_execution(tmp_path))
+
+    manifest = directory / "run.json"
+    run = json.loads(manifest.read_text(encoding="utf-8"))
+    del run["execution_audit"]
+    manifest.write_text(json.dumps(run), encoding="utf-8")
+    assert any("missing execution_audit" in i["msg"] for i in review.check_execution(tmp_path))
+    del run["execution"]
+    manifest.write_text(json.dumps(run), encoding="utf-8")
+    assert not review.check_execution(tmp_path)  # older manifests have neither field
+
+
+@pytest.mark.parametrize("error", ["invalid JSON", "duplicate step ID"])
+def test_malformed_log_cannot_certify_a_successful_run(tmp_path, error):
+    execution = [{"dataset": "D", "recipe": "bulk_condition", "steps": [{"step": "qc", "card": "q"}]}]
+    rid = provenance.start_run(tmp_path, kind="plan", extra={"execution": execution})
+    line = json.dumps({"id": "s001", "dataset": "D", "card": "q", "status": "done"}) + "\n"
+    log = tmp_path / provenance.RUNS / rid / "steps.jsonl"
+    log.write_text(line + ("{" if error == "invalid JSON" else line), encoding="utf-8")
+    provenance.finish_run(tmp_path)
+    assert any(i["level"] == "block" and error in i["msg"] for i in review.check_execution(tmp_path))
+
+
+def test_subsecond_reruns_sort_by_time_before_random_suffix(monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import Mock
+
+    clock = Mock()
+    clock.now.side_effect = [datetime(2026, 1, 1, microsecond=n, tzinfo=timezone.utc) for n in (1, 2)]
+    monkeypatch.setattr(provenance, "datetime", clock)
+    monkeypatch.setattr(provenance.secrets, "token_hex", Mock(side_effect=["ffff", "0000"]))
+    assert provenance._new_id() < provenance._new_id()
+
+
 def test_joint_rejects_method_substitution(doc):
     doc["joint"] = {"steps": [{"step": "concordance", "card": "bulk_qc_filter"}]}
     assert any("concordance" in issue for issue in execution.prepare(doc).problems)
