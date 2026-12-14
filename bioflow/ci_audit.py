@@ -83,35 +83,69 @@ def parse_junit_xml(xml_path: Path, repo_root: Path = ROOT) -> tuple[dict[str, d
 
 def diff_nodes(
     current_cases: dict[str, dict],
-    baseline_nodes: list[str],
+    baseline_nodes: list[str] | None,
     splits: dict[str, list[str]],
     baseline_skips: dict[str, str] | None = None,
 ) -> dict:
     cur_set = set(current_cases)
-    base_set = set(baseline_nodes)
-    split_report: dict[str, dict] = {}
-    all_split_targets: set[str] = set()
-    for old_node, targets in sorted(splits.items()):
-        all_split_targets.update(targets)
-        missing_targets = [t for t in targets if t not in cur_set]
-        split_report[old_node] = {
-            "targets": list(targets),
-            "all_present": not missing_targets,
-            "missing_targets": missing_targets,
-        }
-
-    added = sorted(cur_set - base_set - all_split_targets)
-    deleted = sorted(base_set - cur_set - set(splits))
     skipped = {k: v["message"] for k, v in sorted(current_cases.items()) if v["status"] == "skipped"}
 
-    skip_changes: dict[str, list[str]] = {"newly_skipped": [], "newly_executed": []}
-    if baseline_skips is not None:
+    if baseline_nodes is None:
+        collection_compared = False
+        collection_baseline_status = "not_compared"
+        split_report: dict[str, dict] = {}
+        added: list[str] = []
+        deleted: list[str] = []
+    else:
+        collection_compared = True
+        collection_baseline_status = "compared"
+        base_set = set(baseline_nodes)
+        split_report = {}
+        all_split_targets: set[str] = set()
+        active_splits: set[str] = set()
+        for old_node, targets in sorted(splits.items()):
+            if old_node not in base_set:
+                continue
+            active_splits.add(old_node)
+            all_split_targets.update(targets)
+            missing_targets = [t for t in targets if t not in cur_set]
+            split_report[old_node] = {
+                "targets": list(targets),
+                "all_present": not missing_targets,
+                "missing_targets": missing_targets,
+            }
+
+        added = sorted(cur_set - base_set - all_split_targets)
+        deleted = sorted(base_set - cur_set - active_splits)
+
+    if baseline_skips is None:
+        skip_changes: dict = {
+            "status": "not_compared",
+            "compared": False,
+            "newly_skipped": [],
+            "newly_executed": [],
+        }
+    else:
         prev_skip_set = set(baseline_skips)
         cur_skip_set = set(skipped)
-        skip_changes["newly_skipped"] = sorted(cur_skip_set - prev_skip_set)
-        skip_changes["newly_executed"] = sorted((prev_skip_set & cur_set) - cur_skip_set)
+        newly_skipped = [
+            {"nodeid": nid, "reason": skipped[nid]} for nid in sorted(cur_skip_set - prev_skip_set)
+        ]
+        newly_executed = [
+            {"nodeid": nid, "reason": baseline_skips[nid], "status": "passed"}
+            for nid in sorted(prev_skip_set)
+            if current_cases.get(nid, {}).get("status") == "passed"
+        ]
+        skip_changes = {
+            "status": "compared",
+            "compared": True,
+            "newly_skipped": newly_skipped,
+            "newly_executed": newly_executed,
+        }
 
     return {
+        "collection_compared": collection_compared,
+        "collection_baseline_status": collection_baseline_status,
         "added": added,
         "split": split_report,
         "deleted": deleted,
@@ -195,26 +229,85 @@ def summarize_method_cards(verify_json_paths: list[Path] | None = None) -> dict:
                     }
                 )
 
+    category_rules = {
+        "gate_passed_cards": "bool(entry.get('ok'))",
+        "executed_cards": "any finding with level in ('ok', 'error', 'known', 'allowed')",
+        "unexecuted_cards": "not executed (no finding with level in ('ok', 'error', 'known', 'allowed'))",
+        "partial_cards": "executed and has not-run finding (level == 'skipped' or warn starting with 'not run:')",
+        "known_issue_cards": "any finding with level == 'known'",
+        "failed_cards": "not entry.get('ok') or any finding with level == 'error'",
+        "passed_cards": "gate ok, executed, and no not-run, known-issue, or error findings (subset of executed_cards)",
+    }
+
     runs: list[dict] = []
     for vpath in verify_json_paths or []:
         if not vpath.is_file():
             continue
         items = json.loads(vpath.read_text(encoding="utf-8"))
+        gate_passed_cards: list[str] = []
         executed_cards: list[str] = []
         passed_cards: list[str] = []
+        partial_cards: list[str] = []
+        partial_execution: list[dict] = []
+        unexecuted_cards: list[str] = []
+        known_issue_cards: list[str] = []
         failed_cards: list[str] = []
         unexecuted: list[dict] = []
         known_findings: list[dict] = []
+
         for entry in items:
             cid = entry.get("card", "?")
             findings = entry.get("findings") or []
-            has_ran = any(f.get("level") in ("ok", "error", "known", "allowed") for f in findings)
-            if has_ran:
+            gate_ok_entry = bool(entry.get("ok"))
+            has_executed = any(f.get("level") in ("ok", "error", "known", "allowed") for f in findings)
+            has_not_run = any(
+                f.get("level") == "skipped"
+                or (f.get("level") == "warn" and str(f.get("message") or "").startswith("not run:"))
+                for f in findings
+            )
+            has_known = any(f.get("level") == "known" for f in findings)
+            has_error = (not gate_ok_entry) or any(f.get("level") == "error" for f in findings)
+
+            if gate_ok_entry:
+                gate_passed_cards.append(cid)
+            if has_executed:
                 executed_cards.append(cid)
-            if entry.get("ok"):
-                passed_cards.append(cid)
             else:
+                unexecuted_cards.append(cid)
+            if has_executed and has_not_run:
+                partial_cards.append(cid)
+                executed_checks = list(
+                    dict.fromkeys(
+                        str(f.get("check") or "")
+                        for f in findings
+                        if f.get("level") in ("ok", "error", "known", "allowed") and f.get("check")
+                    )
+                )
+                unexecuted_checks = list(
+                    dict.fromkeys(
+                        str(f.get("check") or "")
+                        for f in findings
+                        if (
+                            f.get("level") == "skipped"
+                            or (f.get("level") == "warn" and str(f.get("message") or "").startswith("not run:"))
+                        )
+                        and f.get("check")
+                    )
+                )
+                partial_execution.append(
+                    {
+                        "card": cid,
+                        "executed_checks": executed_checks,
+                        "unexecuted_checks": unexecuted_checks,
+                    }
+                )
+            if has_known:
+                known_issue_cards.append(cid)
+            if has_error:
                 failed_cards.append(cid)
+            if gate_ok_entry and has_executed and not has_not_run and not has_known and not has_error:
+                passed_cards.append(cid)
+
             for f in findings:
                 lvl = f.get("level")
                 msg = str(f.get("message") or "")
@@ -229,18 +322,40 @@ def summarize_method_cards(verify_json_paths: list[Path] | None = None) -> dict:
                     )
                 elif lvl == "known" and "/" not in str(f.get("check") or ""):
                     known_findings.append({"card": cid, "check": f.get("check"), "detail": msg})
+
+        gate_ok = all(bool(e.get("ok")) for e in items)
+        fully_verified = (
+            bool(items)
+            and len(passed_cards) == len(items)
+            and not failed_cards
+            and not partial_cards
+            and not unexecuted_cards
+            and not known_issue_cards
+        )
         runs.append(
             {
                 "source": vpath.name,
+                "gate_ok": gate_ok,
+                "fully_verified": fully_verified,
                 "reported_count": len(items),
+                "gate_passed_count": len(gate_passed_cards),
                 "executed_count": len(executed_cards),
                 "passed_count": len(passed_cards),
+                "partial_count": len(partial_cards),
+                "unexecuted_count": len(unexecuted_cards),
+                "known_issue_count": len(known_issue_cards),
                 "failed_count": len(failed_cards),
+                "gate_passed_cards": gate_passed_cards,
                 "executed_cards": executed_cards,
                 "passed_cards": passed_cards,
+                "partial_cards": partial_cards,
+                "partial_execution": partial_execution,
+                "unexecuted_cards": unexecuted_cards,
+                "known_issue_cards": known_issue_cards,
                 "failed_cards": failed_cards,
                 "known_issues": known_findings,
                 "unexecuted_examples": unexecuted,
+                "category_rules": category_rules,
             }
         )
 
@@ -305,6 +420,90 @@ def collect_env_summary(
     }
 
 
+def _resolve_manifest_path(raw: str | Path, *, manifest_path: Path, repo_root: Path) -> Path:
+    p = Path(raw)
+    if p.is_absolute():
+        return p
+    if (repo_root / p).is_file():
+        return repo_root / p
+    if (manifest_path.parent / p).is_file():
+        return manifest_path.parent / p
+    return repo_root / p
+
+
+def _load_baseline_payload(
+    profile: str,
+    manifest: dict,
+    *,
+    manifest_path: Path,
+    repo_root: Path,
+    baseline_file: Path | None = None,
+    baseline_skips_path: Path | None = None,
+) -> tuple[list[str] | None, dict[str, str] | None, dict]:
+    prof_cfg = manifest["profiles"][profile]
+    chosen_path: Path | None = None
+    explicit_or_configured = False
+    baseline_nodes: list[str] | None = None
+    baseline_skips: dict[str, str] | None = None
+    baseline_source: dict | None = None
+
+    if baseline_file is not None:
+        explicit_or_configured = True
+        bf = Path(baseline_file)
+        if bf.is_absolute() or bf.is_file():
+            chosen_path = bf
+        elif (repo_root / bf).is_file():
+            chosen_path = repo_root / bf
+        else:
+            chosen_path = bf
+    else:
+        manifest_bf = prof_cfg.get("baseline_file") or (manifest.get("baselines") or {}).get(profile)
+        if manifest_bf:
+            explicit_or_configured = True
+            chosen_path = _resolve_manifest_path(manifest_bf, manifest_path=manifest_path, repo_root=repo_root)
+
+    if explicit_or_configured:
+        if chosen_path is not None and chosen_path.is_file():
+            payload = json.loads(chosen_path.read_text(encoding="utf-8"))
+            if isinstance(payload.get("nodes"), list):
+                baseline_nodes = list(payload["nodes"])
+            if isinstance(payload.get("skips"), dict):
+                baseline_skips = {str(k): str(v) for k, v in payload["skips"].items()}
+            if isinstance(payload.get("source"), dict):
+                baseline_source = payload["source"]
+    elif manifest.get("baseline_nodes") is not None:
+        baseline_nodes = list(manifest["baseline_nodes"])
+        if isinstance(manifest.get("baseline_skips"), dict):
+            baseline_skips = {str(k): str(v) for k, v in manifest["baseline_skips"].items()}
+        baseline_source = {"legacy_manifest": str(manifest_path)}
+
+    if baseline_skips_path is not None:
+        sp = Path(baseline_skips_path)
+        if not sp.is_absolute() and not sp.is_file() and (repo_root / sp).is_file():
+            sp = repo_root / sp
+        if sp.is_file():
+            skip_payload = json.loads(sp.read_text(encoding="utf-8"))
+            if isinstance(skip_payload, dict) and isinstance(skip_payload.get("skips"), dict) and "nodes" in skip_payload:
+                baseline_skips = {str(k): str(v) for k, v in skip_payload["skips"].items()}
+            elif isinstance(skip_payload, dict):
+                baseline_skips = {str(k): str(v) for k, v in skip_payload.items()}
+            else:
+                baseline_skips = None
+        else:
+            baseline_skips = None
+
+    baseline_meta = {
+        "profile": profile,
+        "source": baseline_source,
+        "collection_status": "compared" if baseline_nodes is not None else "not_compared",
+        "collection_count": len(baseline_nodes) if baseline_nodes is not None else 0,
+        "skip_status": "compared" if baseline_skips is not None else "not_compared",
+        "skip_count": len(baseline_skips) if baseline_skips is not None else 0,
+        "baseline_path": str(chosen_path) if chosen_path is not None else None,
+    }
+    return baseline_nodes, baseline_skips, baseline_meta
+
+
 def run_audit(
     profile: str,
     junit_path: Path,
@@ -312,6 +511,7 @@ def run_audit(
     manifest_path: Path = DEFAULT_COVERAGE,
     verify_jsons: list[Path] | None = None,
     r_env_jsons: list[Path] | None = None,
+    baseline_file: Path | None = None,
     baseline_skips_path: Path | None = None,
     timings: dict[str, float] | None = None,
     repo_root: Path = ROOT,
@@ -321,13 +521,18 @@ def run_audit(
         raise KeyError(f"Unknown CI profile {profile!r}")
 
     cases, suite_errors = parse_junit_xml(junit_path, repo_root=repo_root)
-    baseline_skips = None
-    if baseline_skips_path and baseline_skips_path.is_file():
-        baseline_skips = json.loads(baseline_skips_path.read_text(encoding="utf-8"))
+    baseline_nodes, baseline_skips, baseline_meta = _load_baseline_payload(
+        profile,
+        manifest,
+        manifest_path=manifest_path,
+        repo_root=repo_root,
+        baseline_file=baseline_file,
+        baseline_skips_path=baseline_skips_path,
+    )
 
     node_diff = diff_nodes(
         cases,
-        manifest.get("baseline_nodes") or [],
+        baseline_nodes,
         manifest.get("splits") or {},
         baseline_skips=baseline_skips,
     )
@@ -343,6 +548,7 @@ def run_audit(
         "profile": profile,
         "counts": counts,
         "problems": problems,
+        "baseline": baseline_meta,
         "required_nodes_verified_count": len(verified_required),
         "required_nodes_verified": verified_required,
         "node_diff": node_diff,
@@ -375,6 +581,7 @@ def main(argv: list[str] | None = None) -> int:
     p_aud.add_argument("--manifest", type=Path, default=DEFAULT_COVERAGE)
     p_aud.add_argument("--verify-json", type=Path, action="append", default=[])
     p_aud.add_argument("--r-env-json", type=Path, action="append", default=[])
+    p_aud.add_argument("--baseline-file", type=Path, default=None)
     p_aud.add_argument("--baseline-skips", type=Path, default=None)
     p_aud.add_argument("--timing", action="append", default=[])
     p_aud.add_argument("--out", type=Path, default=None)
@@ -402,6 +609,7 @@ def main(argv: list[str] | None = None) -> int:
             manifest_path=args.manifest,
             verify_jsons=args.verify_json,
             r_env_jsons=args.r_env_json,
+            baseline_file=args.baseline_file,
             baseline_skips_path=args.baseline_skips,
             timings=_parse_timings(args.timing),
         )
@@ -410,12 +618,23 @@ def main(argv: list[str] | None = None) -> int:
             args.out.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         c = report["counts"]
         mc = report["method_cards"]
+        b = report["baseline"]
         print(
             f"CI Audit [{args.profile}]: ok={report['ok']} | collected={c['collected']} "
             f"passed={c['passed']} skipped={c['skipped']} failed={c['failed']} error={c['error']} | "
+            f"baseline={b['collection_status']}/{b['skip_status']} | "
             f"required_verified={report['required_nodes_verified_count']} | "
             f"cards={mc['total_cards']} (declared_verify={mc['declared_verify_count']})"
         )
+        for vrun in mc.get("verification_runs") or []:
+            print(
+                f"  Verify Run [{vrun['source']}]: gate_ok={vrun['gate_ok']} "
+                f"fully_verified={vrun['fully_verified']} | "
+                f"gate_passed={vrun['gate_passed_count']}/{vrun['reported_count']} "
+                f"executed={vrun['executed_count']} passed={vrun['passed_count']} "
+                f"partial={vrun['partial_count']} unexecuted={vrun['unexecuted_count']} "
+                f"known_issues={vrun['known_issue_count']} failed={vrun['failed_count']}"
+            )
         if not report["ok"]:
             for prob in report["problems"]:
                 sys.stderr.write(f"AUDIT FAIL [{args.profile}]: {prob}\n")

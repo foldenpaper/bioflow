@@ -55,6 +55,7 @@ jobs:
         run: >-
           python -m bioflow.ci_audit audit --profile runtime
           --junit "$RUNNER_TEMP/runtime-junit.xml"
+          --baseline-file environments/ci-baselines/runtime.json
           --timing "python_install=${{ steps.py_inst.outputs.seconds }}"
           --timing "pytest=${{ steps.py_test.outputs.seconds }}"
           --out "$RUNNER_TEMP/runtime-audit.json"
@@ -162,6 +163,7 @@ jobs:
         run: >-
           python -m bioflow.ci_audit audit --profile full
           --junit "$RUNNER_TEMP/full-junit.xml"
+          --baseline-file environments/ci-baselines/full.json
           --r-env-json "$RUNNER_TEMP/r-full-env.json"
           --r-env-json "$RUNNER_TEMP/r-reference-env.json"
           --verify-json "$RUNNER_TEMP/verify-strict.json"
@@ -211,6 +213,7 @@ jobs:
         run: >-
           python -m bioflow.ci_audit audit --profile compat
           --junit "$RUNNER_TEMP/compat-junit.xml"
+          --baseline-file environments/ci-baselines/compat.json
           --timing "python_install=${{ steps.py_inst.outputs.seconds }}"
           --timing "pytest=${{ steps.py_test.outputs.seconds }}"
           --out "$RUNNER_TEMP/compat-audit.json"
