@@ -364,7 +364,7 @@ def checked_blocks(plan: dict, project=None, *, force=False) -> tuple[list[dict]
         x["id"] for x in [*(plan.get("datasets") or []), *blocks] if x.get("recipe") == "sc_condition"
     }
     from . import methods
-    from .execution import JOINT_CARDS, card_for, domain_step
+    from .execution import JOINT_CARDS, card_for, domain_step, resolve_spatial_domain_params_with_errors
 
     if plan.get("joint") is not None and not isinstance(plan["joint"], dict):
         return [], [*out, "joint must be a mapping"]
@@ -446,24 +446,48 @@ def checked_blocks(plan: dict, project=None, *, force=False) -> tuple[list[dict]
             if 0 < n < 2 and de_card:
                 out.append(f"{i}: only {n} replicate for '{c[k]}'; DE needs >= 2 (set the de step's "
                            "card to null for a descriptive comparison)")
-        for blk in ("annotation", "domains"):
-            if blk not in p:
-                continue
-            m = (p.get(blk) or {}).get("markers")
-            if m is None or (isinstance(m, str) and m.strip().startswith("TODO")):
-                out.append(f"{i}: params.{blk}.markers not set")
-            elif isinstance(m, dict):
-                if not any(genes for genes in m.values()):
-                    out.append(f"{i}: params.{blk}.markers is empty")
-            elif isinstance(m, str):
-                ms = m.strip()
-                if not (ms.startswith(("library:", "lib:")) or Path(ms).is_file()):
-                    out.append(
-                        f"{i}: params.{blk}.markers {m!r} must be a dict {{cell_type: [genes]}}, "
-                        "a library:<id> ref, or an existing gene-set file"
-                    )
-            else:
-                out.append(f"{i}: params.{blk}.markers must be a dict, library:<id>, or file path")
+        if d.get("recipe") == "spatial_condition":
+            resolved_dom, dom_errors = resolve_spatial_domain_params_with_errors(d)
+            out.extend(dom_errors)
+            if "annotation" in p or "domains" in p:
+                blk = "domains" if "domains" in p else "annotation"
+                m = resolved_dom.get("markers")
+                if m is None or (isinstance(m, str) and m.strip().startswith("TODO")):
+                    out.append(f"{i}: params.{blk}.markers not set")
+                elif isinstance(m, dict):
+                    if not any(genes for genes in m.values()):
+                        out.append(f"{i}: params.{blk}.markers is empty")
+                elif isinstance(m, str):
+                    ms = m.strip()
+                    if not (ms.startswith(("library:", "lib:")) or Path(ms).is_file()):
+                        out.append(
+                            f"{i}: params.{blk}.markers {m!r} must be a dict {{cell_type: [genes]}}, "
+                            "a library:<id> ref, or an existing gene-set file"
+                        )
+                else:
+                    out.append(f"{i}: params.{blk}.markers must be a dict, library:<id>, or file path")
+        else:
+            for blk in ("annotation", "domains"):
+                if blk not in p:
+                    continue
+                blk_cfg = p.get(blk)
+                if blk_cfg is not None and not isinstance(blk_cfg, dict):
+                    continue
+                m = (blk_cfg or {}).get("markers")
+                if m is None or (isinstance(m, str) and m.strip().startswith("TODO")):
+                    out.append(f"{i}: params.{blk}.markers not set")
+                elif isinstance(m, dict):
+                    if not any(genes for genes in m.values()):
+                        out.append(f"{i}: params.{blk}.markers is empty")
+                elif isinstance(m, str):
+                    ms = m.strip()
+                    if not (ms.startswith(("library:", "lib:")) or Path(ms).is_file()):
+                        out.append(
+                            f"{i}: params.{blk}.markers {m!r} must be a dict {{cell_type: [genes]}}, "
+                            "a library:<id> ref, or an existing gene-set file"
+                        )
+                else:
+                    out.append(f"{i}: params.{blk}.markers must be a dict, library:<id>, or file path")
         if d.get("recipe") == "omics_condition" and not (d.get("table") or {}).get("source"):
             out.append(f"{i}: no table source (table.url for PRIDE, table.study/analysis for MWB)")
         if d.get("recipe") == "omics_condition" and rules.card_for(d.get("steps"), "enrichment") == "ora_hypergeom" \

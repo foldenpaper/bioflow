@@ -22,6 +22,7 @@ from bioflow import (
     recipes,
     quality,
     report,
+    review,
     toydata,
 )
 from bioflow.project import init_project
@@ -106,6 +107,7 @@ def test_offline_lifecycle(tmp_path, modality):
     assert ds in out and not out[ds].get("paused"), out
     assert gate.recheck(project)
     assert isinstance(quality.check_project(project), list)
+    assert not review.check_execution(project)
     assert quality.load_attempts(project, dataset=ds)[-1]["outcome"] == "ok"
     fig = project / "results/figures" / f"Figure_{ds}.png"
     chk = json.loads(fig.with_suffix(".check.json").read_text())

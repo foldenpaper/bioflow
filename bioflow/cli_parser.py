@@ -1,5 +1,6 @@
 """Command definitions shared by the CLI entry point and help screens."""
 import argparse
+from pathlib import Path
 
 from . import search
 
@@ -414,6 +415,10 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("project"); b.add_argument("a"); b.add_argument("b", nargs="?", help="default: the newest other run")
     b = rsub.add_parser("rerun", help="run a recorded plan again with its seed and settings, then compare")
     b.add_argument("project"); b.add_argument("run", nargs="?"); b.add_argument("--data")
+    b.add_argument("--credential", action="append", default=[],
+                   help="re-bind redacted credential as KEY=VALUE or dotted.path=VALUE (repeatable)")
+    b.add_argument("--plan", type=Path, default=None,
+                   help="clean unredacted plan.yaml to execute instead of the redacted run snapshot")
 
     a = sub.add_parser("library", aliases=["lib"], help="user resource library (_library/: gene sets, papers, protocols)")
     libsub = a.add_subparsers(dest="libcmd", required=True)

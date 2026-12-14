@@ -97,6 +97,10 @@ def record(project, key: str, level: str, title: str, detail: str = "", dataset:
     """
     if level not in LEVELS:
         raise ValueError(f"level must be one of {LEVELS}")
+    from . import provenance
+    clean_title = provenance.safe_text(title)
+    clean_detail = provenance.safe_text(detail)
+    clean_options = provenance.redact_secrets(options or [])
     f = _file_for(project, key)
     with FileLock(str(f) + ".lock", timeout=30):
         items = _read(f)
@@ -104,14 +108,17 @@ def record(project, key: str, level: str, title: str, detail: str = "", dataset:
         if old is not None and old.get("status") == "resolved":
             return old  # the user already answered; their answer stands
         d = {"key": key, "time": _now(), "level": level, "dataset": dataset, "step": step,
-             "title": title, "detail": detail, "options": options or [], "recommended": recommended}
+             "title": clean_title, "detail": clean_detail, "options": clean_options, "recommended": recommended}
         if level == "ask":
             d.update(status="pending", chosen=None, by=None)
         else:
             d.update(status="done", chosen=chosen or recommended, by="agent")
         if old is not None:
             i = items.index(old)
-            items[i] = d = {**old, **d}
+            merged = {**old, **d}
+            if "note" in merged and merged["note"] is not None:
+                merged["note"] = provenance.safe_text(merged["note"])
+            items[i] = d = merged
         else:
             items.append(d)
         _write(f, items)
@@ -149,7 +156,8 @@ def resolve(project, key: str, chosen: str, by: str = "user", note: str = "") ->
             raise ValueError(f"{chosen!r} is not one of {ids}")
         d.update(status="resolved", chosen=chosen, by=by, resolved_at=_now())
         if note:
-            d["note"] = note
+            from . import provenance
+            d["note"] = provenance.safe_text(note)
         _write(f, items)
         return d
 

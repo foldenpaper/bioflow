@@ -341,7 +341,7 @@ def check_modality(d, summary) -> list[dict]:
                               f"{de['mostly_imputed']} of {n_sig} significant features rest mostly on imputed values.",
                               f"{n_sig} 个显著特征里有 {de['mostly_imputed']} 个主要靠填补值，结论要谨慎。",
                               "报告中把这些特征单列，或用不填补的模型复核。"))
-    if summary.get("clusters_follow_condition") and summary.get("de_group") == "domain" and summary.get("de_order"):
+    if summary.get("clusters_follow_condition") and summary.get("de_group") == (summary.get("domain_key") or "domain") and summary.get("de_order"):
         out.append(_issue("domains_follow_condition", "warn",
                           "Expression clusters follow the condition, so DE within a cluster compares unlike spots.",
                           "空间表达簇跟着处理走，簇内比较的其实是不同区域，差异结果偏倚。",
@@ -382,7 +382,7 @@ def status_of(issues) -> str:
     return "block" if "block" in lv else "warn" if "warn" in lv else "pass"
 
 
-SLIM = ("modality", "replicates", "sections", "design", "de", "de_group", "de_order", "clusters_follow_condition")
+SLIM = ("modality", "replicates", "sections", "design", "de", "de_group", "de_order", "domain_key", "clusters_follow_condition")
 
 
 def write(project, ds, issues, summary=None) -> Path:

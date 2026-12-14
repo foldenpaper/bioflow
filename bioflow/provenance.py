@@ -26,11 +26,14 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+from copy import deepcopy
+from dataclasses import dataclass
 import hashlib
 import json
 import os
 import platform
 import random
+import re
 import secrets
 import shutil
 import subprocess
@@ -54,7 +57,366 @@ WATCH = ["results/tables", "results/figures", "results/summary"]  # folders swep
 _ACTIVE: dict[str, dict] = {}  # resolved project path -> active run
 _DATASET = contextvars.ContextVar("bioflow_prov_dataset", default="")
 _STEP = contextvars.ContextVar("bioflow_prov_step", default="")
+_PROJECT = contextvars.ContextVar("bioflow_prov_project", default="")
 _READS: list[tuple[str, str, str]] = []  # (project, rel path, sha) of plot data read since the last figure
+
+_SENSITIVE_KEY_RE = re.compile(
+    r"(?:^|[_.-])("
+    r"tokens?|stoken|bduss|cookies?|secrets?|passwords?|passwd|pwd|"
+    r"authorization|credentials?|auth[_-]?header|client[_-]?secret|"
+    r"(?:api|access|private|secret|auth|ssh)[_-]?keys?"
+    r")(?:$|[_.-])",
+    re.I,
+)
+_SENSITIVE_CLI_FLAG_RE = re.compile(
+    r"^--(?:token|stoken|bduss|cookies?|credentials?|secret|password|passwd|pwd|api-?key|access-?key|auth)(?:=(.*))?$",
+    re.I,
+)
+_URL_USERINFO_RE = re.compile(r"(https?://)([^/@\s]+:[^/@\s]+)@")
+_URL_QUERY_SECRET_RE = re.compile(
+    r"([?&](?:token|access_token|refresh_token|api[_-]?key|credentials?|secret|password|passwd|pwd|bduss|stoken|cookies?|auth|sig|signature)=)([^&\s#]+)",
+    re.I,
+)
+_AUTH_HEADER_RE = re.compile(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}", re.I)
+_API_TOKEN_RE = re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b")
+
+
+@dataclass(frozen=True)
+class RuntimeValue:
+    """Wrap an in-memory or dynamically computed parameter with its provenance source."""
+
+    value: object
+    source: str
+
+
+def _is_sensitive_key(key) -> bool:
+    norm = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(key))
+    return bool(_SENSITIVE_KEY_RE.search(norm))
+
+
+def _redact_string(value: str) -> str:
+    out = _URL_USERINFO_RE.sub(r"\1[REDACTED]@", value)
+    out = _URL_QUERY_SECRET_RE.sub(r"\1[REDACTED]", out)
+    out = _AUTH_HEADER_RE.sub(r"\1 [REDACTED]", out)
+    return _API_TOKEN_RE.sub("[REDACTED]", out)
+
+
+def redact_argv(argv) -> list[str]:
+    args = [str(x) for x in (argv or [])]
+    out: list[str] = []
+    redact_next = False
+    for item in args:
+        if redact_next:
+            out.append("[REDACTED]")
+            redact_next = False
+            continue
+        m = _SENSITIVE_CLI_FLAG_RE.match(item)
+        if m:
+            if m.group(1) is not None:
+                flag = item.split("=", 1)[0]
+                out.append(f"{flag}=[REDACTED]")
+            else:
+                out.append(item)
+                redact_next = True
+            continue
+        out.append(_redact_string(item))
+    return out
+
+
+def redact_secrets(value):
+    """Recursively scrub credentials, tokens, cookies, and auth headers before persisting logs."""
+    if isinstance(value, RuntimeValue):
+        return redact_secrets(summarize_runtime_value(value.value))
+    if isinstance(value, dict):
+        return {
+            k: ("[REDACTED]" if _is_sensitive_key(k) and v is not None else redact_secrets(v))
+            for k, v in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [redact_secrets(v) for v in value]
+    if isinstance(value, str):
+        return _redact_string(value)
+    if isinstance(value, Path):
+        return _redact_string(str(value))
+    return value
+
+
+def safe_text(value, max_len: int | None = None) -> str:
+    """Redact secrets before optional truncation so secrets spanning boundaries never leak."""
+    if value is None:
+        text = ""
+    elif isinstance(value, (dict, list, tuple, RuntimeValue, Path)):
+        text = str(redact_secrets(value))
+    else:
+        text = redact_secrets(str(value))
+    return text if max_len is None else text[:max_len]
+
+
+def find_redacted_paths(obj, prefix: str = "") -> list[str]:
+    """Return dotted paths to any exact or substring '[REDACTED]' placeholders."""
+    paths: list[str] = []
+    if isinstance(obj, RuntimeValue):
+        return find_redacted_paths(obj.value, prefix)
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            key_str = str(k)
+            child = f"{prefix}.{key_str}" if prefix else key_str
+            paths.extend(find_redacted_paths(v, child))
+    elif isinstance(obj, (list, tuple)):
+        for idx, item in enumerate(obj):
+            child = f"{prefix}[{idx}]" if prefix else f"[{idx}]"
+            paths.extend(find_redacted_paths(item, child))
+    elif isinstance(obj, (str, Path)):
+        s = str(obj)
+        if s == "[REDACTED]" or "[REDACTED]" in s:
+            paths.append(prefix or "<root>")
+    return paths
+
+
+def _replace_redacted_value(cur: str, value: str) -> str:
+    if cur == "[REDACTED]":
+        return value
+    if "://" in value or value.startswith(("/", "\\")) or (len(value) >= 2 and value[1] == ":"):
+        return value
+    if cur.count("[REDACTED]") == 1:
+        return cur.replace("[REDACTED]", value)
+    return cur
+
+
+def _parse_credential_path(path: str) -> list[str | int]:
+    tokens: list[str | int] = []
+    pos = 0
+    for m in re.finditer(r"([^.\[\]]+)|\[(\d+)\]", path):
+        if m.start() != pos and path[pos:m.start()] not in ("", "."):
+            return []
+        tokens.append(m.group(1) if m.group(1) is not None else int(m.group(2)))
+        pos = m.end()
+    return tokens if pos == len(path) else []
+
+
+def _apply_credential_path(root, path: str, value: str) -> bool:
+    tokens = _parse_credential_path(path)
+    if not tokens:
+        return False
+    node = root
+    for tok in tokens[:-1]:
+        if isinstance(tok, int):
+            if not isinstance(node, list) or tok < 0 or tok >= len(node):
+                return False
+            node = node[tok]
+        else:
+            if not isinstance(node, dict) or tok not in node:
+                return False
+            node = node[tok]
+    last = tokens[-1]
+    if isinstance(last, int):
+        if not isinstance(node, list) or last < 0 or last >= len(node):
+            return False
+    elif not isinstance(node, dict) or last not in node:
+        return False
+    cur = node[last]
+    if isinstance(cur, (str, Path)) and "[REDACTED]" in str(cur):
+        node[last] = _replace_redacted_value(str(cur), value)
+    else:
+        node[last] = value
+    return True
+
+
+def _rebind_string_credential(s: str, key: str, value: str) -> str:
+    if "[REDACTED]" not in s:
+        return s
+    out = re.sub(
+        rf"([?&]{re.escape(key)}=)\[REDACTED\]",
+        lambda m: m.group(1) + value,
+        s,
+        flags=re.I,
+    )
+    if key.lower() in ("userinfo", "auth", "authorization", "credential", "credentials", "password", "userpass"):
+        out = re.sub(r"(https?://)\[REDACTED\]@", lambda m: f"{m.group(1)}{value}@", out, flags=re.I)
+    if key.lower() in ("auth", "authorization", "auth_header", "token", "bearer"):
+        if re.match(r"^(?:Bearer|Basic)\s+", value, re.I):
+            out = re.sub(r"\b(?:Bearer|Basic)\s+\[REDACTED\]", lambda _m: value, out, flags=re.I)
+        else:
+            out = re.sub(r"\b(Bearer|Basic)\s+\[REDACTED\]", lambda m: f"{m.group(1)} {value}", out, flags=re.I)
+    return out
+
+
+def _apply_credential_key(node, key: str, value: str) -> None:
+    if isinstance(node, dict):
+        for k, v in list(node.items()):
+            if str(k) == key and isinstance(v, (str, Path)) and "[REDACTED]" in str(v):
+                node[k] = _replace_redacted_value(str(v), value)
+            elif isinstance(v, str):
+                node[k] = _rebind_string_credential(v, key, value)
+            elif isinstance(v, Path):
+                s = _rebind_string_credential(str(v), key, value)
+                if s != str(v):
+                    node[k] = s
+            elif isinstance(v, tuple):
+                items = list(v)
+                _apply_credential_key(items, key, value)
+                node[k] = items
+            else:
+                _apply_credential_key(v, key, value)
+    elif isinstance(node, list):
+        for idx, item in enumerate(node):
+            if isinstance(item, str):
+                node[idx] = _rebind_string_credential(item, key, value)
+            elif isinstance(item, Path):
+                s = _rebind_string_credential(str(item), key, value)
+                if s != str(item):
+                    node[idx] = s
+            elif isinstance(item, tuple):
+                items = list(item)
+                _apply_credential_key(items, key, value)
+                node[idx] = items
+            else:
+                _apply_credential_key(item, key, value)
+
+
+def rebind_plan_credentials(
+    plan,
+    creds: list[str] | dict | None = None,
+    *,
+    plan_path: str | Path | None = None,
+    strict: bool = True,
+) -> dict:
+    """Re-bind redacted placeholders in a plan via KEY=VALUE / dotted paths or a clean plan file."""
+    if plan_path is not None:
+        import yaml
+        loaded = yaml.safe_load(Path(plan_path).read_text(encoding="utf-8"))
+        if not isinstance(loaded, dict):
+            raise ValueError(f"clean plan must be a mapping: {plan_path}")
+        out = deepcopy(loaded)
+    else:
+        if not isinstance(plan, dict):
+            raise ValueError("plan must be a mapping")
+        out = deepcopy(plan)
+
+    pairs: list[tuple[str, str]] = []
+    if isinstance(creds, dict):
+        for k, v in creds.items():
+            ks = str(k).strip()
+            if not ks:
+                raise ValueError("credential key must be non-empty")
+            pairs.append((ks, "" if v is None else str(v)))
+    elif creds is not None:
+        for item in creds:
+            raw = str(item)
+            if "=" not in raw:
+                raise ValueError(f"invalid credential {raw!r}: expected KEY=VALUE")
+            k, v = raw.split("=", 1)
+            ks = k.strip()
+            if not ks:
+                raise ValueError(f"invalid credential {raw!r}: empty key")
+            pairs.append((ks, v))
+
+    for key, val in pairs:
+        if ("." in key or "[" in key) and _apply_credential_path(out, key, val):
+            continue
+        if "." in key or "[" in key:
+            raise ValueError(f"credential path not found in plan: {key}")
+        _apply_credential_key(out, key, val)
+
+    if strict:
+        remaining = find_redacted_paths(out)
+        if remaining:
+            raise ValueError(
+                "plan still contains redacted credential placeholder(s) at: "
+                + ", ".join(remaining)
+            )
+    return out
+
+
+def summarize_runtime_value(value):
+    """Convert non-JSON runtime objects (AnnData, DataFrame, ndarray) into deterministic metadata."""
+    if isinstance(value, RuntimeValue):
+        return summarize_runtime_value(value.value)
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    if isinstance(value, Path):
+        return str(value)
+    if hasattr(value, "n_obs") and hasattr(value, "n_vars") and hasattr(value, "uns"):
+        uns = getattr(value, "uns", None)
+        ds = uns.get("dataset") if isinstance(uns, dict) else None
+        return {
+            "__runtime_object__": type(value).__name__,
+            "dataset": str(ds) if ds is not None else None,
+            "shape": [int(value.n_obs), int(value.n_vars)],
+        }
+    if hasattr(value, "columns") and hasattr(value, "shape") and hasattr(value, "dtypes"):
+        return {
+            "__runtime_object__": type(value).__name__,
+            "shape": [int(value.shape[0]), int(value.shape[1])],
+            "columns": [str(c) for c in list(value.columns)[:20]],
+        }
+    if hasattr(value, "shape") and hasattr(value, "dtype") and not isinstance(value, (bytes, dict, list, tuple)):
+        return {
+            "__runtime_object__": type(value).__name__,
+            "shape": [int(x) for x in value.shape],
+            "dtype": str(value.dtype),
+        }
+    if isinstance(value, dict):
+        return {str(k): summarize_runtime_value(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [summarize_runtime_value(v) for v in value]
+    np_mod = sys.modules.get("numpy")
+    if np_mod is not None and isinstance(value, np_mod.generic):  # pragma: no cover
+        return value.item()
+    return {"__runtime_object__": type(value).__name__}
+
+
+def _contains_runtime_object(summary) -> bool:
+    if isinstance(summary, dict):
+        return "__runtime_object__" in summary or any(_contains_runtime_object(v) for v in summary.values())
+    if isinstance(summary, list):
+        return any(_contains_runtime_object(v) for v in summary)
+    return False
+
+
+def _infer_runtime_source(raw, summary) -> str:
+    if isinstance(raw, RuntimeValue):
+        return raw.source
+    if isinstance(summary, dict) and summary.get("__runtime_object__"):
+        ds = summary.get("dataset")
+        if ds:
+            return f"upstream_dataset:{ds}"
+        return f"runtime_object:{summary['__runtime_object__']}"
+    if isinstance(summary, dict) and summary and all(isinstance(v, dict) and v.get("__runtime_object__") for v in summary.values()):
+        return "upstream_layers:" + ",".join(sorted(summary))
+    return "runtime_derived"
+
+
+def unwrap_runtime_values(params: dict) -> dict:
+    return {k: (v.value if isinstance(v, RuntimeValue) else v) for k, v in (params or {}).items()}
+
+
+def has_active_step() -> bool:
+    return bool(_STEP.get())
+
+
+def note_runtime_param(name: str, value, source: str, project=None) -> None:
+    """Record the actual runtime-resolved value and provenance source of a dynamic parameter."""
+    sid = _STEP.get()
+    if not sid:
+        return
+    try:
+        pkey = _key(project) if project is not None else _PROJECT.get()
+        run = _ACTIVE.get(pkey) if pkey else None
+        if run is None:
+            run = next((r for r in _ACTIVE.values() if sid in (r.get("pending") or {})), None)
+        step = (run or {}).get("pending", {}).get(sid)
+        if step is None:
+            return
+        clean_val = redact_secrets(summarize_runtime_value(value))
+        if _is_sensitive_key(name) and clean_val is not None:
+            clean_val = "[REDACTED]"
+        step.setdefault("runtime_params", {})[str(name)] = {
+            "value": clean_val,
+            "source": str(source or "runtime_derived"),
+        }
+    except Exception as e:  # noqa: BLE001
+        _warn(e)
 
 
 def now() -> str:
@@ -62,7 +424,7 @@ def now() -> str:
 
 
 def _warn(e) -> None:
-    print(f"[bioflow.provenance] not recorded: {type(e).__name__}: {e}")
+    print(f"[bioflow.provenance] not recorded: {type(e).__name__}: {safe_text(e)}")
 
 
 def _key(project) -> str:
@@ -316,18 +678,41 @@ def start_run(project, seed=None, kind: str = "script", plan: dict | None = None
     plan_sha = None
     if plan is not None:
         import yaml
-        txt = yaml.safe_dump(plan, allow_unicode=True, sort_keys=False)
+        clean_plan = redact_secrets(plan)
+        txt = yaml.safe_dump(clean_plan, allow_unicode=True, sort_keys=False)
         (d / "plan.yaml").write_text(txt, encoding="utf-8")
         plan_sha = hashlib.sha256(txt.encode("utf-8")).hexdigest()
-    for f in ("decisions.yaml",):
-        if (project / f).exists():
-            shutil.copy2(project / f, d / f)
-    script = _snapshot_script(d, argv if argv is not None else sys.argv)
+    decisions_src = project / "decisions.yaml"
+    if decisions_src.exists():
+        import yaml
+        try:
+            raw_decisions = yaml.safe_load(decisions_src.read_text(encoding="utf-8"))
+            clean_decisions = redact_secrets(raw_decisions)
+            if clean_decisions is None:
+                (d / "decisions.yaml").write_text("", encoding="utf-8")
+            else:
+                (d / "decisions.yaml").write_text(
+                    yaml.safe_dump(clean_decisions, allow_unicode=True, sort_keys=False),
+                    encoding="utf-8",
+                )
+        except (OSError, UnicodeError, yaml.YAMLError):
+            (d / "decisions.yaml").write_text(
+                safe_text(decisions_src.read_text(encoding="utf-8", errors="replace")),
+                encoding="utf-8",
+            )
+    raw_argv = list(argv if argv is not None else sys.argv)
+    script = _snapshot_script(d, raw_argv)
+    clean_env = {
+        k: ("[REDACTED]" if _is_sensitive_key(k) else _redact_string(v))
+        for k, v in os.environ.items()
+        if k.startswith("BIOFLOW_")
+    }
+    clean_extra = redact_secrets(extra or {})
     rec = {"id": rid, "kind": kind, "status": "running", "started": now(), "ended": None,
-           "seed": seed, "seeded": seeded, "argv": list(argv if argv is not None else sys.argv),
+           "seed": seed, "seeded": seeded, "argv": redact_argv(raw_argv),
            "cwd": os.getcwd(), "plan_sha256": plan_sha,
-           "bioflow_env": {k: v for k, v in os.environ.items() if k.startswith("BIOFLOW_") and "TOKEN" not in k},
-           "env": env, **({"script": script} if script else {}), **(extra or {})}
+           "bioflow_env": clean_env,
+           "env": env, **({"script": script} if script else {}), **clean_extra}
     from .state_files import write_text
     write_text(d / "run.json", json.dumps(rec, indent=2, ensure_ascii=False, default=str))
     _ACTIVE[_key(project)] = {"id": rid, "dir": d, "project": project, "t0": time.time(),
@@ -359,7 +744,26 @@ def note_skip(project, ds: str, step: str, reason: str) -> None:
     """Record a deliberate recipe skip, without creating a script run."""
     run = active(project, start=False)
     if run is not None:
-        run.setdefault("skips", {}).setdefault(ds, {})[step] = reason
+        run.setdefault("skips", {}).setdefault(ds, {})[step] = safe_text(reason)
+
+
+def _run_parent_of(run_dir: Path) -> dict[str, str]:
+    pf = run_dir / "plan.yaml"
+    if not pf.exists():
+        return {}
+    try:
+        import yaml
+        from . import plan as pl
+        plan_doc = yaml.safe_load(pf.read_text(encoding="utf-8"))
+        if not isinstance(plan_doc, dict) or not isinstance(plan_doc.get("datasets"), list):
+            return {}
+        return {
+            b["id"]: b["source_dataset"]
+            for b in pl.contrast_blocks(plan_doc)
+            if b.get("source_dataset")
+        }
+    except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError):
+        return {}
 
 
 def finish_run(project, status: str = "done", extra: dict | None = None) -> str | None:
@@ -370,21 +774,23 @@ def finish_run(project, status: str = "done", extra: dict | None = None) -> str 
     try:
         f = run["dir"] / "run.json"
         rec = json.loads(f.read_text(encoding="utf-8"))
+        clean_extra = redact_secrets(extra or {})
         rec.update(status=status, ended=now(), runtime_min=round((time.time() - run["t0"]) / 60, 2),
                    step_metrics=run.get("step_metrics", []),
-                   n_outputs=len(_jsonl(run["dir"] / "outputs.jsonl")), **(extra or {}))
+                   n_outputs=len(_jsonl(run["dir"] / "outputs.jsonl")), **clean_extra)
         if rec.get("kind") == "plan" and rec.get("execution"):
             from .execution_audit import read_step_log, reconcile
             try:
                 calls, checksum = read_step_log(run["dir"] / "steps.jsonl", parse=True)
+                parent_of = _run_parent_of(run["dir"])
                 rec["execution_audit"] = reconcile(
                     rec["execution"], calls,
                     outcomes=rec.get("dataset_outcomes"), prefix_sources=rec.get("prefix_sources"),
-                    skips=run.get("skips"),
+                    skips=redact_secrets(run.get("skips")), parent_of=parent_of,
                 )
                 rec["execution_audit"]["steps_sha256"] = checksum
             except (KeyError, TypeError, ValueError, AttributeError, OSError) as exc:
-                rec["execution_audit"] = {"error": str(exc)}
+                rec["execution_audit"] = {"error": safe_text(exc)}
                 _warn(exc)
         write_text(f, json.dumps(rec, indent=2, ensure_ascii=False, default=str))
     except Exception as e:  # noqa: BLE001
@@ -434,9 +840,10 @@ def note_input(path, url: str | None = None, project=None, dataset_id: str | Non
         p = Path(path)
         if not targets or not p.exists() or not p.is_file():
             return
+        clean_url = _redact_string(str(url)) if url and url != str(path) else None
         rec = {"time": now(), "dataset": dataset_id or _DATASET.get(), "file": p.name, "path": str(p),
-               "url": url if url and url != str(path) else None, "bytes": p.stat().st_size,
-               "sha256": sha256(p), **extra}
+               "url": clean_url, "bytes": p.stat().st_size,
+               "sha256": sha256(p), **redact_secrets(extra)}
         for run in targets:
             key = ("input", rec["dataset"], rec["sha256"])
             if key in run["recorded"]:
@@ -481,11 +888,25 @@ def begin_step(project, card: dict, dataset_id: str | None, params: dict) -> str
         run["n"] += 1
         ds = dataset_id or _DATASET.get()
         sid = f"s{run['n']:03d}"
+        clean_params = {}
+        runtime_params = {}
+        for k, raw_val in (params or {}).items():
+            summary = summarize_runtime_value(raw_val)
+            redacted = "[REDACTED]" if _is_sensitive_key(k) and summary is not None else redact_secrets(summary)
+            clean_params[k] = redacted
+            if isinstance(raw_val, RuntimeValue) or _contains_runtime_object(summary):
+                runtime_params[str(k)] = {
+                    "value": redacted,
+                    "source": _infer_runtime_source(raw_val, summary),
+                }
         run.setdefault("pending", {})[sid] = {
             "id": sid, "dataset": ds, "card": card["id"], "slot": card.get("slot"),
-            "card_version": card_version(card), "params": params, "after": run["last_step"].get(ds),
+            "card_version": card_version(card), "params": clean_params,
+            "runtime_params": runtime_params,
+            "after": run["last_step"].get(ds),
             "started": now(), "t0": time.time(), "tick": time.perf_counter()}
         _STEP.set(sid)
+        _PROJECT.set(_key(project))
         return sid
     except Exception as e:  # noqa: BLE001
         _warn(e)
@@ -513,8 +934,11 @@ def end_step(project, sid: str | None, status: str, note: str = "", shape=None, 
         run = active(project, start=False)
         st = run["pending"].pop(sid)
         tables = st.pop("tables", set())
+        if not st.get("runtime_params"):
+            st.pop("runtime_params", None)
         t0 = st.pop("t0")
         _STEP.set("")
+        _PROJECT.set("")
         duration = round(time.perf_counter() - st.pop("tick"), 4)
         metrics = {
             "id": sid,
@@ -525,7 +949,7 @@ def end_step(project, sid: str | None, status: str, note: str = "", shape=None, 
         }
         run.setdefault("step_metrics", []).append(metrics)
         st.update(duration_s=duration, peak_rss_mb=metrics["peak_rss_mb"])
-        st.update(status=status, ended=now(), seconds=round(time.time() - t0, 1), note=note, shape=shape)
+        st.update(status=status, ended=now(), seconds=round(time.time() - t0, 1), note=safe_text(note), shape=shape)
         if obj:
             st["object"] = obj
         if official:
@@ -927,6 +1351,7 @@ def step_outputs(project, dataset: str, slot: str) -> list[dict]:
 # ---------------------------------------------------------------- text output for the CLI
 def _short(v, n: int = 60) -> str:
     t = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False, default=str)
+    t = redact_secrets(t)
     return t if len(t) <= n else t[:n - 1] + "…"
 
 

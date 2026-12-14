@@ -6,6 +6,7 @@ import pandas as pd
 import scanpy as sc
 from scipy.stats import median_abs_deviation
 
+from bioflow import provenance
 from bioflow.project import table_path
 
 DEFAULTS = dict(sample_key="sample", nmads=5, nmads_mt=3, max_pct_mt="auto", min_cells_per_gene=3,
@@ -38,6 +39,7 @@ def run(adata, project=None, **params):
         mt = adata.obs.pct_counts_mt
         cap = float(np.clip(np.median(mt) + 3 * median_abs_deviation(mt), p["auto_mt_floor"],
                             p["auto_mt_ceiling"]))
+        provenance.note_runtime_param("max_pct_mt", round(cap, 4), source="data:median_plus_3mad", project=project)
     flags = []
     for _, idx in adata.obs.groupby(p["sample_key"], observed=True).groups.items():
         o = adata.obs.loc[idx]
