@@ -253,11 +253,13 @@ def record_method_run(project, card: dict, dataset: str | None, status: str, not
         set_step(project, dataset, card["slot"], status, method=card["id"], note=note,
                  keep_note=auto_note)  # an automatic shape note never replaces a written one
         if params is not None:  # exact settings of this run, shown on the step detail page
+            from . import provenance
+            safe_params = provenance.redact_secrets(provenance.summarize_runtime_value(params))
             f = project / "results" / "run_params.jsonl"
             f.parent.mkdir(parents=True, exist_ok=True)
             with f.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps({"time": now(), "dataset": dataset, "card": card["id"],
-                                     "slot": card["slot"], "status": status, "params": params},
+                                     "slot": card["slot"], "status": status, "params": safe_params},
                                     ensure_ascii=False, default=str) + "\n")
     except Exception as e:  # noqa: BLE001
         print(f"[bioflow.notebook] progress not updated: {e}")
