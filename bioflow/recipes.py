@@ -374,7 +374,8 @@ def _population_results(project, d: dict, a, group: str) -> dict:
             try:
                 kw = dict(params.get(step) or {})
                 if card != "adhoc":
-                    kw.update(de_key="pseudobulk_de", organism=d.get("organism"))
+                    kw["de_key"] = "pseudobulk_de"
+                    kw.setdefault("organism", d.get("organism"))
                 a = run_step_card(project, d, step, card, a, ds, **kw)
             except Exception as e:  # noqa: BLE001
                 _step(project, ds, "11", "failed", card, f"{type(e).__name__}: {str(e)[:120]}")
@@ -437,7 +438,7 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
     if norm_card:
         norm_kw = dict(p.get("normalize") or {})
         if norm_card != "adhoc":
-            norm_kw["seed"] = seed
+            norm_kw.setdefault("seed", seed)
         adata = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, adata, ds, **norm_kw))
     integ = _card(d, "integration", design)
     if integ:
@@ -453,7 +454,7 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
     ann_card = _card(d, "annotation")
     ann_kw = dict(ann)
     if ann_card != "adhoc":
-        ann_kw["seed"] = seed
+        ann_kw.setdefault("seed", seed)
     return _stage(cp, "annotated", lambda: run_step_card(project, d, "annotation", ann_card, adata, ds, **ann_kw))
 
 
@@ -472,6 +473,8 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
         de_p = {"exclude": ["Unassigned"], **(p.get("de") or {})}
+        for ck in ("treated", "reference", "condition_key"):
+            de_p.pop(ck, None)
         de_p["exclude"] = tuple(de_p["exclude"])
         adata = methods.run(de_card, adata, project, dataset=ds, treated=c["treated"],
                             reference=c["reference"], condition_key=cond_key, **de_p)
@@ -570,7 +573,8 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
     if _design_choice(project, ds, d.get("source_dataset")) == "drop":
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
         return {"id": ds, "dropped": True}
-    dom = dict(p.get("domains") or {})
+    dom_raw = p.get("domains") if "domains" in p else p.get("annotation")
+    dom = dict(dom_raw or {})
     markers = dom.get("markers")
 
     def prepare():
@@ -588,13 +592,14 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
             if norm_card:
                 nkw = dict(p.get("normalize") or {})
                 if norm_card != "adhoc":
-                    nkw["seed"] = seed
+                    nkw.setdefault("seed", seed)
                 st = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, st, ds, **nkw))
             dom_step = execution.domain_step(d)
             dom_card = _card(d, dom_step)
             dkw = dict(dom)
             if dom_card != "adhoc":
-                dkw.update(key="domain", seed=seed)
+                dkw.setdefault("key", "domain")
+                dkw.setdefault("seed", seed)
             st = _stage(cp, "annotated", lambda: run_step_card(project, d, dom_step, dom_card, st, ds, **dkw))
             if sig:
                 shared.store(project, ds, "annotated", sig, st, settings, since=t0)
@@ -603,8 +608,10 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
         if stats_card:
             skw = dict(p.get("stats") or {})
             if stats_card != "adhoc":
-                skw.update(cluster_key="domain", library_key="library_id",
-                           n_perms=20 if ctx.get("quick") else n_perms, seed=seed)
+                skw.setdefault("cluster_key", "domain")
+                skw.setdefault("library_key", "library_id")
+                skw["n_perms"] = 20 if ctx.get("quick") else n_perms
+                skw.setdefault("seed", seed)
             st = run_step_card(project, d, "stats", stats_card, st, ds, **skw)
         return st
 
@@ -642,10 +649,14 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
     if de_card == "adhoc":
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
-        st = methods.run(de_card, st, project, dataset=ds, group_key=group_key,
+        de_p = {"group_key": group_key, "exclude": ("Unassigned",), **dict(p.get("de") or {})}
+        for ck in ("treated", "reference", "condition_key"):
+            de_p.pop(ck, None)
+        de_p["exclude"] = tuple(de_p["exclude"])
+        st = methods.run(de_card, st, project, dataset=ds,
                          treated=c["treated"], reference=c["reference"],
-                         condition_key=c.get("key", "condition"), exclude=("Unassigned",),
-                         **dict(p.get("de") or {}))
+                         condition_key=c.get("key", "condition"),
+                         **de_p)
     else:
         _step(project, ds, "04", "skip", "", "descriptive only (too few sections, see plan steps)")
     de = st.uns.get("pseudobulk_de", {})
@@ -775,7 +786,7 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     from . import provenance
     from .project import write_manifest
 
-    prepared = execution.prepare(plan, project, only=only, force=force)
+    prepared = execution.prepare(plan, project, only=only, force=force, quick=quick)
     problems = prepared.problems
     if problems:
         raise ValueError("plan not runnable:\n- " + "\n- ".join(problems))

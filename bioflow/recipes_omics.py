@@ -71,7 +71,7 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
         if imp_card:
             ikw = dict(p.get("impute") or {})
             if imp_card != "adhoc":
-                ikw["seed"] = ctx.get("seed", 0)
+                ikw.setdefault("seed", ctx.get("seed", 0))
             a = run_step_card(project, d, "impute", imp_card, a, ds, **ikw)
         return a
 
@@ -81,8 +81,10 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
         de_p = dict(p.get("de") or {})
-        if de_card != "limma_moderated_t":
+        if de_card == "bulk_wilcoxon":
             de_p.pop("covariates", None)
+        for ck in ("treated", "reference", "condition_key"):
+            de_p.pop(ck, None)
         a = methods.run(de_card, a, project, dataset=ds, treated=c["treated"], reference=c["reference"],
                         condition_key=cond_key, **de_p)
     else:
@@ -108,7 +110,9 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
         kw = dict(p.get("enrichment") or {})
         try:
             if enr != "adhoc":
-                kw.update(de_key="de", organism=d.get("organism"), modality=d["modality"])
+                kw["de_key"] = "de"
+                kw.setdefault("organism", d.get("organism"))
+                kw.setdefault("modality", d["modality"])
             a = run_step_card(project, d, "enrichment", enr, a, ds, **kw)
             if enr == "adhoc":
                 ran_built.append("enrichment")

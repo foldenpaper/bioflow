@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections import Counter, defaultdict, deque
 from pathlib import Path
 
@@ -16,13 +17,139 @@ PREFIX_STEPS = {
 }
 
 
+def params_equal(expected, actual) -> bool:
+    """Compare parameter structures ignoring dictionary key insertion order and tuple-vs-list JSON container kind."""
+    if isinstance(expected, bool) or isinstance(actual, bool):
+        return isinstance(expected, bool) and isinstance(actual, bool) and expected == actual
+    if isinstance(expected, (int, float)) and isinstance(actual, (int, float)):
+        if math.isnan(expected) and math.isnan(actual):
+            return True
+        return expected == actual
+    if isinstance(expected, (list, tuple)) and isinstance(actual, (list, tuple)):
+        return len(expected) == len(actual) and all(params_equal(x, y) for x, y in zip(expected, actual))
+    if isinstance(expected, dict) and isinstance(actual, dict):
+        if len(expected) != len(actual):
+            return False
+        exp_norm = {str(k): v for k, v in expected.items()}
+        act_norm = {str(k): v for k, v in actual.items()}
+        return set(exp_norm) == set(act_norm) and all(params_equal(exp_norm[k], act_norm[k]) for k in exp_norm)
+    return type(expected) is type(actual) and expected == actual
+
+
+def _audit_step_params(step: dict, calls: list[dict]) -> tuple[list[dict], dict, dict]:
+    has_manifest = "expected_params" in step
+    if has_manifest:
+        expected = step.get("expected_params") or {}
+        sources = step.get("param_sources") or {}
+    elif isinstance(step.get("params"), dict) and step["params"]:
+        expected = step["params"]
+        sources = {k: "plan" for k in expected}
+    else:
+        expected, sources = {}, {}
+    dynamic = step.get("dynamic_params") or {}
+    strict_extra = has_manifest and ("defaults" in step)
+
+    mismatches: list[dict] = []
+    seen_mismatch: set[tuple[str, str]] = set()
+    runtime_out: dict = {}
+    unverifiable: dict = {}
+
+    def _add_mismatch(field: str, source: str, exp_val, act_val, kind: str) -> None:
+        sig = (field, kind)
+        if sig not in seen_mismatch:
+            seen_mismatch.add(sig)
+            mismatches.append(
+                {"field": field, "source": source, "expected": exp_val, "actual": act_val, "kind": kind}
+            )
+
+    for call in calls:
+        actual = call.get("params")
+        call_rt = call.get("runtime_params") if isinstance(call.get("runtime_params"), dict) else {}
+        if not isinstance(actual, dict):
+            for field, exp_val in expected.items():
+                src = sources.get(field, "default")
+                if src in ("plan", "decision"):
+                    _add_mismatch(field, src, exp_val, None, "missing_recorded_params")
+                else:
+                    unverifiable[field] = {
+                        "status": "unverifiable",
+                        "reason": "unrecorded_params",
+                        "source": src,
+                    }
+        else:
+            for field, exp_val in expected.items():
+                src = sources.get(field, "default")
+                if field not in actual:
+                    _add_mismatch(field, src, exp_val, None, "missing")
+                elif not params_equal(exp_val, actual[field]):
+                    _add_mismatch(field, src, exp_val, actual[field], "rewritten")
+            for field, act_val in actual.items():
+                if field in expected or field in dynamic or field in call_rt:
+                    continue
+                if strict_extra:
+                    _add_mismatch(field, "unexpected", None, act_val, "unexpected")
+                elif has_manifest:
+                    unverifiable[field] = {
+                        "status": "unverifiable",
+                        "reason": "adhoc_defaults_unloaded",
+                        "source": "adhoc",
+                    }
+
+        for field in dict.fromkeys([*dynamic, *call_rt]):
+            spec = dynamic.get(field) or {}
+            rt_entry = call_rt.get(field) if isinstance(call_rt.get(field), dict) else None
+            has_rt = rt_entry is not None and "value" in rt_entry
+            if has_rt:
+                val = rt_entry["value"]
+                src = rt_entry.get("source") or spec.get("source") or ""
+            elif isinstance(actual, dict) and field in actual and spec.get("kind") != "auto_sentinel":
+                val = actual[field]
+                src = spec.get("source") or ""
+            else:
+                val, src = None, spec.get("source") or ""
+
+            if has_rt or (val is not None and spec.get("kind") != "auto_sentinel"):
+                runtime_out[field] = {"value": val, "source": src or "unknown"}
+
+            if spec.get("kind") == "upstream_dataset" and spec.get("dataset"):
+                actual_ds = val.get("dataset") if isinstance(val, dict) else None
+                if actual_ds is not None and actual_ds != spec["dataset"]:
+                    _add_mismatch(field, "plan", spec["dataset"], actual_ds, "rewritten")
+                    continue
+
+            if spec.get("kind") == "auto_sentinel" and not has_rt:
+                unverifiable[field] = {
+                    "status": "unverifiable",
+                    "reason": "auto_sentinel_unresolved",
+                    "source": src or "runtime_auto",
+                }
+            elif val is None or not src or src == "unknown":
+                unverifiable[field] = {
+                    "status": "unverifiable",
+                    "reason": "missing_runtime_provenance",
+                    "source": src or "unknown",
+                }
+            else:
+                unverifiable[field] = {
+                    "status": "unverifiable",
+                    "reason": "runtime_derived",
+                    "source": src,
+                }
+
+    return mismatches, runtime_out, unverifiable
+
+
 def _call_status(step, calls):
     if any(call.get("status") != "done" for call in calls):
-        return "failed"
+        return "failed", [], {}, {}
     expected = (step.get("card_version") or {}).get("code")
     if expected and any((c.get("card_version") or {}).get("code") != expected for c in calls):
-        return "changed"
-    return "reused" if all(c.get("reused_from") for c in calls) else "done"
+        return "changed", [], {}, {}
+    mismatches, runtime_out, unverifiable = _audit_step_params(step, calls)
+    if mismatches:
+        return "param_mismatch", mismatches, runtime_out, unverifiable
+    status = "reused" if all(c.get("reused_from") for c in calls) else "done"
+    return status, [], runtime_out, unverifiable
 
 
 def read_step_log(path: Path, *, parse: bool) -> tuple[list, str]:
@@ -82,7 +209,13 @@ def reconcile(execution, calls, *, outcomes=None, prefix_sources=None, skips=Non
                     matched.extend(queue)
                     queue.clear()
                 row["call_ids"] = [c["id"] for c in matched]
-                status = _call_status(step, matched)
+                status, mismatches, runtime_out, unverifiable = _call_status(step, matched)
+                if mismatches:
+                    row["param_mismatches"] = mismatches
+                if runtime_out:
+                    row["runtime_params"] = runtime_out
+                if unverifiable:
+                    row["unverifiable_params"] = unverifiable
             elif prior and name in PREFIX_STEPS.get(block["recipe"], set()):
                 row.update(call_ids=prior, reused_from=producer)
                 status = "reused"

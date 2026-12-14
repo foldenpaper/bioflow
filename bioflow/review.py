@@ -78,6 +78,7 @@ def _item(section, level, msg, fix="", where="", kind=""):
 
 KIND_LABEL = {"fig_no_check": "图没有检查结果（.check.json）", "fig_fails": "图的作图检查没过",
               "fig_stale": "图比它的检查结果新，检查过期了", "decision": "等你决定的事", "quality": "结果质量的问题",
+              "execution": "执行记录与方案审计异常",
               "gate_warn": "结果把关的提醒（要写进图注和报告局限性）",
               "conclusion_contradicted": "结论被结果表推翻", "conclusion_mixed": "结论在数据集之间方向不一致",
               "conclusion_untested": "结论的基因不在任何差异表里", "conclusion_weak": "结论只有不显著的趋势"}
@@ -221,10 +222,11 @@ def check_quality(project) -> list[dict]:
 
 
 def check_execution(project) -> list[dict]:
-    """Keep failed or missing calls visible even when the recipe wrote a summary."""
+    """Keep failed, missing, or parameter-mismatched calls visible even when the recipe wrote a summary."""
     from .execution_audit import latest_audits
 
     labels = {"failed": "调用失败", "missing": "没有执行记录", "changed": "方法代码与预览不一致",
+              "param_mismatch": "实际运行参数与方案不一致",
               "extra": "出现方案之外的调用", "not_run": "运行中断，未执行", "skipped": "已跳过"}
     items = []
     for path, audit, selected in latest_audits(project):
@@ -238,13 +240,34 @@ def check_execution(project) -> list[dict]:
                 items.append(_item("quality", "block", f"{ds} 运行中断", "请检查运行日志", where, "execution"))
         for row in audit["steps"]:
             status, ds = row["status"], row["dataset"]
+            step_label = row.get("step") or row.get("card")
+            if ds in selected:
+                for field, info in (row.get("unverifiable_params") or {}).items():
+                    if isinstance(info, dict) and info.get("reason") == "missing_runtime_provenance":
+                        items.append(
+                            _item(
+                                "quality",
+                                "warn",
+                                f"{ds} / {step_label} 动态参数缺少可核验的运行期值或来源: {field}",
+                                "请通过 provenance.note_runtime_param 或 RuntimeValue 记录动态参数值与来源",
+                                where,
+                                "",
+                            )
+                        )
             if status not in labels or (ds not in selected and status != "extra"):
                 continue
-            label = f"{ds} / {row['step'] or row['card']} {labels[status]}"
-            if row.get("reason"):
+            label = f"{ds} / {step_label} {labels[status]}"
+            if status == "param_mismatch" and row.get("param_mismatches"):
+                details = ", ".join(
+                    f"{m['field']} (预期 {m.get('expected')!r}, 实际 {m.get('actual')!r})"
+                    for m in row["param_mismatches"]
+                )
+                label += f": {details}"
+            elif row.get("reason"):
                 label += f" ({row['reason']})"
             level = "warn" if status == "skipped" else "block"
-            items.append(_item("quality", level, label, "请对照方案、决策和步骤日志核查", where, "execution"))
+            kind = "" if status == "param_mismatch" else "execution"
+            items.append(_item("quality", level, label, "请对照方案、决策和步骤日志核查", where, kind))
     return items
 
 

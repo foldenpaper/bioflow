@@ -45,7 +45,7 @@ jobs:
         run: |
           t0=$(date +%s)
           python -m pytest -q --junitxml="$RUNNER_TEMP/runtime-junit.xml" \
-            tests/test_runtime_integrity.py tests/test_execution.py \
+            tests/test_runtime_integrity.py tests/test_execution.py tests/test_param_audit.py \
             tests/test_review.py tests/test_checkpoints.py tests/test_doctor.py \
             tests/test_dependency_isolation.py tests/test_ci_r_env.py tests/test_ci_audit.py \
             tests/test_bench.py::test_public_cache_integrity

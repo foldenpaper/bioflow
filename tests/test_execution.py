@@ -45,7 +45,13 @@ def test_preview_is_read_only_and_matches_actual_run(tmp_path, doc, monkeypatch,
     assert de["card"] is None and de["source"] == "plan"
 
     def mock_recipe(project, block, ctx):
-        sid = provenance.begin_step(project, methods.get("bulk_qc_filter"), block["id"], {})
+        card = methods.get("bulk_qc_filter")
+        sid = provenance.begin_step(
+            project,
+            card,
+            block["id"],
+            {**methods.parameters(card), **block["params"]["qc"]},
+        )
         provenance.end_step(project, sid, "done")
         return {"id": block["id"]}
 

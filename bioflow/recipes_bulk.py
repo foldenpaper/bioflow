@@ -89,8 +89,10 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
         de_p = dict(p.get("de") or {})
-        if de_card != "bulk_deseq2":
+        if de_card == "bulk_wilcoxon":
             de_p.pop("covariates", None)
+        for ck in ("treated", "reference", "condition_key"):
+            de_p.pop(ck, None)
         a = methods.run(de_card, a, project, dataset=ds, treated=c["treated"], reference=c["reference"],
                         condition_key=cond_key, **de_p)
     else:
@@ -123,7 +125,8 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
         try:
             kw = dict(p.get(step) or {})
             if card != "adhoc":
-                kw.update(de_key="bulk_de", organism=org)
+                kw["de_key"] = "bulk_de"
+                kw.setdefault("organism", org)
                 if card == "netbid2_driver_activity":
                     kw.setdefault("treated", c["treated"])
                     kw.setdefault("reference", c["reference"])
@@ -155,7 +158,9 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
         else:
             dkw = dict(p.get("deconvolution") or {})
             if deconv_card != "adhoc":
-                dkw = {"reference": ref}
+                if ref is not None and hasattr(ref, "uns") and isinstance(ref.uns, dict) and ref_id:
+                    ref.uns.setdefault("dataset", ref_id)
+                dkw["reference"] = ref
             a = run_step_card(project, d, "deconvolution", deconv_card, a, ds, **dkw)
             if deconv_card == "adhoc":
                 ran_built.append("deconvolution")

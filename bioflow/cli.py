@@ -600,7 +600,7 @@ def main(argv=None):
             except (OSError, UnicodeError, yaml.YAMLError) as exc:
                 prepared = execution.PreparedRun([], [], [f"cannot read plan.yaml: {exc}"], [])
             else:
-                prepared = execution.prepare(doc, args.project, only=args.only, force=args.force)
+                prepared = execution.prepare(doc, args.project, only=args.only, force=args.force, quick=args.quick)
             if args.json:
                 print(json.dumps(prepared.preview(), indent=2, ensure_ascii=False, default=str))
             else:
