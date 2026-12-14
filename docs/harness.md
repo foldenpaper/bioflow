@@ -13,9 +13,8 @@ cd ~/code/bioflow && git pull
 .venv/bin/python -m bioflow install-agent --uninstall
 ```
 
-装完完全退出 Antigravity（Cmd+Q）再打开。桌面 App、IDE 和 `agy` 命令行都从 `~/.gemini/config/plugins/bioflow/`
-读，装一次都能用。插件的运行记录（工具日志、对话状态、投递箱）在 `~/.gemini/bioflow/`；以前 my-harness 留下的
-`~/.gemini/my-harness/` 会在第一次安装时搬过来。
+装完完全退出 Antigravity（macOS `Cmd+Q`；Windows 在系统托盘右键完全退出）再打开。桌面 App、IDE 和 `agy` 命令行都从 `~/.gemini/config/plugins/bioflow/`（Windows 下会自动生成 `.venv\Scripts\python.exe -X utf8` 配置）读，装一次都能用。插件的运行记录（工具日志、对话状态、投递箱）在 `~/.gemini/bioflow/`；以前 my-harness 留下的
+`~/.gemini/my-harness/` 会在第一次安装时搬过来（Windows 若被运行中的旧后台助手占用，会先复制并提示重启后删除旧目录）。
 
 其他会说 MCP 的 harness（Claude Code、Codex …）可以直接用 `python -m bioflow mcp` 当 stdio MCP 服务。
 

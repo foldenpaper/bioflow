@@ -63,11 +63,11 @@ def test_start_line_from_pre_tool(tmp_path):
     log = tmp_path / "tool_log.jsonl"
     ev = {"conversationId": "c1", "transcriptPath": "/t.jsonl",
           "toolCall": {"name": "run_command", "args": {"CommandLine": "python x.py " + "a" * 3000}}}
-    env = {**os.environ, "BIOFLOW_AGENT_LOG": str(log), "BIOFLOW_AGENT_STATE": str(tmp_path / "s")}
+    env = {**os.environ, "BIOFLOW_AGENT_LOG": str(log), "BIOFLOW_AGENT_STATE": str(tmp_path / "s"), "PYTHONUTF8": "1"}
     out = subprocess.run([sys.executable, os.path.join(SCRIPTS, "bioflow_hooks.py"), "pre-tool"],
-                         input=json.dumps(ev), capture_output=True, text=True, env=env, timeout=30)
+                         input=json.dumps(ev), capture_output=True, text=True, encoding="utf-8", env=env, timeout=30)
     assert json.loads(out.stdout)["decision"] == "allow"
-    e = json.loads(log.read_text().splitlines()[0])
+    e = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
     assert e["phase"] == "start" and e["transcript"] == "/t.jsonl" and len(e["command"]) == 2000 and e["t"] > 0
 
 
@@ -102,14 +102,14 @@ pv.finish_run(p, "done")
     log = tmp_path / "tool_log.jsonl"
     log.write_text(json.dumps({"t": time.time() - 2, "phase": "start", "tool": "run_command", "conversation_id": "conv-a",
                                "command": cmd, "transcript": str(tr)}) + "\n")
-    venv = os.path.join(bf, ".venv", "bin", "python")
+    venv = os.path.join(bf, ".venv", "Scripts", "python.exe") if os.name == "nt" else os.path.join(bf, ".venv", "bin", "python")
     py = venv if os.path.exists(venv) else sys.executable
-    r = subprocess.run([py, str(make)], capture_output=True, text=True, timeout=180, cwd=bf)
+    r = subprocess.run([py, str(make)], capture_output=True, text=True, encoding="utf-8", timeout=180, cwd=bf)
     assert r.returncode == 0, r.stderr[-2000:]
-    env = {**os.environ, "BIOFLOW_AGENT_LOG": str(log), "BIOFLOW_PROJECTS": str(tmp_path / "projects")}
+    env = {**os.environ, "BIOFLOW_AGENT_LOG": str(log), "BIOFLOW_PROJECTS": str(tmp_path / "projects"), "PYTHONUTF8": "1"}
     msg = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                       "params": {"name": "origin_data", "arguments": {"path": str(proj / "results" / "figures" / "Figure01.png")}}})
-    out = subprocess.run([sys.executable, SERVER], input=msg + "\n", capture_output=True, text=True, timeout=180, env=env)
+    out = subprocess.run([sys.executable, SERVER], input=msg + "\n", capture_output=True, text=True, encoding="utf-8", timeout=180, env=env)
     o = json.loads(out.stdout)["result"]["structuredContent"]
     assert o["ok"] and o["recorded"], o
     assert "volcano v1" in o["code"]["script"]["text"]

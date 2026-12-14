@@ -18,45 +18,37 @@ import subprocess
 import sys
 import time
 
-def _default_bioflow_dir():
-    """`bioflow install-agent` 把装它的 BioFlow 仓库路径写进插件根目录的 bioflow_dir.txt。"""
-    f = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bioflow_dir.txt")
-    try:
-        with open(f, encoding="utf-8") as fh:
-            return fh.read().strip() or "~/code/bioflow"
-    except OSError:
-        return "~/code/bioflow"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import platform_util as pu  # noqa: E402
 
-
-BIOFLOW_DIR = os.path.expanduser(os.environ.get("BIOFLOW_DIR") or _default_bioflow_dir())
+BIOFLOW_DIR = pu.resolve_bioflow_dir()
 STATE_DIR = os.path.expanduser(os.environ.get("BIOFLOW_AGENT_STATE", "~/.gemini/bioflow/sessions"))
 MAX_INJECT = 3500      # 注入的文字上限（字符），免得塞满上下文
-STATUS_TIMEOUT = 20    # 秒；hooks.json 里给的总超时更长一点
+STATUS_TIMEOUT = 45 if os.name == "nt" else 20
 
 
 # ---------------------------------------------------------------- 公共小工具
 def python_bin():
-    venv = os.path.join(BIOFLOW_DIR, ".venv", "bin", "python")
-    return venv if os.path.exists(venv) else sys.executable
+    return pu.python_bin(BIOFLOW_DIR)
 
 
 def bioflow(argv, timeout=STATUS_TIMEOUT):
     """在 BioFlow 仓库里跑 `python -m bioflow ...`，返回 (退出码, 输出)。"""
     try:
         out = subprocess.run([python_bin(), "-m", "bioflow"] + argv, cwd=BIOFLOW_DIR,
-                             capture_output=True, text=True, timeout=timeout)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=timeout, env=pu.utf8_env(), **pu.no_window_kwargs())
         return out.returncode, (out.stdout or "") + (out.stderr or "")
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
 
 
 def real(p):
-    return os.path.realpath(os.path.expanduser(p)) if p else ""
+    return pu.norm_path(p)
 
 
 def under(path, root):
-    path, root = real(path), real(root)
-    return bool(root) and (path == root or path.startswith(root.rstrip(os.sep) + os.sep))
+    return pu.under(path, root)
 
 
 def state_path(conv):
@@ -81,14 +73,26 @@ def save_state(conv, data):
         pass
 
 
-def is_bioflow_workspace(paths, base):
+def is_bioflow_workspace(paths, bases):
     """只在 BioFlow 相关的工作区里起作用：BioFlow 仓库本身、项目目录、或看起来像 BioFlow 项目的文件夹。"""
+    base_list = [bases] if isinstance(bases, str) else [b for b in (bases or []) if b]
     for p in paths:
-        if under(p, BIOFLOW_DIR) or (base and under(p, base)):
+        if not p:
+            continue
+        if under(p, BIOFLOW_DIR) or any(under(p, b) for b in base_list):
+            return True
+        parts = [seg.lower() for seg in re.split(r"[/\\]+", str(p)) if seg]
+        if "bioflow_projects" in parts:
             return True
         if os.path.exists(os.path.join(p, "bioflow", "__init__.py")) and os.path.exists(os.path.join(p, "methods")):
             return True
         if os.path.exists(os.path.join(p, "progress.md")) and os.path.exists(os.path.join(p, "plan.yaml")):
+            return True
+        if os.path.exists(os.path.join(p, "project.json")) and (
+            os.path.exists(os.path.join(p, "plan.yaml"))
+            or os.path.exists(os.path.join(p, "datasets.yaml"))
+            or os.path.exists(os.path.join(p, "progress.md"))
+        ):
             return True
     return False
 
@@ -97,9 +101,11 @@ def project_of(paths, base):
     """工作区就在某个项目（或其课题）里时，返回项目 id，如 demo 或 demo/topics/xx → demo/xx。"""
     if not base:
         return None
+    base_real = os.path.realpath(os.path.expanduser(base))
     for p in paths:
-        if under(p, base) and real(p) != real(base):
-            parts = os.path.relpath(real(p), real(base)).split(os.sep)
+        if under(p, base) and not pu.same_path(p, base):
+            p_real = os.path.realpath(os.path.expanduser(p))
+            parts = os.path.relpath(p_real, base_real).split(os.sep)
             if len(parts) >= 3 and parts[1] == "topics":
                 return f"{parts[0]}/{parts[2]}"
             return parts[0]
@@ -161,7 +167,7 @@ def sync_skills():
                 text = fh.read()
         except OSError:
             continue
-        m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+        m = re.match(r"---\r?\n(.*?)\r?\n---\r?\n", text, re.S)
         n = re.search(r"^name:\s*(\S+)", m.group(1), re.M) if m else None
         if not n or not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", n.group(1)):
             continue
@@ -184,13 +190,17 @@ def sync_skills():
 
 def session_start(event):
     conv = event.get("conversationId")
-    paths = event.get("workspacePaths") or [event.get("cwd") or ""]
+    paths = [p for p in (event.get("workspacePaths") or [event.get("cwd") or ""]) if p]
+    if not is_bioflow_workspace(paths, pu.guess_projects_bases()):
+        return {}
     code, out = bioflow(["status", "--json"])
     try:
         status = json.loads(out[out.index("{"):]) if code == 0 else None
     except ValueError:
         status = None
     base = ((status or {}).get("env") or {}).get("projects_base") or os.environ.get("BIOFLOW_PROJECTS")
+    if base and not os.environ.get("BIOFLOW_PROJECTS"):
+        pu.save_config_patch({"projects_base": base})
     if not is_bioflow_workspace(paths, base):
         return {}
     synced = sync_skills()
@@ -205,8 +215,9 @@ def session_start(event):
     else:
         msg = summarize(status, project_of(paths, base), in_repo=in_repo)
     if synced:
+        skills_dir = os.path.join(BIOFLOW_DIR, "skills")
         msg += ("\n技能已按 BioFlow 仓库更新：" + "、".join(synced)
-                + "。这次对话里先直接读 ~/code/bioflow/skills/ 下的原文件，下次开对话自动生效。")
+                + f"。这次对话里先直接读 {skills_dir} 下的原文件，下次开对话自动生效。")
     return {"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}
 
 
@@ -231,32 +242,63 @@ COMMAND_RULES = [
     (r"\bgit\s+push\b", "force_ask", "推送到共享远端要用户点头（AGENTS.md）。"),
     (r"\bgit\s+(reset\s+--hard|clean\s+-[a-z]*f|checkout\s+--\s|push\s+.*--force)", "force_ask",
      "会丢掉未提交的改动或改写历史，要用户确认。"),
-    (r"\brm\s+-[a-z]*r[a-z]*\b.*(bioflow_projects|/data/|/results/|raw)", "force_ask",
+    (r"(?:\brm\s+-[a-z]*r[a-z]*\b|\bRemove-Item\b|\bri\b|\brmdir\b|\brd\b|\bdel\b).*(bioflow_projects|/data/|/results/|raw)", "force_ask",
      "要删除项目数据或结果目录：数据和结果不可随便删，要用户确认（可改用 `bioflow fig archive put`）。"),
-    (r"\bbioflow\s+decisions\b.*--resolve\b", "force_ask",
+    (r"\bbioflow\s+(?:decisions|decide)\b.*--resolve\b", "force_ask",
      "记录决策前确认：这必须是用户亲口给出的选择。"),
     (r"--dangerously-skip-permissions", "deny", "不允许跳过权限检查。"),
 ]
 
 
+def _check_protected_path(path):
+    norm = str(path or "").replace("\\", "/")
+    for pat, why in PROTECTED_FILES:
+        if re.search(pat, norm, re.I if os.name == "nt" else 0):
+            return "force_ask", f"BioFlow 硬规则：{why}。文件：{norm}"
+    return None
+
+
+def _apply_edit_paths(args):
+    cwd = str(args.get("cwd") or "")
+    edits = args.get("edits")
+    if isinstance(edits, str):
+        try:
+            edits = json.loads(edits)
+        except ValueError:
+            edits = []
+    paths = []
+    for item in edits if isinstance(edits, list) else []:
+        if isinstance(item, dict) and item.get("path"):
+            p = str(item["path"])
+            paths.append(p if os.path.isabs(p) or not cwd else os.path.join(cwd, p))
+    return paths
+
+
 def check_tool(name, args):
     if name in ("write_file", "edit_file"):
-        path = str(args.get("Path") or "").replace("\\", "/")
-        for pat, why in PROTECTED_FILES:
-            if re.search(pat, path):
-                return "force_ask", f"BioFlow 硬规则：{why}。文件：{path}"
+        return _check_protected_path(args.get("Path"))
+    if name == "mcp_agy-fast_fast_apply_edits":
+        for p in _apply_edit_paths(args):
+            hit = _check_protected_path(p)
+            if hit:
+                return hit
         return None
     if name == "run_command":
         cmd = str(args.get("CommandLine") or "")
+        cmd_norm = cmd.replace("\\", "/")
         for pat, decision, why in COMMAND_RULES:
-            if re.search(pat, cmd):
+            if re.search(pat, cmd_norm, re.I):
                 return decision, f"BioFlow 硬规则：{why}"
-        # 用 shell 改受保护文件（sed -i、tee、mv、cp、rm、> 重定向）同样要问；只是读（cat、grep）不拦
-        writes = re.search(r"\b(sed|perl)\s+-[a-z]*i|\btee\b|\bmv\b|\bcp\b|\brm\b|\btruncate\b", cmd)
+        writes = re.search(
+            r"\b(sed|perl)\s+-[a-z]*i|\btee\b|\bmv\b|\bcp\b|\brm\b|\btruncate\b"
+            r"|\bSet-Content\b|\bAdd-Content\b|\bOut-File\b|\bCopy-Item\b|\bMove-Item\b|\bRemove-Item\b"
+            r"|\bmove\b|\bcopy\b|\bdel\b|\bren\b",
+            cmd_norm, re.I,
+        )
         for pat, why in PROTECTED_FILES:
             body = pat.replace("(^|/)", "").rstrip("$")
-            mentioned = re.search(r"(^|[/\s'\"])" + body, cmd)
-            redirected = re.search(r">>?\s*['\"]?\S*" + body, cmd)
+            mentioned = re.search(r"(^|[/\s'\"])" + body, cmd_norm, re.I if os.name == "nt" else 0)
+            redirected = re.search(r">>?\s*['\"]?\S*" + body, cmd_norm, re.I if os.name == "nt" else 0)
             if mentioned and (writes or redirected):
                 return "force_ask", f"BioFlow 硬规则：{why}。命令：{cmd[:200]}"
     return None
@@ -279,7 +321,10 @@ def pre_tool(event):
     st = load_state(event.get("conversationId"))
     if st:
         touch(event.get("conversationId"))
-    if not st and not under(str(args.get("Path") or ""), BIOFLOW_DIR):
+    touched_repo = under(str(args.get("Path") or ""), BIOFLOW_DIR) or any(
+        under(p, BIOFLOW_DIR) for p in _apply_edit_paths(args)
+    )
+    if not st and not touched_repo:
         return {"decision": "allow"}
     hit = check_tool(call.get("name") or "", args)
     if not hit:
@@ -491,6 +536,7 @@ DEFAULTS = {"session-start": {}, "pre-tool": {"decision": "allow"}, "stop": {"de
 
 
 def main():
+    pu.ensure_utf8_stdio()
     which = sys.argv[1] if len(sys.argv) > 1 else ""
     try:
         event = json.load(sys.stdin)

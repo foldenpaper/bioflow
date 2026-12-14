@@ -6,26 +6,58 @@ Antigravity 只给 sidecar 进程这个变量、不给 MCP 服务（2026-12-05 �
 """
 import json
 import os
+import re
 import shutil
 import subprocess
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import platform_util as pu  # noqa: E402
 
 STATE = os.path.expanduser(os.environ.get("BIOFLOW_AGENT_HOME", "~/.gemini/bioflow"))
 SESSIONS = os.path.expanduser(os.environ.get("BIOFLOW_AGENT_STATE", os.path.join(STATE, "sessions")))
 OUTBOX = os.path.expanduser(os.environ.get("BIOFLOW_AGENT_OUTBOX", os.path.join(STATE, "outbox")))
 HEARTBEAT = os.path.join(OUTBOX, ".worker_alive")
-CANDIDATES = [os.environ.get("AGENTAPI", ""), "agentapi", "~/.gemini/antigravity/bin/agentapi",
-              "~/.gemini/antigravity-ide/bin/agentapi", "~/.gemini/antigravity-cli/bin/agentapi"]
+_DIRS = ("~/.gemini/antigravity/bin", "~/.gemini/antigravity-ide/bin", "~/.gemini/antigravity-cli/bin")
+_NAMES = ("agentapi.exe", "agentapi.bat", "agentapi.cmd", "agentapi") if os.name == "nt" else ("agentapi",)
+CANDIDATES = (
+    [os.environ.get("AGENTAPI", ""), "agentapi"]
+    + [os.path.join(d, n) for d in _DIRS for n in _NAMES]
+)
+
+
+def _is_exec(p):
+    if not p or not os.path.isfile(p):
+        return False
+    return True if os.name == "nt" else os.access(p, os.X_OK)
 
 
 def agentapi_bin():
     for c in CANDIDATES:
         if not c:
             continue
-        p = shutil.which(c) if "/" not in c else os.path.expanduser(c)
-        if p and os.access(p, os.X_OK):
+        has_sep = ("/" in c) or ("\\" in c)
+        p = os.path.expanduser(c) if has_sep else shutil.which(c)
+        if _is_exec(p):
             return p
     return None
+
+
+def agentapi_cmd():
+    """返回可安全传递多行 UTF-8 参数的 agentapi 命令前缀（Windows 下绕过 .bat 的 cmd.exe 转义）。"""
+    exe = agentapi_bin()
+    if not exe:
+        return None
+    if os.name == "nt" and exe.lower().endswith((".bat", ".cmd")):
+        try:
+            body = open(exe, encoding="utf-8", errors="replace").read()
+            m = re.search(r'"([^"]+language_server\.exe)"\s+agentapi\s+%\*', body, re.I)
+            if m and os.path.isfile(m.group(1)):
+                return [m.group(1), "agentapi"]
+        except OSError:
+            pass
+    return [exe]
 
 
 def recent_conversation(max_age=6 * 3600):
@@ -39,26 +71,27 @@ def recent_conversation(max_age=6 * 3600):
 
 
 def _run(cmd):
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                         timeout=60, env=pu.utf8_env(), **pu.no_window_kwargs())
     return out.returncode == 0, (out.stdout if out.returncode == 0 else (out.stderr or out.stdout)).strip()[-400:]
 
 
 def deliver(text, target="current", title="BioFlow", conversation=None):
     """直接调 agentapi。只有带 ANTIGRAVITY_LS_ADDRESS 的进程（sidecar）里才能成功。
     conversation 给了就先投那个对话（比如开跑 Colab 的那个），投不进再按 target 走。"""
-    exe = agentapi_bin()
-    if not exe:
+    base = agentapi_cmd()
+    if not base:
         return {"ok": False, "error": "没找到 Antigravity 的 agentapi"}
     tried = []
     if target == "current" or conversation:
         conv = conversation or recent_conversation()
         if conv:
-            for cmd in ([exe, "send-message", "--as-user", conv, text], [exe, "send-message", conv, text]):
+            for cmd in ([*base, "send-message", "--as-user", conv, text], [*base, "send-message", conv, text]):
                 ok, out = _run(cmd)
                 if ok:
                     return {"ok": True, "how": "current", "conversation_id": conv, "output": out}
                 tried.append(f"send-message 失败：{out}")
-    ok, out = _run([exe, "new-conversation", f"--title={title}", "--", text])
+    ok, out = _run([*base, "new-conversation", f"--title={title}", "--", text])
     if ok:
         return {"ok": True, "how": "new", "output": out, "notes": tried}
     tried.append(f"new-conversation 失败：{out}")

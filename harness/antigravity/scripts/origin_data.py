@@ -11,6 +11,9 @@ import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import platform_util as pu  # noqa: E402
+
 sys.path.insert(0, os.getcwd())   # 在 BioFlow 仓库里运行：没 pip 安装时也能 import bioflow
 
 LOG = os.path.expanduser(os.environ.get("BIOFLOW_AGENT_LOG", "~/.gemini/bioflow/tool_log.jsonl"))
@@ -109,7 +112,7 @@ def match_conversation(o, path, log):
         best["how"] = "time-only"
     for e in log:                    # 直接写了这个文件（比如手写的表），比时间更可靠
         if e.get("tool") in ("write_file", "edit_file", "write_to_file", "replace_file_content") and \
-                e.get("conversation_id") and (e.get("path") or e.get("what")) == str(path):
+                e.get("conversation_id") and pu.same_path(e.get("path") or e.get("what"), str(path)):
             best = {"entry": e, "run": None, "how": "wrote"}
     return best
 
@@ -169,7 +172,7 @@ def turn_of(steps, command=None, path=None):
             a = call_args(call)
             if command and str(a.get("CommandLine") or "")[:2000] == command[:2000]:
                 hit = i
-            elif path and path in (a.get("Path"), a.get("TargetFile"), a.get("AbsolutePath")):
+            elif path and any(pu.same_path(path, v) for v in (a.get("Path"), a.get("TargetFile"), a.get("AbsolutePath")) if v):
                 hit = i
     if hit is None:
         return None
@@ -223,6 +226,7 @@ def conversation(o, path):
 
 
 def main():
+    pu.ensure_utf8_stdio()
     p = Path(sys.argv[1])
     try:
         from bioflow import origin as og

@@ -12,7 +12,7 @@ HOOKS_JSON = os.path.join(os.path.dirname(HOOK), "..", "hooks.json")
 
 def run(which, event, env=None):
     out = subprocess.run([sys.executable, HOOK, which], input=json.dumps(event), capture_output=True, text=True,
-                         timeout=120, env={**os.environ, **(env or {})})
+                         encoding="utf-8", errors="replace", timeout=120, env={**os.environ, "PYTHONUTF8": "1", **(env or {})})
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
 
@@ -30,7 +30,7 @@ def test_hooks_json_points_at_scripts():
 
 
 def test_pre_tool_rules(tmp_path):
-    env = {"BIOFLOW_AGENT_STATE": str(tmp_path)}
+    env = {"BIOFLOW_AGENT_STATE": str(tmp_path), "BIOFLOW_AGENT_LOG": str(tmp_path / "tool_log.jsonl")}
     (tmp_path / "c1.json").write_text(json.dumps({"start": time.time(), "base": str(tmp_path)}))
     cases = {
         "python -m bioflow status": "allow",
@@ -40,12 +40,15 @@ def test_pre_tool_rules(tmp_path):
         "colab stop s1": "force_ask",
         "git push origin main": "force_ask",
         "python -m bioflow decisions demo --resolve k o": "force_ask",
+        "python -m bioflow decide demo --resolve k o": "force_ask",
+        "Remove-Item -Recurse H:\\bioflow_projects\\demo\\results": "force_ask",
         "python -m bioflow colab_monitor run s a.py --transfer upload": "deny",
         "cp x.yaml methods/foo/card.yaml": "force_ask",
     }
     for cmd, want in cases.items():
         assert run("pre-tool", call("run_command", CommandLine=cmd), env)["decision"] == want, cmd
     assert run("pre-tool", call("edit_file", Path="/a/bioflow/style.json"), env)["decision"] == "force_ask"
+    assert run("pre-tool", call("mcp_agy-fast_fast_apply_edits", edits=[{"path": "C:/a/bioflow/style.json"}]), env)["decision"] == "force_ask"
     assert run("pre-tool", call("write_file", Path="/a/proj/decisions.yaml"), env)["decision"] == "force_ask"
     assert run("pre-tool", call("write_file", Path="/a/proj/report/report.md"), env)["decision"] == "allow"
     # 不是 BioFlow 的对话：不管
@@ -102,7 +105,8 @@ def test_stop_reads_last_answer_and_commands(tmp_path):
 
 def test_bad_input_never_blocks():
     for which, want in (("pre-tool", {"decision": "allow"}), ("stop", {"decision": "stop"}), ("session-start", {})):
-        out = subprocess.run([sys.executable, HOOK, which], input="not json", capture_output=True, text=True)
+        out = subprocess.run([sys.executable, HOOK, which], input="not json", capture_output=True, text=True,
+                             encoding="utf-8", env={**os.environ, "PYTHONUTF8": "1"})
         assert out.returncode == 0 and json.loads(out.stdout) == want
 
 

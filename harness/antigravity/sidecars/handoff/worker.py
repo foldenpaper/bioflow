@@ -7,8 +7,10 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "scripts"))
 import colab_watch  # noqa: E402
 import handoff_core  # noqa: E402
+import platform_util as pu  # noqa: E402
 
 if __name__ == "__main__":
+    pu.ensure_utf8_stdio()
     if "--once" in sys.argv:
         print(handoff_core.work_once(), colab_watch.watch_once())
         sys.exit(0)

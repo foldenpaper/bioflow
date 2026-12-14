@@ -1,7 +1,7 @@
 # BioFlow 插件规则（python -m bioflow install-agent 安装）
 
-只在处理 BioFlow 工作台（仓库 `~/code/bioflow` 或 `bioflow_projects` 里的项目）时适用。
-怎么做分析、什么时候问用户、记忆和决策怎么记，全部以仓库 `~/code/bioflow/AGENTS.md` 和 `~/code/bioflow/LESSONS.md` 为准（在 `bioflow_projects/<项目>` 目录下开对话时先读这两份）；
+只在处理 BioFlow 工作台（仓库 `~/code/bioflow` / `~/.gemini/antigravity/scratch/bioflow` 或 `bioflow_projects` 里的项目）时适用。
+怎么做分析、什么时候问用户、记忆和决策怎么记，全部以仓库里的 `AGENTS.md` 和 `LESSONS.md` 为准（在 `bioflow_projects/<项目>` 目录下开对话时先读这两份）；
 这里只说插件多出来的东西。两边说法不一样时，听仓库的。
 
 - 用中文回答，先给结论，再给依据（工具输出里的数字和路径）。
