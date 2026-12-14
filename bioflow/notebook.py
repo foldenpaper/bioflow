@@ -197,8 +197,9 @@ def ensure_dataset_steps(prog: dict, dataset: str, modality: str | None = None) 
 
 
 def log(project, message: str) -> None:
+    from . import provenance
     prog = read_progress(project)
-    prog["log"].insert(0, f"{now()} · {message}")
+    prog["log"].insert(0, f"{now()} · {provenance.safe_text(message)}")
     write_progress(project, prog)
 
 
@@ -227,12 +228,15 @@ def set_step(project, dataset: str, step: str, status: str, method: str | None =
         if method not in have:
             have.append(method)
         row["method"] = ", ".join(have)
-    if note is not None and not (keep_note and row["note"]):
-        row["note"] = note
+    from . import provenance
+    safe_note = provenance.safe_text(note) if note is not None else None
+    if safe_note is not None and not (keep_note and row["note"]):
+        row["note"] = safe_note
     row["updated"] = now()
-    msg = f"{dataset} · {step[:2]} {row['label']} → {status}"
-    prog["log"].insert(0, f"{now()} · {msg}" + (f"（{method}）" if method else "")
-                       + (f"：{note}" if note else ""))
+    msg = f"{provenance.safe_text(dataset)} · {step[:2]} {row['label']} → {status}"
+    log_line = (f"{now()} · {msg}" + (f"（{method}）" if method else "")
+                + (f"：{safe_note}" if safe_note else ""))
+    prog["log"].insert(0, provenance.safe_text(log_line))
     write_progress(project, prog)
     # A dataset with a running/finished step is at least "analyzing".
     if ds and ds.get("status") in ("candidate", "downloaded") and status in ("running", "done"):
@@ -246,23 +250,26 @@ def record_method_run(project, card: dict, dataset: str | None, status: str, not
     try:
         if project is None:
             return
+        from . import provenance
         project = Path(project)
         if dataset is None:
             ids = [str(d["id"]) for d in read_datasets(project)]
             dataset = ids[0] if len(ids) == 1 else "未指定数据集"
-        set_step(project, dataset, card["slot"], status, method=card["id"], note=note,
+        safe_dataset = provenance.safe_text(dataset)
+        safe_note = provenance.safe_text(note)
+        set_step(project, safe_dataset, card["slot"], status, method=card["id"], note=safe_note,
                  keep_note=auto_note)  # an automatic shape note never replaces a written one
         if params is not None:  # exact settings of this run, shown on the step detail page
-            from . import provenance
             safe_params = provenance.redact_secrets(provenance.summarize_runtime_value(params))
             f = project / "results" / "run_params.jsonl"
             f.parent.mkdir(parents=True, exist_ok=True)
             with f.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps({"time": now(), "dataset": dataset, "card": card["id"],
+                fh.write(json.dumps({"time": now(), "dataset": safe_dataset, "card": card["id"],
                                      "slot": card["slot"], "status": status, "params": safe_params},
                                     ensure_ascii=False, default=str) + "\n")
     except Exception as e:  # noqa: BLE001
-        print(f"[bioflow.notebook] progress not updated: {e}")
+        from . import provenance
+        print(f"[bioflow.notebook] progress not updated: {provenance.safe_text(e)}")
 
 
 # ---------------------------------------------------------------- todo.md

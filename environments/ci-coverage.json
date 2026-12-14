@@ -150,6 +150,46 @@
       "runtime",
       "full"
     ],
+    "tests/test_param_audit.py::test_b1_spatial_alias_resolution_consistency_and_conflicts": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b1_spatial_cache_and_checkpoint_invalidation_matrix": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b1_spatial_invalid_output_key_rejected_in_planning": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b1_spatial_custom_output_column_propagation_and_preserved_semantics": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b2_contrast_prefix_batch_correction_condition_key_reuse": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b2_reused_step_audit_reverification_and_independence": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b2_parent_dataset_reference_audit": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b3_sensitive_info_redaction_and_truncation_safety": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b3_shared_metadata_redaction_without_cache_collision": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b3_origin_rerun_credential_validation_and_rebinding": [
+      "runtime",
+      "full"
+    ],
     "tests/test_review.py::test_clean_project_passes_and_writes_latest": [
       "runtime",
       "full"

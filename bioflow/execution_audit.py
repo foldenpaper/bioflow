@@ -36,7 +36,12 @@ def params_equal(expected, actual) -> bool:
     return type(expected) is type(actual) and expected == actual
 
 
-def _audit_step_params(step: dict, calls: list[dict]) -> tuple[list[dict], dict, dict]:
+def _audit_step_params(
+    step: dict,
+    calls: list[dict],
+    *,
+    parent_of: dict[str, str] | None = None,
+) -> tuple[list[dict], dict, dict]:
     has_manifest = "expected_params" in step
     if has_manifest:
         expected = step.get("expected_params") or {}
@@ -112,10 +117,20 @@ def _audit_step_params(step: dict, calls: list[dict]) -> tuple[list[dict], dict,
                 runtime_out[field] = {"value": val, "source": src or "unknown"}
 
             if spec.get("kind") == "upstream_dataset" and spec.get("dataset"):
+                expected_ds = spec["dataset"]
                 actual_ds = val.get("dataset") if isinstance(val, dict) else None
-                if actual_ds is not None and actual_ds != spec["dataset"]:
-                    _add_mismatch(field, "plan", spec["dataset"], actual_ds, "rewritten")
-                    continue
+                if actual_ds is not None:
+                    is_valid = actual_ds == expected_ds or (parent_of or {}).get(actual_ds) == expected_ds
+                    if not is_valid:
+                        _add_mismatch(field, "plan", expected_ds, actual_ds, "rewritten")
+                        continue
+                    runtime_out[field] = {
+                        **runtime_out.get(field, {}),
+                        "value": val,
+                        "source": src or f"upstream_dataset:{expected_ds}",
+                        "requested_dataset": expected_ds,
+                        "producer_dataset": actual_ds,
+                    }
 
             if spec.get("kind") == "auto_sentinel" and not has_rt:
                 unverifiable[field] = {
@@ -139,13 +154,13 @@ def _audit_step_params(step: dict, calls: list[dict]) -> tuple[list[dict], dict,
     return mismatches, runtime_out, unverifiable
 
 
-def _call_status(step, calls):
+def _call_status(step, calls, *, parent_of: dict[str, str] | None = None):
     if any(call.get("status") != "done" for call in calls):
         return "failed", [], {}, {}
     expected = (step.get("card_version") or {}).get("code")
     if expected and any((c.get("card_version") or {}).get("code") != expected for c in calls):
         return "changed", [], {}, {}
-    mismatches, runtime_out, unverifiable = _audit_step_params(step, calls)
+    mismatches, runtime_out, unverifiable = _audit_step_params(step, calls, parent_of=parent_of)
     if mismatches:
         return "param_mismatch", mismatches, runtime_out, unverifiable
     status = "reused" if all(c.get("reused_from") for c in calls) else "done"
@@ -171,11 +186,19 @@ def read_step_log(path: Path, *, parse: bool) -> tuple[list, str]:
     return calls, digest.hexdigest()
 
 
-def reconcile(execution, calls, *, outcomes=None, prefix_sources=None, skips=None):
+def reconcile(execution, calls, *, outcomes=None, prefix_sources=None, skips=None, parent_of=None):
     """One row per requested step, followed by unmatched calls. Never infer success from a summary."""
     outcomes = outcomes or {}
     prefix_sources = prefix_sources or {}
     skips = skips or {}
+    merged_parent_of = {
+        **{
+            str(b["dataset"]): str(b["source_dataset"])
+            for b in execution
+            if isinstance(b, dict) and b.get("dataset") and b.get("source_dataset")
+        },
+        **{str(k): str(v) for k, v in (parent_of or {}).items() if k and v},
+    }
     queues = defaultdict(deque)
     datasets = {b["dataset"] for b in execution}
     call_ids = set()
@@ -192,6 +215,7 @@ def reconcile(execution, calls, *, outcomes=None, prefix_sources=None, skips=Non
 
     rows = []
     completed = {}
+    call_map: dict[tuple[str, str, str | None], list[dict]] = {}
     for block in execution:
         ds = block["dataset"]
         for step in block["steps"]:
@@ -199,8 +223,9 @@ def reconcile(execution, calls, *, outcomes=None, prefix_sources=None, skips=Non
             row = {"dataset": ds, "step": name, "card": card, "call_ids": []}
             queue = queues[ds, f"adhoc:{name}" if card == "adhoc" else card]
             producer = prefix_sources.get(ds)
-            prior = completed.get((producer, name, card))
+            prior_calls = call_map.get((producer, name, card)) if producer else None
             reason = skips.get(ds, {}).get(name)
+            matched_calls = None
             if card is None:
                 status = "disabled"
             elif queue:
@@ -209,16 +234,30 @@ def reconcile(execution, calls, *, outcomes=None, prefix_sources=None, skips=Non
                     matched.extend(queue)
                     queue.clear()
                 row["call_ids"] = [c["id"] for c in matched]
-                status, mismatches, runtime_out, unverifiable = _call_status(step, matched)
+                status, mismatches, runtime_out, unverifiable = _call_status(
+                    step, matched, parent_of=merged_parent_of
+                )
                 if mismatches:
                     row["param_mismatches"] = mismatches
                 if runtime_out:
                     row["runtime_params"] = runtime_out
                 if unverifiable:
                     row["unverifiable_params"] = unverifiable
-            elif prior and name in PREFIX_STEPS.get(block["recipe"], set()):
-                row.update(call_ids=prior, reused_from=producer)
-                status = "reused"
+                matched_calls = matched
+            elif prior_calls and name in PREFIX_STEPS.get(block["recipe"], set()):
+                row.update(call_ids=[c["id"] for c in prior_calls], reused_from=producer)
+                status, mismatches, runtime_out, unverifiable = _call_status(
+                    step, prior_calls, parent_of=merged_parent_of
+                )
+                if mismatches:
+                    row["param_mismatches"] = mismatches
+                if runtime_out:
+                    row["runtime_params"] = runtime_out
+                if unverifiable:
+                    row["unverifiable_params"] = unverifiable
+                if status == "done":
+                    status = "reused"
+                matched_calls = prior_calls
             elif reason:
                 row["reason"] = reason
                 status = "skipped"
@@ -230,6 +269,8 @@ def reconcile(execution, calls, *, outcomes=None, prefix_sources=None, skips=Non
                 status = "missing"
             if status in ("done", "reused"):
                 completed[ds, name, card] = row["call_ids"]
+                if matched_calls:
+                    call_map[ds, name, card] = matched_calls
             rows.append({**row, "status": status})
 
     for queue in queues.values():

@@ -53,6 +53,52 @@ def domain_step(block: dict) -> str:
     return "annotation" if "annotation" in names and "domains" not in names else "domains"
 
 
+def resolve_spatial_domain_params_with_errors(block: dict) -> tuple[dict, list[str]]:
+    """Merge spatial `params.annotation` and `params.domains`, reporting conflicts or invalid `key`."""
+    from .execution_audit import params_equal
+
+    ds = block.get("id", "?") if isinstance(block, dict) else "?"
+    raw_params = block.get("params") if isinstance(block, dict) else None
+    if raw_params is not None and not isinstance(raw_params, dict):
+        return {}, [f"{ds}: params must be a mapping"]
+    raw_params = raw_params or {}
+    errors: list[str] = []
+
+    raw_ann = raw_params.get("annotation")
+    raw_dom = raw_params.get("domains")
+    if raw_ann is not None and not isinstance(raw_ann, dict):
+        errors.append(f"{ds}: params.annotation must be a mapping")
+    if raw_dom is not None and not isinstance(raw_dom, dict):
+        errors.append(f"{ds}: params.domains must be a mapping")
+
+    ann = dict(raw_ann) if isinstance(raw_ann, dict) else {}
+    dom = dict(raw_dom) if isinstance(raw_dom, dict) else {}
+
+    if isinstance(raw_ann, dict) and isinstance(raw_dom, dict):
+        for k in sorted(set(ann) & set(dom), key=str):
+            if not params_equal(dom[k], ann[k]):
+                errors.append(
+                    f"{ds}: conflicting {k!r} between params.annotation ({ann[k]!r}) and params.domains ({dom[k]!r})"
+                )
+
+    merged = {**ann, **dom}
+    if "key" in merged:
+        dkey = merged["key"]
+        contrast = block.get("contrast") if isinstance(block, dict) and isinstance(block.get("contrast"), dict) else {}
+        contrast_key = contrast.get("key") or "condition"
+        reserved = {"sample", "condition", contrast_key, "zone", "library_id"}
+        if not isinstance(dkey, str) or not dkey.strip():
+            errors.append(f"{ds}: spatial domain key must be a nonempty string")
+        elif dkey in reserved or dkey.strip() in reserved:
+            errors.append(f"{ds}: spatial domain key {dkey!r} collides with reserved column")
+    return merged, errors
+
+
+def resolve_spatial_domain_params(block: dict) -> dict:
+    """Resolve merged spatial domain/annotation parameters across `params.annotation` and `params.domains`."""
+    return resolve_spatial_domain_params_with_errors(block)[0]
+
+
 def card_for(block: dict, step: str, design=None):
     """An explicit null disables a default. A resolved integration decision takes precedence."""
     fallback = recipe_defaults(block).get(step)
@@ -131,15 +177,18 @@ def _resolve_step_params(
     recipe = block["recipe"]
     ds = block["id"]
     raw_params = block.get("params") or {}
-    key = "domains" if recipe == "spatial_condition" and step_name == "annotation" and "domains" in raw_params else step_name
-    raw_step = raw_params.get(key)
-    explicit = dict(raw_step) if isinstance(raw_step, dict) else {}
+    if recipe == "spatial_condition" and step_name in ("domains", "annotation"):
+        explicit, dom_errors = resolve_spatial_domain_params_with_errors(block)
+    else:
+        raw_step = raw_params.get(step_name)
+        explicit = dict(raw_step) if isinstance(raw_step, dict) else {}
+        dom_errors = []
 
     expected: dict = {}
     sources: dict[str, str] = {}
     dynamic: dict[str, dict] = {}
     warnings: list[str] = []
-    problems: list[str] = []
+    problems: list[str] = list(dom_errors)
 
     for k, v in (defaults or {}).items():
         expected[k] = v
@@ -196,10 +245,13 @@ def _resolve_step_params(
                     expected["organism"], sources["organism"] = org, ("plan" if org is not None else "default")
 
         elif recipe == "spatial_condition":
-            dom_raw = raw_params.get("domains") if "domains" in raw_params else raw_params.get("annotation")
-            markers = dom_raw.get("markers") if isinstance(dom_raw, dict) else None
+            resolved_dom = resolve_spatial_domain_params(block)
+            markers = resolved_dom.get("markers")
             has_grad = bool(raw_params.get("gradient")) and isinstance(markers, dict)
-            grp, grp_src = ("zone", "plan") if has_grad else ("domain", "default")
+            domain_key = resolved_dom.get("key") or "domain"
+            has_custom_key = "key" in resolved_dom
+            dom_key_src = "plan" if has_custom_key else "default"
+            grp, grp_src = ("zone", "plan") if has_grad else (domain_key, dom_key_src)
             if step_name == "normalize" and "seed" not in explicit:
                 expected["seed"], sources["seed"] = plan_seed, seed_src
             elif step_name in ("domains", "annotation"):
@@ -209,7 +261,7 @@ def _resolve_step_params(
                     expected["seed"], sources["seed"] = plan_seed, seed_src
             elif step_name == "stats":
                 if "cluster_key" not in explicit:
-                    expected["cluster_key"], sources["cluster_key"] = "domain", "default"
+                    expected["cluster_key"], sources["cluster_key"] = domain_key, dom_key_src
                 if "library_key" not in explicit:
                     expected["library_key"], sources["library_key"] = "library_id", "default"
                 if "seed" not in explicit:
@@ -355,6 +407,41 @@ def _resolve_step_params(
     )
 
 
+def prefix_cache_key_data(block: dict, *, seed: int = 0, quick: bool = False, design=None) -> list:
+    """Resolve effective prefix step cards and parameters for `contrast_prefix` cache keys."""
+    from .execution_audit import PREFIX_STEPS
+
+    recipe = block.get("recipe")
+    prefix_names = PREFIX_STEPS.get(recipe, set())
+    resolved_list = list(resolved_steps(block, design if recipe == "sc_condition" else None))
+    active_steps = {n: (c, o) for n, c, o in resolved_list}
+    plan = {"seed": seed}
+    out = []
+    for step_name, card_id, _origin in resolved_list:
+        if step_name not in prefix_names:
+            continue
+        if card_id is None:
+            out.append((step_name, None, {}))
+            continue
+        defaults = None
+        if card_id != "adhoc":
+            try:
+                defaults = _json_clean(methods.parameters(methods.get(card_id)))
+            except (OSError, SyntaxError, KeyError, ValueError):
+                defaults = None
+        _, expected_params, _, _, _, _ = _resolve_step_params(
+            plan,
+            block,
+            step_name,
+            card_id,
+            active_steps=active_steps,
+            defaults=defaults,
+            quick=quick,
+        )
+        out.append((step_name, card_id, expected_params))
+    return out
+
+
 def prepare(plan: dict, project=None, *, only=None, force=False, quick: bool = False) -> PreparedRun:
     """Expand named contrasts, validate and resolve cards without importing their code or loading data."""
     from . import plan as plans
@@ -389,8 +476,10 @@ def prepare(plan: dict, project=None, *, only=None, force=False, quick: bool = F
         active_steps = {n: (c, o) for n, c, o in resolved_list}
         steps = []
         for name, card, origin in resolved_list:
-            key = "domains" if recipe == "spatial_condition" and name == "annotation" and "domains" in params else name
-            raw_step = params.get(key)
+            if recipe == "spatial_condition" and name in ("domains", "annotation"):
+                raw_step = resolve_spatial_domain_params(block)
+            else:
+                raw_step = params.get(name)
             clean_explicit = _json_clean(raw_step if isinstance(raw_step, dict) else {})
             step = {"step": name, "card": card, "source": origin, "params": clean_explicit}
             defaults = None
@@ -441,8 +530,11 @@ def prepare(plan: dict, project=None, *, only=None, force=False, quick: bool = F
         for other in depends_on:
             if other not in selected_ids:
                 warnings.append(f"{ds}: {other} is outside this run; dependent results may be skipped")
-        requested.append({"dataset": ds, "recipe": recipe, "contrast": _json_clean(block.get("contrast")),
-                          "depends_on": depends_on, "steps": steps})
+        entry = {"dataset": ds, "recipe": recipe, "contrast": _json_clean(block.get("contrast")),
+                 "depends_on": depends_on, "steps": steps}
+        if block.get("source_dataset"):
+            entry["source_dataset"] = block["source_dataset"]
+        requested.append(entry)
     return PreparedRun(blocks, requested, [redact_secrets(p) for p in problems], [redact_secrets(w) for w in warnings])
 
 

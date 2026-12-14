@@ -16,7 +16,7 @@ import pandas as pd
 from . import decisions, gate, io, methods, notebook as nb
 from .decisions import DecisionPending
 from .execution import card_for
-from .provenance import note_skip
+from .provenance import note_skip, safe_text
 from .figures import layout, save_figure
 from .recipes import contrast_prefix, _de_counts, _design_choice, _step, _tables, run_adhoc_steps, run_step_card, user_excluded
 
@@ -32,7 +32,7 @@ def load_bulk(project, d: dict, data_dir: Path, quick: bool = False, seed: int =
                                 "consequence": "The dataset waits until counts.url or samples[].column is corrected."},
                                {"id": "drop", "label": "Drop this dataset",
                                 "consequence": "It stays in the ledger as excluded."}],
-                      recommended="fix", detail=f"{type(e).__name__}: {str(e)[:300]}", dataset=ds, step="00")
+                      recommended="fix", detail=safe_text(f"{type(e).__name__}: {e}", 300), dataset=ds, step="00")
         raise DecisionPending(decisions.find(project, f"{ds}:counts")) from e
     drop = user_excluded(project, ds, d.get("source_dataset")) | {str(s["sample"]) for s in d.get("samples", []) if s.get("excluded")}
     a = a[~a.obs["sample"].astype(str).isin(drop).values].copy()
@@ -135,8 +135,8 @@ def bulk_condition(project, d: dict, ctx: dict) -> dict:
             if card == "adhoc":
                 ran_built.append(step)
         except Exception as e:  # noqa: BLE001  resource download failed: the DE still stands
-            _step(project, ds, "11", "failed", card, f"{type(e).__name__}: {str(e)[:120]}")
-            decisions.notify(project, f"{ds}:{step}:failed", f"{card} failed, run went on", str(e)[:200],
+            _step(project, ds, "11", "failed", card, safe_text(f"{type(e).__name__}: {e}", 120))
+            decisions.notify(project, f"{ds}:{step}:failed", f"{card} failed, run went on", safe_text(e, 200),
                              dataset=ds, step="11")
     for key, name in (("gsea", "gsea"), ("tf_activity", "tf"), ("pathway_activity", "pathways"), ("netbid2_da", "drivers")):
         t = a.uns.get(key)

@@ -243,13 +243,22 @@ def check_execution(project) -> list[dict]:
             step_label = row.get("step") or row.get("card")
             if ds in selected:
                 for field, info in (row.get("unverifiable_params") or {}).items():
-                    if isinstance(info, dict) and info.get("reason") == "missing_runtime_provenance":
+                    if isinstance(info, dict) and info.get("reason") in ("missing_runtime_provenance", "unrecorded_params"):
+                        is_unrec = info.get("reason") == "unrecorded_params"
                         items.append(
                             _item(
                                 "quality",
                                 "warn",
-                                f"{ds} / {step_label} 动态参数缺少可核验的运行期值或来源: {field}",
-                                "请通过 provenance.note_runtime_param 或 RuntimeValue 记录动态参数值与来源",
+                                (
+                                    f"{ds} / {step_label} 缺少实际调用记录参数，无法核验参数一致性: {field}"
+                                    if is_unrec
+                                    else f"{ds} / {step_label} 动态参数缺少可核验的运行期值或来源: {field}"
+                                ),
+                                (
+                                    "请确保步骤日志完整记录实际传入的参数"
+                                    if is_unrec
+                                    else "请通过 provenance.note_runtime_param 或 RuntimeValue 记录动态参数值与来源"
+                                ),
                                 where,
                                 "",
                             )

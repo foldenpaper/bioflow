@@ -640,9 +640,15 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
             out = run_r(card, adata, project=project, **used) if is_r else mod.run(adata, project=project, **raw_params)
         official.post(out)
     except Exception as e:
-        notebook.record_method_run(project, card, dataset, "failed", f"{type(e).__name__}: {e}"[:160])
+        notebook.record_method_run(
+            project, card, dataset, "failed",
+            provenance.safe_text(f"{type(e).__name__}: {e}", 160),
+        )
         if project is not None:
-            provenance.end_step(project, sid, "failed", f"{type(e).__name__}: {e}"[:300])
+            provenance.end_step(
+                project, sid, "failed",
+                provenance.safe_text(f"{type(e).__name__}: {e}", 300),
+            )
         raise
     auto = note is None
     if auto and hasattr(out, "n_obs"):
@@ -705,7 +711,8 @@ def run_r(card: dict, adata, project=None, timeout: int = 0, **params):
         r = subprocess.run([rscript_bin(), "--vanilla", str(R_RUNNER), str(card["_dir"] / "run.R"), str(w)],
                            capture_output=True, text=True, timeout=timeout or None)
         if r.returncode:
-            raise RuntimeError(f"{card['id']} run.R failed:\n" + (r.stderr or r.stdout)[-1500:])
+            from . import provenance
+            raise RuntimeError(f"{card['id']} run.R failed:\n" + provenance.safe_text(r.stderr or r.stdout)[-1500:])
         out = w / "out"
         if project is not None:
             for f in sorted((out / "tables").glob("*.csv")):

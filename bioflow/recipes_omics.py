@@ -13,7 +13,7 @@ import pandas as pd
 from . import decisions, gate, io, methods, notebook as nb
 from .decisions import DecisionPending
 from .execution import card_for
-from .provenance import note_skip
+from .provenance import note_skip, safe_text
 from .figures import layout, save_figure
 from .recipes import contrast_prefix, _de_counts, _design_choice, _step, run_adhoc_steps, run_step_card, user_excluded
 
@@ -29,7 +29,7 @@ def load_omics(project, d: dict, data_dir: Path):
                                 "consequence": "The dataset waits until table or samples[].column is corrected."},
                                {"id": "drop", "label": "Drop this dataset",
                                 "consequence": "It stays in the ledger as excluded."}],
-                      recommended="fix", detail=f"{type(e).__name__}: {str(e)[:300]}", dataset=ds, step="00")
+                      recommended="fix", detail=safe_text(f"{type(e).__name__}: {e}", 300), dataset=ds, step="00")
         raise DecisionPending(decisions.find(project, f"{ds}:table")) from e
     drop = user_excluded(project, ds, d.get("source_dataset")) | {str(s["sample"]) for s in d.get("samples", []) if s.get("excluded")}
     a = a[~a.obs["sample"].astype(str).isin(drop).values].copy()
@@ -117,8 +117,8 @@ def omics_condition(project, d: dict, ctx: dict) -> dict:
             if enr == "adhoc":
                 ran_built.append("enrichment")
         except Exception as e:  # noqa: BLE001  network or id mismatch: DE stands
-            _step(project, ds, "11", "failed", enr, f"{type(e).__name__}: {str(e)[:120]}")
-            decisions.notify(project, f"{ds}:enrichment:failed", f"{enr} failed, run went on", str(e)[:200],
+            _step(project, ds, "11", "failed", enr, safe_text(f"{type(e).__name__}: {e}", 120))
+            decisions.notify(project, f"{ds}:enrichment:failed", f"{enr} failed, run went on", safe_text(e, 200),
                              dataset=ds, step="11")
         for key in ("gsea", "ora", "ksea"):
             t = a.uns.get(key)
