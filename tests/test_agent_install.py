@@ -25,12 +25,12 @@ def test_install_builds_plugin_and_settings(tmp_path):
         ai.install(home=home, agy=None, out=lines.append)
 
     assert (dest / "plugin.json").exists() and (dest / "hooks.json").exists()
-    assert json.loads((dest / "plugin.json").read_text())["version"] == __version__
-    assert (dest / "bioflow_dir.txt").read_text().strip() == str(ai.ROOT)
+    assert json.loads((dest / "plugin.json").read_text(encoding="utf-8"))["version"] == __version__
+    assert (dest / "bioflow_dir.txt").read_text(encoding="utf-8").strip() == str(ai.ROOT)
     assert (dest / "skills" / "figures" / "SKILL.md").exists()
     assert not list(dest.rglob("__pycache__"))
 
-    s = json.loads(settings.read_text())
+    s = json.loads(settings.read_text(encoding="utf-8"))
     assert s["model"] == "Gemini 4 Neon" and s["permissions"]["deny"] == ["command(git push)"]
     allow, ask = s["permissions"]["allow"], s["permissions"]["ask"]
     assert "mcp(bioflow_cli/*)" not in allow
@@ -38,8 +38,8 @@ def test_install_builds_plugin_and_settings(tmp_path):
     assert len(allow) == len(set(allow)) and "mcp(bioflow_cli/add_todo)" not in allow
     assert list(settings.parent.glob("settings.json.bak-*"))
 
-    assert json.loads(hooks.read_text()) == {"mine": {}}
-    side = json.loads((gem / "config" / "config.json").read_text())["sidecars"]["bioflow/handoff"]
+    assert json.loads(hooks.read_text(encoding="utf-8")) == {"mine": {}}
+    side = json.loads((gem / "config" / "config.json").read_text(encoding="utf-8"))["sidecars"]["bioflow/handoff"]
     assert side == {"enabled": True, "projectId": "p1"}
     assert (gem / "bioflow" / "tool_log.jsonl").exists() and not (gem / "my-harness").exists()
 

@@ -2565,3 +2565,177 @@ def calibration_plot(project, data, ax=None, name=None, title=None, unit=""):
     if title:
         ax.set_title(title)
     return _finish(fig, ax, own, project, name or data.replace("/", "_"))
+
+
+def _spread_vertical_positions(ys: list[float], min_sep: float, lo: float, hi: float) -> list[float]:
+    """Deterministic 1D repulsion so right-side heatmap gene callouts never overlap."""
+    if len(ys) <= 1:
+        return list(ys)
+    pos = [min(max(float(y), lo), hi) for y in ys]
+    for _ in range(4):
+        for i in range(1, len(pos)):
+            if pos[i] - pos[i - 1] < min_sep:
+                pos[i] = pos[i - 1] + min_sep
+        if pos[-1] > hi:
+            shift = pos[-1] - hi
+            pos = [p - shift for p in pos]
+        for i in range(len(pos) - 2, -1, -1):
+            if pos[i + 1] - pos[i] < min_sep:
+                pos[i] = pos[i + 1] - min_sep
+        if pos[0] < lo:
+            shift = lo - pos[0]
+            pos = [p + shift for p in pos]
+    return pos
+
+
+def branched_fate_heatmap(
+    project,
+    data="branched_fate_heatmap",
+    left_label="Fate 1",
+    pre_label="Pre-branch",
+    right_label="Fate 2",
+    cluster_col="cluster",
+    mark_genes=(),
+    z_lim=2.5,
+    ax=None,
+    name=None,
+):
+    """Canonical Monocle-style branched fate heatmap (Pre-branch center -> left/right fates).
+
+    Expects `plot_data/<data>.csv` with genes as index (or first text column), an optional
+    `cluster_col` grouping rows into fate modules, and numeric pseudotime Z-score columns ordered
+    from `left_label` through center `pre_label` to `right_label`.
+    """
+    df = _matrix_df(load_plot_data(project, data))
+    if cluster_col in df.columns:
+        clusters = df[cluster_col].astype(str)
+        num_cols = [c for c in df.columns if c != cluster_col and pd.api.types.is_numeric_dtype(df[c])]
+    else:
+        clusters = pd.Series(pre_label, index=df.index)
+        num_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]
+    if not num_cols:
+        raise ValueError(f"branched_fate_heatmap: no numeric pseudotime columns in {data!r}")
+
+    mat_df = df[num_cols].apply(pd.to_numeric, errors="coerce")
+    cluster_order = list(dict.fromkeys(clusters))
+    n_col = mat_df.shape[1]
+    gap_rows = max(1, int(round(len(mat_df) * 0.04)))
+
+    blocks: list[np.ndarray] = []
+    block_spans: list[tuple[float, float, str]] = []
+    gene_y: dict[str, float] = {}
+    cursor = 0
+    for idx_b, cname in enumerate(cluster_order):
+        if idx_b > 0:
+            blocks.append(np.full((gap_rows, n_col), np.nan, dtype=float))
+            cursor += gap_rows
+        sub = mat_df[clusters == cname]
+        y0 = float(cursor)
+        for offset, gname in enumerate(sub.index.astype(str)):
+            gene_y[gname] = float(cursor + offset) + 0.5
+        blocks.append(sub.to_numpy(dtype=float))
+        cursor += len(sub)
+        block_spans.append((y0, float(cursor), cname))
+
+    stacked = np.vstack(blocks)
+    total_rows = float(stacked.shape[0])
+    fig, ax, own = _start(ax, "double", 72)
+    ax._bioflow_continuous = True
+
+    L = lock()
+    fs = float(L["fonts"]["size_pt"]["base"])
+    border = L["palettes"].get("grid_border", "#FFFFFF")
+    ref_col = L["lines"]["reference_line_color"]
+    cm = plt.get_cmap(cmap("diverging")).with_extremes(bad=border)
+    pal = palette_lock(
+        project,
+        "branched_fate",
+        list(dict.fromkeys([pre_label, left_label, right_label, *cluster_order])),
+    )
+
+    lim = max(float(z_lim), 1e-12)
+    im = ax.imshow(
+        np.ma.masked_invalid(stacked),
+        cmap=cm,
+        vmin=-lim,
+        vmax=lim,
+        aspect="auto",
+        interpolation="nearest",
+        extent=(0.0, float(n_col), total_rows, 0.0),
+        rasterized=True,
+    )
+
+    mid = float(n_col) / 2.0
+    for y0, y1, cname in block_spans:
+        ax.plot(
+            [mid, mid],
+            [y0, y1],
+            ls=(0, (3, 2)),
+            lw=L["lines"]["reference_line_pt"],
+            color=border,
+            zorder=3,
+        )
+        ax.add_patch(
+            plt.Rectangle(
+                (-n_col * 0.030, y0),
+                n_col * 0.018,
+                y1 - y0,
+                facecolor=pal[cname],
+                edgecolor="none",
+                linewidth=0,
+            )
+        )
+
+    bar_gap = max(0.45, total_rows * 0.025)
+    bar_h = max(0.85, total_rows * 0.048)
+    y_bar_top = -(bar_gap + bar_h)
+    half_span = max(1.0, float(n_col) * 0.05)
+    for x0, x1, key in (
+        (0.0, max(0.0, mid - half_span), left_label),
+        (max(0.0, mid - half_span), min(float(n_col), mid + half_span), pre_label),
+        (min(float(n_col), mid + half_span), float(n_col), right_label),
+    ):
+        if x1 > x0:
+            ax.add_patch(
+                plt.Rectangle(
+                    (x0, y_bar_top),
+                    x1 - x0,
+                    bar_h,
+                    facecolor=pal[key],
+                    edgecolor="none",
+                    linewidth=0,
+                )
+            )
+
+    y_hdr = y_bar_top - max(0.45, total_rows * 0.025)
+    ax.text(0.0, y_hdr, f"\u2190 {left_label}", ha="left", va="bottom", fontsize=fs)
+    ax.text(mid, y_hdr, pre_label, ha="center", va="bottom", fontsize=fs)
+    ax.text(float(n_col), y_hdr, f"{right_label} \u2192", ha="right", va="bottom", fontsize=fs)
+
+    present_marks = [str(g) for g in mark_genes if str(g) in gene_y]
+    present_marks = sorted(dict.fromkeys(present_marks), key=lambda g: gene_y[g])
+    if present_marks:
+        raw_ys = [gene_y[g] for g in present_marks]
+        min_sep = max(1.0, total_rows * (fs * 1.45 / 145.0))
+        adj_ys = _spread_vertical_positions(raw_ys, min_sep=min_sep, lo=0.5, hi=max(0.5, total_rows - 0.5))
+        x_start = float(n_col) + n_col * 0.008
+        x_end = float(n_col) + n_col * 0.045
+        x_txt = float(n_col) + n_col * 0.056
+        for gname, y_raw, y_adj in zip(present_marks, raw_ys, adj_ys):
+            ax.plot([x_start, x_end], [y_raw, y_adj], color=ref_col, lw=L["lines"]["min_width_pt"])
+            ax.text(x_txt, y_adj, gene_label(gname), ha="left", va="center", fontsize=fs)
+        ax.set_xlim(-n_col * 0.036, float(n_col) * 1.24)
+    else:
+        ax.set_xlim(-n_col * 0.036, float(n_col))
+
+    ax.set_ylim(total_rows, y_hdr - max(2.2, total_rows * 0.14))
+    ax.set_xticks([])
+    ax.set_yticks([(y0 + y1) / 2.0 for y0, y1, _ in block_spans], [c for _, _, c in block_spans])
+    ax.tick_params(length=0, pad=3)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+
+    cb = ax.figure.colorbar(im, ax=ax, shrink=0.55, aspect=10, pad=0.02)
+    cb.set_label("Row Z-score", labelpad=2)
+    cb.outline.set_linewidth(0.4)
+    return _finish(fig, ax, own, project, name or data.replace("/", "_"))

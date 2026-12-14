@@ -55,6 +55,7 @@ my-harness 时期的迭代记录：[harness/roadmap_my_harness.md](harness/roadm
 ## 改插件时
 
 - 插件源码只在 `harness/antigravity/`；技能只改 `skills/*.md`（插件里的 `skills/` 是安装时生成的副本，不进 git）。
+- 全局生信绘图规范插件（`bioinfo-conventions` 及 `bioinfo-plot-atlas` 按需图谱技能）同步归档在 `harness/bioinfo-conventions/`，便于跨 Mac / Windows 同步。
 - 新加 MCP 工具时，同时把名字加进 `bioflow/agent_install.py` 的 `READ_TOOLS` 或 `WRITE_TOOLS`（`tests/test_agent_install.py` 会检查）。
 - 测试：`python -m pytest -q tests/harness tests/test_agent_install.py`；在浏览器里预览视图：`python3 tests/harness/view_host.py`。
 - 改完在 Mac 上重新 `install-agent`，并重开 Antigravity。

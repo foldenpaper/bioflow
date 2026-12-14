@@ -40,9 +40,12 @@ A panel that does not support the claim goes to the supplement.
 | Where is it in tissue? | `spatial` | squidpy_spatial_stats (`spatial_clusters`) |
 | Which clusters neighbour each other? | `heatmap(center=0)` | squidpy_spatial_stats (`nhood_enrichment_z`) |
 | Do multiple signature scores differ across regions/groups? | `faceted_group_boxplot` | `plots.faceted_boxplot(adata, project, group_key=…, score_cols=[…])` (`<prefix>_scores`, `<prefix>_stats`) |
+| How do gene programs unfold or bifurcate along pseudotime? | `branched_fate_heatmap` (`Pre-branch` center -> left/right fates) or pseudotime cascade heatmap (with top cell-state bar) | `bioflow/r/monocle_branched_heatmap.R` (`monocle` BEAM) / `monocle3` / `trajectory_slingshot_tradeseq` |
+| How do individual key genes diverge across trajectory branches? | Embedding with principal curves + dual-branch smoothers (`plotSmoothers` / `plot_genes_branched_pseudotime`) | `trajectory_slingshot_tradeseq` / `monocle` |
 
 Condition effects are always shown at the replicate level (`sample_expression`), never as
 cell-level violins with P values.
+Always use canonical literature and official-package plot paradigms (see `bioinfo-plot-atlas` skill); never invent collapsed 1D peak-time dot/dumbbell plots or collapse diverging branches onto one 1D axis with overlapping multi-program curves.
 
 ## 3. Compose
 ```python
