@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "profile": "compat",
+  "source": {
+    "commit": "bdbeaaa08514d841e5a7b3df5899a46ff2939e13",
+    "ci_run_id": "49119544486",
+    "job": "compat",
+    "artifact": "ci-audit-compat/compat-junit.xml",
+    "selection_scope": "tests/test_wechat_batch2.py",
+    "generated_from": "bioflow.ci_audit.parse_junit_xml"
+  },
+  "nodes": [
+    "tests/test_wechat_batch2.py::test_admet_pains_filter",
+    "tests/test_wechat_batch2.py::test_batch2_admet_project_outputs_written",
+    "tests/test_wechat_batch2.py::test_batch2_cards_validate",
+    "tests/test_wechat_batch2.py::test_batch2_commot_project_outputs_written",
+    "tests/test_wechat_batch2.py::test_bayesprism_deconv",
+    "tests/test_wechat_batch2.py::test_cnv_malignancy_inference",
+    "tests/test_wechat_batch2.py::test_cytotrace2_potency",
+    "tests/test_wechat_batch2.py::test_scissor_phenotype_cells",
+    "tests/test_wechat_batch2.py::test_spatial_ccc_commot",
+    "tests/test_wechat_batch2.py::test_trajectory_slingshot_tradeseq"
+  ],
+  "skips": {
+    "tests/test_wechat_batch2.py::test_bayesprism_deconv": "bayesprism_deconv: missing R packages: Rscript",
+    "tests/test_wechat_batch2.py::test_cnv_malignancy_inference": "missing optional dependency: infercnvpy",
+    "tests/test_wechat_batch2.py::test_cytotrace2_potency": "missing optional dependency: torch",
+    "tests/test_wechat_batch2.py::test_scissor_phenotype_cells": "scissor_phenotype_cells: missing R packages: Rscript",
+    "tests/test_wechat_batch2.py::test_trajectory_slingshot_tradeseq": "trajectory_slingshot_tradeseq is a contract card without a counts-based benchmark"
+  }
+}

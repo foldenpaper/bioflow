@@ -1,0 +1,403 @@
+{
+  "schema_version": 1,
+  "bioconductor_release": "3.22",
+  "excluded_packages": {
+    "EPIC": "Academic-use-only license; never auto-installed in CI."
+  },
+  "repositories": {
+    "bioc": "https://bioconductor.org/packages/3.22/bioc",
+    "bioc_annotation": "https://bioconductor.org/packages/3.22/data/annotation",
+    "bioc_experiment": "https://bioconductor.org/packages/3.22/data/experiment",
+    "bioc_3_21_experiment": "https://bioconductor.org/packages/3.21/data/experiment",
+    "cran": "https://cloud.r-project.org"
+  },
+  "ubuntu_apt": {
+    "base": [
+      "fonts-liberation",
+      "r-base-core",
+      "r-cran-matrix",
+      "r-cran-jsonlite"
+    ],
+    "full": [
+      "fonts-liberation",
+      "libcurl4-openssl-dev",
+      "libbz2-dev",
+      "liblzma-dev",
+      "zlib1g-dev",
+      "libdeflate-dev",
+      "libssl-dev",
+      "libxml2-dev",
+      "r-base-core",
+      "r-cran-matrix",
+      "r-cran-jsonlite",
+      "r-bioc-limma",
+      "r-bioc-edger",
+      "r-bioc-deseq2",
+      "r-cran-survival",
+      "r-cran-factominer",
+      "r-cran-matrixstats",
+      "r-bioc-pcamethods",
+      "r-bioc-impute",
+      "r-cran-tmvtnorm",
+      "r-bioc-scuttle",
+      "r-cran-rrcov",
+      "r-cran-rtsne",
+      "r-cran-uwot",
+      "r-bioc-biocparallel",
+      "r-cran-igraph",
+      "r-cran-venndiagram",
+      "r-cran-curl"
+    ]
+  },
+  "profiles": {
+    "base": {
+      "description": "R bridge base dependencies (Matrix, jsonlite) for toy/trap bench runner.",
+      "apt_group": "base",
+      "pre_git_packages": [],
+      "repo_batches": [
+        {
+          "repos": [
+            "cran"
+          ],
+          "packages": [
+            "Matrix",
+            "jsonlite"
+          ]
+        }
+      ],
+      "git_packages": [],
+      "required": [
+        "Matrix",
+        "jsonlite"
+      ]
+    },
+    "minimal": {
+      "description": "Cross-OS R check (Matrix, jsonlite, limma).",
+      "apt_group": null,
+      "pre_git_packages": [],
+      "repo_batches": [
+        {
+          "repos": [
+            "cran"
+          ],
+          "packages": [
+            "jsonlite",
+            "Matrix"
+          ]
+        },
+        {
+          "repos": [
+            "bioc",
+            "cran"
+          ],
+          "bioc_manager_fallback": true,
+          "packages": [
+            "limma"
+          ]
+        }
+      ],
+      "git_packages": [],
+      "required": [
+        "Matrix",
+        "jsonlite",
+        "limma"
+      ]
+    },
+    "full": {
+      "description": "Mainline Linux CI full R + Bioconductor 3.22 + pinned GitHub stack.",
+      "apt_group": "full",
+      "pre_git_packages": [
+        {
+          "name": "estimate",
+          "repo": "https://github.com/r-forge/estimate.git",
+          "commit": "3a1ebad0fdf9980d0f29589100d55450af96f67d",
+          "subdir": "pkg/estimate",
+          "flags": [],
+          "expected_version": "1.0.13",
+          "fixture": [
+            "extdata",
+            "sample_estimate.gct"
+          ]
+        }
+      ],
+      "repo_batches": [
+        {
+          "repos": [
+            "bioc",
+            "cran"
+          ],
+          "packages": [
+            "fgsea",
+            "imputeLCMD"
+          ]
+        },
+        {
+          "repos": [
+            "bioc",
+            "cran"
+          ],
+          "packages": [
+            "Mfuzz",
+            "STRINGdb",
+            "apeglm",
+            "sva",
+            "RUVSeq",
+            "IHW"
+          ]
+        },
+        {
+          "repos": [
+            "bioc",
+            "bioc_annotation",
+            "cran"
+          ],
+          "packages": [
+            "GSVA",
+            "clusterProfiler",
+            "ReactomePA",
+            "DOSE",
+            "decoupleR",
+            "org.Hs.eg.db",
+            "org.Mm.eg.db"
+          ]
+        },
+        {
+          "repos": [
+            "bioc",
+            "bioc_annotation",
+            "cran"
+          ],
+          "packages": [
+            "WGCNA",
+            "GO.db",
+            "impute",
+            "preprocessCore"
+          ]
+        },
+        {
+          "repos": [
+            "cran"
+          ],
+          "packages": [
+            "glmnet",
+            "randomForest",
+            "pROC",
+            "caret",
+            "kernlab",
+            "timeROC",
+            "rms"
+          ]
+        },
+        {
+          "repos": [
+            "bioc",
+            "cran"
+          ],
+          "packages": [
+            "variancePartition"
+          ]
+        },
+        {
+          "repos": [
+            "bioc",
+            "cran"
+          ],
+          "packages": [
+            "quantiseqr"
+          ]
+        },
+        {
+          "repos": [
+            "bioc",
+            "cran"
+          ],
+          "packages": [
+            "pracma",
+            "quadprog",
+            "GSEABase"
+          ]
+        },
+        {
+          "repos": [
+            "bioc",
+            "cran"
+          ],
+          "packages": [
+            "MCMCpack",
+            "nnls",
+            "ggplot2",
+            "TOAST",
+            "SingleCellExperiment",
+            "Biobase"
+          ]
+        },
+        {
+          "repos": [
+            "bioc",
+            "cran"
+          ],
+          "packages": [
+            "snowfall",
+            "NMF",
+            "gplots",
+            "scran"
+          ]
+        }
+      ],
+      "git_packages": [
+        {
+          "name": "MCPcounter",
+          "repo": "https://github.com/ebecht/MCPcounter.git",
+          "commit": "b6eac73e91c246fcff0bb1a5c68a816cd588fc48",
+          "subdir": "Source",
+          "flags": []
+        },
+        {
+          "name": "mMCPcounter",
+          "repo": "https://github.com/cit-bioinfo/mMCP-counter.git",
+          "commit": "cec69714e0028a0b46f19b3192c48d26f8eaa177",
+          "subdir": ".",
+          "flags": []
+        },
+        {
+          "name": "RRHO2",
+          "repo": "https://github.com/RRHO2/RRHO2.git",
+          "commit": "9d8de398c01a9ae965c53c92c3f416360c6193ef",
+          "subdir": ".",
+          "flags": [
+            "--no-build-vignettes"
+          ]
+        },
+        {
+          "name": "xCell",
+          "repo": "https://github.com/dviraran/xCell.git",
+          "commit": "20e2919eefd37e15af35f29f4944e30697098a28",
+          "subdir": ".",
+          "flags": [
+            "--no-build-vignettes"
+          ]
+        },
+        {
+          "name": "MuSiC",
+          "repo": "https://github.com/xuranw/MuSiC.git",
+          "commit": "f21fe67f5670d5e9fca0ad7550abaae3423eb59c",
+          "subdir": ".",
+          "flags": [
+            "--no-build-vignettes"
+          ]
+        },
+        {
+          "name": "BayesPrism",
+          "repo": "https://github.com/Danko-Lab/BayesPrism.git",
+          "commit": "19052052a6f30833b27e2148294459b0ba2f923e",
+          "subdir": "BayesPrism",
+          "flags": [
+            "--no-build-vignettes"
+          ]
+        }
+      ],
+      "required": [
+        "Matrix",
+        "jsonlite",
+        "limma",
+        "edgeR",
+        "DESeq2",
+        "survival",
+        "FactoMineR",
+        "matrixStats",
+        "pcaMethods",
+        "impute",
+        "tmvtnorm",
+        "scuttle",
+        "rrcov",
+        "Rtsne",
+        "uwot",
+        "BiocParallel",
+        "igraph",
+        "VennDiagram",
+        "curl",
+        "estimate",
+        "fgsea",
+        "imputeLCMD",
+        "Mfuzz",
+        "STRINGdb",
+        "apeglm",
+        "sva",
+        "RUVSeq",
+        "IHW",
+        "GSVA",
+        "clusterProfiler",
+        "ReactomePA",
+        "DOSE",
+        "decoupleR",
+        "org.Hs.eg.db",
+        "org.Mm.eg.db",
+        "WGCNA",
+        "GO.db",
+        "preprocessCore",
+        "quantiseqr",
+        "pracma",
+        "quadprog",
+        "GSEABase",
+        "MCMCpack",
+        "nnls",
+        "ggplot2",
+        "TOAST",
+        "SingleCellExperiment",
+        "Biobase",
+        "snowfall",
+        "NMF",
+        "gplots",
+        "scran",
+        "MCPcounter",
+        "mMCPcounter",
+        "RRHO2",
+        "xCell",
+        "MuSiC",
+        "BayesPrism",
+        "glmnet",
+        "randomForest",
+        "pROC",
+        "caret",
+        "kernlab",
+        "timeROC",
+        "rms",
+        "variancePartition"
+      ]
+    },
+    "reference": {
+      "description": "Bioconductor vignette experiment data packages for pull_request reference gate.",
+      "apt_group": null,
+      "pre_git_packages": [],
+      "repo_batches": [
+        {
+          "repos": [
+            "bioc_experiment",
+            "bioc",
+            "cran"
+          ],
+          "packages": [
+            "airway",
+            "tweeDEseqCountData"
+          ]
+        },
+        {
+          "repos": [
+            "bioc_3_21_experiment",
+            "bioc",
+            "cran"
+          ],
+          "packages": [
+            "parathyroidSE"
+          ]
+        }
+      ],
+      "git_packages": [],
+      "required": [
+        "airway",
+        "tweeDEseqCountData",
+        "parathyroidSE"
+      ]
+    }
+  }
+}

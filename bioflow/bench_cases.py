@@ -2541,7 +2541,7 @@ def _banksy_niche_toy(seed: int = 53):
     return a
 
 
-@case("banksy_planted_niche", packages=("scanpy", "sklearn"))
+@case("banksy_planted_niche", packages=("scanpy", "sklearn", "banksy"))
 def banksy_planted_niche(params, workdir, cache):
     """Mixed-cell-type spatial niches must be segmented accurately by BANKSY neighborhood augmentation."""
     from sklearn.metrics import adjusted_rand_score
@@ -2562,7 +2562,7 @@ def banksy_planted_niche(params, workdir, cache):
     return {"ari": float(ari), "label_accuracy": acc}
 
 
-@case("banksy_section_isolation_trap", packages=("scanpy", "sklearn"))
+@case("banksy_section_isolation_trap", packages=("scanpy", "sklearn", "banksy"))
 def banksy_section_isolation_trap(params, workdir, cache):
     """Two sections with identical (x, y) coordinates must never leak neighborhood signal across sections."""
     import anndata as ad
@@ -3913,7 +3913,7 @@ def _make_cnv_sc(n_genes: int = 360, seed: int = 501, planted: bool = True):
     return ad.AnnData(X=X.astype(np.float32), obs=obs, var=var)
 
 
-@case("sc_cnv_planted_arm_aneuploidy", packages=("scipy", "sklearn", "anndata"))
+@case("sc_cnv_planted_arm_aneuploidy", packages=("scipy", "sklearn", "anndata", "infercnvpy"))
 def sc_cnv_planted_arm_aneuploidy(params, workdir, cache):
     from sklearn.metrics import roc_auc_score
 
@@ -3928,7 +3928,7 @@ def sc_cnv_planted_arm_aneuploidy(params, workdir, cache):
     return {"malignant_auroc": auc, "chr7_gain_detected": chr7_gain, "chr10_loss_detected": chr10_loss, "normal_epi_fp": norm_fp}
 
 
-@case("sc_cnv_diploid_null_and_coords_trap", packages=("scipy", "sklearn", "anndata"))
+@case("sc_cnv_diploid_null_and_coords_trap", packages=("scipy", "sklearn", "anndata", "infercnvpy"))
 def sc_cnv_diploid_null_and_coords_trap(params, workdir, cache):
     a_null = _make_cnv_sc(seed=502, planted=False)
     out_null = _run("cnv_malignancy_inference", a_null, workdir, reference_key="cell_type", reference_cat="Immune", window_size=19, step=2)
@@ -3950,7 +3950,7 @@ def sc_cnv_diploid_null_and_coords_trap(params, workdir, cache):
     return {"healthy_diploid_fp": diploid_fp, "missing_coords_refused": coords_refused, "missing_ref_refused": ref_refused}
 
 
-@case("public_pbmc3k_cnv_diploid_and_spike", packages=("scanpy", "scipy", "sklearn", "anndata"))
+@case("public_pbmc3k_cnv_diploid_and_spike", packages=("scanpy", "scipy", "sklearn", "anndata", "infercnvpy"))
 def public_pbmc3k_cnv_diploid_and_spike(params, workdir, cache):
     from scipy import sparse
     from sklearn.metrics import roc_auc_score
@@ -3997,7 +3997,7 @@ def public_pbmc3k_cnv_diploid_and_spike(params, workdir, cache):
 
 
 # ================================================================ 6. spatial_ccc_commot
-@case("spatial_commot_planted_distance_constraint", packages=("scipy", "statsmodels", "anndata"))
+@case("spatial_commot_planted_distance_constraint", packages=("scipy", "statsmodels", "anndata", "commot"))
 def spatial_commot_planted_distance_constraint(params, workdir, cache):
     import anndata as ad
 
@@ -4037,7 +4037,7 @@ def spatial_commot_planted_distance_constraint(params, workdir, cache):
     return {"proximal_detected": prox_ok, "distant_decoy_zero_flow": dist_zero, "null_not_sig": null_ns}
 
 
-@case("spatial_commot_section_and_input_trap", packages=("scipy", "statsmodels", "anndata"))
+@case("spatial_commot_section_and_input_trap", packages=("scipy", "statsmodels", "anndata", "commot"))
 def spatial_commot_section_and_input_trap(params, workdir, cache):
     import anndata as ad
 
@@ -4070,7 +4070,7 @@ def spatial_commot_section_and_input_trap(params, workdir, cache):
     return {"cross_section_zero_flow": cross_zero, "missing_spatial_refused": no_sp_ref, "empty_lr_refused": no_lr_ref}
 
 
-@case("public_visium_commot_brain", packages=("squidpy", "scanpy", "scipy", "statsmodels", "anndata"))
+@case("public_visium_commot_brain", packages=("squidpy", "scanpy", "scipy", "statsmodels", "anndata", "commot"))
 def public_visium_commot_brain(params, workdir, cache):
     import squidpy as sq
     import scanpy as sc

@@ -4,6 +4,7 @@ from __future__ import annotations
 import pytest
 
 from bioflow import bench, methods
+from bioflow.testing import require_optional
 
 
 def test_batch2_cards_validate():
@@ -12,10 +13,7 @@ def test_batch2_cards_validate():
 
 
 def _assert_card_toy_trap(card_id: str, *extra_mods: str, tiers=("toy", "trap")) -> None:
-    pytest.importorskip("anndata")
-    pytest.importorskip("scipy")
-    for mod in extra_mods:
-        pytest.importorskip(mod)
+    require_optional("anndata", "scipy", *extra_mods)
     results = bench.run([card_id], tiers=tiers, write=False)
     assert len(results) >= len(tiers)
     for r in results:
@@ -38,7 +36,7 @@ def test_trajectory_slingshot_tradeseq():
 
 
 def test_scissor_phenotype_cells():
-    _assert_card_toy_trap("scissor_phenotype_cells")
+    _assert_card_toy_trap("scissor_phenotype_cells", "sklearn")
 
 
 def test_bayesprism_deconv():
@@ -47,31 +45,22 @@ def test_bayesprism_deconv():
 
 
 def test_cnv_malignancy_inference():
-    _assert_card_toy_trap("cnv_malignancy_inference", "sklearn")
+    _assert_card_toy_trap("cnv_malignancy_inference", "sklearn", "infercnvpy")
 
 
 def test_spatial_ccc_commot():
-    import importlib.util
-
-    if importlib.util.find_spec("commot") is None:
-        pytest.skip("commot not installed")
-    _assert_card_toy_trap("spatial_ccc_commot", "statsmodels")
+    _assert_card_toy_trap("spatial_ccc_commot", "statsmodels", "commot")
 
 
 def test_admet_pains_filter():
-    pytest.importorskip("rdkit")
-    _assert_card_toy_trap("admet_pains_filter")
+    _assert_card_toy_trap("admet_pains_filter", "rdkit")
 
 
-def test_batch2_project_outputs_written(tmp_path):
-    pytest.importorskip("anndata")
-    pytest.importorskip("scipy")
-    pytest.importorskip("rdkit")
-    import numpy as np
-    import pandas as pd
+def test_batch2_commot_project_outputs_written(tmp_path):
+    require_optional("anndata", "scipy", "statsmodels", "commot")
     from bioflow import project, toydata
 
-    proj = project.init_project("batch2_outputs", tmp_path)
+    proj = project.init_project("batch2_commot_outputs", tmp_path)
     sp = toydata.make_spatial(n_rows=10, n_cols=10, n_background=20, seed=1)
     out_sp = methods.run(
         "spatial_ccc_commot",
@@ -85,8 +74,19 @@ def test_batch2_project_outputs_written(tmp_path):
     assert (proj / "results" / "tables" / "spatial_ccc_commot.csv").exists()
     assert (proj / "results" / "figures" / "plot_data" / "spatial_ccc_commot.csv").exists()
 
+
+def test_batch2_admet_project_outputs_written(tmp_path):
+    require_optional("anndata", "rdkit")
     import anndata as ad
-    dummy = ad.AnnData(np.zeros((2, 2)), obs=pd.DataFrame({"smiles": ["CC(=O)Oc1ccccc1C(=O)O", "INVALID"]}, index=["m1", "m2"]))
+    import numpy as np
+    import pandas as pd
+    from bioflow import project
+
+    proj = project.init_project("batch2_admet_outputs", tmp_path)
+    dummy = ad.AnnData(
+        np.zeros((2, 2)),
+        obs=pd.DataFrame({"smiles": ["CC(=O)Oc1ccccc1C(=O)O", "INVALID"]}, index=["m1", "m2"]),
+    )
     out_ad = methods.run("admet_pains_filter", dummy, proj)
     assert list(out_ad.obs["pass_filter"]) == [True, False]
     assert (proj / "results" / "tables" / "admet_pains_filter.csv").exists()

@@ -1204,9 +1204,23 @@ def main(args) -> int:
         print(f"unknown gate(s) {bad}; choose from {GATES}")
         return 2
     reports = verify(args.cards or None, gates, getattr(args, "only", None))
+    payload = [
+        {
+            "card": r.card,
+            "ok": r.ok(args.strict),
+            "called": r.called,
+            "versions": r.versions,
+            "findings": [asdict(f) for f in r.findings],
+        }
+        for r in reports
+    ]
+    json_out = os.environ.get("BIOFLOW_VERIFY_JSON_OUT", "").strip()
+    if json_out:
+        out_p = Path(json_out)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_text(json.dumps(payload, indent=1, default=str) + "\n", encoding="utf-8")
     if args.json:
-        print(json.dumps([{"card": r.card, "ok": r.ok(args.strict), "called": r.called, "versions": r.versions,
-                           "findings": [asdict(f) for f in r.findings]} for r in reports], indent=1, default=str))
+        print(json.dumps(payload, indent=1, default=str))
     else:
         print(format_reports(reports, verbose=args.verbose, strict=args.strict))
     return 0 if all(r.ok(args.strict) for r in reports) else 1

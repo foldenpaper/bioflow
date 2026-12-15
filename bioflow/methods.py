@@ -63,6 +63,7 @@ _IMPORT_NAMES = {
     "scikit-misc": "skmisc",
     "scvi-tools": "scvi",
     "python-docx": "docx",
+    "pybanksy": "banksy",
 }
 
 
@@ -519,7 +520,9 @@ def plan_install_spec(plan_doc: dict | None, *, accel: str | None = None) -> dic
             base = pkg.split("[", 1)[0].split(">", 1)[0].split("<", 1)[0].split("=", 1)[0].strip()
             if not base or base.startswith("UNVERIFIED") or base in covered_by_groups:
                 continue
-            if base == "scvi-tools" and accel == "tpu":
+            if base == "banksy":
+                packages.append("pybanksy")
+            elif base == "scvi-tools" and accel == "tpu":
                 packages.append("scvi-tools[tpu]")
             elif base in extra_group_pkgs or base not in covered_by_groups:
                 packages.append(pkg)
