@@ -1,0 +1,21 @@
+{
+  "description": "BioFlow: session-start status snapshot and hard-rule checks before shell commands and file edits",
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/claude_hooks.py\" session-start", "timeout": 30}
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
+        "hooks": [
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/claude_hooks.py\" pre-tool", "timeout": 5}
+        ]
+      }
+    ]
+  }
+}

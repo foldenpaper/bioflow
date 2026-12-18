@@ -56,7 +56,7 @@ re-reading BioFlow internals or whole clinical tables.
 | 6 Learn: literature watch, weekly review, lessons, arena, new checks | `skills/learn.md` |
 | Baidu Netdisk, importing an old project | `skills/baidu.md`, `skills/import.md` |
 | Adding or changing a method card | `methods/INDEX.md`, the card's `card.yaml` and `verify.yaml`, `skills/workflow.md` (step 2) |
-| Changing the Antigravity plugin (hooks, MCP tools, cockpit) | `docs/harness.md` |
+| Changing the Antigravity or Claude Code plugin (hooks, MCP tools, cockpit) | `docs/harness.md` |
 | Where a module or file lives | `docs/map.md` |
 
 ## Chinese display layer (do not read)

@@ -18,6 +18,29 @@ cd ~/code/bioflow && git pull
 
 其他会说 MCP 的 harness（Claude Code、Codex …）可以直接用 `python -m bioflow mcp` 当 stdio MCP 服务。
 
+## Claude Code 插件（`harness/claude/`）
+
+和 Antigravity 插件共用同一份技能（`skills/*.md`）、MCP 服务和硬规则逻辑（`harness/antigravity/scripts/`），
+`harness/claude/src/` 里只有 Claude 专用的部分：清单、`/bioflow:*` 命令、`bioflow-core` 入口技能、钩子配置和适配层
+`claude_hooks.py`（把 Claude Code 的事件翻成 `bioflow_hooks` 的格式）。生成物不进 git，每台机器装前先构建：
+
+```bash
+cd ~/code/bioflow && git pull
+python3 harness/claude/build.py                    # → harness/claude/plugin/ 和 harness/claude/dist/bioflow-skills.zip
+claude plugin marketplace add ~/code/bioflow       # 第一次
+claude plugin install bioflow@bioflow              # 第一次
+claude plugin marketplace update bioflow && claude plugin update bioflow@bioflow   # 以后每次构建后
+```
+
+- 带的东西：17 个技能（组学、流程、作图、报告、`bioinfo-plot-atlas`、`bioflow-core`）；命令 `/bioflow:status|plan|run|decide|review|report`；
+  MCP 服务 `bioflow`；两个钩子：开工快照（SessionStart）和硬规则（PreToolUse：Bash、Write、Edit、MultiEdit、NotebookEdit；
+  要问的弹确认，`--transfer upload` 直接拒绝）。每轮自动 `review` 和工具日志没装，用 `/bioflow:review`。
+- 插件靠 `plugin/bioflow_dir.txt`（构建时写入仓库绝对路径）找仓库和 `.venv`；状态写在 `~/.claude/bioflow/`。
+- Claude 应用：Plugins → Add → Upload plugin，选 `dist/bioflow-skills.zip`（插件名 `bioflow-skills`，只有技能；
+  应用里没有本机仓库，命令、MCP、钩子都用不了）。
+- 改了 `skills/*.md` 或 `harness/claude/src/` 要重新构建并 `plugin update`；测试 `python -m pytest -q tests/harness/test_claude_plugin.py`。
+- Windows：钩子和 MCP 用 `python3` 启动，没有 `python3` 命令时先装 Python 3 或建一个同名别名。
+
 ## 12 个部件和 BioFlow 的对应
 
 | 部件 | BioFlow 里的东西 |
@@ -48,7 +71,7 @@ cd ~/code/bioflow && git pull
 | H5 子 agent 分工 | 规划、分析、审稿、写作各一个 agent 文件，各自限定工具 | 报告每条结论有审稿人签过，引用过 `refs check` | 待做 |
 | H6 agent 考题 | 仿方法卡 `bench`：玩具项目 + 标准答案 + 陷阱题（批次混杂、伪重复、编造引用），每次升级跑分 | 陷阱题全被拦下或主动提问 | 待做 |
 | H7 入口 | 网页笔记本上"交给 agent"，手机可用 | 手机派活，回来在项目页看到结果和待决策 | 待做 |
-| H8 打包发布 | `pip install` + `install-agent`；Claude Code / Codex 适配层 | 新 Mac 两条命令装好并通过 H6 | 待做 |
+| H8 打包发布 | `pip install` + `install-agent`；Claude Code / Codex 适配层 | 新 Mac 两条命令装好并通过 H6 | Claude Code 插件 0.71.0；其余待做 |
 
 my-harness 时期的迭代记录：[harness/roadmap_my_harness.md](harness/roadmap_my_harness.md)、[harness/history_v0.md](harness/history_v0.md)。
 

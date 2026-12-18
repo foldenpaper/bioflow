@@ -16,3 +16,5 @@ Rplots.pdf
 harness/antigravity/skills/*
 !harness/antigravity/skills/.gitkeep
 harness/antigravity/bioflow_dir.txt
+harness/claude/plugin/
+harness/claude/dist/

@@ -1,0 +1,12 @@
+{
+  "name": "bioflow",
+  "owner": {"name": "foldenpaper"},
+  "metadata": {"description": "BioFlow plugin for Claude Code. Build it first: python3 harness/claude/build.py"},
+  "plugins": [
+    {
+      "name": "bioflow",
+      "source": "./harness/claude/plugin",
+      "description": "BioFlow 生信工作台：组学分析技能、/bioflow 命令、MCP 工具、开工快照和硬规则钩子"
+    }
+  ]
+}

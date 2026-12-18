@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "bioflow": {
+      "command": "python3",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/bioflow_mcp.py"],
+      "env": {"BIOFLOW_AGENT_HOME": "${HOME}/.claude/bioflow"}
+    }
+  }
+}
