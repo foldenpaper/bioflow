@@ -76,16 +76,19 @@ def slugify(text: str) -> str:
 
 
 def init_project(topic: str, base: str | Path | None = None) -> Path:
+    from .locate import locate
     base = Path(base) if base else default_base()
     if base.resolve().is_relative_to(ROOT.resolve()):
         raise ValueError(f"projects must live outside the tool repository ({ROOT}); "
                          "set BIOFLOW_PROJECTS or pass base=")
-    root = base / slugify(topic)
+    pid = slugify(topic)
+    root = locate(base, pid, must_exist=False)  # a project moved into a group folder is reused, not re-created
     for d in LAYOUT:
         (root / d).mkdir(parents=True, exist_ok=True)
     meta = root / "project.json"
     if not meta.exists():
         meta.write_text(json.dumps({
+            "id": pid,
             "topic": topic,
             "created": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "status": "intake",
@@ -248,8 +251,8 @@ TOPIC_LAYOUT = ["results/tables", "results/figures", "results/figures/plot_data"
 
 
 def _is_project_dir(p: Path) -> bool:
-    return p.is_dir() and ((p / "project.json").exists()
-                           or any((p / f).exists() for f in ("datasets.yaml", "progress.md", "todo.md")))
+    from .locate import is_project_dir
+    return is_project_dir(p)
 
 
 def program_of(path) -> Path:
@@ -265,21 +268,47 @@ def is_subtopic(path) -> bool:
 
 
 def topic_id(path) -> str:
-    """'<program>' for a program's main topic, '<program>/<slug>' for a sub-topic."""
+    """'<program id>' for a program's main topic, '<program id>/<slug>' for a sub-topic. A program's
+    ID is `id` in its project.json (else its folder name), so it survives moving or renaming the
+    folder (bioflow.locate)."""
+    from .locate import read_id
     p = Path(path)
-    return f"{p.parent.parent.name}/{p.name}" if is_subtopic(p) else p.name
+    return f"{read_id(p.parent.parent)}/{p.name}" if is_subtopic(p) else read_id(p)
 
 
 def resolve_topic(base, tid: str) -> Path:
     """Folder of a topic id from topic_id() (also what BIOFLOW_PROJECT names on Colab).
-    '<program>/topics/<slug>' (the relative folder) is accepted too."""
+    '<program>/topics/<slug>' (the relative folder) is accepted too. The program is found wherever
+    it sits under base (group folders included, bioflow.locate); an unknown program gives the flat
+    place base/<program> where a new one would go. Two folders with one ID raise
+    DuplicateProjectError."""
+    from .locate import locate
     parts = [x for x in str(tid).strip("/").split("/") if x]
     if len(parts) == 3 and parts[1] == TOPICS:  # the folder path form <program>/topics/<slug>
         parts = [parts[0], parts[2]]
     if not parts or len(parts) > 2 or any(x in (".", "..") for x in parts):
         raise ValueError(f"bad topic id {tid!r}")
-    base = Path(base)
-    return base / parts[0] if len(parts) == 1 else base / parts[0] / TOPICS / parts[1]
+    try:
+        prog = locate(base, parts[0], must_exist=False)
+    except ValueError as e:
+        raise ValueError(f"bad topic id {tid!r}") from e
+    return prog if len(parts) == 1 else prog / TOPICS / parts[1]
+
+
+def projects_base(path) -> Path:
+    """The projects base (bioflow_projects) that holds a project or topic folder, through any
+    group folders."""
+    prog = program_of(Path(path))
+    for anc in prog.parents:
+        if (anc / "_index.json").is_file() or (anc / "_runs").is_dir() or (anc / "_library").is_dir():
+            return anc
+    try:
+        b = default_base()
+        if prog.resolve().is_relative_to(b.resolve()):
+            return b
+    except OSError:
+        pass
+    return prog.parent
 
 
 def read_meta(path) -> dict:
@@ -316,8 +345,9 @@ def new_topic(program, question: str, slug: str | None = None, datasets=None,
         raise FileExistsError(f"topic {topic_id(root)} exists")
     src = program
     if derived_from:
-        src = resolve_topic(program.parent, derived_from if "/" in derived_from or derived_from == program.name
-                            else f"{program.name}/{derived_from}")
+        pid = topic_id(program)
+        src = resolve_topic(projects_base(program), derived_from if "/" in derived_from or derived_from == pid
+                            else f"{pid}/{derived_from}")
         if program_of(src) != program or not src.exists():
             raise ValueError(f"{derived_from!r} is not a topic of {program.name}")
     origin = None
@@ -327,7 +357,7 @@ def new_topic(program, question: str, slug: str | None = None, datasets=None,
             raise FileNotFoundError(f"{result} not found in {topic_id(src)}")
     for d in TOPIC_LAYOUT:
         (root / d).mkdir(parents=True, exist_ok=True)
-    meta = {"topic": question, "kind": "topic", "parent": program.name,
+    meta = {"topic": question, "kind": "topic", "parent": topic_id(program),
             "created": datetime.now(timezone.utc).isoformat(timespec="seconds"), "status": "planning"}
     if origin:
         meta["derived_from"] = origin

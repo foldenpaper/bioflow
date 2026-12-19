@@ -65,7 +65,9 @@ DEV = {"verify-official": "check cards call their official package the official 
        "bench": "score method cards on data with a known answer", "methods": "--check | --index | --preview | --tuning",
        "doctor": "environment and project health", "cache": "stage checkpoints", "notebook": "open the web notebook",
        "library": "user resource library", "zh": "Chinese display layer", "install-agent": "install the Antigravity plugin",
-       "mcp": "stdio MCP server", "pubmed": "PubMed search", "geo": "GEO search"}
+       "mcp": "stdio MCP server", "pubmed": "PubMed search", "geo": "GEO search",
+       "locate": "where projects are: --check | --stamp | --find ID (group folders, duplicate IDs)",
+       "datalink": "top-level Drive data folders: check | find NAME | relink NAME PATH | list"}
 
 
 def verb_help() -> str:
@@ -153,6 +155,10 @@ def main(argv=None):
         from .synthesis import synthesize
         print(synthesize(args.project, args.orthologs))
         return
+    if args.cmd == "locate":
+        return _locate_cmd(args)
+    if args.cmd == "datalink":
+        return _datalink_cmd(args)
     if args.cmd == "doctor":
         from . import doctor
         rows = doctor.inspect(args.project)
@@ -1123,3 +1129,90 @@ def _print_compare(c: dict) -> None:
 
 if __name__ == "__main__":
     main()
+
+
+def _locate_cmd(args) -> None:
+    """`dev locate`: where each project ID lives (group folders), duplicates, IDs to stamp."""
+    from pathlib import Path
+    from . import locate as L
+    from .project import default_base
+    base = Path(args.base) if args.base else default_base()
+    if args.find:
+        try:
+            p = L.locate(base, args.find)
+        except (L.ProjectNotFound, L.DuplicateProjectError) as e:
+            sys.exit(f"BioFlow: {e}")
+        print(p)
+        return
+    if args.stamp:
+        ids = L.stamp_ids(base, dry_run=args.dry_run)
+        print(("将写入" if args.dry_run else "已写入") + f" id：{len(ids)} 个课题" + (("\n  " + "\n  ".join(ids)) if ids else ""))
+        return
+    rep = L.check(base)
+    if not args.dry_run:
+        L.refresh(base)
+    if args.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+    else:
+        print(f"课题根目录 {rep['base']}")
+        print(f"{len(rep['projects'])} 个课题，{len(rep['groups'])} 个分组文件夹" +
+              (f"（{', '.join(rep['groups'])}）" if rep["groups"] else ""))
+        for pid, rel in sorted(rep["projects"].items()):
+            print(f"  {pid:44} {rel}")
+        for pid, rels in rep["duplicates"].items():
+            print(f"FAIL  重复 ID {pid}: {' ; '.join(rels)}")
+        if rep["unstamped"]:
+            print(f"WARN  {len(rep['unstamped'])} 个课题的 project.json 还没有 id（改名前先运行 dev locate --stamp）：" +
+                  ", ".join(rep["unstamped"]))
+        for k, v in rep["stale_index"].items():
+            print(f"INFO  索引已过期 {k} -> {v}（已重建）" if not args.dry_run else f"INFO  索引过期 {k} -> {v}")
+    if args.check and rep["duplicates"]:
+        raise SystemExit(1)
+
+
+def _datalink_cmd(args) -> None:
+    """`dev datalink`: top-level Drive data folders referenced by ledgers and scripts."""
+    from pathlib import Path
+    from . import datalinks as D
+    from .project import default_base
+    base = Path(args.base) if args.base else default_base()
+    if args.action == "list":
+        for k, v in sorted(D.read_links(base).items()):
+            print(f"{k}  ->  MyDrive/{v}")
+        return
+    if args.action == "find":
+        if not args.name:
+            sys.exit("BioFlow: dev datalink find NAME")
+        hits = D.find(args.name, base)
+        for h in hits:
+            print("MyDrive/" + h)
+        if len(hits) == 1 and not args.dry_run and D.current(args.name, base) != hits[0]:
+            D.relink(args.name, hits[0], base)
+            print(f"已登记 {args.name} -> MyDrive/{hits[0]}")
+        elif len(hits) > 1:
+            print("找到多处，请用 dev datalink relink NAME PATH 指定")
+        elif not hits:
+            raise SystemExit(1)
+        return
+    if args.action == "relink":
+        if not args.name or not args.path:
+            sys.exit("BioFlow: dev datalink relink NAME PATH（PATH 相对 MyDrive）")
+        rel = args.path.replace("\\", "/")
+        rel = rel.split("MyDrive/", 1)[1] if rel.startswith("MyDrive/") else rel
+        print(D.relink(args.name, rel, base))
+        return
+    rep = D.check(base, heal=not args.dry_run)
+    if args.json:
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
+    else:
+        print(f"MyDrive: {rep['mydrive'] or '（未找到）'}")
+        for k, v in sorted(rep["links"].items()):
+            print(f"  链接 {k} -> MyDrive/{v}")
+        for m in rep["missing_links"]:
+            print(f"FAIL  链接失效 {m['name']} -> MyDrive/{m['to']}")
+        for r in rep["refs"]:
+            tag = {"ok": "PASS", "moved": "PASS", "missing": "FAIL"}.get(r["state"], "WARN")
+            print(f"{tag:5} {r['project']} · {r['dataset']}: {r['source']}" +
+                  (f"  -> {r['now']}" if r["state"] == "moved" else ""))
+    if any(r["state"] == "missing" for r in rep["refs"]) or rep["missing_links"]:
+        raise SystemExit(1)

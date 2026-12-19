@@ -873,6 +873,15 @@ def make_handler(base: Path, *, token: str | None = None, readonly: bool = False
                         return self._send(400, {"error": "action must be accept or reject"})
                     return self._send(200, {"ok": True, "written": out, "inbox": learn.inbox(),
                                             "kb": knowledge.index(base)})
+                if path == "/api/program/meta":
+                    prog = self._project(req["program"])
+                    if prog.parent.name == "topics":
+                        raise KeyError(req["program"])
+                    changed = nb.set_program_meta(prog, req)
+                    if changed:
+                        edits.record(prog, "项目管理", "", "，".join(f"{k}={v}" for k, v in changed.items()), "修改",
+                                     where="project.json")
+                    return self._send(200, {"ok": True, "changed": changed, "state": _state(base, readonly=readonly)})
                 if path == "/api/topic":
                     from .project import new_topic
                     prog = self._project(req["program"])

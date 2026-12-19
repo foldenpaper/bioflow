@@ -53,7 +53,7 @@ def inspect(path=None) -> list[dict]:
     root = Path(__file__).resolve().parents[1]
     topic = Path(path).resolve() if path else None
     prog = project.program_of(topic) if topic else None
-    base = prog.parent if prog is not None else project.default_base()
+    base = project.projects_base(prog) if prog is not None else project.default_base()
 
     item("python", sys.version_info >= (3, 10), sys.version.split()[0], "python3.12 -m venv .venv", "FAIL")
     try:

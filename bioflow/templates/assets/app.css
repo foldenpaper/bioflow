@@ -625,3 +625,22 @@ code{font:12px ui-monospace,Menlo,monospace;background:var(--soft);padding:1px 5
 .tag.mute{background:var(--na);color:var(--ink-deep)}
 .tag.warn{background:color-mix(in srgb,var(--gold) 40%,var(--card));color:var(--ink-deep);border:1px solid var(--gold)}
 .mprev{max-width:100%;display:block;border-radius:8px;border:1px solid var(--line);background:var(--card)}
+
+/* project groups and 项目管理 (display only; folders stay where they are) */
+.sgrp-act{float:right;font-size:11px;letter-spacing:0;color:var(--muted);text-decoration:none;margin-right:2px}
+.sgrp-act:hover{color:var(--accent)}
+.sgrp.g2{display:flex;align-items:center;gap:6px;width:calc(100% - 12px);background:none;border:0;cursor:pointer;
+  font:inherit;font-size:11.5px;letter-spacing:.5px;color:var(--muted);margin:10px 6px 2px;padding:2px 4px;text-align:left}
+.sgrp.g2:hover{color:var(--ink-deep)}.sgrp.g2 .car{width:12px;font-size:10px}
+.sgrp.g2 .n{margin-left:auto;font-size:11px;opacity:.8}
+.dupwarn{border-color:var(--bad);color:var(--ink-deep)}.dupwarn b{color:var(--bad)}
+.mtab-wrap{overflow-x:auto}
+.mtab{width:100%;min-width:640px;border-collapse:collapse;font-size:13.5px;table-layout:fixed}
+.mtab col.c-star{width:30px}.mtab col.c-proj{width:30%}.mtab col.c-dir{width:22%}.mtab col.c-act{width:84px}
+.mtab td.acts .btn{display:block;width:100%;margin-bottom:6px}
+.mtab code{font-size:11.5px;word-break:break-all}.mtab td.sub{word-break:break-all;font-size:12.5px}
+.mtab th{text-align:left;font-weight:500;color:var(--muted);font-size:12px;padding:6px 8px;border-bottom:1px solid var(--line)}
+.mtab td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+.mtab a{color:var(--ink-deep);text-decoration:none}.mtab a:hover{color:var(--accent)}
+.minp{border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:5px 8px;min-width:0;width:100%;box-sizing:border-box;font:inherit;font-size:13px}
+.star{background:none;border:0;cursor:pointer;font-size:17px;color:var(--muted);padding:0 2px}.star.on{color:var(--gold)}

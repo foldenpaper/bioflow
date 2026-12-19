@@ -8,6 +8,7 @@ function overview(){
   const nt = G.reduce((a,g)=>a+g.stats.n_topics,0), nd = G.reduce((a,g)=>a+g.stats.n_datasets,0), no = G.reduce((a,g)=>a+g.stats.todo_open,0);
   let h = `<section class="hero"><div class="eyebrow">Research Notebook</div>
     <h1>全部项目</h1><p>${G.length} 个大项目 · ${nt} 个课题 · ${nd} 个数据集 · ${no} 条待办未完成</p></section>`;
+  h += dupBanner();
   h += colabPanel(null, "home");
   if (!G.length) return h + `<div class="card sec empty">还没有项目。运行 <code>python -m bioflow intake …</code> 新建，再用 <code>python -m bioflow topic new &lt;项目&gt; "小课题问题"</code> 派生小课题。</div>`;
   h += `<div class="grid">` + G.map(g => {
@@ -413,14 +414,14 @@ function renderSide(){
   const pins = PINS().map(byId).filter(Boolean).filter(hit), shut = new Set(SHUT());
   let h = "";
   if (pins.length) h += `<div class="sgrp">置顶</div>` + pins.map(t=>topicRow(t, 0, t.name===cur, true)).join("");
-  h += `<div class="sgrp">项目</div>`;
-  h += G.map(g => {
-    const T = topicTree(g.topics.map(byId).filter(Boolean)).filter(([t])=>hit(t) || (q && g.topic.toLowerCase().includes(q)));
-    if (q && !T.length) return "";
-    const open = q || !shut.has(g.name) || (byId(cur)||{}).program === g.name || gOn === g.name;
-    return `<div class="sfold ${open?"open":""}"><button class="sit f" data-fold="${esc(g.name)}" title="${esc(g.topic)}"><span class="car">${open?"▾":"▸"}</span><span class="lbl">${esc(g.topic)}</span><span class="sm">${g.topics.length} 课题</span></button>
-      ${open ? T.map(([t,d])=>topicRow(t, d, t.name===cur, false)).join("") +
-        `<a class="sit t sub2 ${gOn===g.name?"on":""}" href="#/g/${encodeURIComponent(g.name)}"><span class="ico">⚙</span><span class="lbl">数据与台账</span>${g.stats.waiting?`<span class="sm c-acc">${g.stats.waiting} 待定</span>`:""}</a>` : ""}</div>`;
+  h += `<div class="sgrp">项目<a class="sgrp-act" href="#/manage" title="按分组查看、加标签、星标、归档（不移动文件）">管理</a></div>`;
+  const GR = groupsOf(G), multi = GR.length > 1;
+  h += GR.map(([gname, GG]) => {
+    const key = gname === ARCHIVE ? "open:group:" + gname : "group:" + gname;
+    const gshut = gname === ARCHIVE ? !shut.has(key) : shut.has(key);
+    const body = (q || !gshut || !multi) ? GG.map(g => sideProgram(g, q, hit, shut, cur, gOn)).join("") : "";
+    if (q && !body) return "";
+    return (multi ? `<button class="sgrp g2" data-fold="${esc(key)}"><span class="car">${gshut && !q ? "▸" : "▾"}</span>${esc(gname)}<span class="n">${GG.length}</span></button>` : "") + body;
   }).join("") || `<div class="sub xs" style="padding:6px 10px">${q?"没有匹配的课题":"还没有项目"}</div>`;
   box.innerHTML = h;
   const k = $("#navK"); if (k) k.classList.toggle("on", /^#\/(kb|lib)/.test(location.hash));
@@ -428,6 +429,57 @@ function renderSide(){
   colabChip();
   syncLangBtn();
 }
+function sideProgram(g, q, hit, shut, cur, gOn){
+  const T = topicTree(g.topics.map(byId).filter(Boolean)).filter(([t])=>hit(t) || (q && g.topic.toLowerCase().includes(q)));
+  if (q && !T.length) return "";
+  const open = q || !shut.has(g.name) || (byId(cur)||{}).program === g.name || gOn === g.name;
+  return `<div class="sfold ${open?"open":""}"><button class="sit f" data-fold="${esc(g.name)}" title="${esc(g.topic)} · 📁 ${esc(g.location||g.folder||g.name)}"><span class="car">${open?"▾":"▸"}</span><span class="lbl">${g.starred?"★ ":""}${esc(g.topic)}</span><span class="sm">${g.topics.length} 课题</span></button>
+    ${open ? T.map(([t,d])=>topicRow(t, d, t.name===cur, false)).join("") +
+      `<a class="sit t sub2 ${gOn===g.name?"on":""}" href="#/g/${encodeURIComponent(g.name)}"><span class="ico">⚙</span><span class="lbl">数据与台账</span>${g.stats.waiting?`<span class="sm c-acc">${g.stats.waiting} 待定</span>`:""}</a>` : ""}</div>`;
+}
+/* ---------------- groups: the folder a project sits in, or a display group set in 项目管理; 归档 last, folded ---------------- */
+const ARCHIVE = "归档", UNGROUPED = "未分组";
+function groupsOf(G){
+  const m = new Map();
+  G.forEach(g => { const k = g.archived ? ARCHIVE : (g.group || UNGROUPED); if (!m.has(k)) m.set(k, []); m.get(k).push(g); });
+  const order = S.groups || [], rank = k => k === ARCHIVE ? 1e9 : k === UNGROUPED ? 1e8 : (order.indexOf(k) >= 0 ? order.indexOf(k) : 1e7);
+  return [...m.entries()].sort((a,b)=>rank(a[0])-rank(b[0]) || a[0].localeCompare(b[0], "zh"))
+    .map(([k, GG]) => [k, GG.slice().sort((a,b)=>(b.starred?1:0)-(a.starred?1:0))]);
+}
+function dupBanner(){
+  const D = S.duplicates || {}, ks = Object.keys(D);
+  return ks.length ? `<div class="card sec dupwarn"><b>⚠ 有 ${ks.length} 个课题 ID 同时出现在两个文件夹，已暂停显示和读写：</b>${ks.map(k=>`<div class="sub"><code>${esc(k)}</code>：${D[k].map(x=>`📁 ${esc(x)}`).join("　")}</div>`).join("")}
+    <div class="sub xs">合并或删掉多余的一份后会自动恢复。检查命令：<code>python -m bioflow dev locate --check</code></div></div>` : "";
+}
+function managePage(){
+  $("#crumb").innerHTML = `/ <a href="#/manage">项目管理</a>`;
+  const G = (S.programs||[]).slice(), ro = STATIC || S.readonly ? "disabled" : "";
+  let h = `<section class="hero"><div class="eyebrow">Projects</div><h1>项目管理</h1>
+    <p>${G.length} 个大项目。这里的分组、标签、星标和归档只改显示，不移动文件。真要整理文件夹，就在访达或云盘里挪，BioFlow 会按课题 ID 重新找到它。</p></section>`;
+  h += dupBanner();
+  h += groupsOf(G).map(([gname, GG]) => `<section class="card sec"><div class="hd"><h2>${esc(gname)} <small>${GG.length} 个项目</small></h2></div>
+    <div class="mtab-wrap"><table class="mtab"><colgroup><col class="c-star"><col class="c-proj"><col class="c-dir"><col><col><col class="c-act"></colgroup><thead><tr><th></th><th>项目</th><th>文件夹（相对 bioflow_projects）</th><th>显示分组</th><th>标签</th><th></th></tr></thead><tbody>
+    ${GG.map(g => `<tr data-mprog="${esc(g.name)}">
+      <td><button class="star ${g.starred?"on":""}" data-mstar ${ro} title="${g.starred?"取消星标":"星标：在分组里排在最前"}">${g.starred?"★":"☆"}</button></td>
+      <td><a href="#/g/${encodeURIComponent(g.name)}"><b>${esc(g.topic)}</b></a><div class="sub xs">ID <code>${esc(g.name)}</code> · ${g.stats.n_topics} 课题${g.updated?` · 更新 ${esc(g.updated)}`:""}</div></td>
+      <td class="sub">📁 ${esc(g.location||g.folder||g.name)}</td>
+      <td><input class="minp" data-mgroup value="${esc(g.group && g.group !== (g.folder_group||"") ? g.group : "")}" placeholder="${esc(g.folder_group || "跟随文件夹")}" ${ro}></td>
+      <td><input class="minp" data-mtags value="${esc((g.tags||[]).join("，"))}" placeholder="用逗号分隔" ${ro}></td>
+      <td class="acts"><button class="btn ghost sm" data-msave ${ro}>保存</button>
+        <button class="btn ghost sm" data-march ${ro}>${g.archived?"取消归档":"归档"}</button></td></tr>`).join("")}
+    </tbody></table></div></section>`).join("");
+  $("#app").innerHTML = h + `<div class="foot">文件夹位置来自 ${esc(S.base)} 的实际目录；显示分组、标签、星标、归档写在各项目的 project.json。</div>`;
+  document.title = "项目管理 · BioFlow 笔记本";
+}
+document.addEventListener("click", e => {
+  const row = e.target.closest("[data-mprog]"); if (!row) return;
+  const g = prog(row.dataset.mprog); if (!g) return;
+  const send = body => post("/api/program/meta", {project: g.name, program: g.name, ...body});
+  if (e.target.closest("[data-mstar]")) return send({starred: !g.starred});
+  if (e.target.closest("[data-march]")) return send({archived: !g.archived}).then(()=>toast(g.archived ? "已取消归档" : "已归档（只改显示）"));
+  if (e.target.closest("[data-msave]")) return send({group: row.querySelector("[data-mgroup]").value.trim(),
+                                                     tags: row.querySelector("[data-mtags]").value}).then(()=>toast("已保存（只改显示，没有移动文件）"));
+});
 document.addEventListener("click", e => {
   const f = e.target.closest("[data-fold]"); if (!f) return;
   const sh = new Set(SHUT()), n = f.dataset.fold; sh.has(n) ? sh.delete(n) : sh.add(n);
@@ -451,6 +503,7 @@ function render(){
   navOn();
   if (/^#\/studio\/[^/]+\/bench$/.test(location.hash)){ location.replace("#/kb/methods"); return; }   // benchmarks live in the method library
   if (location.hash === "#/colab"){ colabPage(); return; }
+  if (location.hash === "#/manage"){ managePage(); return; }
   const toolRoute = location.hash.match(/^#\/studio\/([^/]+)\/(palette|tables|plan)$/);
   if (toolRoute && !STATIC){ showStudio(decodeURIComponent(toolRoute[1]),toolRoute[2]); return; }
   const p = current();

@@ -220,7 +220,8 @@ def sync_one(base, program, session, apply, limit=None):
             change_queue(base, program, "incomplete")
         queued = summary(base)["pending"].get(program)
         state = root/(program + ".state.json")
-        task = dict(program=program, apply=apply, root=drive_sync.drive_root(), remote="gdrive",
+        folder = program if program.startswith("_") else drive_sync.drive_rel(base, program)
+        task = dict(program=program, folder=folder, apply=apply, root=drive_sync.drive_root(), remote="gdrive",
                     previous=read(state, {}), archive=archive_index(program), limit=limit)
         result = bridge_job(session, task)
         actions = result["actions"]

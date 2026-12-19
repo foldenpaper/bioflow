@@ -2286,17 +2286,20 @@ def spatial_rctd_absent_type_and_log1p_trap(params, workdir, cache):
 
 
 def _find_hiri_project_dir() -> Path | None:
-    import os
+    """The IR project wherever it sits (group folders included, bioflow.locate), on the Mac
+    Drive mirror, Colab or $BIOFLOW_PROJECTS."""
+    from .locate import DuplicateProjectError, locate
+    from .project import default_base
 
-    candidates = []
-    if os.environ.get("BIOFLOW_PROJECTS"):
-        candidates.append(Path(os.environ["BIOFLOW_PROJECTS"]) / "hepatic_ischemia_reperfusion_injury")
-    candidates += [
-        Path("/content/bioflow_projects/hepatic_ischemia_reperfusion_injury"),
-        Path.home() / "Library/CloudStorage/GoogleDrive-leflargutrerrez155@gmail.com/我的云端硬盘/bioflow_projects/hepatic_ischemia_reperfusion_injury",
-        Path.home() / "bioflow_projects/hepatic_ischemia_reperfusion_injury",
-    ]
-    for p in candidates:
+    bases, seen = [default_base(), Path("/content/bioflow_projects"), Path.home() / "bioflow_projects"], set()
+    for b in bases:
+        if b in seen or not b.is_dir():
+            continue
+        seen.add(b)
+        try:
+            p = locate(b, "hepatic_ischemia_reperfusion_injury")
+        except (FileNotFoundError, DuplicateProjectError):
+            continue
         if (p / "data/processed/PRJCA023120/PRJCA023120_reQC_v2_annotated.h5ad").exists():
             return p
     return None

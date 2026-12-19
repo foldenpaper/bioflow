@@ -148,7 +148,7 @@ def run(directory):
         os.chmod(conf, 0o600)
         task = json.loads((directory / "task.json").read_text())
         program = task["program"]
-        drive = Drive(program, task["remote"], task["root"], conf)
+        drive = Drive(program, task["remote"], task["root"], conf, task.get("folder"))
         baidu = Baidu(program, task["archive"])
         with open("/tmp/bioflow-bridge.lock", "a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

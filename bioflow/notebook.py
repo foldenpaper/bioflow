@@ -468,7 +468,7 @@ def summarize(project) -> dict:
     sub = is_subtopic(project)
     return {
         "name": topic_id(project),
-        "program": program_of(project).name,
+        "program": topic_id(program_of(project)),
         "kind": "topic" if sub else "main",
         "folder": project.name,
         "topic": meta.get("topic", project.name),
@@ -546,12 +546,15 @@ def _paper_summary(project):
 
 
 def list_projects(base) -> list[Path]:
-    """Top-level project folders (programs; a plain project is a program with one topic)."""
+    """Project folders (programs; a plain project is a program with one topic), directly in base or
+    inside group folders (bioflow.locate). Sorted by project ID; an ID found twice is listed twice
+    (snapshot() flags it)."""
+    from .locate import refresh
     base = Path(base)
     if not base.exists():
         return []
-    return sorted(p for p in base.iterdir() if p.is_dir() and not p.name.startswith((".", "_"))
-                  and ((p / "project.json").exists() or any((p / f).exists() for f in FILES)))
+    sc = refresh(base)
+    return [base / r for pid in sorted(sc.projects) for r in sc.projects[pid]]
 
 
 def _main_has_work(program: Path, s: dict) -> bool:
@@ -585,7 +588,7 @@ def all_topics(base) -> list[Path]:
 def summarize_program(program, topics: list[dict] | None = None) -> dict:
     """The program page: shared question, ledger, processed objects and decisions, its topics."""
     from . import decisions as _dc, edits, shared
-    from .project import read_meta
+    from .project import read_meta, topic_id
     program = Path(program)
     meta = read_meta(program)
     if topics is None:
@@ -595,7 +598,12 @@ def summarize_program(program, topics: list[dict] | None = None) -> dict:
     st = [t["stats"] for t in topics]
     done, total = sum(s["steps_done"] for s in st), sum(s["steps_total"] for s in st)
     return {
-        "name": program.name, "topic": meta.get("topic", program.name), "status": meta.get("status", ""),
+        "name": topic_id(program), "topic": meta.get("topic", program.name), "status": meta.get("status", ""),
+        "folder": program.name, "folder_group": (fg := _folder_group(program)),
+        "location": f"{fg}/{program.name}" if fg else program.name,
+        "group": str(meta.get("group") or "").strip("/ ") or fg,
+        "tags": [str(t) for t in meta.get("tags") or [] if str(t).strip()] if isinstance(meta.get("tags"), list) else [],
+        "starred": bool(meta.get("starred")), "archived": bool(meta.get("archived")),
         "created": meta.get("created", ""), "topics": [t["name"] for t in topics],
         "datasets": datasets, "shared": shared.index(program), "decisions": dec,
         "edits": edits.recent(program),
@@ -610,17 +618,34 @@ def summarize_program(program, topics: list[dict] | None = None) -> dict:
     }
 
 
+def _folder_group(program: Path) -> str:
+    """The group folders a program sits in ('CRLM', 'CRLM/空间'; '' directly in the base)."""
+    from .locate import group_of
+    from .project import projects_base
+    return group_of(projects_base(program), program)
+
+
 def snapshot(base) -> dict:
     """`projects`: every topic (main topics and sub-topics, id = topic_id); `programs`: the
-    big projects grouping them."""
+    big projects grouping them; `groups`: the group folders; `duplicates`: IDs found in more than
+    one folder (those programs are left out until fixed)."""
+    from .locate import refresh
+    from .project import topic_id
+    base = Path(base)
+    sc = refresh(base) if base.exists() else None
+    dups = sc.duplicates() if sc else {}
     projects, programs = [], []
-    for p in list_projects(base):
+    for pid in sorted(sc.projects) if sc else []:
+        if pid in dups:
+            continue
+        p = base / sc.projects[pid][0]
         ts = [summarize(t) for t in program_topics(p)]
         projects += ts
         programs.append(summarize_program(p, ts))
     projects.sort(key=lambda p: -p["mtime"])
     programs.sort(key=lambda p: -p["mtime"])
     return {"base": str(base), "projects": projects, "programs": programs,
+            "groups": sc.used_groups() if sc else [], "duplicates": dups,
             "version": max((p["mtime"] for p in projects), default=0),
             "generated": now()}
 
@@ -677,15 +702,20 @@ def sync_projects(src_base, dst_base) -> list[str]:
     """Copy projects (and their sub-topics) from src_base (e.g. results unpacked from a Colab VM)
     into dst_base. Everything is copied, except the notebook files, which are merged; todo.md
     stays local."""
+    from .locate import locate, read_id
     src_base, dst_base = Path(src_base), Path(dst_base)
     done = []
     for src in sorted(p for p in src_base.iterdir() if p.is_dir() and not p.name.startswith((".", "_"))):
-        _sync_one(src, dst_base / src.name)
-        done.append(src.name)
+        pid = read_id(src) if (src / "project.json").is_file() else src.name
+        # the VM keeps <base>/<id>; on Drive the project may sit in a group folder: write there,
+        # never into a fresh flat copy (DuplicateProjectError stops on two copies)
+        dst = locate(dst_base, pid, must_exist=False)
+        _sync_one(src, dst)
+        done.append(pid)
         for t in sorted((src / "topics").iterdir()) if (src / "topics").is_dir() else []:
             if t.is_dir():
-                _sync_one(t, dst_base / src.name / "topics" / t.name)
-                done.append(f"{src.name}/{t.name}")
+                _sync_one(t, dst / "topics" / t.name)
+                done.append(f"{pid}/{t.name}")
     return done
 
 
@@ -990,3 +1020,57 @@ def report_detail(project) -> dict:
         "has_draft_alt": has_draft_alt,
         "refs": ref_info,
     }
+
+
+# ---------------------------------------------------------------- display-only project metadata
+_META_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def set_program_meta(program, req: dict) -> dict:
+    """Change how a big project is shown, never where it is: `group` (a display group, '' = follow
+    the folder), `tags`, `starred`, `archived` in its project.json. Returns the changed fields."""
+    program = Path(program)
+    f = program / "project.json"
+    meta = json.loads(f.read_text(encoding="utf-8")) if f.is_file() else {}
+    if not isinstance(meta, dict):
+        raise ValueError("project.json is not an object")
+    stamp = "id" not in meta
+    if stamp:
+        from .locate import read_id
+        meta = {"id": read_id(program), **meta}  # stamp the ID while we are here
+    new = {}
+    if "group" in req:
+        g = "/".join(x.strip() for x in str(req["group"] or "").replace("\\", "/").split("/") if x.strip())
+        if len(g) > 80 or _META_CTRL.search(g) or any(x in (".", "..") for x in g.split("/")):
+            raise ValueError("分组名不合法")
+        new["group"] = g
+    if "tags" in req:
+        raw = req["tags"]
+        items = raw if isinstance(raw, list) else re.split(r"[,，;；\s]+", str(raw or ""))
+        tags = []
+        for t in items:
+            t = str(t).strip()
+            if t and t not in tags:
+                if len(t) > 30 or _META_CTRL.search(t):
+                    raise ValueError("标签太长或含控制字符")
+                tags.append(t)
+        if len(tags) > 12:
+            raise ValueError("标签最多 12 个")
+        new["tags"] = tags
+    for k in ("starred", "archived"):
+        if k in req:
+            new[k] = bool(req[k])
+    changed = {}
+    for k, v in new.items():
+        empty = v in ("", [], False)
+        if (meta.get(k) or ("" if k == "group" else [] if k == "tags" else False)) != v:
+            changed[k] = v
+        if empty:
+            meta.pop(k, None)
+        else:
+            meta[k] = v
+    if changed or stamp or not f.is_file():
+        tmp = f.with_name(".bioflow-tmp-project.json")
+        tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, f)
+    return changed

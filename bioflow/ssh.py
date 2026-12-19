@@ -128,6 +128,7 @@ def start(args, base, tid, program, topic):
         for path in drive_sync._notebook_members(base, tid):
             if path.is_symlink() or path.stat().st_size > 2_000_000:
                 raise ValueError("笔记本路径或大小异常")
-            task["notes"][path.relative_to(base/program).as_posix()] = path.read_text(encoding="utf-8")
+            task["notes"][path.relative_to(drive_sync.program_dir(base, program)).as_posix()] = \
+                path.read_text(encoding="utf-8")
     print(f"已匹配 {tid}，服务器 {args.host}，任务 {task['job']}", flush=True)
     return ssh(args.host, task, base)

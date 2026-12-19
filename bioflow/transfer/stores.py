@@ -197,12 +197,14 @@ class Baidu:
 
 
 class Drive:
-    def __init__(self, program, remote, root, conf):
+    """The project on Google Drive. `folder` is where it sits under root (a group path such as
+    'CRLM/crlm_x' once projects are grouped); Baidu keeps the flat bioflow_projects/<id>."""
+    def __init__(self, program, remote, root, conf, folder=None):
         if not re.fullmatch(r"[\w.-]+", remote) or remote.startswith("-"):
             raise ValueError("无效的 rclone remote")
         self.program = relative(program)
         self.base = remote + ":"
-        self.root = self.base + relative(root) + "/" + self.program
+        self.root = self.base + relative(root) + "/" + relative(folder or self.program)
         self.cmd = ["rclone", "--config", str(conf), "--retries", "3", "--low-level-retries", "5",
                     "--drive-skip-shortcuts"]
 

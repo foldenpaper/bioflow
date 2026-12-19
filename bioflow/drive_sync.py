@@ -87,6 +87,19 @@ def program_of(project: str) -> str:
     return PurePosixPath(project.replace("\\", "/")).parts[0]
 
 
+def program_dir(base, project: str) -> Path:
+    """The local folder of the big project, wherever it sits under base (group folders included);
+    a project not on this computer gives the flat base/<id>, as before."""
+    from .locate import locate
+    return locate(Path(base), program_of(project), must_exist=False)
+
+
+def drive_rel(base, project: str) -> str:
+    """The big project's folder relative to the projects base on Drive, e.g. 'CRLM/crlm_x'. The VM
+    always uses the flat <VM_BASE>/<id>; only the Drive side follows the groups."""
+    return program_dir(base, project).relative_to(Path(base)).as_posix()
+
+
 def topic_rel(project: str) -> str | None:
     parts = PurePosixPath(project.replace("\\", "/")).parts
     if len(parts) == 1:
@@ -192,12 +205,16 @@ main()
 
 
 def render_vm_script(op: str, project: str, *, remote: str = DEFAULT_REMOTE, root: str | None = None,
-                     pulls: list[str] | None = None, vm_base: str = VM_BASE) -> str:
+                     pulls: list[str] | None = None, vm_base: str = VM_BASE, rel: str | None = None) -> str:
     """The Python the VM runs for one copy. op='pull' (Drive -> VM, only `pulls`) or 'push'
-    (VM -> Drive, everything but the notebook files, never overwriting a newer Drive file)."""
+    (VM -> Drive, everything but the notebook files, never overwriting a newer Drive file).
+    `rel` is the project's folder on Drive relative to root (drive_rel(); default: its ID)."""
     prog = program_of(project)
     root = (root or drive_root()).strip("/")
-    drive = f"{remote.rstrip(':')}:{root}/{prog}"
+    rel = rel or prog
+    if PurePosixPath(rel).is_absolute() or ".." in PurePosixPath(rel).parts or "\\" in rel or ":" in rel:
+        raise ValueError(f"bad Drive folder {rel!r}")
+    drive = f"{remote.rstrip(':')}:{root}/{rel}"
     local = f"{vm_base.rstrip('/')}/{prog}"
     if op == "pull":
         if not pulls:
@@ -305,11 +322,12 @@ def _exec_file_watched(session: str, script: Path, timeout: int | None = None, g
     return text
 
 
-def _rclone_on_vm(session: str, op: str, project: str, remote: str, pulls=None, log=None) -> str:
+def _rclone_on_vm(session: str, op: str, project: str, remote: str, pulls=None, log=None,
+                  rel: str | None = None) -> str:
     """Run one copy on the VM; when the colab client loses the VM or hangs, try once more."""
     for attempt in range(RETRIES + 1):
         try:
-            out = _rclone_once(session, op, project, remote, pulls)
+            out = _rclone_once(session, op, project, remote, pulls, rel=rel)
             break
         except Lost as e:
             if attempt == RETRIES:
@@ -323,7 +341,7 @@ def _rclone_on_vm(session: str, op: str, project: str, remote: str, pulls=None, 
     return out
 
 
-def _rclone_once(session: str, op: str, project: str, remote: str, pulls=None) -> str:
+def _rclone_once(session: str, op: str, project: str, remote: str, pulls=None, rel: str | None = None) -> str:
     """Upload only the remote's section of rclone.conf, run one copy on the VM (which deletes the
     conf in its finally), and delete it again from here in case the script never started."""
     from . import baidu_sync as bs
@@ -335,7 +353,7 @@ def _rclone_once(session: str, op: str, project: str, remote: str, pulls=None) -
         conf.write_text(bs.remote_section(Path(st["conf"]), st["remote"]), encoding="utf-8")
         os.chmod(conf, 0o600)
         script = Path(tmp) / f"drive_{op}.py"
-        script.write_text(render_vm_script(op, project, remote=st["remote"], pulls=pulls), encoding="utf-8")
+        script.write_text(render_vm_script(op, project, remote=st["remote"], pulls=pulls, rel=rel), encoding="utf-8")
         try:
             _upload(session, conf, VM_CONF, "上传 rclone 配置")
             out = _exec_file_watched(session, script)
@@ -350,16 +368,21 @@ def _rclone_once(session: str, op: str, project: str, remote: str, pulls=None) -
 
 # ------------------------------------------------------------------ notebook files, tar route
 def _notebook_members(base: Path, project: str) -> list[Path]:
-    prog = program_of(project)
-    dirs = [base / prog] + ([base / prog / topic_rel(project)] if topic_rel(project) else [])
+    pdir = program_dir(base, project)
+    dirs = [pdir] + ([pdir / topic_rel(project)] if topic_rel(project) else [])
     return sorted({d / n for d in dirs for n in ("project.json", "plan.yaml", "datasets.yaml", "progress.md",
                                                 "decisions.yaml") if (d / n).is_file()})
 
 
-def _tar(paths: list[Path], base: Path, out: Path) -> Path:
+def _tar(paths: list[Path], base: Path, out: Path, prefix: str = "", extra=()) -> Path:
+    """Tar `paths` as `prefix` + their path relative to `base` (stage_in: the project's folder and
+    prefix '<id>/', so a project in a group folder still lands flat on the VM), plus `extra`
+    (path, arcname) pairs."""
     with tarfile.open(out, "w:gz") as t:
         for p in paths:
-            t.add(p, arcname=str(p.relative_to(base)).replace("\\", "/"))
+            t.add(p, arcname=prefix + str(p.relative_to(base)).replace("\\", "/"))
+        for p, arc in extra:
+            t.add(p, arcname=arc)
     return out
 
 
@@ -402,23 +425,26 @@ def stage_in(session: str, base, project: str, mode: str, pulls: list[str] | Non
         return
     base = Path(base)
     prog = program_of(project)
+    pdir = program_dir(base, project)
     pulls = [_safe_rel(p) for p in pulls or []]
     with tempfile.TemporaryDirectory(prefix="bioflow_drive_") as tmp:
         files = _notebook_members(base, project)
         if mode == "upload":
             for rel in pulls:
-                src = base / prog / rel
+                src = pdir / rel
                 if not src.exists():
                     raise FileNotFoundError(f"本地镜像里没有 {src}")
                 files += [src] if src.is_file() else [f for f in src.rglob("*") if f.is_file()]
         if files:
-            tgz = _tar(files, base, Path(tmp) / "in.tgz")
+            links = base / "_data_links.json"  # where moved top-level data folders are now (bioflow.datalinks)
+            extra = [(links, "_data_links.json")] if links.is_file() else []
+            tgz = _tar(files, pdir, Path(tmp) / "in.tgz", prefix=prog + "/", extra=extra)
             _upload(session, tgz, "/content/in.tgz", "上传笔记本文件")
             _exec_code(session, f"import tarfile, os\nos.makedirs({VM_BASE!r}, exist_ok=True)\n"
                                 f"tarfile.open('/content/in.tgz').extractall({VM_BASE!r})\nprint('in ok')\n",
                        "解包笔记本文件")
     if mode == "rclone" and pulls:
-        _rclone_on_vm(session, "pull", project, remote, pulls, log)
+        _rclone_on_vm(session, "pull", project, remote, pulls, log, rel=drive_rel(base, project))
 
 
 def stage_out(session: str, base, project: str, mode: str, remote: str = DEFAULT_REMOTE,
@@ -429,7 +455,7 @@ def stage_out(session: str, base, project: str, mode: str, remote: str = DEFAULT
     if mode == "none":
         return []
     if mode == "rclone":
-        _rclone_on_vm(session, "push", project, remote, log=log)
+        _rclone_on_vm(session, "push", project, remote, log=log, rel=drive_rel(base, project))
     names = RETURN_FILES if mode == "rclone" else None
     _exec_code(session, _vm_tar_cell(project, names), "打包结果", timeout=1800)
     with tempfile.TemporaryDirectory(prefix="bioflow_drive_") as tmp:

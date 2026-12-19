@@ -125,6 +125,12 @@ Every agent and machine works in its own clone; nobody passes zips or replaces f
 - Record versions and seed: `bioflow run` does it (`bioflow.provenance`); scripts call `provenance.start_run(project, seed=…)`.
 - Projects live outside this repository (`$BIOFLOW_PROJECTS`, `MyDrive/bioflow_projects`
   on Colab or Google Drive for Desktop on Mac/Windows, else `~/bioflow_projects`). Raw data and results never go into git.
+- A project is known by its ID (`id` in project.json, else its folder name), never by a path. Its folder may sit
+  in group folders (`bioflow_projects/CRLM/<folder>`) and be moved or renamed: get it with
+  `bioflow.project.resolve_topic(base, id)` / `bioflow.locate.locate()`, never `base / id`. Colab and SSH keep the
+  flat `<base>/<id>`; the transfer code maps it. Two folders with one ID stop reads and writes
+  (`python -m bioflow dev locate --check`). Top-level Drive data folders: `bioflow.datalinks.data_path("MyDrive/NAME/…")`,
+  `dev datalink check|find|relink`. Grouping, tags, star and archive in the notebook's 项目管理 page change display only.
 - Colors for a category (cell type, condition, cluster) come from the project's
   `palette_lock.json`, so the same cell type has the same color in every figure.
 - A card calls its official package the official way: declare the calls, allowed in-house numerics and usage
