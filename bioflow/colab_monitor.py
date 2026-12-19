@@ -199,6 +199,8 @@ def status(base, max_age: float = 10.0) -> dict:
                               reverse=True)[:5]
     data["allocations"] = allocations(base)
     data["params"] = PARAMS
+    from . import cloud
+    data["cloud_sync"] = cloud.summary(base)
     _CACHE.update(t=time.time(), data=data)
     return data
 
@@ -352,6 +354,13 @@ def run_script(base, session: str, script: str, env: dict, project: str | None, 
     rc = 1
     _LAST_RC.pop(session, None)
     try:
+        if project and mode == "rclone" and remote == "gdrive":
+            from . import cloud
+            with cloud.project_lock(base, project):
+                pending = cloud.summary(base)["pending"].get(ds.program_of(project), {})
+                if set(pending.get("origins", [])) - {"gdrive"}:
+                    raise RuntimeError("百度网盘有待同步或冲突，请先用独立 Colab 同步该课题")
+                return _run_script(exe, base, session, script, env, project, log, timeout, mode, pulls, remote, stop_after)
         return _run_script(exe, base, session, script, env, project, log, timeout, mode, pulls, remote, stop_after)
     except Exception as e:  # noqa: BLE001
         rc = f"error: {e}"[:300]
@@ -390,6 +399,9 @@ def _run_script(exe, base, session, script, env, project, log, timeout, mode, pu
         try:
             if mode != "none":
                 synced = ds.stage_out(session, base, project, mode, remote, log)
+                if project and mode == "rclone" and remote == "gdrive":
+                    from . import cloud
+                    cloud.enqueue(base, project, "gdrive")
                 print("note sync:", ", ".join(synced) or "nothing", flush=True)
         finally:
             if stop_after:

@@ -39,7 +39,7 @@ VERBS = {
     "status": ("1-second snapshot of every project or one", "[project] | edits <project> | note <what> ..."),
     "plan": ("intake, dataset profiles, plan.yaml, method cards", "<project> [--gse ..] [--check] | intake | profile | "
              "cards | method | topic"),
-    "run": ("run an approved plan (local or on the Colab VM)", "<project> [--report] [--quick] | adhoc | synthesize"),
+    "run": ("run an approved plan or use the Baidu-backed SSH workspace", "<project> [--report] [--quick] | adhoc | synthesize | ssh"),
     "decide": ("decisions waiting for the user; record an answer", "<project> [--resolve KEY OPTION]"),
     "review": ("the one definition of done: every check + reconciling an answer",
                "<project> [--step plan|run|figures|report|paper] [--claims FILE|-] | gate"),
@@ -47,7 +47,7 @@ VERBS = {
     "origin": ("where an output came from; earlier runs", "<project> <file> [--chain] | runs | show | env | compare | rerun"),
     "learn": ("literature watch, lessons and card proposals (wait for the user)", "watch | inbox | propose-lesson | "
               "challenge | propose-check | ingest | seen | window"),
-    "colab": ("Colab VM through the colab CLI (never auto-stopped)", "new | run | env | status | end | orphans | drive | allocations | baidu"),
+    "colab": ("Colab VM through the colab CLI (never auto-stopped)", "new | run | env | status | end | orphans | drive | allocations | baidu | sync"),
 }
 VERB_SUBS = {
     "status": {"edits": ["edits"], "note": ["note"]},
@@ -101,6 +101,16 @@ def main(argv=None):
     if argv == ["dev"] or argv[:2] in (["dev", "-h"], ["dev", "--help"]):
         print("maintenance commands (people and CI; agents use the verbs):\n"
               + "\n".join(f"  {k:<16} {v}" for k, v in DEV.items()))
+        return
+    if argv[:2] in (["run", "ssh"], ["colab", "sync"]):
+        import subprocess
+        from . import cloud, ssh
+        try:
+            rc = (ssh if argv[0] == "run" else cloud).main(argv[2:])
+        except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as exc:
+            sys.exit(f"BioFlow: {exc}")
+        if rc:
+            sys.exit(rc)
         return
     if argv[0] == "colab" and (len(argv) < 2 or argv[1] not in VERB_SUBS["colab"]):
         from . import colab_monitor

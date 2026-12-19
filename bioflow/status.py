@@ -129,6 +129,7 @@ def _colab_info(*, live_colab: bool = False) -> dict:
 
 
 def _local_env(base: Path, *, live_colab: bool = False) -> dict:
+    from . import cloud
     pkgs = {pkg: (importlib.util.find_spec(pkg) is not None) for pkg in _LIGHT_PACKAGES}
     gdrive = drive_sync.check()
     libs = []
@@ -158,6 +159,7 @@ def _local_env(base: Path, *, live_colab: bool = False) -> dict:
         },
         "library": libs,
         "colab": _colab_info(live_colab=live_colab),
+        "cloud_sync": cloud.summary(base),
     }
 
 
@@ -471,6 +473,7 @@ def _format_env_lines(env: dict) -> list[str]:
         f"BioFlow {env.get('version')} | Python {env.get('python')} | Base: {env.get('projects_base')}",
         f"Light pkgs: ok=[{', '.join(have)}] missing=[{', '.join(miss)}]",
         f"rclone gdrive: {'OK' if rc.get('ok') else 'NO'} ({rc.get('remote')}:{rc.get('root')}) | Colab: {colab_txt}",
+        "跨盘待同步: " + (", ".join((env.get("cloud_sync") or {}).get("pending", {})) or "无"),
         f"Library: {lib_txt}",
     ]
 

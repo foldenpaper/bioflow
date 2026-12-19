@@ -126,7 +126,7 @@ def push_filters() -> list[str]:
 
 
 # ------------------------------------------------------------------ VM side script
-_VM_SCRIPT = r'''
+RCLONE_BOOTSTRAP = r'''
 import json, os, shutil, subprocess, sys, urllib.request, zipfile
 from pathlib import Path
 
@@ -160,8 +160,9 @@ def rclone_bin():
         raise RuntimeError("rclone install failed: " + "; ".join(errors))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+'''
 
-
+_VM_SCRIPT = RCLONE_BOOTSTRAP + r'''
 def main():
     conf = P["conf"]
     try:

@@ -749,6 +749,14 @@ function colabPanel(only, mode){
   }).join("");
   if (!only) h += orphans.map(o => `<div class="orph"><b>未登记的运行时</b>${esc(o.kind)} · ${esc(o.endpoint)}<span class="sub xs">仍在计费，但没有会话名（常见于中断的 colab new），colab stop 停不掉</span>
       <button class="stopbtn" style="margin:0 0 0 auto" data-release="1">释放</button></div>`).join("");
+  if (full && C.cloud_sync) {
+    const {pending, last} = C.cloud_sync;
+    const queue = Object.keys(pending || {}).map(esc).join("、") || "无";
+    h += `<div class="ledger"><h4>Google Drive ↔ 百度网盘</h4>
+      <div>分析 Colab 使用 Google Drive · SSH 使用百度网盘 · 独立 Colab 同步</div>
+      <div>待同步课题　${queue}</div>
+      <div>${last ? `最近${last.applied ? "执行" : "预览"}　${esc(last.program)} · ${esc(last.session)} · ${new Date(last.time*1000).toLocaleString("zh-CN")} · 需核对 ${Number(last.blocked)} 项` : "尚无跨盘同步记录"}</div></div>`;
+  }
   if (full) h += ledgerBlock() + paramsBlock();
   return h + `</section>`;
 }
