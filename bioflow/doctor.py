@@ -76,18 +76,28 @@ def inspect(path=None) -> list[dict]:
         item("git", False, "missing", "git --version")
 
     core_pkgs = {"filelock", "pandas", "numpy", "matplotlib", "yaml", "requests"}
-    for name in (
+    if sys.platform == "win32":
+        core_pkgs.add("psutil")
+    checked_pkgs = (
+        *(("psutil",) if sys.platform == "win32" else ()),
         "filelock", "pandas", "numpy", "matplotlib", "yaml", "requests",
         "scanpy", "anndata", "pydeseq2", "decoupler", "squidpy",
         "harmonypy", "scvi", "liana", "celltypist", "cell2location",
-    ):
+        "infercnvpy", "banksy", "rdkit", "commot",
+    )
+    for name in checked_pkgs:
         present = importlib.util.find_spec(name) is not None
-        dist = {"yaml": "pyyaml", "scvi": "scvi-tools"}.get(name, name)
+        dist = {"yaml": "pyyaml", "scvi": "scvi-tools", "banksy": "pybanksy"}.get(name, name)
+        fix_cmd = (
+            'python -m pip install -c environments/compat-py312.txt -e ".[compat]"'
+            if name == "commot"
+            else f"python -m pip install {dist}"
+        )
         item(
             name,
             present,
             "installed" if present else "missing",
-            f"python -m pip install {dist}",
+            fix_cmd,
             "FAIL" if name in core_pkgs else "WARN",
         )
 

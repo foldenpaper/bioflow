@@ -1,0 +1,325 @@
+{
+  "schema_version": 1,
+  "splits": {
+    "tests/test_wechat_batch2.py::test_batch2_project_outputs_written": [
+      "tests/test_wechat_batch2.py::test_batch2_commot_project_outputs_written",
+      "tests/test_wechat_batch2.py::test_batch2_admet_project_outputs_written"
+    ]
+  },
+  "profiles": {
+    "runtime": {
+      "description": "Fast Python-only integrity, plan/execution/review, checkpoint, doctor, and CI audit checks (no R stack required).",
+      "baseline_file": "environments/ci-baselines/runtime.json",
+      "requires_r_stack": false,
+      "forbid_unexplained_deletions": false,
+      "required_imports": [
+        "bioflow",
+        "anndata",
+        "scipy",
+        "pandas",
+        "numpy",
+        "matplotlib",
+        "yaml",
+        "requests",
+        "filelock",
+        "pytest"
+      ]
+    },
+    "full": {
+      "description": "Mainline full Python (NumPy 2.x) + R/Bioconductor 3.22 + official package verification suite.",
+      "baseline_file": "environments/ci-baselines/full.json",
+      "requires_r_stack": true,
+      "forbid_unexplained_deletions": true,
+      "required_imports": [
+        "bioflow",
+        "anndata",
+        "scanpy",
+        "scipy",
+        "pandas",
+        "numpy",
+        "matplotlib",
+        "yaml",
+        "requests",
+        "filelock",
+        "pydeseq2",
+        "decoupler",
+        "statsmodels",
+        "sklearn",
+        "h5py",
+        "pyarrow",
+        "docx",
+        "openpyxl",
+        "banksy",
+        "infercnvpy",
+        "rdkit"
+      ]
+    },
+    "compat": {
+      "description": "Isolated legacy NumPy 1.26.x optional package compatibility check (commot 0.0.3 + rdkit).",
+      "baseline_file": "environments/ci-baselines/compat.json",
+      "requires_r_stack": false,
+      "forbid_unexplained_deletions": false,
+      "required_imports": [
+        "bioflow",
+        "anndata",
+        "scipy",
+        "statsmodels",
+        "sklearn",
+        "commot",
+        "rdkit"
+      ]
+    }
+  },
+  "required_node_owners": {
+    "tests/test_runtime_integrity.py::test_unknown_method_is_detected_before_execution": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_runtime_integrity.py::test_unreadable_gate_prevents_success": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_runtime_integrity.py::test_swapping_values_between_ids_is_not_reproducible": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_runtime_integrity.py::test_resume_rejects_stale_shared_snapshot": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_runtime_integrity.py::test_r_source_is_part_of_card_version": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_runtime_integrity.py::test_challenger_includes_the_r_source_and_spec": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_runtime_integrity.py::test_release_preserves_later_dependencies": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_runtime_integrity.py::test_managed_table_records_step_without_global_scan": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_runtime_integrity.py::test_corrupt_snapshot_is_a_cache_miss": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_runtime_integrity.py::test_concurrent_decisions_keep_all_updates": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_runtime_integrity.py::test_r_dataframe_round_trip_preserves_text_ids": [
+      "full"
+    ],
+    "tests/test_execution.py::test_audit_requires_distinct_calls_and_reports_drift": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_execution.py::test_preview_is_read_only_and_matches_actual_run": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_execution.py::test_review_keeps_other_datasets_after_partial_rerun": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_review.py::test_clean_project_passes_and_writes_latest": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_review.py::test_one_broken_check_does_not_hide_others": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_checkpoints.py::test_resume_after_annotation_failure_and_orphan_prune": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_checkpoints.py::test_share_false_isolates_checkpoints_between_subtopics": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_checkpoints.py::test_spatial_signatures_and_directory_input_invalidation": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_checkpoints.py::test_step_telemetry_and_idempotent_import": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_doctor.py::test_conflicts_and_broken_plan": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_doctor.py::test_subtopic_and_fresh_project_pass_file_checks": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_doctor.py::test_doctor_flags_an_approved_plan_without_datasets": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_doctor.py::test_json_schema": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_bench.py::test_public_cache_integrity": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_dependency_isolation.py::test_batch2_module_has_no_top_level_skip": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_dependency_isolation.py::test_require_optional_skips_with_exact_missing_name": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_dependency_isolation.py::test_installed_package_import_failure_is_not_masked_as_skip": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_dependency_isolation.py::test_card_runtime_failure_is_not_masked_as_skip": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_dependency_isolation.py::test_preflight_imports_reports_missing_and_broken_packages": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_r_manifest_declares_single_pinned_estimate_and_all_profiles": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_cache_key_changes_on_manifest_script_runtime_os_or_arch": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_verify_profile_fails_and_names_missing_required_r_package": [
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_git_receipt_helpers_and_digest_tamper_detection": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_verify_profile_mocked_git_provenance_and_shadow_library": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_install_git_pkg_mocked_cache_hit_and_invalidation": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_real_r_git_install_receipt_verify_and_relocated_cache": [
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_real_r_git_rejects_wrong_repo_and_wrong_commit_and_reinstalls": [
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_real_r_git_rejects_missing_git_metadata_and_stats_counterexample": [
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_real_r_git_repairs_missing_corrupt_receipt_and_tampered_package": [
+      "full"
+    ],
+    "tests/test_ci_r_env.py::test_real_r_git_detects_shadow_library": [
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_audit_passes_when_required_nodes_execute": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_audit_fails_on_deleted_or_skipped_required_node": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_audit_fails_on_unexplained_baseline_deletion_even_with_higher_pass_count": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_summarize_method_cards_excludes_unexecuted_partial_known_and_failed_from_passed": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_summarize_method_cards_strict_and_reference_ci_payload_counts": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_runtime_profile_scoped_baseline_has_zero_deletions_and_reproduces_old_full_mismatch": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_compat_profile_scoped_baseline_has_zero_deletions": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_optional_test_newly_skipped_records_reason_and_passes": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_previously_skipped_test_restored_to_passed_records_reason_and_status": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_deleted_uncollected_or_failed_previously_skipped_test_is_not_restored": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_required_node_deleted_skipped_and_missing_import_exit_one": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_missing_baseline_marks_not_compared_while_required_checks_still_run": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_empty_and_unchanged_baselines_report_zero_diff_and_never_overwrite": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_full_profile_forbids_unexplained_deletion_and_missing_split_target": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_ci_audit.py::test_cli_baseline_file_and_baseline_skips_override_precedence": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_wechat_batch2.py::test_batch2_cards_validate": [
+      "full",
+      "compat"
+    ],
+    "tests/test_wechat_batch2.py::test_cnv_malignancy_inference": [
+      "full"
+    ],
+    "tests/test_wechat_batch2.py::test_admet_pains_filter": [
+      "full",
+      "compat"
+    ],
+    "tests/test_wechat_batch2.py::test_batch2_admet_project_outputs_written": [
+      "full",
+      "compat"
+    ],
+    "tests/test_wechat_batch2.py::test_spatial_ccc_commot": [
+      "compat"
+    ],
+    "tests/test_wechat_batch2.py::test_batch2_commot_project_outputs_written": [
+      "compat"
+    ],
+    "tests/test_optimizations_v048.py::test_banksy_spatial_domains_niche_and_section_isolation": [
+      "full"
+    ],
+    "tests/test_verify_official.py::test_declared_cards_pass_static_gate": [
+      "full"
+    ],
+    "tests/test_verify_official.py::test_r_trace_records_official_calls": [
+      "full"
+    ],
+    "tests/test_bulk_official.py::test_pydeseq2_matches_r_deseq2": [
+      "full"
+    ]
+  }
+}
