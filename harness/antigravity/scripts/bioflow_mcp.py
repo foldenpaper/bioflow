@@ -14,20 +14,13 @@ import subprocess
 import sys
 import time
 
-def _default_bioflow_dir():
-    """`bioflow install-agent` 把装它的 BioFlow 仓库路径写进插件根目录的 bioflow_dir.txt。"""
-    f = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bioflow_dir.txt")
-    try:
-        with open(f, encoding="utf-8") as fh:
-            return fh.read().strip() or "~/code/bioflow"
-    except OSError:
-        return "~/code/bioflow"
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import platform_util as pu  # noqa: E402
 
-
-BIOFLOW_DIR = os.path.expanduser(os.environ.get("BIOFLOW_DIR") or _default_bioflow_dir())
+BIOFLOW_DIR = pu.resolve_bioflow_dir()
 MAX_CHARS = 20000   # 输出太长就截断，免得塞满上下文
 TIMEOUT = 180       # 秒
-HERE = os.path.dirname(os.path.abspath(__file__))
 NOTEBOOK_PORT = int(os.environ.get("BIOFLOW_NOTEBOOK_PORT", "8765"))
 
 # ---- 插件视图（MCP App）：桌面端对话旁边的侧栏「BioFlow 驾驶舱」----
@@ -61,15 +54,8 @@ VIEW_TOOLS = {
 
 # 文件查看器（file 入口）：在桌面端点开文件时由宿主调用，模型不用调。
 # 宿主只给一个不透露路径的 antigravity-file:// 地址；视图自己读出文件内容，再用 locate_file 找到项目里对应的文件。
-# 这三个不加 visibility ["app"]：Antigravity 是否照样从 file 入口调用还没验证过，所以只把说明写到最短。
+# 这两个不加 visibility ["app"]：Antigravity 是否照样从 file 入口调用还没验证过，所以只把说明写到最短。
 VIEW_TOOLS.update({
-    "figure_view": {
-        "description": "（宿主点开 .png 时用）",
-        "params": {}, "required": [],
-        "_meta": {"ui": {"resourceUri": FILE_URI},
-                  "com.google.antigravity/ui": {"entrypoints": [
-                      {"type": "file", "title": "BioFlow 图审查", "extensions": [".png"]}]}},
-    },
     "yaml_view": {
         "description": "（宿主点开 .yaml 时用）",
         "params": {}, "required": [],
@@ -179,8 +165,7 @@ OLD_TOOLS = {
 }
 
 def python_bin():
-    venv = os.path.join(BIOFLOW_DIR, ".venv", "bin", "python")
-    return venv if os.path.exists(venv) else sys.executable
+    return pu.python_bin(BIOFLOW_DIR)
 
 
 def run_bioflow(argv, stdin=None, ok_exit=(0,)):
@@ -188,7 +173,8 @@ def run_bioflow(argv, stdin=None, ok_exit=(0,)):
         return f"找不到 BioFlow 仓库：{BIOFLOW_DIR}（设置环境变量 BIOFLOW_DIR）", True
     try:
         out = subprocess.run([python_bin(), "-m", "bioflow"] + argv, cwd=BIOFLOW_DIR, input=stdin,
-                             capture_output=True, text=True, timeout=TIMEOUT)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=TIMEOUT, env=pu.utf8_env(), **pu.no_window_kwargs())
     except subprocess.TimeoutExpired:
         return f"超时（{TIMEOUT} 秒）：bioflow {' '.join(argv)}", True
     text = (out.stdout or "") + (("\n[stderr]\n" + out.stderr) if out.stderr.strip() else "")
@@ -201,7 +187,7 @@ def read_files(rel_paths):
     parts, found = [], False
     for rel in rel_paths:
         path = os.path.realpath(os.path.join(BIOFLOW_DIR, rel))
-        if not path.startswith(os.path.realpath(BIOFLOW_DIR) + os.sep):
+        if not pu.under(path, BIOFLOW_DIR):
             return f"不允许读仓库外的文件：{rel}", True
         if os.path.exists(path):
             found = True
@@ -217,10 +203,11 @@ def notebook_data():
     """跑 scripts/notebook_data.py（用 BioFlow 的 Python），返回 (数据, 错误)。"""
     if not os.path.isdir(BIOFLOW_DIR):
         return None, f"找不到 BioFlow 仓库：{BIOFLOW_DIR}（设置环境变量 BIOFLOW_DIR）"
-    env = dict(os.environ, PYTHONPATH=BIOFLOW_DIR + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    env = pu.utf8_env({"PYTHONPATH": BIOFLOW_DIR + os.pathsep + os.environ.get("PYTHONPATH", "")})
     try:
         out = subprocess.run([python_bin(), os.path.join(HERE, "notebook_data.py")], cwd=BIOFLOW_DIR,
-                             capture_output=True, text=True, timeout=120, env=env)
+                             capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=120, env=env, **pu.no_window_kwargs())
     except subprocess.TimeoutExpired:
         return None, "读取笔记本超时（120 秒）：Google Drive 可能还在同步"
     if out.returncode != 0:
@@ -261,17 +248,18 @@ def open_notebook(project=None):
     if not notebook_up(NOTEBOOK_PORT):
         if not os.path.isdir(BIOFLOW_DIR):
             return {"ok": False, "url": url, "error": f"找不到 BioFlow 仓库：{BIOFLOW_DIR}"}
-        log_dir = os.path.expanduser("~/.gemini/bioflow")
+        log_dir = pu.agent_home()
         os.makedirs(log_dir, exist_ok=True)
         log = open(os.path.join(log_dir, "notebook.log"), "a", encoding="utf-8")
         subprocess.Popen([python_bin(), "-m", "bioflow", "notebook", "--no-open", "--port", str(NOTEBOOK_PORT)],
-                         cwd=BIOFLOW_DIR, stdout=log, stderr=log, stdin=subprocess.DEVNULL, start_new_session=True)
+                         cwd=BIOFLOW_DIR, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
+                         env=pu.utf8_env(), **pu.detached_popen_kwargs())
         for _ in range(40):
             if notebook_up(NOTEBOOK_PORT):
                 break
             time.sleep(0.25)
         else:
-            return {"ok": False, "url": url, "error": "笔记本服务没启动起来，看 ~/.gemini/bioflow/notebook.log"}
+            return {"ok": False, "url": url, "error": f"笔记本服务没启动起来，看 {os.path.join(log_dir, 'notebook.log')}"}
         return {"ok": True, "url": url, "started": True}
     return {"ok": True, "url": url, "started": False}
 
@@ -280,7 +268,8 @@ def locate_file(args):
     try:
         out = subprocess.run([python_bin(), os.path.join(HERE, "file_data.py"), str(args.get("name", "")),
                               str(int(args.get("size") or 0)), args.get("head") or "", args.get("tail") or ""],
-                             cwd=BIOFLOW_DIR, capture_output=True, text=True, timeout=60)
+                             cwd=BIOFLOW_DIR, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=60, env=pu.utf8_env(), **pu.no_window_kwargs())
     except subprocess.TimeoutExpired:
         return {"found": False, "error": "在项目目录里找文件超时（60 秒）：Google Drive 可能还在同步"}
     if out.returncode != 0:
@@ -297,7 +286,8 @@ def origin_data(args):
         return {"ok": False, "error": "要先找到文件的完整路径"}
     try:
         out = subprocess.run([python_bin(), os.path.join(HERE, "origin_data.py"), path],
-                             cwd=BIOFLOW_DIR, capture_output=True, text=True, timeout=90)
+                             cwd=BIOFLOW_DIR, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=90, env=pu.utf8_env(), **pu.no_window_kwargs())
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "读出处超时（90 秒）：Google Drive 可能还在同步"}
     if out.returncode != 0:
@@ -329,7 +319,7 @@ def call_view_tool(name, args):
             r = {"ok": False, "error": str(e)}
         return {"content": [{"type": "text", "text": "已交给 agent" if r["ok"] else r["error"]}],
                 "structuredContent": r, "isError": False}
-    if name in ("figure_view", "yaml_view", "table_view"):
+    if name in ("yaml_view", "table_view"):
         f = args.get("file") or {}
         return {"content": [{"type": "text", "text": f"打开 {f.get('name', '文件')}"}],
                 "structuredContent": {"file": f}, "isError": False}
@@ -416,6 +406,7 @@ def handle(msg):
 
 
 def main():
+    pu.ensure_utf8_stdio()
     for line in sys.stdin:
         line = line.strip()
         if not line:

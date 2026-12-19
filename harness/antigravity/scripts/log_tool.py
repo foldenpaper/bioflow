@@ -10,6 +10,9 @@ import os
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import platform_util as pu  # noqa: E402
+
 # 插件装好后所在目录是只读的，所以日志写到 ~/.gemini/bioflow/ 下（可用 BIOFLOW_AGENT_LOG 改）
 LOG = os.path.expanduser(os.environ.get("BIOFLOW_AGENT_LOG", "~/.gemini/bioflow/tool_log.jsonl"))
 
@@ -65,6 +68,7 @@ def log_line(event, phase="end"):
 
 
 def main():
+    pu.ensure_utf8_stdio()
     try:
         log_line(json.load(sys.stdin), "end")
     except Exception:

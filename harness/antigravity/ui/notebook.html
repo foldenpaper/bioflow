@@ -338,14 +338,18 @@ function fillProj(){
 function render(){
   $("#home").classList.toggle("on", home);
   $("#sub").textContent = D ? `${D.topics.length} 个课题 · ${D.generated || ""}` : (lastErr ? "读取失败" : "连接中…");
-  if (!D){ $("#app").innerHTML = lastErr ? `<div class="note bad">${esc(lastErr)}</div><div class="empty">检查 BioFlow 仓库在 ~/code/bioflow（或设 BIOFLOW_DIR），再点「刷新」。</div>` : `<div class="empty">正在读取 BioFlow 项目…</div>`; return; }
+  if (!D){ $("#app").innerHTML = lastErr ? `<div class="note bad">${esc(lastErr)}</div><div class="empty">检查 BioFlow 仓库路径（如 ~/code/bioflow 或 ~/.gemini/antigravity/scratch/bioflow，或设 BIOFLOW_DIR），再点「刷新」。</div>` : `<div class="empty">正在读取 BioFlow 项目…</div>`; return; }
   picker(); fillProj();
   const t = T();
   $("#app").innerHTML = (lastErr ? `<div class="note bad">${esc(lastErr)}</div>` : "") + (home || !t ? homePage() : page(t));
 }
 
+function toFileUri(path){
+  const norm = String(path || "").replace(/\\/g, "/");
+  return "file://" + (/^[A-Za-z]:\//.test(norm) ? "/" : "") + encodeURI(norm);
+}
 async function openFile(path){
-  try{ await rpc("com.google.antigravity/toggle-aux-pane", {tabType: "fileView", uri: "file://" + encodeURI(path)}); }
+  try{ await rpc("com.google.antigravity/toggle-aux-pane", {tabType: "fileView", uri: toFileUri(path)}); }
   catch(e){ toast(e.code === -32601 ? "这个版本的 Antigravity 不支持从侧栏打开文件，请在文件树里点开" : e.message); }
 }
 async function openFull(){

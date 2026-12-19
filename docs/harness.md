@@ -13,9 +13,8 @@ cd ~/code/bioflow && git pull
 .venv/bin/python -m bioflow install-agent --uninstall
 ```
 
-装完完全退出 Antigravity（Cmd+Q）再打开。桌面 App、IDE 和 `agy` 命令行都从 `~/.gemini/config/plugins/bioflow/`
-读，装一次都能用。插件的运行记录（工具日志、对话状态、投递箱）在 `~/.gemini/bioflow/`；以前 my-harness 留下的
-`~/.gemini/my-harness/` 会在第一次安装时搬过来。
+装完完全退出 Antigravity（macOS `Cmd+Q`；Windows 在系统托盘右键完全退出）再打开。桌面 App、IDE 和 `agy` 命令行都从 `~/.gemini/config/plugins/bioflow/`（Windows 下会自动生成 `.venv\Scripts\python.exe -X utf8` 配置）读，装一次都能用。插件的运行记录（工具日志、对话状态、投递箱）在 `~/.gemini/bioflow/`；以前 my-harness 留下的
+`~/.gemini/my-harness/` 会在第一次安装时搬过来（Windows 若被运行中的旧后台助手占用，会先复制并提示重启后删除旧目录）。
 
 其他会说 MCP 的 harness（Claude Code、Codex …）可以直接用 `python -m bioflow mcp` 当 stdio MCP 服务。
 
@@ -56,6 +55,7 @@ my-harness 时期的迭代记录：[harness/roadmap_my_harness.md](harness/roadm
 ## 改插件时
 
 - 插件源码只在 `harness/antigravity/`；技能只改 `skills/*.md`（插件里的 `skills/` 是安装时生成的副本，不进 git）。
+- 全局生信绘图规范插件（`bioinfo-conventions` 及 `bioinfo-plot-atlas` 按需图谱技能）同步归档在 `harness/bioinfo-conventions/`，便于跨 Mac / Windows 同步。
 - 新加 MCP 工具时，同时把名字加进 `bioflow/agent_install.py` 的 `READ_TOOLS` 或 `WRITE_TOOLS`（`tests/test_agent_install.py` 会检查）。
 - 测试：`python -m pytest -q tests/harness tests/test_agent_install.py`；在浏览器里预览视图：`python3 tests/harness/view_host.py`。
 - 改完在 Mac 上重新 `install-agent`，并重开 Antigravity。

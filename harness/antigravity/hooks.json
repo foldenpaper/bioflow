@@ -18,7 +18,7 @@
     "enabled": true,
     "PreToolUse": [
       {
-        "matcher": "run_command|write_file|edit_file",
+        "matcher": "run_command|write_file|edit_file|mcp_agy-fast_fast_apply_edits",
         "hooks": [{"type": "command", "command": "python3 ./scripts/bioflow_hooks.py pre-tool", "timeout": 5}]
       }
     ]

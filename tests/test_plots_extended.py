@@ -60,6 +60,24 @@ def _data(kind: str) -> pd.DataFrame:
             "Hmox1": np.linspace(0.2, 2.8, 12),
             "Cyp7a1": np.linspace(2.4, 0.3, 12),
         })
+    if kind == "branched_fate_heatmap":
+        xs = np.linspace(-1.0, 1.0, 40)
+        pre = np.exp(-(xs**2) / 0.12) * 3.2 - 1.0
+        left = np.exp(-((xs + 0.85) ** 2) / 0.14) * 3.2 - 1.0
+        right = np.exp(-((xs - 0.85) ** 2) / 0.14) * 3.2 - 1.0
+        genes = [
+            "Cd177", "Mmp9", "Mmp8", "Ngp", "Camp", "Ltf",
+            "Cxcl2", "Ccl3", "Ninj1", "Hilpda", "Il1rn", "Nfkbia",
+            "Isg15", "Rsad2", "Ifit1", "Cxcl10", "Stat1", "Oasl1",
+        ]
+        rows = np.vstack([
+            *(pre + 0.05 * i for i in range(6)),
+            *(left + 0.05 * i for i in range(6)),
+            *(right + 0.05 * i for i in range(6)),
+        ])
+        df = pd.DataFrame(rows, index=pd.Index(genes, name="gene"), columns=[f"pt_{i:02d}" for i in range(40)])
+        df.insert(0, "cluster", ["Pre-branch"] * 6 + ["IS-II fate"] * 6 + ["IFN fate"] * 6)
+        return df
     if kind == "upset":
         return pd.DataFrame({
             "gene": ["G1", "G2", "G2", "G3", "G4", "G4", "G4"],
@@ -94,6 +112,7 @@ def _data(kind: str) -> pd.DataFrame:
         "forest",
         "ccc_bubble",
         "trajectory",
+        "branched_fate_heatmap",
         "upset",
         "quadrant",
         "ma_plot",
@@ -104,6 +123,13 @@ def test_extended_plots_pass_strict_8pt_arial_checks(tmp_path, style, kind):
     proj = init_project(f"plot_{kind}_{style}", tmp_path)
     figures.save_plot_data(_data(kind), proj, kind)
     kwargs = {"genes": ("Hmox1", "Cyp7a1")} if kind == "trajectory" else {}
+    if kind == "branched_fate_heatmap":
+        kwargs = {
+            "left_label": "IS-II fate",
+            "pre_label": "Pre-branch",
+            "right_label": "IFN fate",
+            "mark_genes": ("Cd177", "Mmp9", "Cxcl2", "Isg15"),
+        }
     if kind == "qc_violin":
         kwargs["metrics"] = ("total_counts", "n_genes", "pct_mt")
         kwargs["thresholds"] = {"pct_mt": 5.0}

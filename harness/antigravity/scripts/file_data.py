@@ -9,9 +9,10 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import platform_util as pu  # noqa: E402
+
 sys.path.insert(0, os.getcwd())   # 在 BioFlow 仓库里运行：没 pip 安装时也能 import bioflow
-import os
-import sys
 from pathlib import Path
 
 import yaml
@@ -99,6 +100,7 @@ def decisions(p: Path):
 
 
 def main():
+    pu.ensure_utf8_stdio()
     name, size = sys.argv[1], int(sys.argv[2])
     head, tail = base64.b64decode(sys.argv[3]), base64.b64decode(sys.argv[4] or "")
     base = default_base()
@@ -107,7 +109,7 @@ def main():
         json.dump({"found": False, "base": str(base)}, sys.stdout, ensure_ascii=False)
         return
     p = hits[0]
-    out = {"found": True, "base": str(base), "path": str(p), "rel": str(p.relative_to(base)),
+    out = {"found": True, "base": str(base), "path": str(p), "rel": p.relative_to(base).as_posix(),
            "project": project_id(base, p), "matches": len(hits)}
     try:
         if p.suffix.lower() == ".png":

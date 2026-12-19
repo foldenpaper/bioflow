@@ -6,8 +6,10 @@ import json
 import os
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import platform_util as pu  # noqa: E402
+
 sys.path.insert(0, os.getcwd())   # 在 BioFlow 仓库里运行：没 pip 安装时也能 import bioflow
-import sys
 
 from bioflow import notebook as nb
 from bioflow.project import ROOT, default_base, resolve_topic
@@ -79,6 +81,7 @@ def slim(p):
 
 
 def main():
+    pu.ensure_utf8_stdio()
     base = default_base()
     snap = nb.snapshot(base)
     out = {

@@ -10,7 +10,9 @@ SERVER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "h
 
 def session(*msgs):
     lines = "".join(json.dumps({"jsonrpc": "2.0", "id": i + 1, **m}) + "\n" for i, m in enumerate(msgs))
-    out = subprocess.run([sys.executable, SERVER], input=lines, capture_output=True, text=True, timeout=180)
+    env = {**os.environ, "PYTHONUTF8": "1"}
+    out = subprocess.run([sys.executable, SERVER], input=lines, capture_output=True, text=True,
+                         encoding="utf-8", errors="replace", timeout=180, env=env)
     return [json.loads(x) for x in out.stdout.splitlines()]
 
 
@@ -26,9 +28,9 @@ def test_view_is_declared():
     assert by["notebook_data"]["_meta"]["ui"]["visibility"] == ["app"]
     assert by["open_notebook"]["_meta"]["ui"]["visibility"] == ["app"]
     assert "_meta" not in by["status"]                       # 原来的工具不变
-    fv = {n: by[n]["_meta"]["com.google.antigravity/ui"]["entrypoints"][0] for n in ("figure_view", "yaml_view")}
-    assert fv["figure_view"]["type"] == "file" and fv["figure_view"]["extensions"] == [".png"]
-    assert fv["yaml_view"]["extensions"] == [".yaml", ".yml"]
+    assert "figure_view" not in by
+    yv = by["yaml_view"]["_meta"]["com.google.antigravity/ui"]["entrypoints"][0]
+    assert yv["type"] == "file" and yv["extensions"] == [".yaml", ".yml"]
     assert by["table_view"]["_meta"]["com.google.antigravity/ui"]["entrypoints"][0]["extensions"] == [".csv", ".tsv"]
     assert by["origin_data"]["_meta"]["ui"]["visibility"] == ["app"]
     assert by["locate_file"]["_meta"]["ui"]["visibility"] == ["app"]
@@ -65,15 +67,15 @@ def test_locate_file_finds_figure_and_check(tmp_path):
     (fig / "Figure01.check.json").write_text(json.dumps({"ok": False, "issues": ["font too small"]}))
     args = {"name": "Figure01.png", "size": len(data), "head": base64.b64encode(data[:4096]).decode(),
             "tail": base64.b64encode(data[-4096:]).decode()}
-    env = {**os.environ, "BIOFLOW_PROJECTS": str(tmp_path)}
+    env = {**os.environ, "BIOFLOW_PROJECTS": str(tmp_path), "PYTHONUTF8": "1"}
     msg = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "locate_file", "arguments": args}})
-    out = subprocess.run([sys.executable, SERVER], input=msg + "\n", capture_output=True, text=True, timeout=120, env=env)
+    out = subprocess.run([sys.executable, SERVER], input=msg + "\n", capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
     r = json.loads(out.stdout)["result"]["structuredContent"]
     assert r["found"] and r["project"] == "demo" and r["kind"] == "figure"
     assert r["check"]["issues"] == ["font too small"]
     args["size"] += 1                                         # 大小对不上就认不出
     msg = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "locate_file", "arguments": args}})
-    out = subprocess.run([sys.executable, SERVER], input=msg + "\n", capture_output=True, text=True, timeout=120, env=env)
+    out = subprocess.run([sys.executable, SERVER], input=msg + "\n", capture_output=True, text=True, encoding="utf-8", timeout=120, env=env)
     assert not json.loads(out.stdout)["result"]["structuredContent"]["found"]
 
 
@@ -122,7 +124,7 @@ def test_handoff_uses_agentapi(tmp_path):
         return json.loads(out.stdout)["result"]["structuredContent"]
 
     assert call("current")["how"] == "new"                    # 没有 BioFlow 对话：新开
-    (sess / "conv1.json").write_text("{}")
+    (sess / "conv1.json").write_text("{}", encoding="utf-8")
     r = call("current")
     assert r["ok"] and r["how"] == "current" and r["conversation_id"] == "conv1"
     (sess / "conv1.json").rename(sess / "gone.json")

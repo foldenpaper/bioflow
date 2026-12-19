@@ -11,6 +11,7 @@ import time
 from datetime import datetime
 
 import handoff_core
+import platform_util as pu
 
 STATE = handoff_core.STATE
 CURSOR = os.path.join(STATE, "colab_watch.json")
@@ -20,23 +21,29 @@ EVERY = 30
 
 def bases():
     """项目根目录：钩子给每个 BioFlow 对话存的 base，加上环境变量 BIOFLOW_PROJECTS。"""
-    out = []
-    env = os.environ.get("BIOFLOW_PROJECTS")
-    if env:
-        out.append(os.path.expanduser(env))
+    out, seen = [], set()
+
+    def add(b):
+        if not b:
+            return
+        eb = os.path.expanduser(str(b))
+        key = pu.norm_path(eb)
+        if key and key not in seen and os.path.isdir(eb):
+            seen.add(key)
+            out.append(eb)
+
+    add(os.environ.get("BIOFLOW_PROJECTS"))
     try:
         for f in os.listdir(handoff_core.SESSIONS):
             if f.endswith(".json"):
                 try:
                     with open(os.path.join(handoff_core.SESSIONS, f), encoding="utf-8") as fh:
-                        b = (json.load(fh) or {}).get("base")
+                        add((json.load(fh) or {}).get("base"))
                 except (OSError, ValueError):
                     continue
-                if b and b not in out:
-                    out.append(b)
     except OSError:
         pass
-    return [b for b in out if os.path.isdir(b)]
+    return out
 
 
 def _load_cursor():
