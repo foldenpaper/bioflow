@@ -97,7 +97,14 @@ def reconcile(drive, baidu, previous, apply=False, limit=None):
     state = dict(previous)
     actions = {}
     budget = limit
-    for key in sorted(set(google) | set(pan) | set(previous)):
+    keys = set(google) | set(pan) | set(previous)
+    # In a limited batch, handle new and changed items before rechecking opaque versions.
+    def order(key):
+        prior = previous.get(key)
+        seen = bool(prior and prior["drive"] == google.get(key) and prior["baidu"] == pan.get(key))
+        return seen, key
+
+    for key in sorted(keys, key=order):
         relative(key)
         g, b, old = google.get(key), pan.get(key), previous.get(key)
         baseline = getattr(baidu, "archive", {}).get(key)

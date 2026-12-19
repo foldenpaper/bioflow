@@ -33,11 +33,12 @@ def fold(value):
 def catalog(base, query=""):
     """Match project names, sub-topic slugs, titles, aliases and dataset IDs without fetching data."""
     result = []
+    query = query.strip().replace("/topics/", "/")
     tokens = [fold(s) for s in query.split() if fold(s)]
     for path in notebook.all_topics(base):
         tid = topic_id(path)
         meta = read_meta(path)
-        aliases = meta.get("aliases", [])
+        aliases = meta.get("aliases") or []
         if isinstance(aliases, str):
             aliases = [aliases]
         fields = [tid, meta.get("topic") or "", *aliases]
@@ -213,6 +214,10 @@ def sync_one(base, program, session, apply, limit=None):
     root = state_dir(base)
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     with FileLock(str(root/"bridge.lock"), timeout=0), project_lock(base, program):
+        if apply:
+            # A Ctrl-C, CLI disconnect or VM loss must leave a retryable ticket even
+            # when this was an explicit first scan, not an already queued project.
+            change_queue(base, program, "incomplete")
         queued = summary(base)["pending"].get(program)
         state = root/(program + ".state.json")
         task = dict(program=program, apply=apply, root=drive_sync.drive_root(), remote="gdrive",
@@ -234,7 +239,7 @@ def sync_one(base, program, session, apply, limit=None):
             elif queued:
                 change_queue(base, program, "", clear=queued)
         print(json.dumps(report, ensure_ascii=False), root/(program+".report.json"), flush=True)
-        return 2 if blockers else 0
+        return 2 if blockers else 3 if counts["deferred"] else 0
 
 
 def main(argv):

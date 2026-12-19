@@ -23,7 +23,7 @@ RETURN = {"progress.md", "datasets.yaml", "decisions.yaml", "project.json", "tod
 def check():
     print(json.dumps({"home": str(Path.home()), "python": sys.version.split()[0],
                       "bdpan": shutil.which("bdpan"), "aria2c": shutil.which("aria2c"),
-                      "BaiduPCS-Go": shutil.which("BaiduPCS-Go"), "login": LOGIN.is_file(),
+                      "BaiduPCS-Go": shutil.which("BaiduPCS-Go"), "login_helper": LOGIN.is_file(),
                       "analysis_packages": {pkg: importlib.util.find_spec(pkg) is not None
                                             for pkg in ("pandas", "yaml", "bioflow")},
                       "free_bytes": shutil.disk_usage(ROOT).free}, ensure_ascii=False))

@@ -399,7 +399,7 @@ def _run_script(exe, base, session, script, env, project, log, timeout, mode, pu
         try:
             if mode != "none":
                 synced = ds.stage_out(session, base, project, mode, remote, log)
-                if project and mode == "rclone" and remote == "gdrive":
+                if project and rc == 0 and mode == "rclone" and remote == "gdrive":
                     from . import cloud
                     cloud.enqueue(base, project, "gdrive")
                 print("note sync:", ", ".join(synced) or "nothing", flush=True)

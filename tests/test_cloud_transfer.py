@@ -250,7 +250,7 @@ def test_queue_dry_run_and_concurrent_events(tmp_path, monkeypatch):
     cloud.sync_one(tmp_path, "study", "sync", False)
     assert "study" in cloud.summary(tmp_path)["pending"]
     cloud.sync_one(tmp_path, "study", "raced", True)
-    assert cloud.summary(tmp_path)["pending"]["study"]["origins"] == ["baidu", "gdrive"]
+    assert set(cloud.summary(tmp_path)["pending"]["study"]["origins"]) >= {"baidu", "gdrive"}
     cloud.sync_one(tmp_path, "study", "sync", True)
     assert not cloud.summary(tmp_path)["pending"]
 
@@ -341,3 +341,31 @@ def test_baidu_live_over_snapshot_and_verified_empty(tmp_path, monkeypatch):
     m[stores.ARCHIVE] = {}
     with pytest.raises(RuntimeError, match="账号"):
         b.scan()
+
+
+def test_interrupted_first_apply_stays_queued(tmp_path, monkeypatch):
+    monkeypatch.setenv("BIOFLOW_SYNC_STATE", str(tmp_path/"state"))
+    monkeypatch.setenv("BIOFLOW_BACKUP_CSV", str(tmp_path/"absent"))
+    def interrupted(*a):
+        raise KeyboardInterrupt()
+    monkeypatch.setattr(cloud, "bridge_job", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        cloud.sync_one(tmp_path, "first", "sync", True)
+    assert cloud.summary(tmp_path)["pending"]["first"]["origins"] == ["incomplete"]
+    assert not (cloud.state_dir(tmp_path)/"first.state.json").exists()
+
+
+def test_ssh_auth_stays_in_selected_session(monkeypatch, capsys):
+    import sys
+    calls = []
+    monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
+    def login(cmd):
+        calls.append(cmd)
+        data = ({"auth_url": "https://pan.baidu.com/authorize"} if len(calls) == 1
+                else {"status": "authenticated", "token": "never print me"})
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({"data": data}))
+    monkeypatch.setattr(ssh_worker, "invoke", login)
+    ssh_worker.authorize()
+    assert "--confirmed" in calls[0] and "--confirmed" not in calls[1]
+    out = capsys.readouterr().out
+    assert "pan.baidu.com" in out and "never print me" not in out
