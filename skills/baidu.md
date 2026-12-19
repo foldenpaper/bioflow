@@ -3,7 +3,10 @@ name: bioflow-baidu-sync
 description: Pull files from Baidu Netdisk to Google Drive through a Colab CPU runtime with zero local bandwidth or disk usage (`python -m bioflow baidu ...`).
 ---
 
-# 百度网盘 → Google Drive 云端直拉（0 本地流量）
+# 百度网盘 → Google Drive 云端直拉（旧版单向导入）
+
+课题传到 SSH、从服务器回传或双盘同步请按 [cloud.md](cloud.md) 操作。下面的旧版导入会创建和释放运行时，
+不能用于现有命名会话或双向同步。新流程使用官方 bdpan 网页授权，无需 Cookie。
 
 通过 **Colab CPU 实例**作为云端中转（`BaiduPCS-Go v4.0.2` 从百度网盘拉取分批暂存 → `rclone` 写入 Google Drive → 立刻清理临时文件），本机只发送控制指令，大文件完全不走本地宽带和硬盘。
 

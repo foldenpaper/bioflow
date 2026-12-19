@@ -32,13 +32,13 @@ re-reading BioFlow internals or whole clinical tables.
 | --- | --- | --- |
 | `status` | snapshot; the user's notebook edits; notebook files | `status [project]`, `status edits <project>`, `status note todo\|step\|log\|sync …` |
 | `plan` | intake, dataset profiles, plan.yaml, method cards | `plan intake`, `plan profile <GSE>`, `plan <project> --gse …`, `plan check <project>`, `plan cards`, `plan method …`, `plan topic …` |
-| `run` | run an approved plan | `run <project> --report`, `run adhoc …`, `run synthesize …` |
+| `run` | run an approved plan or use the SSH workspace | `run <project> --report`, `run ssh --find "keywords"`, `run adhoc …`, `run synthesize …` |
 | `decide` | decisions waiting for the user | `decide <project>`, `decide <project> --resolve KEY OPTION` |
 | `review` | **the one definition of done** | `review <project> --step plan\|run\|figures\|report\|paper [--claims answer.md]` |
 | `report` | report, figures, manuscript, references | `report draft\|conclude\|export`, `report fig …`, `report paper …`, `report refs …` |
 | `origin` | where an output came from; earlier runs | `origin <project> <file> [--chain]`, `origin runs\|show\|compare\|rerun …` |
 | `learn` | proposals for the user: lessons, cards, checks | `learn propose-lesson …`, `learn watch`, `learn challenge …` |
-| `colab` | the Colab VM (colab CLI) | `colab new <s>`, `colab run <s> <script> --project P --detach` |
+| `colab` | the Colab VM (colab CLI) | `colab new <s>`, `colab run <s> <script> --project P --detach`, `colab sync --status` |
 
 `python -m bioflow dev` lists maintenance commands for people and CI (`verify-official`, `bench`, `methods
 --index`, `install-agent` …); use them only when changing BioFlow itself.
@@ -54,7 +54,7 @@ re-reading BioFlow internals or whole clinical tables.
 | 4 Figures | `skills/figures.md`, `style.json` |
 | 5 Report, 5b paper, 5c citations | `skills/report.md`, `skills/paper.md` |
 | 6 Learn: literature watch, weekly review, lessons, arena, new checks | `skills/learn.md` |
-| Baidu Netdisk, importing an old project | `skills/baidu.md`, `skills/import.md` |
+| SSH, Baidu Netdisk, cloud sync, importing an old project | `skills/cloud.md`, `skills/baidu.md`, `skills/import.md` |
 | Adding or changing a method card | `methods/INDEX.md`, the card's `card.yaml` and `verify.yaml`, `skills/workflow.md` (step 2) |
 | Changing the Antigravity plugin (hooks, MCP tools, cockpit) | `docs/harness.md` |
 | Where a module or file lives | `docs/map.md` |
@@ -139,7 +139,15 @@ Every agent and machine works in its own clone; nobody passes zips or replaces f
 - Ask the user only at: plan approval, `ask` decisions, adding a method card, modifying figure styles or palettes (`style.json`, `styles/`), confirming lessons
   (for literature proposals the notebook review is that question; do not ask again in chat),
   and pushing to a shared remote. Do not ask during routine coding or plotting.
-- Compute: light CPU work on existing tables or `plot_data/` (< 2 min, < 6 GB) runs locally; everything heavier runs
+- On the Mac, resolve a spoken project title, abbreviation or accession with `run ssh --find "keywords"`.
+  Use local project metadata, sub-topics and the verified backup inventory. Refine keywords from the user's
+  request. If several plausible topics remain, ask which one. Never infer a cloud path from a guessed slug.
+- Use `run ssh` when the user asks to transfer a project to the server or to work there. On `bio-server`
+  always use `/zzz/run` and write only under `/zzz`. SSH uses Baidu only, analysis Colab uses Drive only.
+  An independent, already named Colab runs `colab sync`. Check pending work before changing environments,
+  and follow `skills/cloud.md` for scoped authorization, targeted downloads, preview and conflict handling.
+  Keep the migration snapshot read-only. Never relay datasets through the Mac.
+- Default compute: light CPU work on existing tables or `plot_data/` (< 2 min, < 6 GB) runs locally. Unless the user selects SSH, heavier work runs
   on Colab through the `colab` CLI (never colab-mcp or a browser tab), `v5e1` TPU first, and ask the user before
   switching to a GPU or CPU. **Never auto-stop or release a named Colab runtime**; never fall back to
   `--transfer upload` through the local machine. Detail: `skills/workflow.md`, `skills/colab.md`.

@@ -1,7 +1,7 @@
 # BioFlow · 课题驱动的生信分析工作台
 
 你说一个研究问题，它查文献、挑公共数据、按方法卡跑分析、出图、写报告，并在交给你之前自己审一遍。
-Claude、Codex、Antigravity 共用一套规则（[AGENTS.md](AGENTS.md)）；重活在 Google Colab 上跑，课题结果放在 Google Drive。
+Claude、Codex、Antigravity 共用 [AGENTS.md](AGENTS.md)。Colab 分析默认使用 Google Drive，指定 SSH 时使用百度网盘，两盘由独立 Colab 按课题增量同步。
 
 ## 日常怎么用（Antigravity 桌面端）
 
@@ -69,7 +69,8 @@ python -m bioflow run <课题> --only <数据集或对比ID> --dry-run --json
   日常以 Antigravity 驾驶舱为主；网页版用来在手机上看（`--tailscale`）、写论文批注、采纳文献追踪的建议。
 - **论文**：报告之后 `python -m bioflow paper draft <课题>`，在网页笔记本里批注，再让 agent 按批注改（`skills/paper.md`）。
 - **导入旧项目**：让 agent 按 `skills/import.md` 接管以前用 R/Seurat 等做的结果。
-- **百度网盘直拉到 Drive**（实验功能，还没用真实大文件跑通）：`python -m bioflow baidu`，见 `skills/baidu.md`。
+- **SSH 与百度网盘** 用 `python -m bioflow run ssh --find "关键词"` 查课题，`python -m bioflow run ssh --check` 查隔离环境。
+- **跨盘同步** 用 `python -m bioflow colab sync --status` 查看队列。独立 Colab 默认只预览，执行、定时和冲突处理见 [双盘工作流](skills/cloud.md)。[旧版百度单向导入](skills/baidu.md)保留兼容。
 - **测试**：`pip install -e ".[dev,sc,paper,multiomics]"` 后 `python -m pytest -q`；Linux 需要 `fonts-liberation` 字体。
 
 R 方法：方法卡写 `language: r` 和 `run.R`（`run(X, obs, var, params)` 返回结果表、新的 obs 列），`bioflow.methods.run` 用 Rscript 跑它；需要装 R 和 Matrix、jsonlite 两个包。

@@ -9,7 +9,9 @@ Moved here from AGENTS.md on 2026-12-06 so every conversation loads less; nothin
 
 ## Compute routing & Running on Colab
 
-Route BioFlow execution in two tiers (user rule, 2026-12-03):
+For explicit server work use the SSH/Baidu route in [cloud.md](cloud.md). For an existing project, resolve
+the title and check the cross-cloud queue before changing environments. Reserve the independent sync Colab
+for transfers. The two default analysis tiers remain:
 
 - **Tier 1 — Local Python / `.venv` direct run (~1–2 min)**: Pure-CPU lightweight downstream tasks (expected < 2 min, < 6 GB RAM) reusing existing DE tables or `plot_data/`: pre-ranked GSEA/ORA (using offline `_library/_msigdb_cache/`), figure redraws/supplements, and gene-level summaries. Still run under `provenance.start_run()`, `.check.json`, and visual PNG inspection.
 - **Tier 2 — Colab `v5e1` TPU / GPU**: Full-cohort PyDESeq2, scRNA-seq QC/integration/annotation/CellTypist/scVI, spatial deconvolution (Cell2location), downloading large GEO/PRIDE/Baidu datasets, any heavy job (> 2 min or > 6 GB RAM), or whenever the user explicitly asks for Colab (or an active named Colab session is already online and convenient).
