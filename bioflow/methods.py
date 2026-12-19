@@ -90,14 +90,19 @@ def default_n_cpus(requested: int | None = None, *, n_features: int | None = Non
     import os
     if requested is not None and int(requested) >= 1:
         return int(requested)
+    from . import provenance
     env = (os.environ.get("BIOFLOW_N_CPUS") or "").strip()
     if env.isdigit() and int(env) >= 1:
-        return int(env)
-    if n_features is not None and int(n_features) < 300:
-        return 1
-    n = available_cpus()
-    n = n - 1 if n > 4 else n
-    return max(1, min(n, int(cap)) if cap else n)
+        resolved, src = int(env), "env:BIOFLOW_N_CPUS"
+    elif n_features is not None and int(n_features) < 300:
+        resolved, src = 1, "data:small_input_single_core"
+    else:
+        n = available_cpus()
+        n = n - 1 if n > 4 else n
+        resolved, src = max(1, min(n, int(cap)) if cap else n), "host_cpu_auto"
+    if provenance.has_active_step():
+        provenance.note_runtime_param("n_cpus", resolved, source=src)
+    return resolved
 
 
 def detect_accelerator() -> str:
@@ -192,15 +197,16 @@ def version(card: dict) -> int:
 
 
 def parameters(card: dict) -> dict:
-    """The card's parameters and defaults: run.py DEFAULTS (read without importing the card), or `defaults`
-    in card.yaml for an R card."""
+    """The card's parameters and defaults: run.py DEFAULTS (or def run keyword defaults), read via AST
+    without importing the card, or `defaults` in card.yaml for an R card."""
     import ast
     if card.get("language") == "r":
         return dict(card.get("defaults") or {})
     f = card["_dir"] / "run.py"
     if not f.exists():
         return {}
-    for node in ast.parse(f.read_text(encoding="utf-8")).body:
+    tree = ast.parse(f.read_text(encoding="utf-8"))
+    for node in tree.body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "DEFAULTS" for t in node.targets):
             try:
                 if isinstance(node.value, ast.Call) and getattr(node.value.func, "id", "") == "dict":
@@ -208,6 +214,28 @@ def parameters(card: dict) -> dict:
                 return dict(ast.literal_eval(node.value))
             except (ValueError, SyntaxError):
                 return {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "run":
+            out = {}
+            pos_args = node.args.args
+            pos_defs = node.args.defaults
+            offset = len(pos_args) - len(pos_defs)
+            for idx, default_node in enumerate(pos_defs):
+                arg_pos = offset + idx
+                arg_name = pos_args[arg_pos].arg
+                if arg_pos < 2 and arg_name in ("adata", "project"):
+                    continue
+                try:
+                    out[arg_name] = ast.literal_eval(default_node)
+                except (ValueError, SyntaxError):
+                    continue
+            for kw_arg, default_node in zip(node.args.kwonlyargs, node.args.kw_defaults):
+                if default_node is not None and kw_arg.arg not in ("adata", "project"):
+                    try:
+                        out[kw_arg.arg] = ast.literal_eval(default_node)
+                    except (ValueError, SyntaxError):
+                        continue
+            return out
     return {}
 
 
@@ -583,7 +611,10 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
         dataset = adata.uns.get("dataset")
     if card["status"] == "draft":
         raise RuntimeError(f"{card_id} is a draft card without code")
-    missing = check_requires(card, adata, params)
+    from . import notebook, provenance
+    from .project import output_group
+    raw_params = provenance.unwrap_runtime_values(params)
+    missing = check_requires(card, adata, raw_params)
     if missing and not force:
         raise ValueError(f"{card_id} requirements not met: " + "; ".join(missing))
     is_r = card.get("language") == "r"
@@ -592,29 +623,37 @@ def run(card_id: str, adata, project=None, force: bool = False, dataset: str | N
         if missing_r:
             raise RuntimeError(f"{card_id}: " + "; ".join(missing_r))
         mod = None
+        base_defaults = dict(card.get("defaults") or {})
     else:
         spec = importlib.util.spec_from_file_location(f"bioflow_method_{card_id}", card["_dir"] / "run.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-    from . import notebook, provenance
-    from .project import output_group
-    used = {**((card.get("defaults") or {}) if is_r else getattr(mod, "DEFAULTS", {})), **params}  # exact thresholds
-    sid = provenance.begin_step(project, card, dataset, used) if project is not None else None
+        mod_defaults = getattr(mod, "DEFAULTS", None)
+        base_defaults = dict(mod_defaults) if isinstance(mod_defaults, dict) else parameters(card)
+    used_with_runtime = {**base_defaults, **params}  # exact thresholds + runtime wrappers
+    used = provenance.unwrap_runtime_values(used_with_runtime)
+    sid = provenance.begin_step(project, card, dataset, used_with_runtime) if project is not None else None
     from .verify_official import guard  # paradigm checks + trace of the official calls (methods/<id>/verify.yaml)
     official = guard(card, adata, used)
     try:
         with output_group(dataset), provenance.dataset(dataset), official:
-            out = run_r(card, adata, project=project, **used) if is_r else mod.run(adata, project=project, **params)
+            out = run_r(card, adata, project=project, **used) if is_r else mod.run(adata, project=project, **raw_params)
         official.post(out)
     except Exception as e:
-        notebook.record_method_run(project, card, dataset, "failed", f"{type(e).__name__}: {e}"[:160])
+        notebook.record_method_run(
+            project, card, dataset, "failed",
+            provenance.safe_text(f"{type(e).__name__}: {e}", 160),
+        )
         if project is not None:
-            provenance.end_step(project, sid, "failed", f"{type(e).__name__}: {e}"[:300])
+            provenance.end_step(
+                project, sid, "failed",
+                provenance.safe_text(f"{type(e).__name__}: {e}", 300),
+            )
         raise
     auto = note is None
     if auto and hasattr(out, "n_obs"):
         note = f"{out.n_obs:,} × {out.n_vars:,}"
-    notebook.record_method_run(project, card, dataset, "done", note or "", auto_note=auto, params=used)
+    notebook.record_method_run(project, card, dataset, "done", note or "", auto_note=auto, params=used_with_runtime)
     if project is not None:  # every table and plot-data file this step wrote, with its checksum
         from .envinspect import describe_step  # what the step returned, for the notebook's 环境 pane
         provenance.end_step(project, sid, "done", note or "",
@@ -672,7 +711,8 @@ def run_r(card: dict, adata, project=None, timeout: int = 0, **params):
         r = subprocess.run([rscript_bin(), "--vanilla", str(R_RUNNER), str(card["_dir"] / "run.R"), str(w)],
                            capture_output=True, text=True, timeout=timeout or None)
         if r.returncode:
-            raise RuntimeError(f"{card['id']} run.R failed:\n" + (r.stderr or r.stdout)[-1500:])
+            from . import provenance
+            raise RuntimeError(f"{card['id']} run.R failed:\n" + provenance.safe_text(r.stderr or r.stdout)[-1500:])
         out = w / "out"
         if project is not None:
             for f in sorted((out / "tables").glob("*.csv")):

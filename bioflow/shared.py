@@ -113,14 +113,17 @@ def store(
             old = {}
         if not isinstance(old, dict):
             old = {}
-        from .provenance import sha256
+        from .provenance import redact_secrets, sha256
         write_text(meta_f, json.dumps({
             "sha256": sha256(h5),
             "dataset": ds, "stage": stage, "sig": sig, "producer": topic_id(project), "time": nb.now(),
-            "n_obs": int(adata.n_obs), "n_vars": int(adata.n_vars), "settings": settings,
-            "rows": rows, "run_params": params[-20:], "tables": tables, "plot_data": plot,
+            "n_obs": int(adata.n_obs), "n_vars": int(adata.n_vars),
+            "settings": redact_secrets(settings),
+            "rows": redact_secrets(rows),
+            "run_params": redact_secrets(params[-20:]),
+            "tables": tables, "plot_data": plot,
             "used_by": sorted(set(old.get("used_by", [])) | {topic_id(project)}),
-            "provenance": _prov_snapshot(project, ds, tables, plot),
+            "provenance": redact_secrets(_prov_snapshot(project, ds, tables, plot)),
         }, ensure_ascii=False, indent=2, default=str))
         return h5
     except Exception as e:  # noqa: BLE001
@@ -138,7 +141,7 @@ def _prov_snapshot(project, ds: str, tables: list[str], plot: list[str]) -> dict
     return p
 
 
-def restore(project, ds: str, stage: str, sig: str, *, base_dir: Path | None = None):
+def restore(project, ds: str, stage: str, sig: str, *, base_dir: Path | None = None, min_schema: int | None = None):
     """The stored AnnData for these settings, or None. On a hit the topic's tables, plot data,
     progress rows and run parameters are filled from the snapshot and the reuse is recorded."""
     project = Path(project)
@@ -154,6 +157,11 @@ def restore(project, ds: str, stage: str, sig: str, *, base_dir: Path | None = N
         meta = json.loads(meta_f.read_text(encoding="utf-8"))
         if not isinstance(meta, dict) or meta.get("sig") != sig or meta.get("dataset") != ds:
             return None
+        if min_schema is not None:
+            meta_settings = meta.get("settings") if isinstance(meta.get("settings"), dict) else {}
+            schema_ver = meta_settings.get("schema", 0)
+            if isinstance(schema_ver, bool) or not isinstance(schema_ver, (int, float)) or schema_ver < min_schema:
+                return None
         if meta.get("sha256") != sha256(h5):
             return None
         for group in ("tables", "plot_data"):
@@ -243,6 +251,7 @@ class Checkpoints:
             previous = signature({"previous": previous, "inputs": inputs, "stage": stage})
             self.signatures[stage] = previous
         self.stage_order = list(self.signatures)
+        self.schema = settings.get("schema") if isinstance(settings, dict) else None
         self.save = save
         self.start = time.time() - 1.0
         self.inherited: dict[str, list[str]] = {}
@@ -266,7 +275,7 @@ class Checkpoints:
                             continue
                         metadata = json.loads(meta_file.read_text(encoding="utf-8"))
                         data = restore(project, dataset, "checkpoints/" + stage, sig,
-                                       base_dir=self.base_dir)
+                                       base_dir=self.base_dir, min_schema=self.schema)
                     except (OSError, ValueError, KeyError) as exc:
                         import warnings
                         warnings.warn(f"Invalid {stage} checkpoint: {exc}")
@@ -314,8 +323,11 @@ class Checkpoints:
                     slots = STAGE_SLOTS.get(stage, PREFIX_STEPS)
                     with tempfile.TemporaryDirectory(dir=self.root) as temp:
                         tmp_stage = f"checkpoints/{Path(temp).name}/{stage}"
+                        cp_settings = {"stage": stage}
+                        if self.schema is not None:
+                            cp_settings["schema"] = self.schema
                         written = store(
-                            self.project, self.ds, tmp_stage, sig, result, {"stage": stage},
+                            self.project, self.ds, tmp_stage, sig, result, cp_settings,
                             since=self.start, base_dir=self.base_dir, allowed_steps=slots,
                         )
                         if written is None:
@@ -334,7 +346,8 @@ class Checkpoints:
                                     shutil.copy2(source, dest)
                                     if rel not in info[key]:
                                         info[key].append(rel)
-                        info["provenance"] = _prov_snapshot(self.project, self.ds, info["tables"], info["plot_data"])
+                        from .provenance import redact_secrets
+                        info["provenance"] = redact_secrets(_prov_snapshot(self.project, self.ds, info["tables"], info["plot_data"]))
                         tmp_meta.write_text(json.dumps(info, ensure_ascii=False, default=str), encoding="utf-8")
                         tmp_h5.replace(h5)
                         snap = h5.with_suffix("")

@@ -58,13 +58,18 @@ def load_attempts(project, dataset: str | None = None, contrast: str | None = No
 def record_attempt(project, run_id: str | None, dataset: str, contrast: str, outcome: str,
                    summary: dict | None = None, trigger: str = "run") -> dict:
     """Append one run of (dataset, contrast) to results/attempts.jsonl."""
+    from . import provenance
     brief = {k: summary[k] for k in ("n_cells", "n_spots", "n_samples", "n_genes", "n_features")
              if isinstance(summary, dict) and k in summary}
     if isinstance(summary, dict) and isinstance(summary.get("de"), dict):
         brief["de"] = summary["de"]
+    safe_summary = provenance.redact_secrets(brief)
     rec = {"attempt": len(load_attempts(project, dataset=dataset, contrast=contrast)) + 1, "time": _now(),
-           "run_id": run_id or "", "dataset": dataset, "contrast": contrast, "trigger": trigger,
-           "changes": [], "outcome": outcome, **({"summary": brief} if brief else {})}
+           "run_id": run_id or "", "dataset": provenance.safe_text(dataset),
+           "contrast": provenance.safe_text(contrast), "trigger": provenance.safe_text(trigger),
+           "changes": provenance.redact_secrets([]),
+           "outcome": provenance.safe_text(outcome),
+           **({"summary": safe_summary} if safe_summary else {})}
     f = Path(project) / ATTEMPTS_FILE
     f.parent.mkdir(parents=True, exist_ok=True)
     with f.open("a", encoding="utf-8") as fh:

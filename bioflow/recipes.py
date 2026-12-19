@@ -60,13 +60,15 @@ def load_dataset(project, d: dict, data_dir: Path, quick: bool = False, seed: in
             files = [io.download(u, data_dir / d["gse"]) for u in s["files"]]
             parts.append(io.read_sample(s["reader"], files, s["sample"], s["condition"], obs))
         except Exception as e:  # noqa: BLE001  files missing or not matching the sample sheet
+            from . import provenance
+
             choice = decisions.ask(
                 project, f"{ds}:sample:{s['sample']}", f"Sample {s['sample']} cannot be read",
                 options=[{"id": "exclude", "label": "Leave this sample out",
                           "consequence": "Its group has one replicate fewer."},
                          {"id": "stop", "label": "Stop this dataset",
                           "consequence": "Nothing else runs for it until the files are fixed."}],
-                recommended="exclude", detail=f"{type(e).__name__}: {str(e)[:200]}", dataset=ds, step="00")
+                recommended="exclude", detail=provenance.safe_text(f"{type(e).__name__}: {e}", 200), dataset=ds, step="00")
             if choice == "stop":
                 raise DecisionPending(decisions.find(project, f"{ds}:sample:{s['sample']}")) from e
     adata = io.concat(parts, project=project, dataset=ds)
@@ -222,7 +224,7 @@ def _stage_inputs(project, d: dict, ctx: dict, design=None):
     for stage, slot in slots:
         card = _card(d, slot, design) if slot else None
         code = hashes.get(slot) if card == "adhoc" else provenance.card_version(methods.get(card)) if card else None
-        param = params.get("domains" if spatial and stage == "annotated" else slot)
+        param = (execution.resolve_spatial_domain_params(d) or None) if (spatial and stage == "annotated") else params.get(slot)
         m_hash = (
             _marker_fingerprint((param or {}).get("markers"))
             if stage == "annotated" and isinstance(param, dict)
@@ -233,7 +235,7 @@ def _stage_inputs(project, d: dict, ctx: dict, design=None):
     data_dir = ctx.get("data_dir")
     settings["data_dir"] = str(Path(data_dir).resolve()) if data_dir else ""
     settings["local_input_hashes"] = _input_hashes(d, data_dir)
-    settings["schema"] = 2
+    settings["schema"] = 3
     return stages, settings
 
 
@@ -262,7 +264,7 @@ def _shared_start(project, d: dict, ctx: dict, design=None):
     sig = shared.signature(settings)
     if ctx.get("checkpoint") and not ctx.get("resume"):
         return None, sig, settings
-    return shared.restore(project, d["id"], "annotated", sig), sig, settings
+    return shared.restore(project, d["id"], "annotated", sig, min_schema=settings.get("schema")), sig, settings
 
 
 def run_step_card(project, d: dict, step: str, card_id: str | None, adata, dataset: str, **params):
@@ -270,6 +272,12 @@ def run_step_card(project, d: dict, step: str, card_id: str | None, adata, datas
     if card_id == "adhoc":
         from . import adhoc
         return adhoc.run(project, step, adata, dataset=dataset, **params)
+    if step == "deconvolution" and params.get("reference") is not None:
+        from .provenance import RuntimeValue
+
+        ref_id = ((d.get("params") or {}).get("deconvolution") or {}).get("reference")
+        if ref_id and not isinstance(params["reference"], RuntimeValue):
+            params["reference"] = RuntimeValue(params["reference"], f"upstream_dataset:{ref_id}")
     return methods.run(card_id, adata, project, dataset=dataset, **params)
 
 
@@ -306,15 +314,23 @@ def contrast_prefix(project, d: dict, ctx: dict, prepare):
         if cond_key in a.obs and c.get("reference") and c.get("treated"):
             a = a[a.obs[cond_key].astype(str).isin([str(c["reference"]), str(c["treated"])])].copy()
         return a
+    design = _design_choice(project, d["id"], parent)
+    prefix_effective = execution.prefix_cache_key_data(
+        d,
+        seed=ctx.get("seed", 0),
+        quick=bool(ctx.get("quick")),
+        design=design,
+    )
+    quick_if_spatial = bool(ctx.get("quick")) and d.get("recipe") in ("sc_condition", "spatial_condition")
     key = (
         parent,
         json.dumps(
             [
                 d.get("samples"),
-                d.get("steps"),
-                {k: v for k, v in (d.get("params") or {}).items() if k != "de"},
+                prefix_effective,
                 sorted(user_excluded(project, d["id"], parent)),
-                _design_choice(project, d["id"], parent),
+                design,
+                quick_if_spatial,
             ],
             sort_keys=True,
             default=str,
@@ -352,7 +368,7 @@ def contrast_prefix(project, d: dict, ctx: dict, prepare):
 
 
 def _population_results(project, d: dict, a, group: str) -> dict:
-    from .provenance import note_skip
+    from .provenance import note_skip, safe_text
     ds, params, c = d["id"], d.get("params") or {}, d["contrast"]
     summary = {"design": a.uns.get("de_design")}
     composition = _card(d, "composition")
@@ -374,11 +390,12 @@ def _population_results(project, d: dict, a, group: str) -> dict:
             try:
                 kw = dict(params.get(step) or {})
                 if card != "adhoc":
-                    kw.update(de_key="pseudobulk_de", organism=d.get("organism"))
+                    kw["de_key"] = "pseudobulk_de"
+                    kw.setdefault("organism", d.get("organism"))
                 a = run_step_card(project, d, step, card, a, ds, **kw)
             except Exception as e:  # noqa: BLE001
-                _step(project, ds, "11", "failed", card, f"{type(e).__name__}: {str(e)[:120]}")
-                decisions.notify(project, f"{ds}:{step}:failed", f"{card} failed, run went on", str(e)[:200],
+                _step(project, ds, "11", "failed", card, safe_text(f"{type(e).__name__}: {e}", 120))
+                decisions.notify(project, f"{ds}:{step}:failed", f"{card} failed, run went on", safe_text(e, 200),
                                  dataset=ds, step="11")
         for kind in ("gsea", "tf_activity", "pathway_activity"):
             if isinstance(a.uns.get(kind), dict):
@@ -428,16 +445,18 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
             dbl_p = p.get("doublets") if isinstance(p.get("doublets"), dict) else {}
             adata = _stage(cp, "doublets", lambda: run_step_card(project, d, "doublets", dbl_card, adata, ds, **dbl_p))
         except Exception as e:  # noqa: BLE001  contract card: record and go on
+            from .provenance import safe_text
+
             if cp:
                 cp.save = False
-            _step(project, ds, "01", "failed", dbl_card, f"skipped: {e}")
+            _step(project, ds, "01", "failed", dbl_card, safe_text(f"skipped: {e}"))
             decisions.notify(project, f"{ds}:doublets:failed", "Doublet detection failed, run went on",
-                             str(e)[:200], dataset=ds, step="01")
+                             safe_text(e, 200), dataset=ds, step="01")
     norm_card = _card(d, "normalize")
     if norm_card:
         norm_kw = dict(p.get("normalize") or {})
         if norm_card != "adhoc":
-            norm_kw["seed"] = seed
+            norm_kw.setdefault("seed", seed)
         adata = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, adata, ds, **norm_kw))
     integ = _card(d, "integration", design)
     if integ:
@@ -453,7 +472,7 @@ def _sc_prefix(project, d: dict, ctx: dict, design, ann: dict):
     ann_card = _card(d, "annotation")
     ann_kw = dict(ann)
     if ann_card != "adhoc":
-        ann_kw["seed"] = seed
+        ann_kw.setdefault("seed", seed)
     return _stage(cp, "annotated", lambda: run_step_card(project, d, "annotation", ann_card, adata, ds, **ann_kw))
 
 
@@ -472,6 +491,8 @@ def _sc_rest(project, d: dict, ctx: dict, adata) -> dict:
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
     if de_card:
         de_p = {"exclude": ["Unassigned"], **(p.get("de") or {})}
+        for ck in ("treated", "reference", "condition_key"):
+            de_p.pop(ck, None)
         de_p["exclude"] = tuple(de_p["exclude"])
         adata = methods.run(de_card, adata, project, dataset=ds, treated=c["treated"],
                             reference=c["reference"], condition_key=cond_key, **de_p)
@@ -570,7 +591,8 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
     if _design_choice(project, ds, d.get("source_dataset")) == "drop":
         nb.upsert_dataset(project, ds, status="excluded", notes="dropped by the user")
         return {"id": ds, "dropped": True}
-    dom = dict(p.get("domains") or {})
+    dom = execution.resolve_spatial_domain_params(d)
+    domain_key = dom.get("key") or "domain"
     markers = dom.get("markers")
 
     def prepare():
@@ -588,13 +610,14 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
             if norm_card:
                 nkw = dict(p.get("normalize") or {})
                 if norm_card != "adhoc":
-                    nkw["seed"] = seed
+                    nkw.setdefault("seed", seed)
                 st = _stage(cp, "normalized", lambda: run_step_card(project, d, "normalize", norm_card, st, ds, **nkw))
             dom_step = execution.domain_step(d)
             dom_card = _card(d, dom_step)
             dkw = dict(dom)
             if dom_card != "adhoc":
-                dkw.update(key="domain", seed=seed)
+                dkw.setdefault("key", domain_key)
+                dkw.setdefault("seed", seed)
             st = _stage(cp, "annotated", lambda: run_step_card(project, d, dom_step, dom_card, st, ds, **dkw))
             if sig:
                 shared.store(project, ds, "annotated", sig, st, settings, since=t0)
@@ -603,20 +626,26 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
         if stats_card:
             skw = dict(p.get("stats") or {})
             if stats_card != "adhoc":
-                skw.update(cluster_key="domain", library_key="library_id",
-                           n_perms=20 if ctx.get("quick") else n_perms, seed=seed)
+                skw.setdefault("cluster_key", domain_key)
+                skw.setdefault("library_key", "library_id")
+                skw["n_perms"] = 20 if ctx.get("quick") else n_perms
+                skw.setdefault("seed", seed)
             st = run_step_card(project, d, "stats", stats_card, st, ds, **skw)
         return st
 
     st = contrast_prefix(project, d, ctx, prepare)
-    cross = pd.crosstab(st.obs["domain"], st.obs[cond_key], normalize="columns")
+    stats_card = _card(d, "stats")
+    stats_cluster_key = ((p.get("stats") or {}).get("cluster_key") or (domain_key if stats_card != "adhoc" else None)) if stats_card else None
+    cross = pd.crosstab(st.obs[domain_key], st.obs[cond_key], normalize="columns")
     confounded = bool((cross.max(axis=1) > 0.2).sum() and
                       ((cross.T / cross.sum(axis=1)).max() > 0.85).mean() > 0.5)
     summary = {"id": ds, "modality": "spatial", "n_spots": int(st.n_obs),
                "sections": st.obs.groupby(cond_key, observed=True)["sample"].nunique().to_dict(),
-               "domains": st.obs["domain"].value_counts().to_dict(),
+               "domains": st.obs[domain_key].value_counts().to_dict(),
+               "domain_key": domain_key,
+               **({"stats_cluster_key": stats_cluster_key} if stats_cluster_key else {}),
                "clusters_follow_condition": confounded, "contrast": c}
-    group_key = "domain"
+    group_key = domain_key
     g = p.get("gradient")
     if g and isinstance(markers, dict):
         _step(project, ds, "06", "running", "gradient tertiles")
@@ -641,16 +670,22 @@ def spatial_condition(project, d: dict, ctx: dict) -> dict:
     de_card = _card(d, "de")
     if de_card == "adhoc":
         raise ValueError(f"{ds}: ad-hoc code is forbidden for condition DE step 'de'")
+    de_group = group_key
     if de_card:
-        st = methods.run(de_card, st, project, dataset=ds, group_key=group_key,
+        de_p = {"group_key": group_key, "exclude": ("Unassigned",), **dict(p.get("de") or {})}
+        for ck in ("treated", "reference", "condition_key"):
+            de_p.pop(ck, None)
+        de_p["exclude"] = tuple(de_p["exclude"])
+        de_group = de_p["group_key"]
+        st = methods.run(de_card, st, project, dataset=ds,
                          treated=c["treated"], reference=c["reference"],
-                         condition_key=c.get("key", "condition"), exclude=("Unassigned",),
-                         **dict(p.get("de") or {}))
+                         condition_key=c.get("key", "condition"),
+                         **de_p)
     else:
         _step(project, ds, "04", "skip", "", "descriptive only (too few sections, see plan steps)")
     de = st.uns.get("pseudobulk_de", {})
     summary.update(_population_results(project, d, st, group_key))
-    summary["de_group"] = group_key
+    summary["de_group"] = de_group
     summary["de"] = _de_counts(de)
     summary["de_order"] = sorted(summary["de"], key=lambda k: sum(summary["de"][k][x] for x in ("up", "down")),
                                  reverse=True)
@@ -709,8 +744,15 @@ def spatial_figure(project, d: dict, summary: dict, name: str | None = None) -> 
     rows.append("I" * half + "J" * (len(sections) - half) if len(sections) > 1 else "IJ")
     fig, ax = layout(";".join(rows), width="double", height_mm=65 * len(rows),
                      height_ratios=[1] * (len(rows) - 1) + [1.1])
+    dom_col = (
+        ((d.get("params") or {}).get("stats") or {}).get("cluster_key")
+        or summary.get("stats_cluster_key")
+        or summary.get("domain_key")
+        or execution.resolve_spatial_domain_params(d).get("key")
+        or "domain"
+    )
     for k, smp in zip(top, sections):
-        plots.spatial(project, Q + "spatial_clusters", color="domain", ax=ax[k],
+        plots.spatial(project, Q + "spatial_clusters", color=dom_col, ax=ax[k],
                       title=f"{smp}\nexpression clusters", where={"sample": smp}, legend=(k == top[-1]))
     if g:
         for k, smp in zip("EFGH", sections):
@@ -722,7 +764,7 @@ def spatial_figure(project, d: dict, summary: dict, name: str | None = None) -> 
         else:
             ax["I"].set_axis_off()
     else:
-        plots.composition(project, Q + "spatial_clusters", color="domain", ax=ax["I"])
+        plots.composition(project, Q + "spatial_clusters", color=dom_col, ax=ax["I"])
     if summary["de_order"]:
         z = summary["de_order"][0]
         plots.volcano(project, Q + f"volcano_{_safe(z)}", ax=ax["J"],
@@ -775,7 +817,7 @@ def run_plan(project, plan: dict, data_dir=None, only=None, quick=False, force=F
     from . import provenance
     from .project import write_manifest
 
-    prepared = execution.prepare(plan, project, only=only, force=force)
+    prepared = execution.prepare(plan, project, only=only, force=force, quick=quick)
     problems = prepared.problems
     if problems:
         raise ValueError("plan not runnable:\n- " + "\n- ".join(problems))
@@ -835,7 +877,7 @@ def _run_blocks(project: Path, plan: dict, blocks: list, ctx: dict, only, run_id
                 res = _run_block(project, plan, d, ctx)
             except Exception as exc:
                 quality.record_attempt(project, run_id, d["id"], quality.contrast_label(d),
-                                       f"failed: {type(exc).__name__}: {exc}"[:240])
+                                       provenance.safe_text(f"failed: {type(exc).__name__}: {exc}", 240))
                 raise
         quality.record_attempt(project, run_id, d["id"], quality.contrast_label(d),
                                "ok" if res is not None else "paused or dropped", summary=res)

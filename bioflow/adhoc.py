@@ -392,9 +392,12 @@ def run(project, step: str, adata, dataset: str | None = None, smoke_first: bool
         rcpt = load_receipt(project, step)
 
     mod = _load_module(run_f, f"bioflow_adhoc_{_safe_step(step)}")
-    used = {**getattr(mod, "DEFAULTS", {}), **params}
+    mod_defaults = getattr(mod, "DEFAULTS", None)
+    base_defaults = dict(mod_defaults) if isinstance(mod_defaults, dict) else methods.parameters({"_dir": sdir, "language": "python"})
+    used_with_runtime = {**base_defaults, **params}
+    used = provenance.unwrap_runtime_values(used_with_runtime)
     synth_card = {"id": f"adhoc:{step}", "slot": slot, "status": "adhoc_unverified", "_dir": sdir}
-    sid = provenance.begin_step(project, synth_card, dataset, used)
+    sid = provenance.begin_step(project, synth_card, dataset, used_with_runtime)
     de_before = _de_table_snapshot(project)
     try:
         with output_group(dataset), provenance.dataset(dataset):
@@ -410,7 +413,7 @@ def run(project, step: str, adata, dataset: str | None = None, smoke_first: bool
 
     shape_note = f"{out.n_obs:,} × {out.n_vars:,} · " if hasattr(out, "n_obs") else ""
     note = f"{shape_note}temporary ad-hoc code (unverified)"
-    nb.record_method_run(project, synth_card, dataset, "done", note, auto_note=False, params=used)
+    nb.record_method_run(project, synth_card, dataset, "done", note, auto_note=False, params=used_with_runtime)
     provenance.end_step(
         project, sid, "done", note,
         shape=[int(out.n_obs), int(out.n_vars)] if hasattr(out, "n_obs") else None,

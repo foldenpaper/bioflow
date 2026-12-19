@@ -600,7 +600,7 @@ def main(argv=None):
             except (OSError, UnicodeError, yaml.YAMLError) as exc:
                 prepared = execution.PreparedRun([], [], [f"cannot read plan.yaml: {exc}"], [])
             else:
-                prepared = execution.prepare(doc, args.project, only=args.only, force=args.force)
+                prepared = execution.prepare(doc, args.project, only=args.only, force=args.force, quick=args.quick)
             if args.json:
                 print(json.dumps(prepared.preview(), indent=2, ensure_ascii=False, default=str))
             else:
@@ -1079,16 +1079,49 @@ def _repro(args) -> None:
             sys.exit("need a second run")
         _print_compare(pv.compare(args.project, args.a, b))
     elif args.rcmd == "rerun":
+        from pathlib import Path
+        import yaml
         from . import recipes
         r = pv.load_run(args.project, rid)
-        f = pv.Path(args.project) / pv.RUNS / rid / "plan.yaml"
-        if not f.exists():
-            sys.exit(f"run {rid} has no plan snapshot (only `bioflow run` runs can be rerun)")
+        plan_file = getattr(args, "plan", None)
+        creds = getattr(args, "credential", None)
+        if plan_file is not None:
+            pf = Path(plan_file)
+            if not pf.is_file():
+                print(f"error: plan file not found: {pf}", file=sys.stderr)
+                raise SystemExit(1)
+            try:
+                plan = yaml.safe_load(pf.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, yaml.YAMLError) as exc:
+                print(f"error: cannot read plan file {pf}: {pv.safe_text(exc)}", file=sys.stderr)
+                raise SystemExit(1) from exc
+        else:
+            f = pv.Path(args.project) / pv.RUNS / rid / "plan.yaml"
+            if not f.exists():
+                sys.exit(f"run {rid} has no plan snapshot (only `bioflow run` runs can be rerun)")
+            plan = yaml.safe_load(f.read_text(encoding="utf-8"))
+        if not isinstance(plan, dict):
+            print("error: rerun plan must be a YAML mapping", file=sys.stderr)
+            raise SystemExit(1)
+        if creds:
+            try:
+                plan = pv.rebind_plan_credentials(plan, creds, strict=False)
+            except ValueError as exc:
+                print(f"error: {pv.safe_text(exc)}", file=sys.stderr)
+                raise SystemExit(1) from exc
+        redacted = pv.find_redacted_paths(plan)
+        if redacted:
+            print(
+                f"error: cannot rerun {rid}; plan contains redacted credential placeholder(s) at: "
+                + ", ".join(redacted)
+                + ". Re-bind them with `--credential KEY=VALUE` (or `--credential <path>=VALUE`) "
+                + "or supply a clean plan with `--plan <file>`.",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
         e = pv.env_check(args.project, rid)
         if e["diff"]:
             print("note: environment differs from the recorded run:", json.dumps(e["diff"], ensure_ascii=False))
-        import yaml
-        plan = yaml.safe_load(f.read_text(encoding="utf-8"))
         recipes.run_plan(args.project, plan, args.data or r.get("data_dir"), r.get("only"),
                          bool(r.get("quick")), bool(r.get("force")))
         new = pv.list_runs(args.project)[0]["id"]

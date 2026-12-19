@@ -12,7 +12,7 @@ import pandas as pd
 
 from . import methods, notebook as nb, rules
 from .execution import JOINT_CARDS
-from .provenance import note_skip
+from .provenance import RuntimeValue, note_skip
 
 JOINT = "joint"
 
@@ -84,18 +84,21 @@ def run_joint(project, plan: dict, ctx: dict) -> dict:
                         f"({ctx['contrast'][a]} vs {ctx['contrast'][b]})")
     if rules.card_for(steps, "concordance") and pairs:
         summary["concordance"] = {}
+        ckw = {k: v for k, v in (params.get("concordance") or {}).items() if k != "other"}
         for a, b in pairs:
             ds = JOINT if len(pairs) == 1 else f"{JOINT}__{a}__{b}"
             out = methods.run(JOINT_CARDS["concordance"], _with_de(ctx, a), project, dataset=ds,
-                              other=_with_de(ctx, b))
+                              other=RuntimeValue(_with_de(ctx, b), f"upstream_dataset:{b}"), **ckw)
             summary["concordance"][f"{a} vs {b}"] = out.uns["multiomics_statistics"]
     if rules.card_for(steps, "joint_pca") and pairs:
         smap = (params.get("joint_pca") or {}).get("sample_map") or {}
+        jkw = {"seed": plan.get("seed", 0), **{k: v for k, v in (params.get("joint_pca") or {}).items() if k not in ("sample_map", "blocks")}}
         layers = {ds: _by_sample(ctx["adata"][ds], smap.get(ds)) for ds in dict.fromkeys(x for p in pairs for x in p)}
         first, *rest = layers
         if len(set(layers[first].obs_names).intersection(*[set(layers[r].obs_names) for r in rest])) >= 3:
             out = methods.run(JOINT_CARDS["joint_pca"], layers[first], project, dataset=JOINT,
-                              blocks={r: layers[r] for r in rest}, seed=plan.get("seed", 0))
+                              blocks=RuntimeValue({r: layers[r] for r in rest}, "upstream_layers:" + ",".join(rest)),
+                              **jkw)
             summary["joint_pca"] = {"samples": int(out.uns["joint_pca"].shape[0]),
                                     "rv": out.uns["joint_rv"].to_dict("records")}
         else:
@@ -110,7 +113,7 @@ def run_joint(project, plan: dict, ctx: dict) -> dict:
         ev = {**evidence_from_layers(_de_of(ctx, primary), {o: _de_of(ctx, o) for o in others}),
               **(kw.pop("evidence", None) or {})}
         out = methods.run(JOINT_CARDS["targets"], _with_de(ctx, primary), project, dataset=JOINT,
-                          evidence=ev, **kw)
+                          evidence=RuntimeValue(ev, "upstream_de_layers:" + ",".join([primary, *others])), **kw)
         summary["targets"] = {"primary": primary, "evidence": list(ev),
                               "top": out.uns["target_scores"]["gene"].head(10).tolist()}
     dock = params.get("docking") or {}

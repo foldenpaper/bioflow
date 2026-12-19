@@ -126,6 +126,70 @@
       "runtime",
       "full"
     ],
+    "tests/test_param_audit.py::test_a1_equivalent_values_with_different_dict_order_and_containers_pass": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_a2_silent_rewrite_of_explicit_parameter_blocks_review_and_names_target": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_a2_recipes_preserve_explicit_overrides_across_cards": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_a3_dynamic_runtime_values_record_value_and_source_and_mark_unverifiable": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_a3_missing_runtime_provenance_marks_unverifiable_and_warns_in_review": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_a4_dry_run_side_effect_free_historical_readable_and_secrets_redacted": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b1_spatial_alias_resolution_consistency_and_conflicts": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b1_spatial_cache_and_checkpoint_invalidation_matrix": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b1_spatial_invalid_output_key_rejected_in_planning": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b1_spatial_custom_output_column_propagation_and_preserved_semantics": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b2_contrast_prefix_batch_correction_condition_key_reuse": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b2_reused_step_audit_reverification_and_independence": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b2_parent_dataset_reference_audit": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b3_sensitive_info_redaction_and_truncation_safety": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b3_shared_metadata_redaction_without_cache_collision": [
+      "runtime",
+      "full"
+    ],
+    "tests/test_param_audit.py::test_b3_origin_rerun_credential_validation_and_rebinding": [
+      "runtime",
+      "full"
+    ],
     "tests/test_review.py::test_clean_project_passes_and_writes_latest": [
       "runtime",
       "full"
