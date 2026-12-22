@@ -10,8 +10,8 @@ language: python
 implementation:
   kind: official
   package: liana
-when_to_use: 'Default cell-cell communication: aggregates several methods (CellPhoneDB, CellChat-like,
-  NATMI, etc.) into one robust ranking.'
+when_to_use: 'Only when the user asks for LIANA or a cross-method consensus check next to cellchat_v2_ccc (the
+  default): aggregates several methods (CellPhoneDB, CellChat-like, NATMI, etc.) into one rank aggregate.'
 when_not_to_use: 'Comparing conditions with replicates: run per sample and use liana''s multi-sample (tensor
   or MOFA) route instead of pooling. Not a spatial method; for spatial co-localization use slot 06.'
 requires:

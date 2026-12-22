@@ -1,0 +1,69 @@
+id: cellchat_v2_ccc
+title: CellChat v2 ligand-receptor communication probability and signaling roles
+slot: 05_cell_communication
+modalities:
+- scRNA-seq
+- snRNA-seq
+status: contract
+default: true
+language: python
+implementation:
+  kind: wrapper
+  package: R CellChat (v2, jinworks/CellChat)
+origin: external-skill review 2026-12-22 (docs/external_skills_review.md); the user's standing choice of CellChat v2 over LIANA
+when_to_use: >
+  Default cell-cell communication for annotated sc/snRNA-seq of human or mouse: communication probability
+  per ligand-receptor pair and per signaling pathway (law of mass action with trimean expression and a
+  label-permutation p value), aggregated count and weight networks, and sender / receiver roles by network
+  centrality. Two or more conditions: one CellChat object per condition (split_by), compared with CellChat's
+  own merge and compare functions.
+when_not_to_use: >
+  Organisms other than human or mouse (CellChatDB covers these two). Cell types not yet annotated, or groups
+  with fewer than min_cells cells. A claim that a condition changes communication from pooled cells alone:
+  CellChat compares pooled cells per condition, so a difference is descriptive unless it holds per sample or
+  is backed by replicate-level evidence (pseudobulk DE of the ligand and receptor, spatial co-localization).
+  Spatial co-localization or domains belong to slot 06; spatial communication is spatial_ccc_commot.
+requires:
+  normalized: log1p
+  obs:
+  - cell_type
+  packages: []
+  r_packages:
+  - CellChat
+  r_install: remotes::install_github("jinworks/CellChat") (needs NMF, circlize, ComplexHeatmap, BiocNeighbors)
+inputs:
+- log-normalized AnnData (.X, or layer) with obs[groupby]; organism 'human' or 'mouse' given explicitly
+outputs:
+- 'results/tables/cellchat_lr.csv (subsetCommunication: source, target, ligand, receptor, prob, pval, pathway; one block per split group)'
+- results/tables/cellchat_pathways.csv (subsetCommunication slot netP)
+- results/tables/cellchat_network.csv (aggregateNet count and weight, long form)
+- 'results/tables/cellchat_roles.csv (netAnalysis_computeCentrality outdeg / indeg per pathway and group)'
+- results/cellchat/<group>.rds (the CellChat objects, so every native netVisual_* plot can be drawn later)
+- 'optional native figures (figure_dir): netVisual_circle count and weight, netAnalysis_signalingRole_heatmap,
+  netVisual_bubble, and with two groups compareInteractions and netVisual_diffInteraction; colours from the
+  project palette_lock and style.json'
+pitfalls:
+- Every pair is a co-expression hypothesis, not proof of signaling; support a headline pair with receiver-side
+  evidence (target genes or TF activity), protein data, spatial proximity or perturbation.
+- The database decides as much as the method (Dimitrov 2022). Report the CellChatDB version and the subset
+  (db_search); two tools that share a database are not independent confirmation.
+- Interaction counts and weights scale with cell numbers and sequencing depth. Never read "more interactions in
+  condition B" from raw counts of pooled cells; compare with compareInteractions on lifted objects and confirm
+  per sample.
+- Ambient RNA inflates secreted ligands (Alb, Saa1, Apoa1 in liver, hemoglobin in blood) and makes "universal
+  senders"; decontaminate (ambient_decontx) before CCC on damaged or parenchymal tissue.
+- Dissociation stress genes (Fos, Jun, Egr1, Hspa1a/b) are partly ligands; a stress cluster creates fake AP-1
+  signaling. Flag that cluster before interpreting.
+- triMean is conservative and drops pairs expressed in under about a quarter of a group; a missing pair is not
+  evidence of no signaling, and a lower trim (type truncatedMean, trim 0.1) widens the net at more false positives.
+- 'Annotation resolution is a hidden parameter: change it and the senders and receivers change.'
+source:
+  citation: Jin, Plikus & Nie, Nat Protoc, 2024 online (CellChat v2); Jin et al., Nat Commun, 2021 (10.1038/s41467-021-21246-9)
+  doi: 10.1038/s41596-024-01045-4
+  pmid: ''
+  repo: https://github.com/jinworks/CellChat
+receipts:
+  test: ''
+  verified_on: ''
+  versions: {}
+benchmark: []

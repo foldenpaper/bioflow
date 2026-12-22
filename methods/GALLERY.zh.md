@@ -125,9 +125,13 @@ bulk RNA-seq 原始计数，需要在 DESeq2、edgeR 之外再做一个线性模
 
 ## 05_cell_communication · 配体-受体与细胞通讯
 
+### [CellChat v2 配体-受体通讯概率与信号角色分析](cellchat_v2_ccc/card.zh.yaml) · `cellchat_v2_ccc` · contract
+
+人或小鼠、已注释的单细胞/单核转录组的默认细胞通讯方法：按质量作用定律（trimean 表达）计算每个配体-受体对和每条信号通路的通讯概率并给出标签置换 p 值，汇总通讯次数与强度网络，用网络中心性判断发送方/接收方角色。两个及以上条件时每个条件建一个 CellChat 对象（`split_by`），再用 CellChat 自带的 merge 与 compare 函数比较。
+
 ### [LIANA 多方法共识配体-受体细胞通讯推断](liana_consensus_ccc/card.zh.yaml) · `liana_consensus_ccc` · contract
 
-默认的细胞间通讯分析方法：汇总多种算法（CellPhoneDB、类 CellChat、NATMI 等）得出稳健的共识排序。
+仅在用户点名要 LIANA，或想在默认的 `cellchat_v2_ccc` 之外做一次跨方法共识核对时使用：汇总多种算法（CellPhoneDB、类 CellChat、NATMI 等）得出排名聚合结果。
 
 ### [基于最优传输的距离约束空间细胞通讯分析（COMMOT）](spatial_ccc_commot/card.zh.yaml) · `spatial_ccc_commot` · verified
 

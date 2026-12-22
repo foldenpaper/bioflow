@@ -47,6 +47,14 @@ Condition effects are always shown at the replicate level (`sample_expression`),
 cell-level violins with P values.
 Always use canonical literature and official-package plot paradigms (see `bioinfo-plot-atlas` skill); never invent collapsed 1D peak-time dot/dumbbell plots or collapse diverging branches onto one 1D axis with overlapping multi-program curves.
 
+**Official plotting functions first (user rule).** When the package that produced a result has its own plot
+for that readout, draw with it and pass it through `layout` / `save_figure`, so the style lock still applies:
+`sc.pl.umap` / `dotplot` / `violin` / `embedding_density`, `sq.pl.spatial_scatter`, fgsea `plotEnrichment`,
+tradeSeq `plotSmoothers`, CellChat `netVisual_*` and `netAnalysis_signalingRole_heatmap` (drawn by
+`cellchat_v2_ccc` with `palette_lock.json` colours). Draw with `bioflow.plots` only where no official plot
+exists, and say so in the script. Hand-set axis ranges or hidden points that change what a panel shows are
+changes to the result, not styling.
+
 ## 3. Compose
 ```python
 from bioflow import plots
@@ -74,6 +82,11 @@ Typical aspects: PCA, UMAP, heatmaps, outlier maps 1.0; per-sample bars or boxes
 `save_figure` writes `<name>.check.json`. Fix every issue (text overlap, small fonts,
 off-palette colors, grayscale collisions, width, panel letters) and re-save.
 Then open the PNG and look at it: the check cannot judge balance or empty space.
+
+For a main figure, treat the first complete version as a draft: have a fresh reviewer that did not draw it (a
+subagent or a new session) critique it like a picky referee (claim vs panel, unit of replication, labels,
+truthful axes, what looks hand-made), fix the worst points, and stop after two rounds. End by telling the user
+what is still weak or unchecked.
 Typical fixes: change the mosaic or height, shorten labels, move legends with `legend="on_data"`.
 
 What the user checks when looking (see LESSONS.md):

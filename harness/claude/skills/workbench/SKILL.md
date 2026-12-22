@@ -17,6 +17,7 @@ description: 在 Claude 里查询或推进 BioFlow 课题的入口。用户提�
   就先调 `status`。【BioFlow 硬规则】拦下的操作，向用户说明原因并等确认，不要绕开。收到【BioFlow 审稿】时逐条处理，
   说错的向用户更正，修不了如实说；绝不为了过检查改数值、阈值或顺序。
 - **做完**只认 `review` 没有 block；交结果前把要说的话放进 `claims` 审一遍。
+- **工作习惯**（AGENTS.md「Working habits」）：只做用户要的，其他想法列在最后；Codex、Antigravity 或别的会话给的结论先对文件和 `review` 核实再用，不盲从；长任务开工先一句话说计划，大步骤开始、改计划、开 Colab 时各报一行；多个来源对不上的地方要点出来；交结果时说清还有哪些没核实。
 - **Colab 长任务和 Antigravity 不同**：不要加 `--detach`（那是由 Antigravity 的后台助手叫醒 Antigravity 对话的）。
   直接把 `colab run …` 放进 Bash 的后台运行（`run_in_background`），告诉用户在跑了就结束这一轮；命令结束时 Claude 会自动继续，
   再读日志、`decide`、`review`。不要轮询。

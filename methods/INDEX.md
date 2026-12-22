@@ -53,6 +53,7 @@ Implementation: `official` calls the method's own package (Python package or bin
 
 | card | status | implementation | modalities | title |
 | --- | --- | --- | --- | --- |
+| *`cellchat_v2_ccc` | contract | wrapper (R CellChat (v2, jinworks/CellChat)) | scRNA-seq, snRNA-seq | CellChat v2 ligand-receptor communication probability and signaling roles |
 | `liana_consensus_ccc` | contract | official (liana) | scRNA-seq, snRNA-seq | LIANA consensus ligand-receptor inference |
 | `spatial_ccc_commot` | verified | wrapper (commot (zcang/COMMOT)) | spatial | Distance-constrained spatial cell-cell communication via optimal transport (COMMOT) |
 
