@@ -16,7 +16,18 @@ cd ~/code/bioflow && git pull
 装完完全退出 Antigravity（macOS `Cmd+Q`；Windows 在系统托盘右键完全退出）再打开。桌面 App、IDE 和 `agy` 命令行都从 `~/.gemini/config/plugins/bioflow/`（Windows 下会自动生成 `.venv\Scripts\python.exe -X utf8` 配置）读，装一次都能用。插件的运行记录（工具日志、对话状态、投递箱）在 `~/.gemini/bioflow/`；以前 my-harness 留下的
 `~/.gemini/my-harness/` 会在第一次安装时搬过来（Windows 若被运行中的旧后台助手占用，会先复制并提示重启后删除旧目录）。
 
-其他会说 MCP 的 harness（Claude Code、Codex …）可以直接用 `python -m bioflow mcp` 当 stdio MCP 服务。
+### Claude（Claude Code 命令行和桌面端 Code）
+
+```bash
+.venv/bin/python -m bioflow install-agent --claude          # 安装或更新，新开的对话生效
+.venv/bin/python -m bioflow install-agent --claude --check
+.venv/bin/python -m bioflow install-agent --claude --uninstall
+```
+
+`harness/claude/` 只有清单、钩子格式翻译（`claude_hooks.py`）和 `workbench` 技能；规则、审稿和 MCP 用 `harness/antigravity/scripts/` 的同一份代码，安装时复制到一起。本地插件市场生成在 `~/.local/share/bioflow/claude-marketplace/`，对话状态在 `~/.claude/bioflow/`。
+Claude 里没有驾驶舱侧栏和 Colab 投递助手：看笔记本用 `open_notebook`，Colab 长任务用 Claude 自己的后台命令（不加 `--detach`）。
+
+其他会说 MCP 的 harness（Codex …）可以直接用 `python -m bioflow mcp` 当 stdio MCP 服务。
 
 ## 12 个部件和 BioFlow 的对应
 
@@ -48,7 +59,7 @@ cd ~/code/bioflow && git pull
 | H5 子 agent 分工 | 规划、分析、审稿、写作各一个 agent 文件，各自限定工具 | 报告每条结论有审稿人签过，引用过 `refs check` | 待做 |
 | H6 agent 考题 | 仿方法卡 `bench`：玩具项目 + 标准答案 + 陷阱题（批次混杂、伪重复、编造引用），每次升级跑分 | 陷阱题全被拦下或主动提问 | 待做 |
 | H7 入口 | 网页笔记本上"交给 agent"，手机可用 | 手机派活，回来在项目页看到结果和待决策 | 待做 |
-| H8 打包发布 | `pip install` + `install-agent`；Claude Code / Codex 适配层 | 新 Mac 两条命令装好并通过 H6 | 待做 |
+| H8 打包发布 | `pip install` + `install-agent`；Claude Code / Codex 适配层 | 新 Mac 两条命令装好并通过 H6 | Claude Code 适配层 0.71.0，其余待做 |
 
 my-harness 时期的迭代记录：[harness/roadmap_my_harness.md](harness/roadmap_my_harness.md)、[harness/history_v0.md](harness/history_v0.md)。
 

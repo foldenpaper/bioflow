@@ -22,6 +22,8 @@ BIOFLOW_DIR = pu.resolve_bioflow_dir()
 MAX_CHARS = 20000   # 输出太长就截断，免得塞满上下文
 TIMEOUT = 180       # 秒
 NOTEBOOK_PORT = int(os.environ.get("BIOFLOW_NOTEBOOK_PORT", "8765"))
+AGENT_NAME = os.environ.get("BIOFLOW_AGENT_NAME", "antigravity")   # 记在经验的 found_by 里
+VIEWS = os.environ.get("BIOFLOW_MCP_VIEWS", "1") != "0"   # 0 = 宿主没有 Antigravity 侧栏（Claude）：不列视图工具
 
 # ---- 插件视图（MCP App）：桌面端对话旁边的侧栏「BioFlow 驾驶舱」----
 # 只用侧栏（aux_pane）：官方文档写明全页视图（global）没有 ui/message，按钮没法把任务交给 agent。
@@ -137,7 +139,7 @@ TOOLS = {
                    "supersedes": ("string", "可选：被替换的 LESSONS.md 原句")},
         "required": ["text", "why", "applies_to", "source"],
         "argv": lambda a: ["learn", "propose-lesson", a["text"], "--why", a["why"],
-                           "--applies-to", a["applies_to"], "--source", a["source"], "--found-by", "antigravity"]
+                           "--applies-to", a["applies_to"], "--source", a["source"], "--found-by", AGENT_NAME]
         + (["--supersedes", a["supersedes"]] if a.get("supersedes") else []),
     },
     "add_todo": {
@@ -350,7 +352,10 @@ def view_html(name="notebook.html"):
 
 def tool_list():
     tools = []
-    for name, t in list(TOOLS.items()) + list(VIEW_TOOLS.items()):
+    views = VIEW_TOOLS if VIEWS else {"open_notebook": {
+        "description": "启动本机的 BioFlow 笔记本网页，返回地址。用户说「打开笔记本」时用。",
+        "params": {"project": ("string", "可选：课题 id")}, "required": []}}
+    for name, t in list(TOOLS.items()) + list(views.items()):
         props = {k: {"type": typ, "description": desc} for k, (typ, desc) in t["params"].items()}
         entry = {"name": name, "description": t["description"],
                  "inputSchema": {"type": "object", "properties": props, "required": t["required"]}}

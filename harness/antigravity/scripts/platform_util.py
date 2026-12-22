@@ -189,7 +189,8 @@ def guess_projects_bases():
             try:
                 for entry in os.listdir(cloud):
                     if entry.startswith("GoogleDrive"):
-                        add(os.path.join(cloud, entry, "My Drive", "bioflow_projects"))
+                        for drive in ("My Drive", "我的云端硬盘"):   # 文件夹名跟随系统语言
+                            add(os.path.join(cloud, entry, drive, "bioflow_projects"))
             except OSError:
                 pass
     return found

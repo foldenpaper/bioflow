@@ -24,6 +24,16 @@ Several independent cohorts of the same comparison: `python -m bioflow run synth
 
 - Joint results are written to `results/tables/joint/`; a pair whose contrast levels differ is skipped and logged.
 - Agreement across layers supports a claim; disagreement is reported, not averaged away.
+- Name the correspondence first: the same samples measured in several layers (vertical, the joint steps
+  here) is a different problem from the same features in several cohorts (horizontal, `run synthesize`).
+  Feeding cohorts to a joint-sample method returns batch factors.
+- Check that no layer dominates the joint factors only because it has more features or larger scale (MFA's
+  block weights and the per-layer variance explained); if every factor loads on one layer, say so.
+- n is far below p: an integrated signature or subtype is a hypothesis until an independent cohort reproduces
+  it; in-cohort cross-validation is optimistic. Never scan factors for the one that splits the groups, and
+  correlate every factor with batch, depth and run date before naming it biology.
+- When layers, cohorts or papers disagree, list what does not match (gene, direction, size) in the report
+  instead of choosing the source that fits.
 
 ## Cards
 

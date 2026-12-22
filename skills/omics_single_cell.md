@@ -27,8 +27,9 @@ Recipe `sc_condition` (`bioflow/recipes.py`). The general workflow (plan approva
 | composition (04) | `composition_clr_limma` | ≥ 3 independent samples per group |
 | enrichment, activity (11) | from the pseudobulk statistic | only when DE ran and the organism has curated sets |
 
-Optional analyses outside the default plan: trajectory (08), cell-cell communication (05), CNV, potency and
-cluster purity (03). Add them as plan steps only when the question needs them.
+Optional analyses outside the default plan: trajectory (08), cell-cell communication (05, `cellchat_v2_ccc`;
+`liana_consensus_ccc` only when the user asks for it), CNV, potency and cluster purity (03). Add them as plan
+steps only when the question needs them.
 
 ## Single-cell rules
 
@@ -38,6 +39,47 @@ cluster purity (03). Add them as plan steps only when the question needs them.
 - `review --step run`: the quality section flags > 30 % Unassigned cells, clusters that follow batch without
   integration, and a fixed mt cap that removed > 30 % of a sample.
 - Colours for cell types come from the project's `palette_lock.json`.
+
+## Pitfalls that pass every QC plot (external review, 2026-12)
+
+Each of these leaves a tidy UMAP behind, so check them on purpose. Sources and the review are in
+`docs/external_skills_review.md`.
+
+- **Order.** Cell calling, ambient correction, QC and doublets run per sample (capture lane) before merging or
+  integrating. Ambient correction needs the raw matrix, so it comes before QC filtering, and it comes before
+  any CCC: soup inflates secreted ligands (Alb, Saa1, Apoa1 in liver; hemoglobin in blood).
+- **Mito is biology too.** Hepatocytes, cardiomyocytes and muscle are healthy at 20-40 % mito. Keep the data-driven
+  cap, compute it per sample, and look at which cell types the filter removed before accepting it. Nuclei sit
+  near 0 % mito; there, counts and genes outliers carry the QC.
+- **Dissociation stress.** Fos, Jun, Junb, Egr1, Hspa1a/b and Dusp1 at normal counts make a "stressed" cluster
+  that passes every filter. Score the module per cell and flag that cluster; do not name it as a state. In
+  ischemia or injury models the same genes are also real biology, so report both readings.
+- **HVG input.** `seurat_v3` and Pearson residuals read raw counts (`layer='counts'`); `seurat` and
+  `cell_ranger` read log-normalized data. The wrong input runs silently and returns noise genes.
+- **No reflexive regress_out** of total counts or mito: both track real cell states (cycling, secretory cells).
+  Batch goes to integration, not to linear regression.
+- **Integration.** Keep the uncorrected embedding next to the corrected one and check that rare or
+  condition-specific populations survive. Never run DE on corrected expression; DE stays pseudobulk on counts.
+- **Markers are descriptive.** Cluster markers test the clusters that the same genes defined (double dipping):
+  quote them as labels, never as proof that a cluster is real. Many markers between two look-alike clusters
+  means over-clustering (`cluster_purity_rogue`).
+- **Reference annotation is closed-world.** A cell type missing from the reference is forced onto the nearest
+  label. Keep an unassigned bin, check the matched-gene fraction (symbols vs Ensembl IDs) and CellTypist's
+  CP10k log1p input, and report fine labels as hypotheses.
+- **Pseudobulk.** Sum raw counts per sample x cell type (never average normalized values); drop units under 10
+  cells. A condition "DE" list can be a composition shift: read it next to `composition_clr_limma`.
+- **Gene sets.** Never invent a gene set from familiar genes. Score a complete published set (cite the table or
+  database version) or a set derived by a recorded DE rule, and report how many of its genes were measured.
+
+## Cell-cell communication (05)
+
+- Default `cellchat_v2_ccc` (the user's choice): one CellChat object per condition (`split_by`), compared with
+  CellChat's own lift / merge / compare functions; its native figures (`netVisual_*`, signaling-role
+  heatmaps) are drawn by CellChat with colours from `palette_lock.json`.
+- An interaction is a co-expression hypothesis. A headline pair needs receiver-side evidence (target genes, TF
+  activity), protein, spatial proximity or perturbation, and the CellChatDB version goes in the methods.
+- Interaction counts scale with cell numbers and depth: a condition difference from pooled cells is
+  descriptive until it holds per sample or in replicate-level pseudobulk DE of the ligand and receptor.
 
 ## Cards
 
@@ -73,7 +115,8 @@ cluster purity (03). Add them as plan steps only when the question needs them.
 
 **05_cell_communication**: Ligand-receptor and cell-cell communication
 
-- `liana_consensus_ccc` (contract, official): LIANA consensus ligand-receptor inference. Use when: Default cell-cell communication: aggregates several methods (CellPhoneDB, CellChat-like, NATMI, etc.) into one robust ranking.
+- *`cellchat_v2_ccc` (contract, wrapper): CellChat v2 ligand-receptor communication probability and signaling roles. Use when: Default cell-cell communication for annotated sc/snRNA-seq of human or mouse: communication probability per ligand-receptor pair and per signaling pathway (law…
+- `liana_consensus_ccc` (contract, official): LIANA consensus ligand-receptor inference. Use when: Only when the user asks for LIANA or a cross-method consensus check next to cellchat_v2_ccc (the default): aggregates several methods (CellPhoneDB, CellChat-li…
 
 **08_trajectory**: Trajectory, pseudotime, RNA velocity
 

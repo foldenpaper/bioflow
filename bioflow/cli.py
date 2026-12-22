@@ -64,7 +64,7 @@ VERB_SUBS = {
 DEV = {"verify-official": "check cards call their official package the official way",
        "bench": "score method cards on data with a known answer", "methods": "--check | --index | --preview | --tuning",
        "doctor": "environment and project health", "cache": "stage checkpoints", "notebook": "open the web notebook",
-       "library": "user resource library", "zh": "Chinese display layer", "install-agent": "install the Antigravity plugin",
+       "library": "user resource library", "zh": "Chinese display layer", "install-agent": "install the Antigravity plugin (--claude: Claude Code)",
        "mcp": "stdio MCP server", "pubmed": "PubMed search", "geo": "GEO search"}
 
 
@@ -114,6 +114,12 @@ def main(argv=None):
         from . import verify_official
         sys.exit(verify_official.main(args))
     if args.cmd == "install-agent":
+        if args.claude:
+            from . import claude_install
+            if args.check:
+                sys.exit(claude_install.check())
+            claude_install.uninstall() if args.uninstall else claude_install.install()
+            return
         from . import agent_install
         if args.check:
             sys.exit(agent_install.check())

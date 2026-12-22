@@ -463,6 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
     zhsub.add_parser("lessons-stub", help="append untranslated LESSONS.md bullets into LESSONS.zh.yaml")
 
     a = sub.add_parser("install-agent", help="install BioFlow into Antigravity (desktop App, IDE, agy CLI) as a plugin")
+    a.add_argument("--claude", action="store_true", help="target Claude Code / the Claude desktop app instead of Antigravity")
     a.add_argument("--uninstall", action="store_true", help="remove the plugin")
     a.add_argument("--check", action="store_true", help="read-only: what agy has loaded (plugin, MCP, skills, models)")
     sub.add_parser("mcp", help="run BioFlow's MCP server on stdio (for any agent harness that speaks MCP)")

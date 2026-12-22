@@ -1,0 +1,8 @@
+{
+  "name": "bioflow",
+  "version": "0.0.0",
+  "description": "把 BioFlow 生信工作台接进 Claude：课题状态、决策、审稿、方法卡（MCP），各组学技能，开工快照、硬规则拦截和收尾审稿（钩子）。",
+  "author": {"name": "foldenpaper"},
+  "repository": "https://github.com/foldenpaper/bioflow",
+  "keywords": ["bioinformatics", "bioflow", "生信"]
+}

@@ -3,7 +3,9 @@
 BioFlow does not reinvent the standard steps. Each step below follows a published or
 plugin-provided workflow; BioFlow adds only what that workflow lacks for topic-driven,
 multi-dataset, report-ready work. Plugin skills are Apache-2.0 (Claude bio-research and
-PIASO plugins); we borrow procedures and thresholds, not code, unless noted.
+PIASO plugins); we borrow procedures and thresholds, not code, unless noted. The December 2026
+review of public agent skills (GPTomics bioSkills, K-Dense, mianaz sc-skills and others) and what it
+changed is in `docs/external_skills_review.md`.
 
 | BioFlow step | Standard it follows | What BioFlow adds |
 | --- | --- | --- |
@@ -16,7 +18,7 @@ PIASO plugins); we borrow procedures and thresholds, not code, unless noted.
 | Condition DE | scverse pseudobulk guidance; PyDESeq2 | Hard rule: replicate is the unit; multi-core inference + apeGLM shrunk LFC (`log2FC_shrunk`) alongside unbiased MLE `log2FoldChange`. |
 | Spatial | PIASO spatial workflow (coverage check, clusters on tissue, several sections), squidpy, BANKSY (Singhal et al. 2024) | Per-section stats and strictly isolated spatial neighbor graphs (`banksy_spatial_domains`, `squidpy_spatial_stats`); when clusters follow the condition, compare inside a score gradient instead. |
 | Deconvolution | `scvi-tools` `spatial_deconvolution.md`, cell2location | contract card, CUDA GPU only. |
-| Cell communication | PIASO LARIS, LIANA | Kept separate from spatial domains (hard rule). |
+| Cell communication | CellChat v2 (Jin, Plikus & Nie, Nat Protoc 2024); LIANA on request | `cellchat_v2_ccc` (default, the user's choice; per-condition objects and CellChat's own compare and native figures); kept separate from spatial domains (hard rule). |
 | Bulk RNA-seq counts | `nextflow-development` (nf-core/rnaseq for FASTQ; GEO/SRA fetch) | Prefers GEO's NCBI-generated raw counts (same HISAT2 + featureCounts pipeline for every series), then author tables; refuses FPKM/TPM; nf-core/rnaseq only when reads are all there is. |
 | Bulk QC and DE | DESeq2 vignette (PCA of 500 most variable genes), edgeR QL F-test (Chen et al. 2016; InMoose Colange et al. 2025), PyDESeq2 | `bulk_qc_filter` flags (never drops) outliers; `bulk_deseq2` (default) + `bulk_edger_qlf` (InMoose pure-Python edgeR QL-F) + `bulk_wilcoxon` (>= 8 per group, Li et al. 2022). |
 | Enrichment | decoupler (GSEA on Hallmark, ULM with CollecTRI and PROGENy), NetBID2 (Dong et al. 2023), Bora et al. 2026 ORA guidelines | HGNC alias + 1:1 ortholog resolution (`bioflow.genes`), ORA fold enrichment & odds ratio + background universe gate, optional Jaccard pathway deduplication. |
