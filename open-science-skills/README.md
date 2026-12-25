@@ -21,6 +21,7 @@
 | 单细胞 01、02、07、11 | 10x PBMC 3k（Seurat 和 Scanpy 教程用的数据；取自 cellxgene 仓库的副本并还原成计数，是已过滤的 2638 个细胞） | Seurat 得到 9 个群，与教程一致，可用教程的标签命名 |
 | 单细胞 00 | 同上；另用 DropletUtils 自带的模拟数据测空液滴识别 | 通过，双胞 126 个（4.8 %） |
 | 单细胞 01（Harmony）、03、04、11（harmonypy）、12 | Kang 2017 干扰素刺激 PBMC，harmony 包自带的 2000 个细胞，供体编号按 Seurat DE 教程给的来源对上（8 人配对） | ISG15、ISG20、CXCL10、IFIT 上调，R 和 Python 一致；细胞比例无显著变化 |
+| 单细胞 05（CellChat 2.2.0.9001，提交 75253cd） | 单组：上面的 PBMC 3k；两组：Kang PBMC 对照和干扰素刺激。教程自带的人皮肤数据放在 figshare，这里连不上，所以没用 | 刺激后 CXCL10、CXCL11 → CXCR3 指向 CD8 T，对照组没有；同一种子重算，概率和 p 值完全一致。两组细胞类型不同（`liftCellChat`）的情况也跑通。harmony 自带数据只有 9015 个基因，1384 个配体受体基因里只含 320 个，数字只用来验证流程 |
 | 单细胞 06 | tradeSeq 自带的 Paul 2015 数据，240 个基因 | 两条谱系，Irf8、Mpo 等走向与教程一致 |
 | bulk 01、02 | DESeq2 自带的 pasilla 数据，设计 `~ type + condition` | DESeq2 1108 个（PyDESeq2 教程记 DESeq2 为 1086 个，前置过滤不同），edgeR 1153，limma 1138，后两者共有 1115 |
 | bulk 04 | fgsea 自带的排序和 Reactome 基因集 | 通过 |
@@ -30,7 +31,6 @@
 
 **没有跑过**，只对照教程和函数参数检查了写法：
 
-- 单细胞 05（CellChat）：只在 GitHub 发布，没有自行安装。
 - bulk 03（clusterProfiler）：依赖的 GO.db、org.Hs.eg.db 要从 bioconductor.org 下载，这里连不上。
 - 单细胞 13（CellTypist）：模型服务器连不上。另外 celltypist 1.7.1 的 `train` 与新版 scikit-learn 不兼容，`annotate` 是否受影响没验证。
 - 单细胞 12 的 CollecTRI / PROGENy 网络要联网下载，测试时用了一个小的自定义网络。

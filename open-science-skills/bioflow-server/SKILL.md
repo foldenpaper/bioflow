@@ -37,14 +37,14 @@ micromamba create -y -p $ROOT/envs/official-r -c conda-forge -c bioconda --stric
   bioconductor-org.hs.eg.db bioconductor-org.mm.eg.db \
   bioconductor-dropletutils bioconductor-decontx bioconductor-scdblfinder bioconductor-speckle \
   bioconductor-ucell bioconductor-slingshot bioconductor-tradeseq bioconductor-complexheatmap \
-  r-nmf r-ggalluvial r-sna r-ggnetwork r-collapse r-circlize
+  r-ggalluvial r-sna r-ggnetwork r-collapse r-circlize
 micromamba create -y -p $ROOT/envs/official-py -c conda-forge python=3.12 pip
 $ROOT/envs/official-py/bin/pip install scanpy igraph scikit-misc harmonypy celltypist decoupler pydeseq2 squidpy
 ```
 
 - `org.*.eg.db`、`GO.db` 这类数据包在安装最后一步才从 bioconductor.org 下载。网络不通时安装**看起来成功但包不在**，装完一定逐个检查：
   `Rscript -e 'for (p in c("Seurat","DESeq2","clusterProfiler","org.Hs.eg.db","GO.db")) cat(p, requireNamespace(p, quietly=TRUE), "\n")'`
-- CellChat v2 只在 GitHub 发布，作者给的装法是 `devtools::install_github("jinworks/CellChat")`。先征得用户同意。
+- CellChat v2 只在 GitHub 发布，作者给的装法是 `devtools::install_github("jinworks/CellChat")`。先征得用户同意。它要求 NMF ≥ 0.23，而 bioconda 的 `r-nmf` 只有 0.21，会报 `namespace 'NMF' 0.21.0 is being loaded`：从 CRAN 装 NMF（`install.packages("NMF")`，测试时是 0.28，cran.r-project.org 连不上就用 GitHub 上的 CRAN 镜像 `cran/NMF`），再装 CellChat。
 - 装好后存一份 `sessionInfo()` 和 `pip freeze`，放进课题文件夹。
 - 服务器语言环境是 C 时，图里的“·”“−”和希腊字母会变乱码：先 `export LC_ALL=C.UTF-8`。
 

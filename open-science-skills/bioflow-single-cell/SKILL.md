@@ -35,6 +35,7 @@ description: Single-cell and single-nucleus RNA-seq with official packages and t
 - 组间差异只用步骤 3 的样本层面结果。`FindMarkers` 在细胞层面的 p 值只说明群的特征，不能当组间结论。
 - Harmony 只校正降维坐标，不动表达量；差异分析永远用原始计数。批次和分组完全重合时，校正会把生物差异一起抹掉，先问用户。
 - 环境 RNA 会抬高分泌蛋白（肝里的 Alb、Saa1），做细胞通讯前先处理。
+- CellChat 的 `UNRELIABLE VALUE … random numbers` 警告：置换的随机数在主进程里按 `seed` 定好，测试时重算结果完全一致，可以忽略。气泡图默认画所有细胞对，类型多时字会挤成一团，用 `sources`、`targets` 只留要看的。
 - 通讯数目随细胞数变，两组细胞数差很多时，差异只能当线索。
 - 注释留“Unassigned”，marker 定不了的不要硬给名字。
 - 轨迹只在一个连续过程里做，不要把整张图丢进去。
